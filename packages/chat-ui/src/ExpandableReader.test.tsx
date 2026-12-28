@@ -13,6 +13,7 @@ import { ExpandableReader } from "./ExpandableReader";
 import { InboundReportCard } from "./codeterm/InboundReportCard";
 import { ToolActivityStream } from "./toolcard/ToolActivityStream";
 import type { ToolEvent } from "@codeterm/chat-core";
+import { openMessageMenu, closeMessageMenu, openMessageReader } from "./messageMenu.testSupport";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -76,7 +77,7 @@ it("shares one surface observer and pointer listener across tool rows and releas
   expect(removeListener).toHaveBeenCalledWith("change", addListener.mock.calls[0][1]);
 });
 
-it("retains compact pending and error status without adding action targets", async () => {
+it("retains compact pending and error status in each card's single marker", async () => {
   const media = window.matchMedia("(pointer: coarse)");
   Object.defineProperty(media, "matches", { value: true });
   vi.spyOn(window, "matchMedia").mockReturnValue(media);
@@ -87,16 +88,18 @@ it("retains compact pending and error status without adding action targets", asy
       return <ToolCardFrame key={status} event={event} expanded={false} onToggle={() => { toggles += 1; }}><p>Opaque detail</p></ToolCardFrame>;
     })}
   </ChatBlockHostProvider></CompactSurface>);
-  expect(host.querySelectorAll('[role="status"]')).toHaveLength(3);
-  const success = host.querySelector('[role="status"][aria-label="success"]');
-  expect(success).not.toBeNull();
-  expect(success?.querySelector("svg")).toBeNull();
-  for (const status of ["pending", "error"]) {
-    const indicator = host.querySelector(`[role="status"][aria-label="${status}"]`);
-    expect(indicator?.querySelector(status === "pending" ? ".ct-motion-spinner" : "svg")).toBeTruthy();
-    expect(indicator?.closest("button")).toBeNull();
-    await act(async () => indicator?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  const cards = [...host.querySelectorAll<HTMLElement>('[data-testid="chat-tool-call"]')];
+  expect(cards).toHaveLength(3);
+  for (const [index, status] of ["pending", "error", "success"].entries()) {
+    expect(cards[index].querySelectorAll('[data-message-menu-trigger]')).toHaveLength(1);
+    expect(cards[index].querySelector('svg.ct-message-marker')?.getAttribute("data-state")).toBe(status === "pending" ? "waiting" : status === "error" ? "failed" : null);
+    expect(cards[index].querySelector('.ct-motion-spinner')).toBeNull();
+    const menu = await openMessageMenu(cards[index]);
+    expect(menu.querySelector('[role="status"]')?.getAttribute("aria-label")).toBe(status);
+    await closeMessageMenu(cards[index]);
   }
+  expect(toggles).toBe(0);
+  for (const card of cards.slice(0, 2)) await act(async () => card.querySelector<HTMLButtonElement>('button[aria-expanded="false"][aria-controls]')!.click());
   expect(toggles).toBe(2);
 });
 
@@ -206,7 +209,7 @@ it("opens a collapsed tool group with every member available", async () => {
   const event: ToolEvent = { ...member, id: "stream", stream: { flowId: "reader", members: [member], entries: [{ kind: "action", event: member }], active: false } };
   await mount(<ToolActivityStream event={event} expanded={false} onToggle={() => {}} renderAction={(item) => <p>{item.summary}</p>} />);
   expect(host.querySelector('[aria-label="Tool actions"]')?.getAttribute("hidden")).not.toBeNull();
-  await act(async () => button("Open full screen: Tool activity").click());
+  await openMessageReader(host);
   const dialog = document.querySelector('[role="dialog"][aria-label="Tool activity"]');
   expect(dialog?.textContent).toContain("Opaque final member");
   expect(dialog?.querySelector('[aria-label="Tool actions"]')?.hasAttribute("hidden")).toBe(false);
@@ -225,10 +228,11 @@ for (const surface of ["tool", "block", "notice"] as const) {
       : surface === "block"
         ? <ChatBlockFrame name="opaque" source="opaque-source" title="Opaque row" icon={null} details={content} />
         : <ChatNoticeCard testId="opaque-notice" title="Opaque row" icon={null} expanded={false} onToggle={toggle}>{content}</ChatNoticeCard>);
-    const opener = button("Open full screen: Opaque row");
-    expect(host.querySelectorAll('[aria-label^="Open full screen:"]')).toHaveLength(1);
+    const opener = surface === "tool" ? host.querySelector<HTMLButtonElement>('[data-message-menu-trigger]')! : button("Open full screen: Opaque row");
+    expect(host.querySelectorAll('[aria-label^="Open full screen:"]')).toHaveLength(surface === "tool" ? 0 : 1);
     expect(opener.parentElement?.closest("button")).toBeNull();
-    await act(async () => opener.click());
+    if (surface === "tool") await openMessageReader(host);
+    else await act(async () => opener.click());
     expect(toggles).toBe(0);
     const dialog = document.querySelector('[role="dialog"][aria-label="Opaque row"]');
     expect(dialog?.textContent).toContain("Opaque detail");

@@ -10,6 +10,7 @@ import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import { CHAT_TOOL_SHOW_DELAY_MS } from "./chatTranscriptActivity";
 import { withChatToolClock } from "./chatTranscriptActivity.testSupport";
+import { openMessageMenu, closeMessageMenu } from "../../../packages/chat-ui/src/messageMenu.testSupport";
 
 type TestFn = () => void | Promise<void>;
 const tests: Array<[string, TestFn]> = [];
@@ -199,7 +200,7 @@ async function main() {
     const root = createRoot(host);
     try {
       await act(async () => root.render(
-        <ChatBlockHostProvider value={{ renderMenu: ({ items }) => <>{items.map(item => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</> }}><MuxStateStoreContext.Provider value={store}>
+        <ChatBlockHostProvider value={{}}><MuxStateStoreContext.Provider value={store}>
           <MultiplexerActionsContext.Provider value={muxActions()}>
             <TabSessionChat tabId={liveTabId} chatBackend isVisible />
           </MultiplexerActionsContext.Provider>
@@ -210,23 +211,25 @@ async function main() {
       const live = log?.querySelector('[data-testid="chat-live-operation"]');
       assert(live?.textContent?.includes("browser"), "live item names the command");
       assert(live?.textContent?.includes("evidence/chat-running-dark.png"), "compact tree names both command segments");
-      const liveTail = live?.querySelector('[data-testid="chat-live-command-output"]');
-      assert(liveTail?.textContent?.includes("opaque-live-output"), "the collapsed command shows its live output tail");
+      assert(live, "the operation is mounted");
+      const liveTail = (await openMessageMenu(live)).querySelector('[data-testid="chat-live-command-output"]');
+      assert(liveTail?.textContent?.includes("opaque-live-output"), "the collapsed command's marker shows its live output tail");
       assert(!liveTail?.textContent?.includes("opaque-earlier-output"), "the earlier output stays behind Details");
+      await closeMessageMenu(live);
       const later = log?.querySelector('[data-message-id="after-tool"]');
       assert(live && later && live.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING, "the live operation stays before later output");
       assert(log?.querySelectorAll('[data-testid="chat-live-operation"]').length === 1, "one live item");
       assert(log?.querySelectorAll('[data-chat-window-row="live-tool"] [data-testid="chat-command-group"]').length === 1, "one normal tool card owns both live and finished presentation");
-      assert(live?.querySelector('[role="timer"]')?.textContent?.includes("Running"), "elapsed progress renders");
+      assert(/^\d+:\d{2}$/.test(live.querySelector('[role="timer"]')?.textContent ?? ""), "elapsed progress renders in its fixed field");
       const expand = live?.querySelector<HTMLButtonElement>('[data-testid="chat-command-group-toggle"]');
       assert(expand?.getAttribute("aria-expanded") === "false", "live command group starts collapsed");
       await act(async () => expand?.click());
       assert(expand?.getAttribute("aria-expanded") === "true", "full operation can be expanded");
       await act(async () => live?.querySelector<HTMLElement>('[data-testid="chat-message"]')?.focus());
-      const actions = live?.querySelector<HTMLButtonElement>('button[aria-label="Message actions"]');
+      const actions = live.querySelector<HTMLButtonElement>('[data-message-menu-trigger]');
       assert(actions, "the operation shares the row's message actions");
       await act(async () => actions.click());
-      const details = document.querySelector<HTMLButtonElement>('[role="menuitem"][aria-label="Details"]');
+      const details = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent?.trim() === "Details");
       assert(details, "live operation offers output details");
       await act(async () => details.click());
       const fullOutput = live?.querySelector<HTMLElement>('[role="region"][aria-label="Command output"]');

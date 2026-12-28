@@ -204,9 +204,9 @@ export function CodetermActionCard({ event, invocation, expanded, onToggle, ...n
       visualOverride={inv ? actionVisual(inv) : undefined}
       metric={collapsedChips.length ? <ToolCardChips chips={collapsedChips} wrap /> : undefined}
       action={canNavigate && target?.kind === "tab"
-        ? <ToolCardActionButton label={t("Show Tab")} onClick={() => navigation.onFocusTab!(target.id)} testId="codeterm-focus-tab" />
+        ? { label: t("Show Tab"), onSelect: () => navigation.onFocusTab!(target.id), testId: "codeterm-focus-tab" }
         : canNavigate && target?.kind === "task" && !expanded
-          ? <ToolCardActionButton label={t("Show Task")} onClick={() => navigation.onOpenPlan!(target.planId!, target.id, "task")} testId="codeterm-show-plan" />
+          ? { label: t("Show Task"), onSelect: () => navigation.onOpenPlan!(target.planId!, target.id, "task"), testId: "codeterm-show-plan" }
           : undefined}
     >
       <ActionBody event={event} action={action} navigation={navigation} inlineTabAction={false} />

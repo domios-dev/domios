@@ -3,8 +3,11 @@ import { createRoot } from "react-dom/client";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { ToolCallBubble } from "../ToolCallBubble";
 import { CommandCard } from "./CommandCard";
-import { act, assertThemeTokens, event, render } from "./cardTestSetup";
+import { act, assertThemeTokens, event, render as renderFixture } from "./cardTestSetup";
 import { ChatBlockHostProvider } from "../blocks/ChatBlockHost";
+import { openMessageMenu, closeMessageMenu } from "../messageMenu.testSupport";
+
+const render = (node: React.ReactElement) => renderFixture(node, true);
 
 const host = await render(<ChatBlockHostProvider value={{ renderMenu: ({ items }) => <>{items.map(item => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</> }}><CommandCard event={event({ kind: "command", summary: "run command", detail: "echo hi" })} expanded onToggle={() => {}} /></ChatBlockHostProvider>);
 if (!host.textContent?.includes("command") || host.querySelector('[data-testid="message-raw-content"]')) throw new Error("formatted command card must hide the full invocation");
@@ -165,15 +168,17 @@ const liveRunning = await render(
 if (liveRunning.querySelector('[role="timer"]') || liveRunning.textContent?.includes("Running")) {
   throw new Error("running command without timer must not duplicate Running text beside the spinner");
 }
-if (liveRunning.querySelector('[data-testid="toolcard-status"]')?.getAttribute("aria-label") !== "running") {
+const liveMenu = await openMessageMenu(liveRunning);
+if (liveMenu.querySelector('[data-testid="toolcard-status"]')?.getAttribute("aria-label") !== "running") {
   throw new Error("running command must retain accessible running status");
 }
-if (!liveRunning.querySelector('[data-testid="toolcard-background"]')) {
+if (!liveMenu.querySelector('[data-testid="toolcard-background"]')) {
   throw new Error("live background command must keep its background chip");
 }
-if (liveRunning.querySelector('[data-testid="chat-live-command-output"]')?.textContent !== "working 🌍") {
+if (liveMenu.querySelector('[data-testid="chat-live-command-output"]')?.textContent !== "working 🌍") {
   throw new Error("live command must preserve its live output line");
 }
+await closeMessageMenu(liveRunning);
 
 const untimedLiveExpanded = await render(
   <CommandCard
@@ -191,9 +196,10 @@ const untimedLiveExpanded = await render(
 if (untimedLiveExpanded.querySelector('[data-testid="toolcard-spinner"]')) {
   throw new Error("expanded live running command must not duplicate inner Running indicator when header already conveys running status");
 }
-if (untimedLiveExpanded.querySelector('[data-testid="toolcard-status"]')?.getAttribute("aria-label") !== "running") {
+if ((await openMessageMenu(untimedLiveExpanded)).querySelector('[data-testid="toolcard-status"]')?.getAttribute("aria-label") !== "running") {
   throw new Error("expanded live running command must retain accessible running status in header");
 }
+await closeMessageMenu(untimedLiveExpanded);
 
 const timedHost = document.createElement("div");
 document.body.append(timedHost);
@@ -213,7 +219,7 @@ try {
       />,
     ),
   );
-  if (!timedHost.querySelector('[role="timer"]')?.textContent?.includes("Running · ")) {
+  if (!/^\d+:\d{2}$/.test(timedHost.querySelector('[role="timer"]')?.textContent ?? "")) {
     throw new Error("timed running command must keep its elapsed timer");
   }
   if (timedHost.querySelector('[data-testid="toolcard-spinner"]')) {
@@ -253,15 +259,16 @@ try {
   };
   await renderRetained(baseMessage, true);
   const initialCard = retainedHost.querySelector('[data-testid="chat-tool-call"]');
-  if (!retainedHost.querySelector('[role="timer"]')?.textContent?.includes("Running · ")) {
+  if (!/^\d+:\d{2}$/.test(retainedHost.querySelector('[role="timer"]')?.textContent ?? "")) {
     throw new Error("retained running command must show its header elapsed timer");
   }
   if (retainedHost.querySelector('[data-testid="toolcard-spinner"]')) {
     throw new Error("retained timed running command must not duplicate Running in StreamedCommandDetail");
   }
-  if (!retainedHost.querySelector('[data-testid="toolcard-background"]')) {
+  if (!(await openMessageMenu(retainedHost)).querySelector('[data-testid="toolcard-background"]')) {
     throw new Error("retained running command must keep its live background chip");
   }
+  await closeMessageMenu(retainedHost);
   if (!retainedHost.querySelector('[data-testid="toolcard-result"]')?.textContent?.includes("working two")) {
     throw new Error("retained running command must show live output");
   }
