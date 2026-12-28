@@ -95,8 +95,7 @@ describe("chat boxes on a phone", () => {
   it("Thinking puts full screen under its ⋮ instead of a separate icon", async () => {
     await mount(true, <ThoughtLine text={"A long thought.\n".repeat(12)} />);
     expect(readerOpeners()).toHaveLength(0);
-    expect(labelled("Actions for Thinking")).toBeNull();
-    await act(async () => host.querySelector<HTMLButtonElement>('.ct-thought-row button')!.click());
+    expect(host.querySelectorAll('button[aria-label="Actions for Thinking"]')).toHaveLength(1);
     expect(await menu("Actions for Thinking")).toEqual(["Open full screen"]);
     await choose("Open full screen");
     expect(dialog("Thinking")?.textContent).toContain("A long thought.");
@@ -106,8 +105,8 @@ describe("chat boxes on a phone", () => {
     let toggles = 0;
     await mount(true, <InteractiveGroup onToggle={() => { toggles += 1; }} />);
     expect(readerOpeners()).toHaveLength(0);
-    expect(labelled("Expand command group")).not.toBeNull();
-    expect(labelled("Actions for Inspect the repo")).toBeNull();
+    expect(labelled("Expand command group")).toBeNull();
+    expect(host.querySelectorAll('button[aria-label="Actions for Inspect the repo"]')).toHaveLength(1);
     expect(host.querySelector('[data-testid="toolcard-duration"]')).toBeNull();
     await act(async () => labelled("Show commands in Inspect the repo")!.click());
     expect(toggles).toBe(1);
@@ -134,16 +133,16 @@ describe("chat boxes on a phone", () => {
   });
 });
 
-describe("quiet chat headings on desktop", () => {
-  it("keeps the chevron and facts in the heading, with auxiliary actions in opened details", async () => {
+describe("chat boxes on desktop are unchanged", () => {
+  it("keeps the full-screen icon, chevron and facts beside the menu", async () => {
     await mount(false, <>
       <ThoughtLine text={"A long thought.\n".repeat(12)} />
       <InteractiveGroup />
       <InteractiveSearch />
     </>);
-    expect(labelled("Open full screen: Thinking")).toBeNull();
+    expect(labelled("Open full screen: Thinking")).not.toBeNull();
     expect(labelled("Actions for Thinking")).toBeNull();
-    expect(labelled("Open full screen: Inspect the repo")).toBeNull();
+    expect(labelled("Open full screen: Inspect the repo")).not.toBeNull();
     expect(labelled("Expand command group")).not.toBeNull();
     expect(host.querySelector('[data-testid="toolcard-duration"]')).toBeNull();
     expect(host.querySelector('[data-testid="toolcard-search-counts"]')?.textContent).toBe("10 matches · 2 files");

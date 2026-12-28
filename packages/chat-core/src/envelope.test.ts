@@ -16,6 +16,7 @@ const frameKinds: Record<FrameKind, true> = {
   plugin: true, plugin_config: true, system_prompt: true, voice: true, neighbor: true, app: true,
 };
 const expectedRows: Record<string, number> = {
+  "incoming choice file-backed reply": 1,
   "system header with trailing Windows path": 1, "owner merged screenshot": 2, "voice transcript echo": 1, paste: 1, attachment: 1,
   "two frames in one record": 2, "fenced example": 1, "unclosed tag": 1, "inline frame after owner text": 2,
   "tool result is content": 1, "routed paste wrapper": 1, "inline code attachment is text": 1, "unicode and crlf markers": 3,

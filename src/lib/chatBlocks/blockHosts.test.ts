@@ -279,10 +279,11 @@ test("choice_replies_and_single_claim", async () => {
 });
 
 test("incoming_choices_require_their_own_source_across_reload", async () => {
+  const writeQuote = async (request: { ref: string; label: string; excerpt: string }) => formatAttachmentMarker("/tmp/quote.md", "quote", request.label, request);
   const requests = ["A", "B"].map(id => ({ id, sourceMessageId: `source-${id}`, type: "user", inboundKind: "tab", content: `Opaque request ${id}` }));
   const unrelated = { id: "own", type: "user", content: "Unrelated message" };
   assert(choiceRepliesByMessage([...requests, unrelated]).size === 0, "neither incoming request consumes unrelated prose");
-  const answer = { id: "answer-A", type: "user", content: choiceReplyText(requests, "A", "Accept") };
+  const answer = { id: "answer-A", type: "user", content: await choiceReplyText(requests, "A", "Accept", writeQuote) };
   const history = [...requests, unrelated, answer];
   const first = choiceRepliesByMessage(history);
   assert(first.get("A") === "Accept" && !first.has("B"), "answer A leaves B open");
@@ -297,11 +298,11 @@ test("incoming_choices_require_their_own_source_across_reload", async () => {
   const quoted = formatAttachmentMarker("/opaque/quote.md", "quote", undefined, { ref: "source-B", excerpt: "Opaque" });
   const quotedReplies = choiceRepliesByMessage([...requests, { id: "quote-B", type: "user", content: `${quoted}\nDecline` }]);
   assert(quotedReplies.get("B") === "Decline" && !quotedReplies.has("A"), "a person's exact quoted reply targets only B");
-  assert(choiceRepliesByMessage([...requests, { ...answer, content: choiceReplyText([], "unknown", "Accept") }]).size === 0, "an unprovable source leaves both requests open");
+  assert(choiceRepliesByMessage([...requests, { ...answer, content: `${formatAttachmentMarker("/tmp/quote.md", "quote", "Peer", { ref: "unknown", excerpt: "Opaque" })}\nAccept` }]).size === 0, "an unprovable source leaves both requests open");
   const ambiguous = requests.map(request => ({ ...request, sourceMessageId: "shared-source" }));
-  assert(choiceRepliesByMessage([...ambiguous, { ...answer, content: choiceReplyText([], "shared-source", "Accept") }]).size === 0, "ambiguous source aliases never choose a request to close");
-  assert(choiceRepliesByMessage([...ambiguous, { ...answer, content: choiceReplyText(ambiguous, "A", "Accept") }]).get("A") === "Accept", "a colliding alias falls back to the exact current message id");
-  assert(choiceReplyText([{ id: "own-agent", type: "assistant", content: "Opaque" }], "own-agent", "Accept") === "Accept", "the chat agent keeps its plain reply convention");
+  assert(choiceRepliesByMessage([...ambiguous, { ...answer, content: `${formatAttachmentMarker("/tmp/quote.md", "quote", "Peer", { ref: "shared-source", excerpt: "Opaque" })}\nAccept` }]).size === 0, "ambiguous source aliases never choose a request to close");
+  assert(choiceRepliesByMessage([...ambiguous, { ...answer, content: await choiceReplyText(ambiguous, "A", "Accept", writeQuote) }]).get("A") === "Accept", "a colliding alias falls back to the exact current message id");
+  assert(await choiceReplyText([{ id: "own-agent", type: "assistant", content: "Opaque" }], "own-agent", "Accept", async () => { throw new Error("must not write an own-agent quote"); }) === "Accept", "the chat agent keeps its plain reply convention");
 });
 
 test("tasks_state_keeps_the_block_set_with_live_rows", () => {

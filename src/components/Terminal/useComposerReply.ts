@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { usePersistentDraft } from "../../lib/usePersistentDraft";
-import { contextFileName } from "./composerInsertion";
 import {
   composerReplyStore,
   decodeComposerReply,
   encodeComposerReply,
   sameComposerReply,
+  storeReplyQuote,
   type ComposerReply,
 } from "./composerReply";
-import { storeBlob } from "./voice/audio";
 
 /** The composer's docked reply: Quote requests replace it, send and Remove clear it. */
 export function useComposerReply(tabId: string, onError: (message: string) => void, onDocked: () => void, keepInline = false) {
@@ -46,10 +45,10 @@ export function useComposerReply(tabId: string, onError: (message: string) => vo
       }
       const ticket = generation.current + 1;
       generation.current = ticket;
-      void storeBlob(new Blob([request.content], { type: "text/plain" }), contextFileName({ kind: "quote", detail: request.label }))
-        .then((path) => {
-          if (generation.current !== ticket || !path.trim()) return;
-          set({ ...request, path });
+      void storeReplyQuote(request)
+        .then((stored) => {
+          if (generation.current !== ticket) return;
+          set(stored);
           callbacks.current.onDocked();
         })
         .catch((error: unknown) => callbacks.current.onError(error instanceof Error ? error.message : String(error)));

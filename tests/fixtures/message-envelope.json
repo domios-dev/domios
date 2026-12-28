@@ -918,5 +918,15 @@
       { "type": "text", "text": "Example <domios from=\"tab\">An opening <domios type=\"tab\" id=\"x\"> stays literal</domios>" }
     ],
     "source": "off a line boundary the terminal closer pairs with the innermost opening; the incomplete inline sender stays literal"
+  },
+  {
+    "name": "incoming choice file-backed reply",
+    "raw": "<domios type=\"attachment\" kind=\"quote\" path=\"/tmp/choice-quote.md\" label=\"Peer\" reply=\"source-A\" excerpt=\"Opaque request\" />\nAccept",
+    "route": "stream_content",
+    "source": "the existing Reply quote-file path reused by an incoming choice button",
+    "segments": [
+      { "type": "attachment", "kind": "quote", "path": "/tmp/choice-quote.md", "label": "Peer", "reference": "source-A", "excerpt": "Opaque request", "body": null, "status": null },
+      { "type": "text", "text": "\nAccept" }
+    ]
   }
 ]

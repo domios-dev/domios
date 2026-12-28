@@ -2,6 +2,9 @@
   "strings": {
     "Update paused: the tab \"{tab}\" in workspace \"{workspace}\" changed. Review it, then try the update again.": "Обновление приостановлено: вкладка «{tab}» в рабочем пространстве «{workspace}» изменилась. Проверьте её и попробуйте обновить снова.",
     "Domios cannot replace itself in Applications on this Mac. Ask an administrator to update Domios there. The current version will keep running.": "Domios не может заменить себя в папке «Программы» на этом Mac. Попросите администратора обновить Domios в этой папке. Текущая версия продолжит работать.",
+    "Could not save the quote. Please try again.": "Не удалось сохранить цитату. Попробуйте ещё раз.",
+    "Could not find the message to reply to. Please try again.": "Не удалось найти сообщение для ответа. Попробуйте ещё раз.",
+    "Could not send this answer. Please try again.": "Не удалось отправить этот ответ. Попробуйте ещё раз.",
     "Could not load some job details.": "Не удалось получить часть сведений о задании.",
     "Computer": "Компьютер",
     "Time on this computer · {zone}": "Время на этом компьютере · {zone}",

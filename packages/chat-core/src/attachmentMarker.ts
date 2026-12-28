@@ -122,8 +122,7 @@ function unescapeAttribute(value: string): string {
 export function formatAttachmentMarker(path: string, kind: AttachmentKind = attachmentKindForPath(path), label?: string, reply?: ReplyAttributes): string {
   const labelAttribute = label ? ` label="${escapeAttribute(label)}"` : "";
   const replyAttributes = reply ? ` reply="${escapeAttribute(reply.ref)}" excerpt="${escapeAttribute(reply.excerpt)}"` : "";
-  const pathAttribute = path || kind !== "quote" ? ` path="${escapeAttribute(path)}"` : "";
-  return `<domios type="attachment" kind="${kind}"${pathAttribute}${labelAttribute}${replyAttributes} />`;
+  return `<domios type="attachment" kind="${kind}" path="${escapeAttribute(path)}"${labelAttribute}${replyAttributes} />`;
 }
 
 interface Span {
@@ -139,7 +138,7 @@ function markerSpan(match: RegExpMatchArray): Span {
   const kind = attributes.get("kind");
   const label = attributes.get("label")?.trim();
   const start = match.index ?? 0;
-  const attachment: AttachmentMarker | null = path || (kind === "quote" && attributes.get("reply")) ? { kind: isAttachmentKind(kind) ? kind : attachmentKindForPath(path), path } : null;
+  const attachment: AttachmentMarker | null = path ? { kind: isAttachmentKind(kind) ? kind : attachmentKindForPath(path), path } : null;
   if (attachment && label) attachment.label = label;
   const reply = attributes.get("reply");
   if (attachment && reply !== undefined) {
