@@ -1,6 +1,71 @@
 use super::*;
 
 #[test]
+fn message_body_reader_decodes_boms_removes_nuls_and_keeps_invalid_utf8_rejected() {
+    let utf16 = |text: &str, little: bool| {
+        let mut bytes = if little {
+            vec![0xff, 0xfe]
+        } else {
+            vec![0xfe, 0xff]
+        };
+        for unit in text.encode_utf16() {
+            bytes.extend(if little {
+                unit.to_le_bytes()
+            } else {
+                unit.to_be_bytes()
+            });
+        }
+        bytes
+    };
+    let cases = [
+        ("empty", Vec::new(), Some("")),
+        (
+            "utf8",
+            "Привет 😀\r\n".as_bytes().to_vec(),
+            Some("Привет 😀\r\n"),
+        ),
+        ("nul-only", vec![0, 0], Some("")),
+        (
+            "mixed-valid-text",
+            b"UTF8\nU\0T\0F\0\n".to_vec(),
+            Some("UTF8\nUTF\n"),
+        ),
+        (
+            "utf8-bom-unchanged",
+            b"\xef\xbb\xbfA".to_vec(),
+            Some("\u{feff}A"),
+        ),
+        (
+            "utf16-le",
+            utf16("Привет\0 😀\n", true),
+            Some("Привет 😀\n"),
+        ),
+        (
+            "utf16-be",
+            utf16("Привет\0 😀\n", false),
+            Some("Привет 😀\n"),
+        ),
+        ("bom-only", vec![0xff, 0xfe], Some("")),
+        ("invalid-utf8", vec![0x80], None),
+        ("invalid-utf8-with-nul", vec![b'A', 0, 0xff], None),
+        ("odd-utf16", vec![0xff, 0xfe, b'A'], None),
+        ("unpaired-surrogate", vec![0xfe, 0xff, 0xd8, 0x00], None),
+    ];
+    let pad = tempfile::tempdir().unwrap();
+    for (name, bytes, expected) in cases {
+        fs::write(pad.path().join(name), &bytes).unwrap();
+        let stdin = read_file_or_stdin_with("-", "--from-file", &mut bytes.as_slice());
+        let file = read_from_pad_root(pad.path(), name);
+        for result in [stdin, file] {
+            match expected {
+                Some(text) => assert_eq!(result.unwrap(), text, "{name}"),
+                None => assert!(result.is_err(), "{name} must remain invalid"),
+            }
+        }
+    }
+}
+
+#[test]
 fn nested_utf8_is_preserved_and_traversal_is_rejected() {
     let temp = tempfile::tempdir().unwrap();
     let pad = temp.path().join("full-tab-id");

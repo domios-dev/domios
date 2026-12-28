@@ -25,7 +25,7 @@ pub fn handle_paste(json: bool, action: PasteAction) {
             } else if from_stdin {
                 read_stdin_or_die("--from-stdin")
             } else if let Some(path) = from_file {
-                match crate::local_admission::read_local_text(&path) {
+                match super::payload_source::read_file(&path) {
                     Ok(s) => s,
                     Err(e) => {
                         crate::cmd::print::fail(
@@ -201,12 +201,9 @@ fn fetch_paste(
 }
 
 fn read_stdin_or_die(source: &str) -> String {
-    use std::io::Read;
-    let mut buf = String::new();
-    if let Err(e) = std::io::stdin().read_to_string(&mut buf) {
+    super::payload_source::read_text(&mut std::io::stdin()).unwrap_or_else(|e| {
         crate::cmd::print::fail(1, format!("failed to read {}: {}", source, e));
-    }
-    buf
+    })
 }
 
 /// Parse a short duration spec like "30m", "1h", "1h30m", "24h", "90s" into
