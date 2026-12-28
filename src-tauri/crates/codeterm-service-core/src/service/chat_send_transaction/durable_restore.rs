@@ -32,7 +32,15 @@ impl ChatSendLedger {
     }
 
     pub(crate) fn admit_user(&self, record: &UserSendRecord) -> ChatSendStatus {
-        Self::admit_user_locked(&mut self.state.lock(), record)
+        let mut state = self.state.lock();
+        if let Some(status) = state
+            .by_id
+            .get(&record.send_id)
+            .filter(|status| matches!(status.state, ChatSendState::Failed | ChatSendState::Sent))
+        {
+            return Self::with_retention_window(&state, status.clone());
+        }
+        Self::admit_user_locked(&mut state, record)
     }
 
     fn admit_user_locked(

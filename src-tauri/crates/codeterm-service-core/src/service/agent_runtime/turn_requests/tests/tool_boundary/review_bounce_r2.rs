@@ -3,7 +3,7 @@
 //! 2. Stop continuation release requires exact bound turn completion (missing turn_id is never a wildcard;
 //!    pre-submit crash keeps envelopes parked; unprovable turn falls back to owner's next send).
 //! 3. Retryable or foreign-turn errors never clear an active compaction hold.
-//! 4. Compaction deadline notice reports honestly when an active turn still holds queued messages.
+//! 4. The compaction deadline releases its hold without a transcript notice or queue claim.
 
 use super::*;
 
@@ -415,7 +415,7 @@ fn retryable_or_foreign_turn_errors_do_not_clear_compaction_hold_while_matching_
 }
 
 #[test]
-fn compaction_deadline_notice_states_waiting_for_running_turn_when_active_turn_still_holds_queue() {
+fn compaction_deadline_keeps_queue_held_without_a_transcript_notice() {
     let caps = FixtureCapabilities {
         holds_busy_sends: true,
         tool_boundary: true,
@@ -454,18 +454,11 @@ fn compaction_deadline_notice_states_waiting_for_running_turn_when_active_turn_s
     ));
 
     // Wait via control_changes + dispatch_events (no sleeps) until the deadline clears compacting,
-    // posts its notice, and wakes the user-send owner, then drain that owner before teardown.
+    // wakes the user-send owner, then drain that owner before teardown.
     crate::async_runtime::block_on(async {
         let mut changes = session.control_changes.subscribe();
         tokio::time::timeout(Duration::from_secs(2), async {
-            while session.compaction.lock().is_compacting(ctx.epoch)
-                || !session
-                    .cache
-                    .lock()
-                    .snapshot()
-                    .iter()
-                    .any(|row| row.id.contains("compaction-unknown-"))
-            {
+            while session.compaction.lock().is_compacting(ctx.epoch) {
                 changes.changed().await.unwrap();
             }
             while *dispatches.borrow_and_update() <= before_dispatch {
@@ -488,24 +481,9 @@ fn compaction_deadline_notice_states_waiting_for_running_turn_when_active_turn_s
     );
     assert_no_pending_rpc(&mut peer);
 
-    // Chat notice MUST NOT falsely claim queued messages were released; it must say they are still
-    // waiting for the running turn and name Stop as the way out.
     let rows = session.cache.lock().snapshot();
-    let notice = rows
+    assert!(!rows
         .iter()
-        .find(|row| row.id.contains("compaction-unknown-"))
-        .expect("deadline notice must be posted");
-    assert!(
-        !notice.content.contains("Queued messages were released"),
-        "false release claim when active turn still holds queue: {}",
-        notice.content
-    );
-    assert!(
-        notice
-            .content
-            .contains("still waiting for the running turn")
-            && notice.content.contains("Stop"),
-        "notice must honestly state queue is waiting for running turn with Stop as way out: {}",
-        notice.content
-    );
+        .any(|row| row.id.contains("compaction-unknown-")));
+    assert!(!session.compaction.lock().live_snapshot(ctx.epoch).is_null());
 }

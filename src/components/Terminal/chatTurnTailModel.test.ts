@@ -143,8 +143,8 @@ describe("chatTurnTailModel: pure projection table", () => {
           rows: asRows([userMsg("u1"), readTool, assistantMsg("a1")]),
           runtimeState: loadedRuntime(5_000),
         },
-        en: { kind: "compacting", text: "Compacting context", shimmer: true, tone: "muted" },
-        ru: { kind: "compacting", text: "Сжимаю контекст" },
+        en: { kind: "compacting", text: "Compacting the conversation…", shimmer: true, tone: "muted" },
+        ru: { kind: "compacting", text: "Сжимаю разговор…" },
       },
       {
         name: "2. provider retry with attempt and reason (no shimmer, warning tone)",
@@ -1095,4 +1095,17 @@ describe("chatTurnTailModel: calm timing, elapsed threshold, and SR throttle", (
     expect(parseProviderRetry("Retrying")).toEqual({});
     expect(parseProviderRetry("Reading files")).toBeNull();
   });
+});
+
+it("uses the transient compaction field after the delivery phase ends and clears immediately", () => {
+  const runtime = { ...loadedRuntime(), compaction: { started_at: 1_000, generation: 3 } };
+  const input: ChatTurnTailInput = { activity: working({ kind: "idle", active: false }), surfaceReady: true, rows: [], runtimeState: runtime };
+  const live = projectChatTurnTail(input);
+  expect(live?.kind).toBe("compacting");
+  expect(live?.startedAtMs).toBe(1_000);
+  const shown = stabilizeChatTurnTail(null, live, 197_000);
+  expect(shown.shown?.kind).toBe("compacting");
+  const cleared = projectChatTurnTail({ ...input, runtimeState: { ...runtime, compaction: null } });
+  expect(stabilizeChatTurnTail(shown.state, cleared, 197_001).shown).toBeNull();
+  expect(projectChatTurnTail({ ...input, activity: working({ phase: "compacting" }), runtimeState: { ...runtime, compaction: null } })).toBeNull();
 });

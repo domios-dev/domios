@@ -56,6 +56,10 @@ impl AdmissionTokens {
 }
 
 impl TokenEntry {
+    pub(super) fn is_pending(&self) -> bool {
+        !*self.done.lock()
+    }
+
     pub(super) fn finish(&self) {
         *self.done.lock() = true;
         self.changed.notify_all();

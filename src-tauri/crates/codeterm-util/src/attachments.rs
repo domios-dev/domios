@@ -43,14 +43,22 @@ pub fn save(
     bytes: &[u8],
     policy: EvictionPolicy,
 ) -> Result<PathBuf, String> {
+    save_in(&bucket_dir(bucket), filename, bytes, policy)
+}
+
+fn save_in(
+    dir: &Path,
+    filename: &str,
+    bytes: &[u8],
+    policy: EvictionPolicy,
+) -> Result<PathBuf, String> {
     if bytes.is_empty() {
         return Err("Empty file".into());
     }
-    let dir = bucket_dir(bucket);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("create bucket dir: {}", e))?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("create bucket dir: {}", e))?;
     let path = dir.join(filename);
     std::fs::write(&path, bytes).map_err(|e| format!("write file: {}", e))?;
-    evict_preserving(&dir, policy, Some(&path));
+    evict_preserving(dir, policy, Some(&path));
     Ok(path)
 }
 
@@ -62,13 +70,23 @@ pub fn save_with_uuid(
     bytes: &[u8],
     policy: EvictionPolicy,
 ) -> Result<PathBuf, String> {
+    save_with_uuid_in(&bucket_dir(bucket), extension, bytes, policy)
+}
+
+/// Save bytes with a unique filename in an explicitly owned staging directory.
+pub fn save_with_uuid_in(
+    dir: &Path,
+    extension: &str,
+    bytes: &[u8],
+    policy: EvictionPolicy,
+) -> Result<PathBuf, String> {
     let ext = extension.trim_start_matches('.');
     let filename = if ext.is_empty() {
         format!("paste-{}", uuid::Uuid::new_v4())
     } else {
         format!("paste-{}.{}", uuid::Uuid::new_v4(), ext)
     };
-    save(bucket, &filename, bytes, policy)
+    save_in(dir, &filename, bytes, policy)
 }
 
 /// Save bytes preserving a user-provided filename, prefixed with a short UUID for uniqueness.

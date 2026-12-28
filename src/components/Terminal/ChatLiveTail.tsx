@@ -8,6 +8,16 @@ import { liveTurnElapsedText, type ChatTurnTailView } from "./chatTurnTailModel"
 import { useChatTurnTailView } from "./useChatTurnTail";
 
 /** Isolated 1-second leaf: updates only its single text node, never re-rendering the transcript or live line. */
+export function liveCompactionLabel(startedAtMs: number | null, now: number): string {
+  const minutes = startedAtMs === null ? 0 : Math.max(0, Math.floor((now - startedAtMs) / 60_000));
+  return minutes > 0 ? t("Compacting the conversation, {minutes} min", { minutes }) : t("Compacting the conversation…");
+}
+
+const CompactionLabel = memo(function CompactionLabel({ startedAtMs }: { startedAtMs: number | null }) {
+  const now = useVisibleSecondClock(true);
+  return <>{liveCompactionLabel(startedAtMs, now)}</>;
+});
+
 export const LiveTurnElapsed = memo(function LiveTurnElapsed({
   startedAtMs,
   className = "ct-chat-live-tail__time",
@@ -85,7 +95,7 @@ export const ChatLiveTail = memo(function ChatLiveTail({
       data-tone={view.tone}
       aria-hidden="true"
     >
-      {view.text}
+      {view.kind === "compacting" ? <CompactionLabel startedAtMs={view.startedAtMs} /> : view.text}
     </span>
   );
 
@@ -108,13 +118,13 @@ export const ChatLiveTail = memo(function ChatLiveTail({
           aria-label={t("Show running call: {label}", { label: view.fullText })}
         >
           {textNode}
-          <LiveTurnElapsed startedAtMs={view.startedAtMs} />
+          {view.kind !== "compacting" && <LiveTurnElapsed startedAtMs={view.startedAtMs} />}
           <ArrowUp size={13} className="ct-chat-live-tail__arrow" aria-hidden />
         </button>
       ) : (
         <div className="ct-chat-live-tail__inner" title={view.fullText}>
           {textNode}
-          <LiveTurnElapsed startedAtMs={view.startedAtMs} />
+          {view.kind !== "compacting" && <LiveTurnElapsed startedAtMs={view.startedAtMs} />}
         </div>
       )}
     </div>

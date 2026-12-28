@@ -261,16 +261,21 @@ fn data_only_attachment_stages_to_chat_bucket_and_becomes_path_tag() {
 
     let raw_png = b"\x89PNG\r\n\x1a\npaste-bytes";
     let encoded = format!("data:image/png;base64,{}", BASE64_STANDARD.encode(raw_png));
-    let prepared = prepare_turn_input(TurnInput {
-        text: "from phone".into(),
-        attachments: vec![ChatAttachment {
-            id: "paste-1".into(),
-            mime_type: "image/png".into(),
-            data: Some(encoded),
-            url: None,
-            path: None,
-        }],
-    })
+    let staging = tempfile::tempdir().unwrap();
+    let prepared = super::image_input::prepare_turn_input_in(
+        TurnInput {
+            text: "from phone".into(),
+            attachments: vec![ChatAttachment {
+                id: "paste-1".into(),
+                mime_type: "image/png".into(),
+                data: Some(encoded),
+                url: None,
+                path: None,
+            }],
+        },
+        false,
+        staging.path(),
+    )
     .unwrap();
 
     assert!(prepared.attachments.is_empty());
@@ -284,10 +289,10 @@ fn data_only_attachment_stages_to_chat_bucket_and_becomes_path_tag() {
     assert_eq!(staged_paths.len(), 1);
     assert_eq!(staged_paths[0].0, "image");
     let staged = std::path::PathBuf::from(&staged_paths[0].1);
-    assert!(staged.starts_with(crate::attachments::bucket_dir("chat")));
+    assert_eq!(staged.parent(), Some(staging.path()));
     assert_eq!(staged.extension().and_then(|e| e.to_str()), Some("png"));
     assert_eq!(std::fs::read(&staged).unwrap(), raw_png);
-    let _ = std::fs::remove_file(&staged);
+    staging.close().unwrap();
 
     // A path-backed attachment carrying redundant bytes drops the bytes and keeps only its path tag.
     let dir = tempfile::tempdir().unwrap();

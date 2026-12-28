@@ -7,10 +7,10 @@ use codeterm_types::pty::TimelineState;
 use serde_json::Value;
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
-/// Failure-only bound on an async or event-driven compaction hold when a runtime never reports
-/// completion or error (gate-owned synchronous compaction uses its own request deadline).
-/// 180 s gives 2x+ headroom for full-context summarization (200k-1M tokens) plus transient retries
-/// while ensuring a lost completion event cannot wedge the tab's send queue forever.
+#[path = "compaction_live.rs"]
+mod live;
+
+/// Bounds delivery only; presentation may outlive this hold.
 pub(in crate::service::agent_runtime) const COMPACTION_HOLD_DEADLINE: Duration =
     Duration::from_secs(180);
 
@@ -34,6 +34,7 @@ pub(crate) struct CompactionState {
     compacting_deadline_armed: bool,
     stopping_generation: Option<(u64, u64)>,
     last_outcome: Option<(u64, CompactionOutcome)>,
+    live: Option<live::Live>,
     pub(in crate::service::agent_runtime) idle: super::super::idle_compaction::IdleState,
 }
 
@@ -77,6 +78,22 @@ impl CompactionState {
         claimed
     }
 
+    pub(in crate::service::agent_runtime) fn live_snapshot(&self, epoch: u64) -> Value {
+        self.live.as_ref().filter(|live| live.epoch == epoch)
+            .map(|live| serde_json::json!({"started_at": live.started_at, "generation": live.generation})).unwrap_or(Value::Null)
+    }
+
+    fn clear_live(&mut self, epoch: u64, generation: Option<u64>) -> bool {
+        if self.live.as_ref().is_some_and(|live| {
+            live.epoch == epoch && generation.is_none_or(|g| g == live.generation)
+        }) {
+            self.live = None;
+            true
+        } else {
+            false
+        }
+    }
+
     pub(crate) fn held(&self, epoch: u64) -> bool {
         self.epoch == Some(epoch) && (self.failed || self.restoring > 0)
     }
@@ -94,6 +111,7 @@ impl CompactionState {
         self.compacting_deadline_armed = false;
         self.stopping_generation = None;
         self.last_outcome = None;
+        self.live = Some(live::Live::new(epoch, self.compacting_generation));
         Some(self.compacting_generation)
     }
 
@@ -123,6 +141,7 @@ impl CompactionState {
         epoch: u64,
         expected_generation: Option<u64>,
     ) -> (bool, bool) {
+        self.clear_live(epoch, expected_generation);
         if self.compacting_epoch == Some(epoch)
             && expected_generation.is_none_or(|gen| gen == self.compacting_generation)
         {
@@ -162,6 +181,7 @@ impl CompactionState {
     }
 
     pub(crate) fn clear_compacting(&mut self) -> bool {
+        self.live = None;
         self.compacting_turn_id = None;
         self.compacting_deadline_armed = false;
         self.stopping_generation = None;
@@ -275,7 +295,10 @@ pub(in crate::service::agent_runtime) fn begin_compacting_live(
         Some(limit) => begin_compacting_with_deadline(svc, session, epoch, turn_id, limit),
         None => session.compaction.lock().begin_compacting(epoch, turn_id),
     };
-    if generation.is_some() {
+    if let Some(generation) = generation {
+        if deadline.is_none() {
+            live::watch(svc, session, epoch, generation);
+        }
         publish_compacting_live(svc, session, epoch);
     }
     generation
@@ -297,6 +320,7 @@ pub(in crate::service::agent_runtime) fn finish_compacting_generation(
     expected_generation: Option<u64>,
     detail: Option<RuntimeTurnDetail>,
 ) -> bool {
+    clear_live_status(svc, session, epoch, expected_generation);
     let (ended, stopping) = session
         .compaction
         .lock()
@@ -314,10 +338,26 @@ pub(in crate::service::agent_runtime) fn finish_compacting_generation(
     true
 }
 
+pub(in crate::service::agent_runtime) fn clear_live_status(
+    svc: &ServiceContext,
+    session: &Session,
+    epoch: u64,
+    generation: Option<u64>,
+) {
+    let changed = session.compaction.lock().clear_live(epoch, generation);
+    if changed {
+        let tab = session.context.lock().tab_id.clone();
+        engine::publish_controls(svc, &tab, session);
+        session.control_changes.send_replace(());
+    }
+}
+
 pub(in crate::service::agent_runtime) fn clear_on_session_end(
     svc: &ServiceContext,
     session: &Session,
 ) {
+    let epoch = session.context.lock().epoch;
+    clear_live_status(svc, session, epoch, None);
     let cleared = session.compaction.lock().clear_compacting();
     let context = session.context.lock().clone();
     if let Some(thread) = context.thread_id.as_deref() {
@@ -372,6 +412,7 @@ pub(in crate::service::agent_runtime) fn begin_compacting_with_deadline(
     };
     let svc = svc.clone();
     let session = Arc::clone(session);
+    live::watch(&svc, &session, epoch, generation);
     let process = session.process.lock().clone();
     let mut changes = session.control_changes.subscribe();
     let mut ended = process.map(|proc| proc.ended.clone());
@@ -431,20 +472,8 @@ pub(in crate::service::agent_runtime) fn begin_compacting_with_deadline(
         {
             return;
         }
-        clear_compacting_live(&svc, &session, epoch, Some(RuntimeTurnDetail::Failed));
+        clear_compacting_live(&svc, &session, epoch, None);
         let tab = session.context.lock().tab_id.clone();
-        let still_held_by_turn = super::super::turn_requests::holds_submit(&session, "");
-        let notice = if still_held_by_turn {
-            "Compaction did not report completion before the wait limit; its outcome is unknown and the compaction request was not repeated. Queued messages are still waiting for the running turn; press Stop to interrupt the turn and send them."
-        } else {
-            "Compaction did not report completion before the wait limit; its outcome is unknown. Queued messages were released without repeating the compaction request."
-        };
-        super::tell(
-            &svc,
-            &session,
-            &format!("compaction-unknown-{epoch}-{generation}"),
-            notice,
-        );
         session.control_changes.send_replace(());
         svc.wake_user_owner_on_state_change(&tab);
     }));
@@ -480,6 +509,12 @@ pub(super) fn observe_error_item(
         return;
     }
     let item_turn = item.tool_flow_id.as_deref().filter(|id| !id.is_empty());
+    let attributed = item_turn.is_none()
+        || item_turn == session.context.lock().active_turn_id.as_deref()
+        || item_turn == session.compaction.lock().compacting_turn_id.as_deref();
+    if attributed {
+        clear_live_status(svc, session, epoch, None);
+    }
     let cleared = {
         let mut compaction = session.compaction.lock();
         if !compaction.is_compacting(epoch) {

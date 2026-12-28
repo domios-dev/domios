@@ -86,6 +86,7 @@ pub(super) fn views_for_tab(
 
 pub(crate) fn message_from_projection(item: ProjectedHeartbeat) -> DelayedMessage {
     DelayedMessage {
+        admission_incarnation: None,
         id: item.id,
         tab_id: item.tab_id,
         workspace_id: None,
