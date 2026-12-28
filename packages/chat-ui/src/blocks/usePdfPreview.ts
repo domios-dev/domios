@@ -13,6 +13,7 @@ export function usePdfPreview(path: string, tabId?: string) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [requested, setRequested] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const lifecycle = useRef<{ controller: AbortController; url: string | null; reading: boolean } | null>(null);
   const viewerAvailable = typeof navigator !== "undefined" && navigator.pdfViewerEnabled === true;
 
@@ -40,7 +41,7 @@ export function usePdfPreview(path: string, tabId?: string) {
       if (current.url) URL.revokeObjectURL(current.url);
       if (lifecycle.current === current) lifecycle.current = null;
     };
-  }, [path, tabId]);
+  }, [path, tabId, attempt]);
 
   const canShow = viewerAvailable && info !== null && info.size <= info.limit;
   const show = useCallback(() => setRequested(true), []);
@@ -75,5 +76,6 @@ export function usePdfPreview(path: string, tabId?: string) {
     })();
   }, [requested, canShow, path, tabId]);
 
-  return { info, url, loading, error, canShow, viewerAvailable, show };
+  const retry = useCallback(() => setAttempt(value => value + 1), []);
+  return { info, url, loading, error, canShow, viewerAvailable, show, retry };
 }

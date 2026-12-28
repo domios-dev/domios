@@ -1,4 +1,9 @@
-import { useLayoutEffect, useRef, type ImgHTMLAttributes } from "react";
+import { useRef, useState, type CSSProperties, type ImgHTMLAttributes } from "react";
+import { t } from "@codeterm/chat-core";
+import { useChatRowUiScope } from "./chatRowUiState";
+import { dataImageSize } from "./media/dataImageSize";
+import { MediaReservations, singleImageBox } from "./media/mediaSizeModel";
+import { MediaUnavailable } from "./media/MediaPlaceholder";
 import "./chatImageFrame.css";
 
 interface ImageSize {
@@ -8,6 +13,7 @@ interface ImageSize {
 
 const MAX_REMEMBERED_IMAGE_SIZES = 512;
 const rememberedImageSizes = new Map<string, ImageSize>();
+const reservations = new MediaReservations();
 
 export function rememberChatImageSize(src: string, width: number, height: number): void {
   if (!src || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
@@ -21,11 +27,12 @@ export function rememberChatImageSize(src: string, width: number, height: number
 
 export function clearRememberedChatImageSizes(): void {
   rememberedImageSizes.clear();
+  reservations.clear();
 }
 
 /** Locks an image's current rendered height until its load/error settles through the viewport transaction. */
 export function lockPendingChatImage(target: HTMLElement, force = false): boolean {
-  if (target.tagName !== "IMG") return false;
+  if (target.tagName !== "IMG" || target.hasAttribute("data-chat-img-fixed")) return false;
   const img = target as HTMLImageElement;
   if (img.dataset.chatImgPending != null) return false;
   if (img.hasAttribute("height") || img.style.height !== "") return false;
@@ -41,6 +48,7 @@ export function lockPendingChatImage(target: HTMLElement, force = false): boolea
 
 /** Releases a pending layout hold right before the chat viewport reconciles, so reveal and compensation stay atomic. */
 export function unlockPendingChatImage(target: HTMLElement): boolean {
+  if (target.hasAttribute("data-chat-img-fixed")) return false;
   const mode = target.dataset.chatImgPending;
   if (mode == null) return false;
   delete target.dataset.chatImgPending;
@@ -54,48 +62,43 @@ export function unlockPendingChatImage(target: HTMLElement): boolean {
 }
 
 export function MarkdownImage({ onLoad, onError, className, style, ...props }: ImgHTMLAttributes<HTMLImageElement>) {
-  const imgRef = useRef<HTMLImageElement | null>(null);
+  const row = useChatRowUiScope();
   const source = typeof props.src === "string" ? props.src.trim() : "";
-  const explicitSize = props.width != null || props.height != null || style?.height != null;
-
-  useLayoutEffect(() => {
-    const img = imgRef.current;
-    if (!img || !source || explicitSize) return;
-    unlockPendingChatImage(img);
-    if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
-      rememberChatImageSize(source, img.naturalWidth, img.naturalHeight);
-      return;
-    }
-    const cached = rememberedImageSizes.get(source);
-    if (cached && style?.width == null && style?.aspectRatio == null) {
-      img.dataset.chatImgPending = "cached";
-      img.style.width = `${cached.width}px`;
-      img.style.aspectRatio = `${cached.width} / ${cached.height}`;
-      return;
-    }
-    img.dataset.chatImgPending = "pending";
-    img.style.height = "0px";
-  }, [explicitSize, source, style?.aspectRatio, style?.width]);
-
-  return (
+  const key = `${row ?? ""}\0${source}`;
+  const held = useRef<{ key: string; size: ImageSize | null; exact: boolean; layout: Pick<CSSProperties, "width" | "height" | "aspectRatio"> } | null>(null);
+  if (held.current?.key !== key) {
+    const width = Number(props.width);
+    const height = Number(props.height);
+    const known = width > 0 && height > 0 ? { width, height } : rememberedImageSizes.get(source) ?? dataImageSize(source);
+    held.current = { key, size: row ? reservations.reserve(key, known) : known, exact: width > 0 && height > 0,
+      layout: { width: style?.width, height: style?.height, aspectRatio: style?.aspectRatio } };
+  }
+  const size = held.current.size;
+  const layout = held.current.layout;
+  const box = held.current.exact && size
+    ? { width: size.width, ratio: size.width / size.height, minHeight: null }
+    : singleImageBox(held.current.size);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const broken = failed === source;
+  const name = props.alt || t("Image");
+  return <span className="ct-markdown-image-frame" style={{ width: layout.width ?? box.width, aspectRatio: layout.aspectRatio ?? box.ratio ?? undefined, minHeight: box.minHeight ?? undefined, height: layout.height }}>
     <img
-      ref={imgRef}
-      className={`ct-chat-image-edge ${className ?? "my-1 inline-block h-auto max-w-full rounded"}`}
-      style={style}
+      key={attempt}
+      data-chat-img-fixed
+      className={`ct-chat-image-edge ${className ?? ""}`}
       {...props}
+      style={{ ...style, position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain", visibility: broken ? "hidden" : undefined }}
       onLoad={(event) => {
         const img = event.currentTarget;
         const activeSource = img.getAttribute("src")?.trim() || source;
-        if (activeSource && img.naturalWidth > 0 && img.naturalHeight > 0) {
-          rememberChatImageSize(activeSource, img.naturalWidth, img.naturalHeight);
-        }
-        unlockPendingChatImage(img);
+        rememberChatImageSize(activeSource, img.naturalWidth, img.naturalHeight);
         onLoad?.(event);
       }}
-      onError={(event) => {
-        unlockPendingChatImage(event.currentTarget);
-        onError?.(event);
-      }}
+      onError={(event) => { setFailed(source); onError?.(event); }}
     />
-  );
+    {broken && <MediaUnavailable name={name}>
+      <button type="button" className="ct-media-btn" onClick={() => { setFailed(null); setAttempt(value => value + 1); }}>{t("Try again")}</button>
+    </MediaUnavailable>}
+  </span>;
 }

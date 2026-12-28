@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { useLayoutEffect } from "react";
+import { act, useLayoutEffect } from "react";
 import { RichMarkdown, LocalArtifactScope, configureLocalArtifactLoader, mount } from "./dsBlocks.testdata";
 import { createLocalArtifactMemory } from "./localArtifactMemory";
 
@@ -49,6 +49,32 @@ test("yaml documents and fenced yaml blocks render with syntax tokens", async ()
     }
     await view.render(<RichMarkdown text={"```yaml\n" + yaml + "```"} />);
     assert.ok(view.host.querySelector('[data-code-language="yaml"] .token.atrule'), "fenced yaml keys are highlighted");
+  } finally { await view.close(); configureLocalArtifactLoader(null); }
+});
+
+test("a document keeps its accessible viewport through loading, long content, failure and retry", async () => {
+  const view = await mount();
+  let deliver!: (file: { data: string; media_type: string }) => void;
+  configureLocalArtifactLoader(() => new Promise(resolve => { deliver = resolve; }));
+  try {
+    await view.render(<LocalArtifactScope tabId="owner"><RichMarkdown text={'<ds-document src="/work/late.txt" />'} /></LocalArtifactScope>);
+    const region = view.host.querySelector<HTMLElement>('[role="region"][aria-label="late.txt"]')!;
+    assert.ok(region);
+    const reserved = region.getAttribute("style");
+    assert.equal(region.style.height, "320px");
+    await act(async () => deliver({ data: "opaque line\n".repeat(500) + "last source line", media_type: "text/plain" }));
+    assert.ok(region.textContent?.includes("last source line"), "full content remains available inside the viewport");
+    assert.equal(region.getAttribute("style"), reserved);
+    configureLocalArtifactLoader(async () => { throw new Error("opaque document failure"); });
+    await act(async () => view.host.querySelector<HTMLButtonElement>('[aria-label="Actions for late.txt"]')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Reload late.txt"]')!.click());
+    assert.ok(region.querySelector('[role="alert"]'));
+    assert.equal(region.getAttribute("style"), reserved);
+    configureLocalArtifactLoader(async () => ({ data: "recovered source", media_type: "text/plain" }));
+    const retry = Array.from(region.querySelectorAll("button")).find(button => button.textContent === "Try again")!;
+    await act(async () => retry.click());
+    assert.ok(region.textContent?.includes("recovered source"));
+    assert.equal(region.getAttribute("style"), reserved);
   } finally { await view.close(); configureLocalArtifactLoader(null); }
 });
 

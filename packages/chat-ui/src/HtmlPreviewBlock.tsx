@@ -5,10 +5,9 @@ import { Code2, Copy, Check, Eye, Maximize2, RefreshCw } from "lucide-react";
 import { CodeBlock } from "./CodeBlock";
 import { FullscreenOverlay, useFullscreenViewer } from "./FullscreenOverlay";
 import { loadHtmlFile } from "./htmlFileLoader";
-import { MotionSpinner } from "./motion/MotionSpinner";
+import { DOCUMENT_PREVIEW_HEIGHT } from "./media/mediaSizeModel";
+import "./previewFrames.css";
 
-export const HTML_PREVIEW_MIN_HEIGHT = 80;
-export const HTML_PREVIEW_MAX_HEIGHT = 720;
 export const HTML_PREVIEW_LENGTH_LIMIT = 200_000;
 export const HTML_PREVIEW_MESSAGE_SOURCE = "ct-html-preview";
 export const HTML_PREVIEW_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox";
@@ -33,10 +32,9 @@ function isDesktopHost(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-function buildHeightReporter(isDesktop: boolean): string {
+function buildPreviewBridge(isDesktop: boolean): string {
   return `<script>(function(){
 var isDesktop=${isDesktop ? "true" : "false"};
-var post=function(){var d=document;var b=d.body;var r=d.documentElement;var h=Math.max(r?r.scrollHeight:0,b?b.scrollHeight:0,b?Math.ceil(b.getBoundingClientRect().height):0);if(h>0){parent.postMessage({source:${JSON.stringify(HTML_PREVIEW_MESSAGE_SOURCE)},height:h},'*')}};
 var localFileExt=/\\.(?:html?|css|js|mjs|cjs|ts|tsx|jsx|json|md|txt|csv|tsv|xml|yml|yaml|pdf|png|jpe?g|gif|webp|svg|ico|mp3|wav|mp4|webm|mov|zip|gz|tar|wasm|rs|py|go|sh|ps1|exe|dll)$/i;
 var safeExternal=function(raw){var v=(raw||'').trim();if(!v)return null;if(/^(?:https?:\\/\\/[^\\s]+|mailto:[^\\s]+|tel:[^\\s]+)$/i.test(v))return v;if(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}(?::\\d{1,5})?(?:[/?#][^\\s]*)?$/i.test(v)&&(v.toLowerCase().indexOf('www.')===0||v.indexOf('/')!==-1||!localFileExt.test(v)))return 'https://'+v;return null};
 var prepLink=function(a){var raw=(a.getAttribute('href')||'').trim();if(!raw)return null;if(raw.charAt(0)==='#'){a.removeAttribute('target');return '#'}var next=safeExternal(raw);if(!next)return null;if(next!==raw)a.setAttribute('href',next);if(/^(?:mailto|tel):/i.test(next)&&!isDesktop){a.removeAttribute('target');}else{a.setAttribute('target','_blank');a.setAttribute('rel','noopener noreferrer');}return next};
@@ -49,12 +47,9 @@ window.addEventListener('auxclick',openExternal,false);
 var scanLinks=function(){var all=document.querySelectorAll('a[href]');for(var i=0;i<all.length;i+=1)prepLink(all[i])};
 document.addEventListener('keydown',function(event){if(event.key==='Escape'){event.preventDefault();parent.postMessage({source:'ct-html-preview',action:'close'},'*')}});
 window.addEventListener('message',function(event){var d=event.data;if(event.source===parent&&d&&d.source==='ct-html-preview'&&typeof d.zoom==='number'&&d.zoom>0&&d.zoom<=1){document.documentElement.style.zoom=d.zoom===1?'':String(d.zoom)}});
-window.addEventListener('load',function(){scanLinks();post()});
-document.addEventListener('DOMContentLoaded',function(){scanLinks();post()});
-if(window.ResizeObserver){var ro=new ResizeObserver(post);if(document.documentElement)ro.observe(document.documentElement);if(document.body)ro.observe(document.body)}
+window.addEventListener('load',function(){scanLinks()});
+document.addEventListener('DOMContentLoaded',function(){scanLinks()});
 scanLinks();
-post();
-if(window.requestAnimationFrame){requestAnimationFrame(post)}
 })();<\/script>`;
 }
 
@@ -65,11 +60,6 @@ export type HtmlPreviewDocumentAttrs = {
 };
 
 export type SanitizedLocalHtml = HtmlPreviewDocumentAttrs & { html: string; removed: number };
-
-export function clampHtmlPreviewHeight(measured: number): number {
-  if (!Number.isFinite(measured) || measured <= 0) return HTML_PREVIEW_MIN_HEIGHT;
-  return Math.min(HTML_PREVIEW_MAX_HEIGHT, Math.max(HTML_PREVIEW_MIN_HEIGHT, Math.ceil(measured)));
-}
 
 export function sanitizeLocalHtml(source: string): SanitizedLocalHtml {
   const raw = String(source || "");
@@ -269,47 +259,12 @@ a{color:${theme.accent}}
 ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
 ::-webkit-scrollbar-button{display:none}
 ::-webkit-scrollbar-thumb{border-radius:99px;background:color-mix(in srgb,${theme.bg} 75%,${theme.fg})}
-</style></head><body${bodyClass}${bodyStyle}>${source}${tailwindRuntime ? inlineScript(tailwindRuntime) : ""}${CODETERM_HTML_RUNTIME}${buildHeightReporter(isDesktop)}</body></html>`;
+</style></head><body${bodyClass}${bodyStyle}>${source}${tailwindRuntime ? inlineScript(tailwindRuntime) : ""}${CODETERM_HTML_RUNTIME}${buildPreviewBridge(isDesktop)}</body></html>`;
 }
 
-function PreviewFrame({
-  doc,
-  height,
-  onHeight,
-  fill,
-}: {
-  doc: string;
-  height: number;
-  onHeight: (value: number) => void;
-  fill: boolean;
-}) {
-  const frameRef = useRef<HTMLIFrameElement>(null);
-
-  useEffect(() => {
-    const onMessage = (event: MessageEvent) => {
-      if (event.source !== frameRef.current?.contentWindow) {
-        return;
-      }
-      const data = event.data as { source?: string; height?: number } | null;
-      if (!data || data.source !== HTML_PREVIEW_MESSAGE_SOURCE || typeof data.height !== "number" || !Number.isFinite(data.height) || data.height <= 0) {
-        return;
-      }
-      onHeight(clampHtmlPreviewHeight(data.height));
-    };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, [onHeight]);
-
-  return (
-    <SandboxedHtmlFrame
-      ref={frameRef}
-      doc={doc}
-      title={t("HTML preview")}
-      testId="chat-html-preview-frame"
-      className={fill ? "block min-h-0 w-full flex-1 border-0" : "block w-full border-0"}
-      style={{ height: fill ? "100%" : `${height}px`, background: "var(--ct-bg)" }}
-    />
-  );
+function PreviewFrame({ doc }: { doc: string }) {
+  return <SandboxedHtmlFrame doc={doc} title={t("HTML preview")} testId="chat-html-preview-frame"
+    className="block h-full min-h-0 w-full border-0" style={{ background: "var(--ct-bg)" }} />;
 }
 
 /** The one ds-html sandbox: opaque origin, CSP in `doc`, and popup-capable external links. */
@@ -340,7 +295,6 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
   const [showCode, setShowCode] = useState(oversized);
   const [isFullscreen, setIsFullscreen] = useState(false);
   useEffect(() => { if (fullscreenRequest) setIsFullscreen(true); }, [fullscreenRequest]);
-  const [height, setHeight] = useState(HTML_PREVIEW_MIN_HEIGHT);
   const [copied, setCopied] = useState(false);
   const blockRef = useRef<HTMLDivElement>(null);
   const fullscreenRef = useRef<HTMLDivElement>(null);
@@ -415,14 +369,15 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
   const toolbar = (fullscreen: boolean) => (
     <div className="flex select-none items-center gap-1.5 px-2 py-1.5 text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>
       <span className="font-medium" style={{ color: "var(--ct-fg)" }}>HTML</span>
-      {filePath && <span className="rounded border border-amber-500/40 px-1 text-amber-400">Local file</span>}
+      {filePath && <span className="hidden whitespace-nowrap rounded border border-amber-500/40 px-1 text-amber-400 sm:inline">Local file</span>}
       <span className="opacity-70">·</span>
-      <span className="opacity-70">{tp("{count} line", "{count} lines", lineCountValue)}</span>
+      <span className="w-20 shrink-0 truncate tabular-nums opacity-70" title={tp("{count} line", "{count} lines", lineCountValue)}>{tp("{count} line", "{count} lines", lineCountValue)}</span>
       {oversized && <span className="opacity-70">· too large to preview</span>}
       <span className="ml-auto" />
       {filePath && (
         <button
           type="button"
+          aria-label={t("Reload")}
           onClick={(event) => {
             event.stopPropagation();
             void reloadFile();
@@ -431,13 +386,14 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
           style={{ color: "var(--ct-muted-fg)" }}
           title={filePath}
         >
-          {fileSource.status === "loading" ? <MotionSpinner size={12} /> : <RefreshCw size={12} />}
-          <span>Reload</span>
+          <RefreshCw size={12} />
+          <span className="hidden sm:inline">Reload</span>
         </button>
       )}
       {!oversized && (
         <button
           type="button"
+          aria-label={showCode ? t("Preview") : t("Code")}
           onClick={(event) => {
             event.stopPropagation();
             setShowCode((value) => !value);
@@ -446,7 +402,7 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
           style={{ color: "var(--ct-muted-fg)" }}
         >
           {showCode ? <Eye size={12} /> : <Code2 size={12} />}
-          <span>{showCode ? t("Preview") : t("Code")}</span>
+          <span className="hidden w-14 truncate sm:inline-block">{showCode ? t("Preview") : t("Code")}</span>
         </button>
       )}
       <button
@@ -458,10 +414,11 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
         style={{ color: "var(--ct-muted-fg)" }}
       >
         {copied ? <Check size={12} /> : <Copy size={12} />}
-        <span>{copied ? t("Copied") : t("Copy")}</span>
+        <span className="hidden w-16 truncate sm:inline-block">{copied ? t("Copied") : t("Copy")}</span>
       </button>
       <button
         type="button"
+        aria-label={t("Fullscreen")}
         onClick={openFullscreen}
         hidden={fullscreen || Boolean(outerFullscreen) || bare}
         className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors duration-150 hover:brightness-110"
@@ -469,40 +426,39 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
         title="Open in fullscreen"
       >
         <Maximize2 size={12} />
-        <span>Fullscreen</span>
+        <span className="hidden sm:inline">Fullscreen</span>
       </button>
     </div>
   );
 
-  const body = (fill: boolean) => {
+  const body = () => {
     if (filePath && (fileSource.status === "idle" || fileSource.status === "loading")) {
       return <div className="p-4 text-xs text-[var(--ct-muted-fg)]">Loading local HTML…</div>;
     }
     if (filePath && fileSource.status === "error") {
-      if (renderError) return renderError(fileSource.error);
-      return (
-        <div className="border-t border-[var(--ct-border)] p-4 text-xs text-red-400" role="alert">
-          {fileSource.error}
-        </div>
-      );
+      return <div className="p-4 text-xs">
+        {renderError ? renderError(fileSource.error) : <p role="alert">{fileSource.error}</p>}
+        <button type="button" className="ct-media-btn" onClick={() => void reloadFile()}>{t("Try again")}</button>
+      </div>;
     }
     return showCode ? (
       <div className="min-h-0">
         <CodeBlock text={sourceText} language="html" />
       </div>
     ) : (
-      <PreviewFrame doc={doc} height={height} onHeight={setHeight} fill={fill} />
+      <PreviewFrame doc={doc} />
     );
   };
 
   return (
-    <div ref={blockRef} className="min-w-0 w-full max-w-full" data-testid="chat-html-block">
+    <div ref={blockRef} className="ct-preview-card" data-testid="chat-html-block">
       <FullscreenOverlay panelRef={fullscreenRef} open={isFullscreen} header={toolbar(isFullscreen)} label={t("Fullscreen HTML page")} onClose={dismissFullscreen} returnFocusRef={blockRef}>
         <div
-          className={isFullscreen ? "flex min-h-0 flex-1 flex-col overflow-auto" : "min-w-0 w-full max-w-full overflow-hidden rounded-md border border-[var(--ct-border)]"}
-          style={{ background: "var(--ct-bg)" }}
+          role="region" aria-label={t("HTML preview")} tabIndex={0}
+          className={isFullscreen ? "flex min-h-0 flex-1 flex-col overflow-auto" : "ct-preview-viewport rounded-md border border-[var(--ct-border)]"}
+          style={{ background: "var(--ct-bg)", height: isFullscreen ? undefined : DOCUMENT_PREVIEW_HEIGHT }}
         >
-          {body(isFullscreen)}
+          {body()}
         </div>
       </FullscreenOverlay>
     </div>

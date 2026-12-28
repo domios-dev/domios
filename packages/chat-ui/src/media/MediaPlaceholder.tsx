@@ -1,34 +1,8 @@
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { ImageOff } from "lucide-react";
+import { Image, ImageOff } from "lucide-react";
 import { t } from "@codeterm/chat-core";
 import { DeferredLoader } from "../DeferredLoader";
 import "./mediaPlaceholder.css";
-
-const NODES: [number, number][] = [
-  [36, 96], [70, 52], [92, 126], [128, 84], [152, 34], [166, 138], [192, 76],
-  [214, 120], [236, 44], [208, 158], [258, 96], [282, 140], [296, 62], [324, 104],
-];
-const LINKS: [number, number][] = [
-  [0, 1], [0, 2], [1, 3], [2, 3], [1, 4], [3, 4], [3, 5], [2, 5], [3, 6], [4, 6], [4, 8], [6, 7],
-  [5, 7], [6, 8], [6, 10], [7, 10], [7, 9], [5, 9], [8, 12], [8, 10], [10, 12], [10, 11], [10, 13], [11, 13], [12, 13],
-];
-/** The light crosses from the first node to the last in this share of its 2.4 s turn. */
-const SWEEP_SECONDS = 1.6;
-
-const Constellation = (
-  <svg className="ct-media-net" viewBox="0 0 360 192" aria-hidden focusable="false">
-    <path className="ct-media-net__links" d={LINKS.map(([a, b]) => `M${NODES[a].join(" ")}L${NODES[b].join(" ")}`).join("")} />
-    {NODES.map(([x, y]) => (
-      <g key={`${x}-${y}`}>
-        <circle className="ct-media-net__dot" cx={x} cy={y} r={2.2} />
-        <g className="ct-media-net__light" style={{ animationDelay: `${(((x - 36) / 288) * SWEEP_SECONDS).toFixed(2)}s` }}>
-          <circle className="ct-media-net__halo" cx={x} cy={y} r={7.5} />
-          <circle className="ct-media-net__core" cx={x} cy={y} r={2.4} />
-        </g>
-      </g>
-    ))}
-  </svg>
-);
 
 /**
  * Whether media at `src` is on screen yet. It shows as soon as it is decoded, and cross-fades
@@ -67,7 +41,7 @@ export function MediaLoading({ label, onShown, leaving = false }: { label?: stri
       className="ct-media-loading"
       onAnimationStart={(event) => { if (event.target === event.currentTarget) onShown?.(); }}
     >
-      {Constellation}
+      <Image size={24} aria-hidden className="opacity-40" />
     </DeferredLoader>
   );
 }

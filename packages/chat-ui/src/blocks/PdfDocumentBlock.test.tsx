@@ -77,6 +77,9 @@ test("PDF card reads only metadata until Show, leaves wheel input to chat, and r
     assert.ok(view.host.textContent?.includes("report.pdf"));
     assert.ok(view.host.textContent?.includes("12 bytes"));
     assert.equal(view.host.querySelector("iframe"), null);
+    const region = view.host.querySelector<HTMLElement>('[role="region"][aria-label="report.pdf"]')!;
+    const reserved = region.getAttribute("style");
+    assert.equal(region.style.height, "320px");
     const wheel = new Event("wheel", { bubbles: true, cancelable: true });
     let chatWheel = 0;
     view.host.addEventListener("wheel", () => { chatWheel++; });
@@ -88,6 +91,7 @@ test("PDF card reads only metadata until Show, leaves wheel input to chat, and r
     await act(async () => show.click());
     assert.deepEqual(reads, ["pdf-info", "document"]);
     assert.equal(view.host.querySelector("iframe")?.getAttribute("src"), "blob:pdf-fixture");
+    assert.equal(region.getAttribute("style"), reserved, "Show swaps the content inside its already reserved destination");
     await view.render(card("other"));
     assert.equal(view.host.querySelector("iframe"), null);
     assert.deepEqual(reads, ["pdf-info", "document", "pdf-info"]);

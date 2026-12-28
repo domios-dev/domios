@@ -10,6 +10,7 @@ import { LocalArtifactScope } from "../LocalArtifactScope";
 import { configureLocalArtifactLoader, type LocalPreviewFile } from "../localArtifactLoader";
 import type { ProbedMedia } from "./mediaSizeModel";
 import { configureMediaSizeProbe } from "./mediaSizeStore";
+import { ChatRowUiScopeProvider } from "../chatRowUiState";
 
 const window = new Window();
 for (const key of ["window", "document", "HTMLElement", "Element", "Node", "localStorage"] as const) {
@@ -25,11 +26,11 @@ const sizesOf = (size: { width: number; height: number }) => async (_tab: string
   paths.map((path) => ({ path, ...size }));
 const settle = () => act(() => new Promise<void>((resolve) => setImmediate(resolve)));
 
-async function mount(node: React.ReactNode) {
+async function mount(node: React.ReactNode, rowKey: string | null = null) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  await act(async () => root.render(<LocalArtifactScope tabId="media-tab">{node}</LocalArtifactScope>));
+  await act(async () => root.render(<LocalArtifactScope tabId="media-tab"><ChatRowUiScopeProvider rowKey={rowKey}>{node}</ChatRowUiScopeProvider></LocalArtifactScope>));
   return { host, unmount: async () => { await act(async () => root.unmount()); host.remove(); } };
 }
 
@@ -50,20 +51,35 @@ afterEach(() => {
   configureMediaSizeProbe(null);
 });
 
-test("the box takes its size before the picture and does not change when it arrives", async () => {
+test("the first-paint box stays unchanged when the size answer and picture arrive", async () => {
   let deliver!: (value: LocalPreviewFile) => void;
   configureLocalArtifactLoader(() => new Promise((resolve) => { deliver = resolve; }));
   configureMediaSizeProbe(sizesOf(PORTRAIT));
   const view = await mount(picture("/work/shot.png"));
+  const reserved = frame(view.host);
   await settle();
   assert(loading(view.host, "shot.png"));
-  const reserved = frame(view.host);
-  assert(reserved.includes(PORTRAIT_RATIO), reserved);
+  assert.equal(frame(view.host), reserved);
   await act(async () => deliver(file));
   await decode(view.host);
   assert.equal(frame(view.host), reserved);
   assert.equal(loading(view.host, "shot.png"), null);
   await view.unmount();
+});
+
+test("the same transcript row keeps its initial frame after late dimensions and page remount", async () => {
+  configureLocalArtifactLoader(async () => file);
+  configureMediaSizeProbe(sizesOf(PORTRAIT));
+  const first = await mount(picture("/work/row-sized.png"), "same-message");
+  const before = frame(first.host);
+  const width = first.host.querySelector("figure")!.style.width;
+  await settle();
+  await decode(first.host);
+  await first.unmount();
+  const again = await mount(picture("/work/row-sized.png"), "same-message");
+  assert.equal(frame(again.host), before);
+  assert.equal(again.host.querySelector("figure")!.style.width, width);
+  await again.unmount();
 });
 
 test("a picture seen before has its box at first paint, without waiting for an answer", async () => {
@@ -122,14 +138,20 @@ test("pictures mounted together ask for their sizes once", async () => {
 });
 
 test("an unavailable picture stays still and says why", async () => {
-  configureLocalArtifactLoader(async () => { throw new Error("opaque reason"); });
+  let refuse!: (error: Error) => void;
+  configureLocalArtifactLoader(() => new Promise((_resolve, reject) => { refuse = reject; }));
   configureMediaSizeProbe(async () => []);
   const view = await mount(picture("/work/gone.png"));
+  const reserved = frame(view.host);
+  const width = view.host.querySelector("figure")!.style.width;
+  await act(async () => refuse(new Error("opaque reason")));
   await settle();
   assert(view.host.querySelector('[role="status"][aria-label="gone.png not available"]'));
   assert.equal(view.host.querySelector('[role="alert"]')!.textContent, "opaque reason");
   assert.equal(view.host.querySelector("img"), null);
   assert.equal(loading(view.host, "gone.png"), null);
+  assert.equal(frame(view.host), reserved);
+  assert.equal(view.host.querySelector("figure")!.style.width, width);
   await view.unmount();
 });
 
