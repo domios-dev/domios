@@ -141,6 +141,7 @@ describe("Russian-active behavior invariants (no translated strings treated as E
 
     const countNotSent = (text: string) =>
       (text.match(/Not sent|Не отправлено/gi) ?? []).length;
+    const deliveryDialog = () => [...document.querySelectorAll('[role="dialog"]')].find(dialog => dialog.getAttribute("aria-label") === t("Delivery actions"));
 
     // Renders in Russian when locale is ru, with exactly one "not sent" statement
     act(() => {
@@ -152,7 +153,8 @@ describe("Russian-active behavior invariants (no translated strings treated as E
     });
     const ruStatus = container.querySelector('[role="status"]')?.getAttribute("aria-label") ?? "";
     act(() => container.querySelector<HTMLButtonElement>(".ct-delivery__trigger")!.click());
-    const ruNotice = document.querySelector('[aria-label="Delivery actions"]')?.textContent?.trim() ?? "";
+    expect(deliveryDialog()).toBeDefined();
+    const ruNotice = deliveryDialog()!.textContent?.trim() ?? "";
     expect(ruStatus).not.toContain("{");
     expect(/[А-Яа-яЁё]/.test(ruStatus)).toBe(true);
     expect(/[А-Яа-яЁё]/.test(ruNotice)).toBe(true);
@@ -169,7 +171,8 @@ describe("Russian-active behavior invariants (no translated strings treated as E
       );
     });
     const enStatus = container.querySelector('[role="status"]')?.getAttribute("aria-label") ?? "";
-    const enNotice = document.querySelector('[aria-label="Delivery actions"]')?.textContent?.trim() ?? "";
+    expect(deliveryDialog()).toBeDefined();
+    const enNotice = deliveryDialog()!.textContent?.trim() ?? "";
     expect(enStatus).not.toBe(ruStatus);
     expect(/[А-Яа-яЁё]/.test(enStatus)).toBe(false);
     expect(countNotSent(enStatus)).toBe(1);
@@ -197,7 +200,8 @@ describe("Russian-active behavior invariants (no translated strings treated as E
         const statusText = container.querySelector('[role="status"]')?.getAttribute("aria-label") ?? "";
         const trigger = container.querySelector<HTMLButtonElement>(".ct-delivery__trigger")!;
         if (trigger.getAttribute("aria-expanded") !== "true") act(() => trigger.click());
-        const noticeText = document.querySelector('[aria-label="Delivery actions"]')?.textContent?.trim() ?? "";
+        expect(deliveryDialog()).toBeDefined();
+        const noticeText = deliveryDialog()!.textContent?.trim() ?? "";
         expect(countNotSent(statusText)).toBe(1);
         expect(countNotSent(noticeText)).toBe(1);
       }
