@@ -484,9 +484,15 @@ fn input_queued_by_the_agent_has_no_deadline_and_keeps_its_note_until_evidence()
         ChatSendState::Written
     );
     assert!(ledger.state.lock().written_deadlines.is_empty());
-    assert!(ledger.note_rpc_kept_by_agent(&send.send_id).is_none());
-    ledger.mark_rpc_uncertain(&send.send_id).unwrap();
-    ledger.note_rpc_kept_by_agent(&send.send_id).unwrap();
+    let settled = ledger.note_rpc_kept_by_agent(&send.send_id).unwrap();
+    assert_eq!(settled.state, ChatSendState::Unknown);
+    assert!(settled
+        .error
+        .as_ref()
+        .unwrap()
+        .starts_with(RPC_KEPT_BY_AGENT));
+    assert_eq!(settled.pending_reason, None);
+    assert_eq!(ledger.status(&send.send_id).unwrap().error, settled.error);
     let kept = ledger.finish(&send.send_id, Ok(())).unwrap();
     assert_eq!(kept.state, ChatSendState::Unknown);
     assert!(kept.error.unwrap().starts_with(RPC_KEPT_BY_AGENT));
