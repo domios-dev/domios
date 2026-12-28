@@ -25,7 +25,7 @@ lives in `git log` with no aggregated narrative.
 - Canvas and other apps open again after the Team they were shared with is closed.
 - A chat's windows stay with that chat when you switch to another one.
 - After **Stop**, a message that was already on its way says honestly that its delivery is not confirmed, instead of waiting forever. It turns to delivered when the proof arrives.
-- Messages waiting behind a provider limit go out in order after it lifts.
+- An ACP agent that reports its usage limit in its answer ends the turn, instead of keeping the chat busy and your next messages waiting.
 - A schedule that comes due while Domios shuts down runs after the restart.
 - Messages to a sleeping agent whose provider access is missing are kept until access is back.
 - A delayed message that comes due after a restart wakes the agent's chat, or runs in the plain terminal it was meant for, instead of waiting.
