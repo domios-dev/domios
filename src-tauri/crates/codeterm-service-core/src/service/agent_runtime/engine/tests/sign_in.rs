@@ -593,6 +593,13 @@ module.exports = {
         assert_eq!(target, tab_id);
         assert_eq!(signed_in["loginBinding"]["epoch"], initial_epoch);
         std::fs::write(home.path().join("auth.json"), b"opaque-credential").unwrap();
+        fixture
+            .service
+            .pending_delivery_payloads
+            .user_sends
+            .tab(&tab_id)
+            .running
+            .store(false, Ordering::Release);
         login::test_support::complete(&fixture.service, &tab_id, &id);
         release.send(()).unwrap();
         fixture

@@ -23,7 +23,20 @@ fn account_projection_recovers_the_same_attempt_and_versions_completion_and_repl
         show(&fixture.service, &other).unwrap()["loginIdentity"]
     );
     let old = first["loginIdentity"]["revision"].as_u64().unwrap();
-    JOBS.lock().get_mut(&tab).unwrap().state["login"]["status"] = json!("completed");
+    for status in ["completed", "canceled", "failed"] {
+        JOBS.lock().get_mut(&tab).unwrap().state["login"]["status"] = json!(status);
+        assert!(show(&fixture.service, &other).unwrap()["login"].is_null());
+        assert!(show(&fixture.service, &tab).unwrap()["login"].is_null());
+        assert!(owner(&fixture.service, &other, None).is_none());
+    }
+    {
+        let mut jobs = JOBS.lock();
+        let job = jobs.get_mut(&tab).unwrap();
+        job.state["login"]["status"] = json!("pending");
+        job.expires_at_ms = Some(now_ms().saturating_sub(1));
+    }
+    assert!(show(&fixture.service, &other).unwrap()["login"].is_null());
+    assert!(owner(&fixture.service, &other, None).is_none());
     let completed = show(&fixture.service, &other).unwrap();
     assert!(completed["login"].is_null());
     assert!(completed["state"]["startId"].is_null());
@@ -33,6 +46,7 @@ fn account_projection_recovers_the_same_attempt_and_versions_completion_and_repl
         let mut jobs = JOBS.lock();
         let job = jobs.get_mut(&tab).unwrap();
         job.job_id = NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed);
+        job.expires_at_ms = Some(now_ms() + 60_000);
         job.state["login"]["status"] = json!("pending");
         job.state["login"]["loginId"] = json!("replacement");
     }
