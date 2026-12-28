@@ -1,5 +1,9 @@
 {
   "strings": {
+    "Edited files": "Изменённые файлы",
+    "Deleted files": "Удалённые файлы",
+    "Created files": "Созданные файлы",
+    "Reading file contents": "Чтение содержимого файла",
     "Resets {time}": "Сброс {time}",
     "Waiting for limit reset, {time}": "Ждёт снятия лимита, {time}",
     "awaiting answer": "ждёт ответа",

@@ -146,7 +146,7 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
                 className={`${LINE_CLASS} gap-2`}
               >
                 <FileGlyph aria-hidden size={14} className="shrink-0" style={{ color: visual.color }} />
-                <span title={path || undefined} className="min-w-0 truncate"><span style={{ color: QUIET }}>{verb} </span>{path ? <FilePathLabel path={file.path} /> : t("files")}{file.movePath && <> → <FilePathLabel path={file.movePath} /></>}</span>
+                <span title={path || undefined} className="min-w-0 truncate">{path ? <><span style={{ color: QUIET }}>{verb} </span><FilePathLabel path={file.path} /></> : running ? t("Editing files") : file.kind === "add" ? t("Created files") : file.kind === "delete" ? t("Deleted files") : t("Edited files")}{file.movePath && <> → <FilePathLabel path={file.movePath} /></>}</span>
                 {!running && file.detailsAvailable && (file.additions > 0 || file.deletions > 0) && <Counts additions={file.additions} deletions={file.deletions} kind={file.kind} />}
                 {running && <ToolCallProgress message={file.message} />}
                 <span role="status" aria-label={statusName(file.status)} className={file.status === "success" ? "sr-only" : "flex size-4 shrink-0 items-center justify-center"}><StatusGlyph status={file.status} /></span>
