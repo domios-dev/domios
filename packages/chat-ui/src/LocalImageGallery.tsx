@@ -1,5 +1,6 @@
 import { useRef, type CSSProperties, type ReactNode } from "react";
 import { attachmentPathName, t, tp, type LocalArtifactDirective } from "@codeterm/chat-core";
+import { ImageOff } from "lucide-react";
 import { ImageFullscreen } from "./ImageFullscreen";
 import { localArtifactOpeningAvailable, type LocalPreviewFile } from "./localArtifactLoader";
 import { useLocalArtifactTabId } from "./LocalArtifactScope";
@@ -59,13 +60,14 @@ export function LocalImageGallery({ directive, fullscreenRequest = 0, bare = fal
           </div>
         ))}
         {viewed && images.length > visibleCount && <button type="button" className="ct-viewed-more" aria-label={tp("Show {count} more image", "Show {count} more images", images.length - visibleCount)}
-          onClick={() => setOpen(visibleCount)}>+{images.length - visibleCount}</button>}
+          onClick={() => setOpen(visibleCount)}>+{images.length - visibleCount}{images.slice(visibleCount).some(image => image.error) && <ImageOff size={14} aria-hidden className="ml-1.5 inline opacity-70" />}</button>}
       </div>
       {viewed && images.slice(visibleCount).map((image, offset) => {
         const index = visibleCount + offset;
-        return <span key={imageStates?.[index]?.id ?? index} data-message-id={imageStates?.[index]?.id} data-source-message-id={imageStates?.[index]?.sourceMessageId} data-chat-image-index={index} className="sr-only">{image.name}</span>;
+        return <span key={imageStates?.[index]?.id ?? index} data-message-id={imageStates?.[index]?.id} data-source-message-id={imageStates?.[index]?.sourceMessageId} data-chat-image-index={index} className="sr-only">{image.error ? t("Could not view {path}: {reason}", { path: image.path ?? image.name, reason: image.error }) : image.name}</span>;
       })}
-      {(viewed || imageStates) && images.map((image, index) => image.error ? <button key={index} type="button" className="ct-viewed-image-error" onClick={() => setOpen(index)}>
+      {/* A tile says itself that its picture is missing; only a failure without a tile needs a line. */}
+      {!viewed && imageStates && single && images.map((image, index) => image.error ? <button key={index} type="button" className="ct-viewed-image-error" onClick={() => setOpen(index)}>
         {t("Could not view {path}: {reason}", { path: image.path ?? image.name, reason: image.error })}
       </button> : null)}
       {open !== null && images[open] && <ImageFullscreen image={images[open]} images={images} anchorRef={anchor} onClose={() => setOpen(null)} />}
