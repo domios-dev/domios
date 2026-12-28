@@ -174,6 +174,11 @@ impl super::super::ServiceContext {
             },
             || {
                 self.require_update_ready(policy.initiating_tab, policy.require_idle)?;
+                codeterm_update::holders::validate_reserved_jobs(
+                    &request.tabs,
+                    &request.jobs,
+                    |query| self.inspect_update_job(query),
+                )?;
                 let mut actual = Vec::new();
                 for expected in &request.tabs {
                     actual.push(

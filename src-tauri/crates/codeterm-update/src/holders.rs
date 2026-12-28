@@ -11,8 +11,6 @@ pub struct HolderTab {
     pub process: HolderProcess,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shell: Option<HolderProcess>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub owned_processes: Vec<HolderProcess>,
     pub tab_id: String,
     pub title: String,
     pub workspace: String,
@@ -26,7 +24,135 @@ pub struct HolderTab {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReserveHolders {
     pub tabs: Vec<HolderTab>,
+    pub jobs: Vec<HolderJobQuery>,
     pub initiating_tab: Option<String>,
+}
+
+pub const JOB_QUERY_LIMIT: usize = 64;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HolderJobQuery {
+    pub tab_id: String,
+    pub pty_id: String,
+    pub pty_generation: u64,
+    pub shell: HolderProcess,
+    pub processes: Vec<HolderProcess>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobMembership {
+    Member,
+    Exited,
+    Foreign,
+}
+
+pub fn classify_job_member(
+    expected: &HolderProcess,
+    actual_created: Option<u64>,
+    exited: bool,
+    in_job: bool,
+) -> JobMembership {
+    if actual_created.is_some_and(|created| created != expected.created) {
+        return JobMembership::Foreign;
+    }
+    if exited {
+        return JobMembership::Exited;
+    }
+    if actual_created.is_some() && in_job {
+        JobMembership::Member
+    } else {
+        JobMembership::Foreign
+    }
+}
+
+pub fn job_owner<'a>(jobs: &'a [HolderJobQuery], process: &HolderProcess) -> Option<&'a str> {
+    jobs.iter()
+        .find(|job| {
+            job.processes
+                .iter()
+                .any(|member| member.pid == process.pid && member.created == process.created)
+        })
+        .map(|job| job.tab_id.as_str())
+}
+
+pub fn query_scan_jobs(
+    tabs: &[HolderTab],
+    processes: &[HolderProcess],
+    mut query: impl FnMut(HolderJobQuery) -> Result<Vec<JobMembership>, String>,
+) -> Result<Vec<HolderJobQuery>, String> {
+    let mut verified = Vec::new();
+    for tab in tabs {
+        let Some(shell) = &tab.shell else {
+            return Err(changed_tab(tab));
+        };
+        for chunk in processes.chunks(JOB_QUERY_LIMIT) {
+            let mut question = HolderJobQuery {
+                tab_id: tab.tab_id.clone(),
+                pty_id: tab.pty_id.clone(),
+                pty_generation: tab.pty_generation,
+                shell: shell.clone(),
+                processes: chunk.to_vec(),
+            };
+            let states = query(question.clone()).map_err(|reason| {
+                log::warn!(
+                    "[updater] live job query refused tab={}: {reason}",
+                    tab.tab_id
+                );
+                changed_tab(tab)
+            })?;
+            if states.len() != chunk.len() {
+                return Err(changed_tab(tab));
+            }
+            question.processes = chunk
+                .iter()
+                .zip(states)
+                .filter_map(|(process, state)| {
+                    (state == JobMembership::Member).then(|| process.clone())
+                })
+                .collect();
+            if !question.processes.is_empty() {
+                verified.push(question);
+            }
+        }
+    }
+    Ok(verified)
+}
+
+pub fn validate_reserved_jobs(
+    tabs: &[HolderTab],
+    jobs: &[HolderJobQuery],
+    mut query: impl FnMut(HolderJobQuery) -> Result<Vec<JobMembership>, String>,
+) -> Result<(), String> {
+    for job in jobs {
+        let tab = tabs.iter().find(|tab| tab.tab_id == job.tab_id).ok_or(
+            "Update request includes a tab that was not approved. Review your tabs and try again.",
+        )?;
+        if tab.pty_id != job.pty_id
+            || tab.pty_generation != job.pty_generation
+            || !tab.shell.as_ref().is_some_and(|shell| {
+                shell.pid == job.shell.pid && shell.created == job.shell.created
+            })
+            || job.processes.len() > JOB_QUERY_LIMIT
+        {
+            return Err(changed_tab(tab));
+        }
+        let states = query(job.clone()).map_err(|reason| {
+            log::warn!(
+                "[updater] reservation job inspection refused tab={}: {reason}",
+                tab.tab_id
+            );
+            changed_tab(tab)
+        })?;
+        if states.len() != job.processes.len() || states.contains(&JobMembership::Foreign) {
+            log::warn!(
+                "[updater] reservation includes an unproven process tab={}",
+                tab.tab_id
+            );
+            return Err(changed_tab(tab));
+        }
+    }
+    Ok(())
 }
 
 pub fn changed_tab(tab: &HolderTab) -> String {
@@ -56,46 +182,6 @@ pub fn same_shell_process(left: &HolderTab, right: &HolderTab) -> bool {
         (None, None) => true,
         _ => false,
     }
-}
-
-pub fn owns_process(
-    tab: &HolderTab,
-    subject: &HolderProcess,
-    process: impl Fn(u32) -> Option<(u64, u32)>,
-) -> bool {
-    if process(subject.pid).is_none_or(|(created, _)| created != subject.created) {
-        return false;
-    }
-    let Some(shell) = &tab.shell else {
-        return false;
-    };
-    if tab
-        .owned_processes
-        .iter()
-        .any(|owned| owned.pid == subject.pid && owned.created == subject.created)
-    {
-        return true;
-    }
-    let (mut pid, mut created) = (subject.pid, subject.created);
-    for _ in 0..256 {
-        let Some((observed, parent)) = process(pid) else {
-            return false;
-        };
-        if observed != created {
-            return false;
-        }
-        if pid == shell.pid && created == shell.created {
-            return true;
-        }
-        let Some((parent_created, _)) = process(parent) else {
-            return false;
-        };
-        if parent_created >= created {
-            return false;
-        }
-        (pid, created) = (parent, parent_created);
-    }
-    false
 }
 
 pub const REFUSAL_PREFIX: &str = "Update blocked by busy tabs: ";

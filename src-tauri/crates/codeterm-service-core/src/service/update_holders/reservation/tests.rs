@@ -18,7 +18,6 @@ fn snapshot(queue: &WriteQueue) -> HolderTab {
             pid: 7,
             created: 100,
         }),
-        owned_processes: Vec::new(),
         tab_id: "tab-build".into(),
         title: "Build".into(),
         workspace: "Project".into(),

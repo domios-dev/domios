@@ -22,10 +22,12 @@ impl super::ServiceContext {
         &self,
         processes: Vec<HolderProcess>,
     ) -> Result<Vec<HolderTab>, String> {
-        let mut tabs = Vec::new();
+        let mut tabs: Vec<HolderTab> = Vec::new();
         for process in processes {
             if let HolderOwner::Tab(tab_id) = self.update_holder_tab(&process)? {
-                tabs.push(self.snapshot_update_holder(&tab_id, process)?);
+                if !tabs.iter().any(|tab| tab.tab_id == tab_id) {
+                    tabs.push(self.snapshot_update_holder(&tab_id, process)?);
+                }
             }
         }
         Ok(tabs)
@@ -61,7 +63,6 @@ impl super::ServiceContext {
         let holder = HolderTab {
             process,
             shell: None,
-            owned_processes: Vec::new(),
             tab_id: tab_id.to_owned(),
             title: tab.title.clone(),
             workspace,
@@ -90,16 +91,60 @@ impl super::ServiceContext {
         #[cfg(windows)]
         let holder = {
             let mut holder = holder;
-            let (shell, owned) =
-                ownership::capture(self, &session, &holder.pty_id).map_err(|reason| {
-                    log::warn!("[updater] shell snapshot refused tab={tab_id}: {reason}");
-                    codeterm_update::holders::changed_tab(&holder)
-                })?;
+            let shell = ownership::shell(&session).map_err(|reason| {
+                log::warn!("[updater] shell snapshot refused tab={tab_id}: {reason}");
+                codeterm_update::holders::changed_tab(&holder)
+            })?;
             holder.shell = Some(shell);
-            holder.owned_processes = owned;
             holder
         };
         Ok(holder)
+    }
+
+    pub fn inspect_update_job(
+        &self,
+        query: codeterm_update::holders::HolderJobQuery,
+    ) -> Result<Vec<codeterm_update::holders::JobMembership>, String> {
+        use codeterm_update::holders::{changed_tab, JOB_QUERY_LIMIT};
+        if query.processes.len() > JOB_QUERY_LIMIT {
+            return Err("Update process question is too large.".into());
+        }
+        let matches = |tab: &HolderTab| {
+            tab.pty_id == query.pty_id
+                && tab.pty_generation == query.pty_generation
+                && tab.shell.as_ref().is_some_and(|shell| {
+                    shell.pid == query.shell.pid && shell.created == query.shell.created
+                })
+        };
+        let tab = self.snapshot_update_holder(&query.tab_id, query.shell.clone())?;
+        if !matches(&tab) {
+            return Err(changed_tab(&tab));
+        }
+        #[cfg(windows)]
+        let states = {
+            let session = self
+                .pty
+                .lock()
+                .get_session(&query.pty_id)
+                .ok_or_else(|| changed_tab(&tab))?;
+            if session.generation != query.pty_generation {
+                return Err(changed_tab(&tab));
+            }
+            ownership::inspect(&session, &query).map_err(|reason| {
+                log::warn!(
+                    "[updater] live job inspection refused tab={}: {reason}",
+                    query.tab_id
+                );
+                changed_tab(&tab)
+            })?
+        };
+        #[cfg(not(windows))]
+        let states = vec![codeterm_update::holders::JobMembership::Foreign; query.processes.len()];
+        let current = self.snapshot_update_holder(&query.tab_id, query.shell.clone())?;
+        if !matches(&current) {
+            return Err(changed_tab(&current));
+        }
+        Ok(states)
     }
 
     pub(crate) fn require_update_ready(

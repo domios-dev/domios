@@ -1,4 +1,6 @@
 #[cfg(any(test, windows))]
+mod membership;
+#[cfg(any(test, windows))]
 mod model;
 #[cfg(windows)]
 mod windows;
@@ -25,16 +27,18 @@ impl PreparedHolders {
                 .map_err(|error| format!("update process refresh failed: {error}"))??;
             let tabs = _stop.describe_install_holders(processes).await?;
             codeterm_update::holders::validate_refreshed_tabs(&self.tabs, &tabs)?;
-            tokio::task::spawn_blocking(move || {
-                windows::preflight_with_tabs(self.server.clone(), &tabs).map(|owned_server| Self {
-                    server: self.server,
-                    tabs,
-                    owned_server,
-                    initiating_tab: self.initiating_tab,
-                })
+            membership::with_port(_stop, move |port| {
+                windows::preflight_with_tabs(self.server.clone(), &tabs, &port).map(
+                    |owned_server| Self {
+                        server: self.server,
+                        tabs,
+                        owned_server,
+                        initiating_tab: self.initiating_tab,
+                    },
+                )
             })
             .await
-            .map_err(|error| format!("update refresh task failed: {error}"))?
+            .map_err(|error| format!("update refresh failed: {error}"))
         }
         #[cfg(not(windows))]
         Ok(self)
@@ -45,6 +49,10 @@ impl PreparedHolders {
             tabs: self.tabs.clone(),
             #[cfg(not(windows))]
             tabs: Vec::new(),
+            #[cfg(windows)]
+            jobs: self.owned_server.jobs.clone(),
+            #[cfg(not(windows))]
+            jobs: Vec::new(),
             initiating_tab: self.initiating_tab.clone(),
         }
     }
@@ -53,7 +61,7 @@ impl PreparedHolders {
         #[cfg(windows)]
         return tokio::task::spawn_blocking(move || {
             self.owned_server.confirm_exited()?;
-            windows::release_with_tabs(&self.tabs)
+            windows::release_after_stop()
         })
         .await
         .map_err(|error| format!("install-holder exit task failed: {error}"))?;
@@ -74,8 +82,8 @@ pub(super) async fn preflight(
             .map_err(|e| format!("install-holder discovery task failed: {e}"))??;
         let tabs = _stop.describe_install_holders(processes).await?;
         let initiating_tab = _initiating_tab.map(str::to_owned);
-        return tokio::task::spawn_blocking(move || {
-            windows::preflight_with_tabs(_server.clone(), &tabs).map(|owned_server| {
+        return membership::with_port(_stop, move |port| {
+            windows::preflight_with_tabs(_server.clone(), &tabs, &port).map(|owned_server| {
                 PreparedHolders {
                     server: _server,
                     owned_server,
@@ -85,7 +93,7 @@ pub(super) async fn preflight(
             })
         })
         .await
-        .map_err(|error| format!("install-holder preflight task failed: {error}"))?;
+        .map_err(|error| format!("install preflight failed: {error}"));
     }
     #[cfg(not(windows))]
     Ok(PreparedHolders {

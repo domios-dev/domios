@@ -137,6 +137,25 @@ impl ServerStop for AttachedServerStop {
             .map_err(|e| e.to_string())
     }
 
+    async fn inspect_install_job(
+        &self,
+        query: codeterm_update::holders::HolderJobQuery,
+    ) -> Result<Vec<codeterm_update::holders::JobMembership>, String> {
+        let api = super::native_client::recovery::ensure_server_api_attachment(&self.app).await?;
+        let response = api
+            .client
+            .post(format!("{}/api/update/job", api.api_origin()))
+            .bearer_auth(api.token())
+            .json(&query)
+            .send()
+            .await
+            .map_err(|error| error.to_string())?;
+        if !response.status().is_success() {
+            return Err(response.text().await.map_err(|error| error.to_string())?);
+        }
+        response.json().await.map_err(|error| error.to_string())
+    }
+
     #[cfg(target_os = "linux")]
     fn debian_quit_target(&self) -> Result<codeterm_update::debian::handoff::QuitTarget, String> {
         let api = self
