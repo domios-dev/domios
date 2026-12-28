@@ -55,6 +55,19 @@ pub fn connected() -> (Process, tokio::io::DuplexStream) {
     )
 }
 
+pub fn controlled() -> (
+    Process,
+    tokio::io::DuplexStream,
+    tokio::sync::watch::Receiver<Option<bool>>,
+    tokio::sync::watch::Sender<Option<super::RuntimeFailure>>,
+) {
+    let (host, peer) = tokio::io::duplex(16384);
+    let (reader, writer) = tokio::io::split(host);
+    let (process, stop, ended) =
+        Process::for_controlled_stop(super::Client::attach(reader, writer));
+    (process, peer, stop, ended)
+}
+
 pub fn exited(code: i32) -> Process {
     let (mut process, peer) = connected();
     let reason = super::RuntimeFailure::ProcessExited {

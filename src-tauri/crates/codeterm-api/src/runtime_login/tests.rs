@@ -5,6 +5,8 @@ use codeterm_service_core::{
 };
 use tower::ServiceExt;
 
+#[path = "tests/native_restart.rs"]
+mod native_restart;
 #[path = "tests/start_identity.rs"]
 mod start_identity;
 

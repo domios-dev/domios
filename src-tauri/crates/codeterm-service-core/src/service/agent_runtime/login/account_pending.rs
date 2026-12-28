@@ -2,6 +2,7 @@ use super::*;
 use tokio::sync::Semaphore;
 
 type Scope = (String, String);
+type Retirement = tokio::sync::watch::Receiver<Option<Result<(), String>>>;
 
 pub(in crate::service::agent_runtime) fn begin_declared_login(
     session: &Arc<Session>,
@@ -47,6 +48,7 @@ struct Accounts {
     sources: Mutex<HashMap<Scope, Source>>,
     gates: Mutex<HashMap<Scope, Arc<Semaphore>>>,
     published: Mutex<HashMap<Scope, Value>>,
+    retirements: Mutex<HashMap<usize, Retirement>>,
 }
 
 struct Source {
@@ -127,10 +129,9 @@ pub(super) fn observe(svc: &ServiceContext, session: &Arc<Session>) {
     let tab = session.context.lock().tab_id.clone();
     let mut sources = accounts(svc).sources.lock();
     let current = sources.get(&key).and_then(Source::upgrade);
-    if current
-        .as_ref()
-        .is_none_or(|current| Arc::ptr_eq(current, session) || !current_runtime(svc, current))
-    {
+    if current.as_ref().is_none_or(|current| {
+        Arc::ptr_eq(current, session) || !current_runtime(svc, current) || !pending(svc, current)
+    }) {
         sources.insert(
             key,
             Source {
@@ -162,7 +163,7 @@ fn payload(svc: &ServiceContext, tab: &str, session: &Session) -> Option<Value> 
     let binding = view_binding(svc, tab, session)?;
     let auth = session.auth.lock().clone();
     let state = session.login.lock();
-    let (mut login, submission) = (
+    let (mut login, mut submission) = (
         project_login(state.login.as_ref()),
         state.code_submission.clone(),
     );
@@ -177,8 +178,16 @@ fn payload(svc: &ServiceContext, tab: &str, session: &Session) -> Option<Value> 
         }
         login = project_login(login.as_ref());
     }
+    let open = login
+        .as_ref()
+        .is_some_and(|login| login.status == RuntimeLoginStatus::Pending);
+    if !open {
+        login = None;
+        submission = None;
+    }
+    let start_id = open.then(|| state.start_id.clone()).flatten();
     let mut value =
-        json!({"login":login,"codeSubmission":submission,"auth":auth,"startId":state.start_id});
+        json!({"login":login,"codeSubmission":submission,"auth":auth,"startId":start_id});
     if value["login"].is_object() {
         if let Some(method) = state
             .selected_method
@@ -198,29 +207,8 @@ fn payload(svc: &ServiceContext, tab: &str, session: &Session) -> Option<Value> 
 }
 
 fn view_binding(svc: &ServiceContext, tab: &str, session: &Session) -> Option<LoginBinding> {
-    let epoch = session.context.lock().epoch;
-    let (account, nonce, thread) = {
-        let mux = svc.mux.read();
-        let target = mux.get_tab(tab)?;
-        (
-            target
-                .restorable_launch
-                .account_id
-                .clone()
-                .unwrap_or_else(|| "default".into()),
-            target.session_binding_nonce.clone(),
-            target.agent_session_id.clone(),
-        )
-    };
-    Some(build_login_binding(
-        svc,
-        tab,
-        &session.provider,
-        Some(&account),
-        thread.as_deref(),
-        nonce.as_deref().unwrap_or_default(),
-        epoch,
-    ))
+    let account = session.account.lock().clone();
+    super::view::binding(svc, tab, &session.provider, &account).ok()
 }
 
 fn project_login(login: Option<&RuntimeLoginState>) -> Option<RuntimeLoginState> {
@@ -228,7 +216,7 @@ fn project_login(login: Option<&RuntimeLoginState>) -> Option<RuntimeLoginState>
 }
 
 pub(super) fn project(svc: &ServiceContext, tab: &str, state: &mut Value) {
-    if cli::shared::owner(svc, tab, None).is_some() {
+    if cli::supported(svc, tab, None) || cli::shared::owner(svc, tab, None).is_some() {
         cli::shared::overlay(svc, tab, state);
         return;
     }
@@ -301,34 +289,13 @@ pub(super) fn show(svc: &ServiceContext, tab: &str) -> Option<Value> {
 }
 
 fn empty(svc: &ServiceContext, tab: &str) -> Value {
-    let sources = accounts(svc).sources.lock();
-    if scope(svc, tab)
-        .and_then(|key| sources.get(&key))
-        .and_then(Source::upgrade)
-        .is_some_and(|session| !session.gate.is_closed() && current_runtime(svc, &session))
-    {
+    let Some((provider, account)) = scope(svc, tab) else {
         return Value::Null;
-    }
-    let binding = {
-        let mux = svc.mux.read();
-        let Some(target) = mux.get_tab(tab) else {
-            return Value::Null;
-        };
-        build_login_binding(
-            svc,
-            tab,
-            target.agent_type.as_deref().unwrap_or_default(),
-            target
-                .restorable_launch
-                .account_id
-                .as_deref()
-                .or(Some("default")),
-            target.agent_session_id.as_deref(),
-            target.session_binding_nonce.as_deref().unwrap_or_default(),
-            0,
-        )
     };
-    let mut value = json!({"login":null,"codeSubmission":null});
+    let Ok(binding) = super::view::binding(svc, tab, &provider, &account) else {
+        return Value::Null;
+    };
+    let mut value = json!({"login":null,"codeSubmission":null,"startId":null});
     identity::project(tab, "none", &binding, &mut value);
     value
 }
@@ -465,7 +432,10 @@ pub(super) async fn cancel_start(
     retire(svc, &session).await
 }
 
-fn prepare_retirement(svc: &ServiceContext, session: &Arc<Session>) -> Result<String, String> {
+fn prepare_retirement(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+) -> Result<crate::multiplexer::types::Tab, String> {
     if !current_runtime(svc, session) {
         return Err("This sign-in has ended. Start again.".into());
     }
@@ -480,7 +450,7 @@ fn prepare_retirement(svc: &ServiceContext, session: &Arc<Session>) -> Result<St
             "The agent is answering. Stop its answer before starting sign-in again.".into(),
         );
     }
-    {
+    let target = {
         let mux = svc.mux.read();
         let target = mux
             .get_tab(&tab)
@@ -527,21 +497,48 @@ fn prepare_retirement(svc: &ServiceContext, session: &Arc<Session>) -> Result<St
         if let Some(process) = process {
             process.stop();
         }
-    }
+        target.clone()
+    };
     drop(permit);
     forget(session);
-    Ok(tab)
+    Ok(target)
 }
 
 async fn retire(svc: &ServiceContext, session: &Arc<Session>) -> Result<(), String> {
-    let tab = prepare_retirement(svc, session)?;
-    engine::publish(svc, &tab, session);
-    tokio::time::timeout(
-        Duration::from_secs(2),
-        engine::stop_owned_login(svc, &tab, session.clone()),
-    )
-    .await
-    .map_err(|_| "Sign-in could not restart. Start again.".to_owned())?
+    let key = Arc::as_ptr(session) as usize;
+    let mut finished = {
+        let mut retirements = accounts(svc).retirements.lock();
+        if let Some(finished) = retirements.get(&key) {
+            finished.clone()
+        } else {
+            let expected = prepare_retirement(svc, session)?;
+            let tab = expected.id.clone();
+            let (completion, finished) = tokio::sync::watch::channel(None);
+            retirements.insert(key, finished.clone());
+            let owner = svc.clone();
+            let retiring = session.clone();
+            crate::async_runtime::spawn(async move {
+                engine::publish(&owner, &tab, &retiring);
+                let result = engine::stop_owned_login(&owner, &tab, retiring)
+                    .await
+                    .and_then(|()| {
+                        super::super::authority::restore_login_restart(&owner, &expected)
+                    });
+                completion.send_replace(Some(result));
+                accounts(&owner).retirements.lock().remove(&key);
+            });
+            finished
+        }
+    };
+    loop {
+        if let Some(result) = finished.borrow_and_update().clone() {
+            return result;
+        }
+        finished
+            .changed()
+            .await
+            .map_err(|_| "Sign-in could not restart. Start again.".to_owned())?;
+    }
 }
 
 pub(super) fn tab_closed(svc: &ServiceContext, closed: &str) {
@@ -672,7 +669,8 @@ async fn operate(
     if scope(svc, tab).as_ref() != Some(&key) {
         return Err("This tab's sign-in account changed. Start again.".into());
     }
-    let current = source(svc, tab);
+    let current =
+        source(svc, tab).filter(|session| !session.gate.is_closed() && pending(svc, session));
     if let Some(owner) = current.as_ref() {
         let login = owner.login.lock().login.clone();
         if !replacing {
@@ -681,9 +679,14 @@ async fn operate(
             }) {
                 return Err("This sign-in has ended. Start again.".into());
             }
-            if let Some(binding) = request.binding.as_ref() {
+            if request.binding.is_some() {
                 let expected =
                     view_binding(svc, tab, owner).ok_or("This sign-in has ended. Start again.")?;
+                super::starts::bind_new_start(&mut request, &expected, pending(svc, owner))?;
+                let binding = request
+                    .binding
+                    .as_ref()
+                    .ok_or("Sign-in binding unavailable")?;
                 validate_binding_fields(&expected, binding, request.code.is_some())?;
             }
         }
@@ -733,6 +736,9 @@ async fn operate(
         }
         request.binding = None;
         request.login_id = None;
+    }
+    if let Some(closed) = engine::for_tab(tab).filter(|session| session.gate.is_closed()) {
+        retire(svc, &closed).await?;
     }
     let session = match engine::for_tab(tab) {
         Some(session) if !session.gate.is_closed() => session,
@@ -788,6 +794,11 @@ async fn operate(
     {
         return Err("This tab's sign-in account changed. Start again.".into());
     }
+    super::starts::bind_new_start(
+        &mut request,
+        &session_login_binding(svc, tab, &session),
+        false,
+    )?;
     accounts(svc).sources.lock().insert(
         key.clone(),
         Source {

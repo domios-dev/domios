@@ -191,6 +191,50 @@ fn shared_account_claim_replacement_does_not_wait_for_the_old_attempt_or_release
     ));
 }
 
+#[tokio::test]
+async fn retirement_never_rearms_a_changed_account_or_binding() {
+    use super::super::super::{model::RuntimeFailure, process::test_ports};
+    for changed_account in [false, true] {
+        let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
+        let session = engine::for_tab(&tab).unwrap();
+        pending(&session, "owned-attempt");
+        let (process, _wire, mut stopping, ended) = test_ports::controlled();
+        let process = Arc::new(process);
+        *session.process.lock() = Some(process.clone());
+        let retirement = retire(&fixture.service, &session);
+        tokio::pin!(retirement);
+        tokio::select! {
+            result = &mut retirement => panic!("retirement must wait for process exit: {result:?}"),
+            result = stopping.changed() => result.unwrap(),
+        }
+        {
+            let mut mux = fixture.service.mux.write();
+            let target = mux.get_tab_mut(&tab).unwrap();
+            if changed_account {
+                target.restorable_launch.account_id = Some("other-account".into());
+            } else {
+                target.session_binding_nonce = Some("other-launch".into());
+            }
+        }
+        let reason = RuntimeFailure::ProcessExited {
+            code: Some(0),
+            signal: None,
+            stderr: String::new(),
+            requested: true,
+        };
+        process.client.close(reason.clone());
+        ended.send_replace(Some(reason));
+        assert!(retirement.await.unwrap_err().contains("binding changed"));
+        let target = fixture.service.mux.read().get_tab(&tab).unwrap().clone();
+        assert!(!super::super::super::authority::verifies(
+            &fixture.service,
+            &tab,
+            &session.provider,
+            target.session_binding_nonce.as_deref().unwrap()
+        ));
+    }
+}
+
 #[test]
 fn publishing_a_login_view_drops_its_login_guard_before_retirement_takes_auth() {
     let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
@@ -219,7 +263,7 @@ fn publishing_a_login_view_drops_its_login_guard_before_retirement_takes_auth() 
         });
         let result = retirement.recv_timeout(Duration::from_secs(2));
         release.send(()).unwrap();
-        assert_eq!(result.unwrap().unwrap(), tab);
+        assert_eq!(result.unwrap().unwrap().id, tab);
         publishing.join().unwrap();
     });
     assert!(session.gate.is_closed());

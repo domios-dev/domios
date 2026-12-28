@@ -29,6 +29,67 @@ fn native_first_start_can_end_before_its_challenge_and_never_touches_the_new_sta
     exercise(true, false);
 }
 
+#[test]
+fn first_cli_signin_from_an_empty_view_uses_the_restarted_runtime_binding() {
+    let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
+    let session = engine::for_tab(&tab).unwrap();
+    *session.auth.lock() = RuntimeAuthState::SignedOut;
+    session.context.lock().epoch = 3;
+    session.state.lock().epoch = 3;
+    cli::tests::register_cli_login_provider_for(&fixture, &session.provider);
+    let mut binding = session_login_binding(&fixture.service, &tab, &session);
+    binding.epoch = 0;
+    let writes = Arc::new(AtomicUsize::new(0));
+    let observed = writes.clone();
+    let (started, ready) = mpsc::sync_channel(0);
+    let (release, released) = mpsc::sync_channel(0);
+    let released = Mutex::new(released);
+    fixture.service.ext_or_init(|| {
+        cli::StartPort(Arc::new(move |svc, tab, id| {
+            observed.fetch_add(1, Ordering::SeqCst);
+            cli::observe_for_start_test(
+                svc,
+                tab,
+                id,
+                "https://example.test/first-after-restart".into(),
+            );
+            started.send(()).unwrap();
+            released
+                .lock()
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
+            Err("Sign-in canceled".into())
+        }))
+    });
+    let id = uuid::Uuid::new_v4().to_string();
+    let pending = call(
+        &fixture.service,
+        &tab,
+        json!({"method":"browser","ownerConfirmed":true,"startId":id,"binding":binding}),
+    )
+    .unwrap();
+    ready.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(pending["loginBinding"]["epoch"], 3);
+    let shown = super::super::show(&fixture.service, &tab).unwrap();
+    assert_eq!(
+        shown["login"]["url"],
+        "https://example.test/first-after-restart"
+    );
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+    call(
+        &fixture.service,
+        &tab,
+        json!({"action":"cancel","startId":id,"loginId":shown["login"]["loginId"]}),
+    )
+    .unwrap();
+    release.send(()).unwrap();
+    fixture
+        .service
+        .ready_user_send_tasks
+        .wait(&tab, Duration::from_secs(10));
+    cli::close(&tab);
+}
+
 fn exercise(native: bool, replacing: bool) {
     let (fixture, tab, peer, _cleanup) = if native {
         let (fixture, tab, peer, cleanup) = engine::test_support::runtime_fixture_with(PROVIDER);

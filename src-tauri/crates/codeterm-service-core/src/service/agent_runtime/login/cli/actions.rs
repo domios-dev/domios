@@ -18,26 +18,22 @@ pub(super) async fn operate_local(
         }
     }
     if request.action.as_deref() != Some("code") {
-        if let Some(binding) = request.binding.as_ref() {
-            let (pending_binding, idle_binding) = {
+        if request.binding.is_some() {
+            let pending_binding = {
                 let jobs = JOBS.lock();
-                let job = jobs.get(tab);
-                (
-                    job.filter(|j| j.state["login"]["status"] == "pending")
-                        .map(|j| job_binding(j, tab)),
-                    job.map(|j| job_binding(j, tab)),
-                )
+                jobs.get(tab)
+                    .filter(|job| shared::open(job))
+                    .map(|job| job_binding(job, tab))
             };
-            let expected = expected_non_code_binding(
-                svc,
-                tab,
-                provider.id(),
-                &account,
-                session_id.as_deref(),
-                nonce.as_deref(),
-                (pending_binding, idle_binding),
-            );
-            validate_binding_fields(&expected, binding, false)?;
+            let no_pending = pending_binding.is_none();
+            let expected = match pending_binding {
+                Some(binding) => binding,
+                None => super::super::view::binding(svc, tab, provider.id(), &account)?,
+            };
+            super::super::starts::bind_new_start(&mut request, &expected, !no_pending)?;
+            if let Some(binding) = request.binding.as_ref() {
+                validate_binding_fields(&expected, binding, false)?;
+            }
         }
     }
     match request.action.as_deref() {
