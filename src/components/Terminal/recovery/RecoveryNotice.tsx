@@ -1,12 +1,12 @@
 import { useContext, useEffect, useId, useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CircleAlert, Info, TriangleAlert, X } from "lucide-react";
-import { MotionSpinner } from "@codeterm/chat-ui/MotionSpinner";
 import { DEV_BUILD } from "../../../lib/devBuild";
 import { Button } from "../../shared/Button";
 import { FloatingTooltip } from "../../shared/FloatingTooltip";
 import { redactSecrets } from "./recoveryQueue";
 import { RecoveryContext, type RecoveryMeta } from "./RecoveryScope";
+import { ChatStatusContent, useChatStatusHosted } from "../ChatStatusScope";
 
 export interface RecoveryAction {
   label: string;
@@ -36,15 +36,16 @@ export interface RecoveryNoticeProps extends Omit<RecoveryMeta, "busy"> {
 /** Single compact composer status indicator per tab: highest-priority state wins, never a pager. */
 export function RecoveryNotice(props: RecoveryNoticeProps) {
   const dock = useContext(RecoveryContext);
+  const hosted = useChatStatusHosted();
   const id = useId();
   const publish = dock?.publish;
   const { cause, severity, rank, explainedBy, busy } = props;
   useLayoutEffect(() => { publish?.(id, { cause, severity, rank, explainedBy, busy }); }, [publish, id, cause, severity, rank, explainedBy, busy]);
   useLayoutEffect(() => () => publish?.(id, null), [publish, id]);
-  if (!dock) return <RecoveryIndicator {...props} />;
-  if (dock.shownId !== id) return null;
+  if (dock && dock.shownId !== id) return null;
   const indicator = <RecoveryIndicator {...props} />;
-  return dock.slot ? createPortal(indicator, dock.slot) : indicator;
+  if (hosted) return <ChatStatusContent label={props.title} attention={!props.busy && (props.severity !== "grey" || Boolean(props.primary || props.secondary || props.body))}>{indicator}</ChatStatusContent>;
+  return dock?.slot ? createPortal(indicator, dock.slot) : indicator;
 }
 
 function RecoveryIndicator({ title, detail, details, severity, primary, secondary, body, bodyLabel, bodyOpen = false, busy, onDismiss, testId }: RecoveryNoticeProps) {
@@ -60,7 +61,7 @@ function RecoveryIndicator({ title, detail, details, severity, primary, secondar
   const Icon = severity === "red" ? CircleAlert : severity === "yellow" ? TriangleAlert : Info;
   const icon = (
     <span className="ct-recovery__icon" data-severity={busy ? "grey" : severity} data-testid="recovery-status-icon">
-      {busy ? <MotionSpinner size={13} /> : <Icon size={13} strokeWidth={2} aria-hidden="true" />}
+      <Icon size={13} strokeWidth={2} aria-hidden="true" />
     </span>
   );
   const button = (action: RecoveryAction, variant: "accent" | "ghost") => (

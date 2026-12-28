@@ -1,5 +1,5 @@
 import { queueLimitReason } from "./chatPendingPresentation";
-import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
 import type { ExpectedChatRecipient, Notification } from "../../lib/types";
 import type { TabActivity } from "../../lib/tabActivity";
 import type { ChatAnchorIdentity } from "./chatAnchorModel";
@@ -9,7 +9,6 @@ import { ChatTranscriptRow, type ChatTranscriptRowContext, type OriginRowProps, 
 import { HoldWhileHidden } from "./HoldWhileHidden";
 import { queuedRowIds, useSettledQueue, type ChatQueueHead } from "./ChatQueue";
 import { queuedReleasedByStop } from "./ownerStopQueue";
-import { ChatLiveTailSlot } from "./ChatLiveTail";
 import { useUnconfirmedGraceNow } from "./useUnconfirmedGraceNow";
 
 const NO_RAIL_INDICES: readonly number[] = [];
@@ -104,7 +103,6 @@ export const MountedChatRows = memo(function MountedChatRows({
   canRevertTurns,
   rowContext,
   queueTray,
-  revealElement,
 }: MountedChatRowsProps) {
   const deliveryNowMs = useUnconfirmedGraceNow(deliverySends);
   const waiting = useMemo(() => queuedRowIds(rows, deliverySends, claimedSendIds, hostStatuses), [rows, deliverySends, claimedSendIds, hostStatuses]);
@@ -129,21 +127,12 @@ export const MountedChatRows = memo(function MountedChatRows({
     }
     return entries;
   }, [rows, deliverySends]);
-  const [queueOpen, setQueueOpen] = useState(false);
+  const [queueOpen, setQueueOpen] = useState(true);
   const toggleQueue = useCallback(() => setQueueOpen((open) => !open), []);
   const queueHead = useMemo<ChatQueueHead | undefined>(
     () => (queue.length ? { count: queue.length, open: queueOpen, onToggle: toggleQueue, reason: limitReason } : undefined),
     [queue.length, queueOpen, toggleQueue, limitReason],
   );
-  // Messages already queued when the transcript opened just sit there; only ones that join later drop in.
-  const knownQueued = useRef<Set<string> | null>(null);
-  if (knownQueued.current === null) knownQueued.current = new Set(queue);
-  const freshQueued = useMemo(() => {
-    const known = knownQueued.current!;
-    const fresh = new Set(queue.filter((id) => !known.has(id)));
-    for (const id of queue) known.add(id);
-    return fresh;
-  }, [queue]);
   return (
     <HoldWhileHidden visible={visible}>
       {rows.slice(start, end).flatMap((entry, mountedIndex) => {
@@ -175,7 +164,7 @@ export const MountedChatRows = memo(function MountedChatRows({
             queueHead={queue[0] === msg.id ? queueHead : undefined}
             queueTray={visible && queue[0] === msg.id ? queueTray : undefined}
             queueFolded={!queueOpen && queue[0] !== msg.id && queue.includes(msg.id)}
-            queueFresh={freshQueued.has(msg.id)}
+            queueFresh={false}
             queuePending={waiting.includes(msg.id) && !queue.includes(msg.id)}
             sourceOrdinal={identities[messageIndex].ordinal}
             selected={selected.has(msg.id)}
@@ -190,9 +179,8 @@ export const MountedChatRows = memo(function MountedChatRows({
             context={rowContext}
           />
         );
-        return queue[0] === msg.id ? [<ChatLiveTailSlot key="chat-live-tail" revealElement={revealElement} />, row] : [row];
+        return [row];
       })}
-      {!queue.length && end === rows.length && <ChatLiveTailSlot key="chat-live-tail-slot" inline={rows.length === 0} revealElement={revealElement} />}
     </HoldWhileHidden>
   );
 });

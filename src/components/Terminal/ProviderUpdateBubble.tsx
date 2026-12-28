@@ -18,6 +18,7 @@ import {
 import { Button } from "../shared/Button";
 import { RecoveryNotice } from "./recovery/RecoveryNotice";
 import { t } from "../../i18n";
+import { ChatStatusContent } from "./ChatStatusScope";
 
 export function ProviderUpdateNotice({ model, onUpdate, onDismiss }: {
   model: ProviderUpdateModel; onUpdate: () => void; onDismiss: () => void;
@@ -119,5 +120,5 @@ export function ProviderUpdateBubble({
   if (shown.state === "failed") return <RecoveryNotice cause={`update:${targetKey}`} severity="grey" testId="provider-update-failed"
     title={t("The CLI update failed")} detail={shown.message}
     primary={shown.canUpdate ? { label: t("Try again"), run: () => void update() } : undefined} onDismiss={dismiss} />;
-  return <ProviderUpdateNotice model={shown} onUpdate={() => void update()} onDismiss={dismiss} />;
+  return <ChatStatusContent attention={Boolean(shown.warning)}><ProviderUpdateNotice model={shown} onUpdate={() => void update()} onDismiss={dismiss} /></ChatStatusContent>;
 }

@@ -129,7 +129,7 @@ it.each([true, false])("retains manual expansion %s across a transcript remount 
   expect(restored.textContent).toContain("opaque-restored-result");
 });
 
-it("echoes a buried running call at the tail with its live label, turn elapsed time after 3s, and a whole-line reveal button", async () => {
+it("echoes a buried running call with its live label, fixed clock and reveal button", async () => {
   vi.spyOn(Date, "now").mockReturnValue(161_000);
   host ??= document.body.appendChild(document.createElement("div"));
   root ??= createRoot(host);
@@ -157,7 +157,7 @@ it("echoes a buried running call at the tail with its live label, turn elapsed t
   expect(tail.querySelector(".activity-dots")).toBeNull();
   expect(tail.querySelector('[role="status"]')?.textContent).toBe("Using Run schedule");
   expect(tail.querySelector(".ct-chat-live-tail__text")?.textContent).toBe("Using Run schedule");
-  expect(tail.querySelector(".ct-chat-live-tail__time")?.textContent).toBe("2m 40s");
+  expect(tail.querySelector(".ct-chat-live-tail__time")?.textContent).toBe("00:02:40");
   expect(tail.querySelector(".ct-chat-live-tail__time")?.getAttribute("aria-hidden")).toBe("true");
   const card = host.querySelector<HTMLElement>('[data-chat-window-row="timer"]')!;
   card.scrollIntoView = vi.fn();
@@ -198,7 +198,7 @@ it("shows the running action instead of a wrapped WindowsApps shell path in the 
   const tail = host.querySelector<HTMLElement>('[data-testid="chat-live-tail"]')!;
   expect(tail.querySelector('[role="status"]')?.textContent).toBe("Running: render_valley.py");
   expect(tail.querySelector(".ct-chat-live-tail__text")?.textContent).toBe("Running: render_valley.py");
-  expect(tail.querySelector(".ct-chat-live-tail__time")?.textContent).toBe("4m 25s");
+  expect(tail.querySelector(".ct-chat-live-tail__time")?.textContent).toBe("00:04:25");
   expect(tail.textContent).not.toContain("WindowsApps");
   expect(tail.textContent).not.toContain("pwsh.exe");
   expect(tail.textContent).not.toContain("Set-Location");
@@ -211,7 +211,7 @@ it("shows the running action instead of a wrapped WindowsApps shell path in the 
   expect(card.scrollIntoView).toHaveBeenCalledOnce();
 });
 
-it("prefers structured command actions and hides elapsed time before 3s in the live tail", async () => {
+it("prefers structured command actions and keeps elapsed time in its fixed field", async () => {
   vi.spyOn(Date, "now").mockReturnValue(11_000);
   host ??= document.body.appendChild(document.createElement("div"));
   root ??= createRoot(host);
@@ -245,8 +245,7 @@ it("prefers structured command actions and hides elapsed time before 3s in the l
   const tail = host.querySelector<HTMLElement>('[data-testid="chat-live-tail"]')!;
   expect(tail.querySelector('[role="status"]')?.textContent).toBe("Searching for camera_path in src");
   expect(tail.querySelector(".ct-chat-live-tail__text")?.textContent).toBe("Searching for camera_path in src");
-  // Turn elapsed is 2s (< 3s threshold), so no time node is rendered yet
-  expect(tail.querySelector(".ct-chat-live-tail__time")).toBeNull();
+  expect(tail.querySelector(".ct-chat-live-tail__time")?.textContent).toBe("00:00:02");
   expect(tail.textContent).not.toContain("WindowsApps");
 });
 

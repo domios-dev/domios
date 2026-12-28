@@ -242,36 +242,7 @@ async function main() {
         assert.ok(chip, label);
         assert.equal(chip.closest('[role="group"]'), group);
       }
-      const fold = host.querySelector<HTMLButtonElement>('button[aria-controls]');
-      if (width === 390) {
-        assert.ok(fold);
-        assert.equal(fold.getAttribute("aria-controls"), group.id);
-        assert.equal(group.hidden, true);
-        assert.equal(fold.getAttribute("aria-expanded"), "false");
-        await act(async () => { fold.click(); });
-        assert.equal(group.hidden, false);
-        assert.equal(fold.getAttribute("aria-expanded"), "true");
-        await act(async () => { fold.click(); });
-        assert.equal(group.hidden, true);
-        await act(async () => { root.render(null); });
-        await act(async () => { root.render(
-          <MuxStateStoreContext.Provider value={store}><ComposerContextHeader
-            tabId="tab-b" workspaceId="workspace-a" delayed={[]} adapter={adapter}
-            sessionIntent={{ goal: "Standalone goal" }}
-            onEditDelayed={() => undefined} onDeleteDelayed={() => undefined} onScheduleDelayed={() => undefined}
-          /></MuxStateStoreContext.Provider>,
-        ); });
-        const goalOnlyGroup = host.querySelector<HTMLElement>('[role="group"][aria-label="Linked to this tab"]')!;
-        const goalOnlyFold = host.querySelector<HTMLButtonElement>('button[aria-controls]')!;
-        assert.ok(goalOnlyFold);
-        assert.equal(goalOnlyGroup.hidden, true);
-        await act(async () => { goalOnlyFold.click(); });
-        assert.equal(goalOnlyGroup.hidden, false);
-        assert.ok(goalOnlyGroup.querySelector('button[aria-label="Session goal"]'));
-      } else {
-        assert.equal(fold, null);
-        assert.equal(group.hidden, false);
-      }
+      assert.equal(group.hidden, false, "linked controls are available inside the shared status surface at every width");
       assert.equal(host.querySelector('[role="dialog"][aria-label="Session goal"]'), null);
       const goalChip = host.querySelector<HTMLButtonElement>('button[aria-label="Session goal"]')!;
       const delayedChip = host.querySelector<HTMLButtonElement>('button[aria-label="1 delayed message"]');
@@ -394,8 +365,8 @@ async function main() {
       await act(async () => { await Promise.resolve(); });
       const titleButton = requireControl<HTMLButtonElement>('button[data-kind="task"]');
       assert(titleButton.textContent?.includes(longTaskName), "the task title remains visible");
-      assert(titleButton.textContent?.includes(longPlanTitle), "the associated plan title remains available");
-      assert.equal(titleButton.title, `Task: ${longTaskName} · Plan: ${longPlanTitle}`);
+      assert(requireControl<HTMLButtonElement>('button[data-kind="plan"]').textContent?.includes(longPlanTitle), "the associated plan has its own exact target");
+      assert.equal(titleButton.title, `Task: ${longTaskName}`);
 
       const delayedChip = requireControl<HTMLButtonElement>('button[aria-label="1 delayed message"]');
       assert.equal(delayedChip.getAttribute("aria-label"), "1 delayed message");
@@ -423,10 +394,10 @@ async function main() {
       );
     });
     await act(async () => { await Promise.resolve(); });
-    const phonePill = requireControl<HTMLButtonElement>('[data-testid="composer-context-pill"]');
-    assert(phonePill.textContent?.includes(longTaskName), "phone pill shows the working task title");
-    assert(!phonePill.textContent?.includes(longPlanTitle), "phone pill does not replace the task title with its plan title");
-    assert.equal(phonePill.title, `Task: ${longTaskName} · Plan: ${longPlanTitle}`);
+    const phoneTask = requireControl<HTMLButtonElement>('button[data-kind="task"]');
+    assert(phoneTask.textContent?.includes(longTaskName), "the phone keeps the exact task title");
+    assert.equal(phoneTask.title, `Task: ${longTaskName}`);
+    assert(requireControl<HTMLButtonElement>('button[data-kind="plan"]').textContent?.includes(longPlanTitle));
   } finally {
     globalThis.fetch = previousFetch;
   }

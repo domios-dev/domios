@@ -21,8 +21,6 @@
   color: var(--ct-muted-fg);
 }
 
-.ct-ctx__head[data-queue-only="true"][data-queue-portaled="true"] { display: contents; }
-
 .ct-ctx__title {
   display: inline-flex;
   flex: 0 1 auto;
@@ -170,82 +168,6 @@ button.ct-ctx__title:hover .ct-ctx__primary {
   box-shadow: 0 0 0 2px var(--ct-bg);
 }
 
-.ct-ctx-pill {
-  position: absolute;
-  bottom: calc(100% + 10px);
-  left: 4px;
-  display: inline-flex;
-  max-width: calc(100% - 56px);
-  height: 32px;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px 0 11px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--ct-glass-sheen), var(--ct-glass-bg);
-  box-shadow: var(--ct-glass-edge), var(--ct-shadow-capsule);
-  color: var(--ct-muted-fg);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: color var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle),
-    box-shadow var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle),
-    transform var(--ct-duration-liquid-hover) var(--ct-ease-hover-swell);
-}
-
-.ct-ctx-pill:active {
-  transform: scale(0.96);
-  transition-duration: var(--ct-duration-liquid-press);
-}
-
-.ct-ctx-pill[aria-expanded="true"] {
-  color: var(--ct-fg);
-  box-shadow: var(--ct-glass-edge), var(--ct-shadow-capsule), 0 0 0 1px color-mix(in srgb, var(--ct-fg) 18%, transparent);
-}
-
-.ct-ctx-pill__icon { color: var(--ct-ctx-plan); flex: none; }
-.ct-ctx-pill__icon[data-kind="task"] { color: var(--ct-ctx-task); }
-.ct-ctx-pill__icon[data-kind="blueprints"] { color: var(--ct-ctx-blueprints); }
-.ct-ctx-pill__icon[data-kind="crons"] { color: var(--ct-ctx-crons); }
-.ct-ctx-pill__icon[data-kind="delayed"] { color: var(--ct-ctx-delayed); }
-
-.ct-ctx-pill__title {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--ct-fg);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ct-ctx-pill__count { flex: none; }
-
-.ct-ctx-pill__chev {
-  flex: none;
-  transition: transform var(--ct-duration-liquid-toggle) var(--ct-ease-liquid-settle);
-}
-
-.ct-ctx-pill[aria-expanded="true"] .ct-ctx-pill__chev { transform: rotate(180deg); }
-
-/* On phones the head carries only the pill, which floats above the composer box as a
-   bubble; the head itself keeps no height, so the box never grows to make room for it. */
-.ct-ctx[data-phone] .ct-ctx__head {
-  min-height: 0;
-  padding: 0;
-  border-bottom: 0;
-}
-
-.ct-ctx[data-phone] .ct-ctx__compact .ct-ctx-pill {
-  position: absolute;
-  max-width: calc(100% - 56px);
-}
-
-.ct-ctx[data-phone] .ct-ctx__kinds { flex-wrap: wrap; margin-left: auto; margin-right: 8px; }
-
-.ct-ctx[data-phone] .ct-ctx-kind {
-  gap: 4px;
-  padding: 0 8px;
-  font-weight: 500;
-}
 
 .ct-ctx-kind__label {
   max-width: 14rem;
@@ -261,17 +183,6 @@ button.ct-ctx__title:hover .ct-ctx__primary {
 
 @container ct-chat (max-width: 680px) {
   .ct-ctx-kind__label { display: none; }
-}
-
-.ct-ctx[data-phone] .ct-ctx__strip[data-kind="delayed"] .ct-ctx-bubble:not(.ct-ctx-bubble--add) {
-  width: 100%;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ct-ctx-pill,
-  .ct-ctx-pill__chev {
-    transition: none;
-  }
 }
 
 .ct-ctx__reveal {
@@ -749,11 +660,6 @@ input.ct-delayed-modal__field { color: var(--ct-fg); }
   gap: 8px;
 }
 
-.ct-ctx__compact .ct-ctx-pill {
-  position: static;
-  max-width: 50%;
-}
-
 .ct-ctx-bubble[data-tone="heartbeat"] { color: var(--ct-accent); border-color: color-mix(in srgb, var(--ct-accent) 35%, transparent); }
 .ct-ctx-bubble[data-tone="heartbeat"] .ct-ctx-bubble__meta { color: inherit; }
 
@@ -804,6 +710,15 @@ input.ct-delayed-modal__field { color: var(--ct-fg); }
 /* No rule under the plan line: right above the rounded input it ran past the input's corners. The input's own
    edge separates them. */
 .ct-ctx .ct-ctx__head { border-bottom: 0; padding-bottom: 11px; }
+.ct-chat-status-popover .ct-ctx { padding: 0; gap: 8px; }
+.ct-chat-status-popover .ct-ctx__head { flex-direction: column; align-items: stretch; padding: 0; }
+.ct-chat-status-popover .ct-ctx__title { min-height: 32px; white-space: normal; }
+.ct-chat-status-popover .ct-ctx__primary { overflow: visible; }
+.ct-chat-status-popover .ct-ctx__kinds { margin: 0; }
+.ct-chat-status-popover .ct-ctx-kind { min-height: 32px; }
+.ct-chat-status-popover .ct-ctx__reveal { transition: none; }
+.ct-chat-status-popover .ct-ctx__strip[data-kind] { padding: 0; }
+.ct-chat-status-popover .ct-ctx-bubble { max-width: 100%; }
 /* The chips line up under the plan line's icon and keep clear air above the input. */
 .ct-ctx__strip,
 .ct-ctx__strip[data-kind] { padding: 4px 0 14px calc(var(--ct-composer-text-inset, 8px) + 2px); }
