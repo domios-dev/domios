@@ -4,7 +4,7 @@ import { isSystemDelayedMessage } from "./systemHeartbeatProjection";
 export function canSendDelayedMessage(message: DelayedMessage | undefined): boolean {
   return message !== undefined
     && !isSystemDelayedMessage(message)
-    && (message.state === "stashed" || message.state === "queued" || message.state === "failed");
+    && (message.state === "stashed" || message.state === "queued" || message.state === "failed" || message.state === "unconfirmed");
 }
 
 export async function sendCurrentDelayedMessage(id: string, dependencies: {

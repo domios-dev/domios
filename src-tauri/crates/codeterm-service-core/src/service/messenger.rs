@@ -62,6 +62,9 @@ pub struct MessageEnvelope {
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeliveryWriteObserver {
+    Delayed {
+        claim: crate::delayed_send::DelayedClaim,
+    },
     Report {
         report_id: String,
         plan_id: Option<String>,

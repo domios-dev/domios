@@ -22,7 +22,7 @@ test("a system heartbeat cannot be sent or replayed", async () => {
 });
 
 test("send now uses the latest authoritative queued, stashed, or failed entry once", async () => {
-  for (const state of ["queued", "stashed", "failed"] as const) {
+  for (const state of ["queued", "stashed", "failed", "unconfirmed"] as const) {
     const sent: string[] = [];
     await sendCurrentDelayedMessage("current", { load: async () => [{ id: "current", state }] as DelayedMessage[], send: async (id) => { sent.push(id); } });
     assert.deepEqual(sent, ["current"]);

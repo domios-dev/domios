@@ -183,6 +183,15 @@ impl AgentDeliveryStore {
     }
 
     fn inspect_owned(&self, tab_id: &str, id: &str) -> Result<Option<ChatSendStatus>, String> {
+        self.inspect_owned_with_liveness(tab_id, id)
+            .map(|owner| owner.map(|(status, _)| status))
+    }
+
+    pub(super) fn inspect_owned_with_liveness(
+        &self,
+        tab_id: &str,
+        id: &str,
+    ) -> Result<Option<(ChatSendStatus, bool)>, String> {
         let path = self.root.join(digest(tab_id.as_bytes())).join("index.json");
         if !path.try_exists().map_err(|error| error.to_string())? {
             return Ok(None);
@@ -214,15 +223,18 @@ impl AgentDeliveryStore {
             if receipt.id != id || receipt.tab_id != tab_id {
                 return Err("agent delivery receipt identity mismatch".into());
             }
-            return Ok(Some(status(
-                tab_id,
-                id,
-                receipt.sequence,
-                match receipt.status {
-                    Some(AgentDeliveryReceiptStatus::Delivered) => ChatSendState::Sent,
-                    _ => ChatSendState::Unknown,
-                },
-                None,
+            return Ok(Some((
+                status(
+                    tab_id,
+                    id,
+                    receipt.sequence,
+                    match receipt.status {
+                        Some(AgentDeliveryReceiptStatus::Delivered) => ChatSendState::Sent,
+                        _ => ChatSendState::Unknown,
+                    },
+                    None,
+                ),
+                false,
             )));
         }
         if let Some(record) = index.records.iter().find(|record| record.id == id) {
@@ -248,7 +260,9 @@ impl AgentDeliveryStore {
                     public_id = send_id(tab_id, id),
                 ));
             }
-            return Ok(Some(receipt));
+            let live =
+                record.state == AgentDeliveryState::Pending || record.owner_epoch == self.epoch;
+            return Ok(Some((receipt, live)));
         }
         let path = tab.dir.join("inspection").join(format!("{id}.json"));
         if !path.try_exists().map_err(|error| error.to_string())? {
@@ -260,7 +274,7 @@ impl AgentDeliveryStore {
         if receipt.send_id != id || receipt.tab_id != tab_id {
             return Err("agent delivery inspection receipt identity mismatch".into());
         }
-        Ok(Some(receipt))
+        Ok(Some((receipt, false)))
     }
 }
 

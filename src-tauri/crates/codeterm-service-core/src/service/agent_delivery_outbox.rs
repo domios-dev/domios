@@ -680,6 +680,17 @@ impl ServiceContext {
         payload: &AgentDeliveryPayload,
     ) {
         self.cancel_durable_expiry(tab_id, delivery_id);
+        if let Some(DeliveryWriteObserver::Delayed { claim }) = &payload.observer {
+            if let Err(error) = crate::delayed_send::complete_claim_outcome(
+                self,
+                tab_id,
+                claim,
+                false,
+                Some("launch_ended_before_write".into()),
+            ) {
+                log::warn!("[delayed_send] terminal refusal settlement retained: {error}");
+            }
+        }
         if let Some(DeliveryWriteObserver::Report { report_id, .. }) = payload.observer.as_ref() {
             self.report_store.lock().release_delivery(report_id);
         }
@@ -862,6 +873,9 @@ impl ServiceContext {
         }
         if let Some(observer) = observer {
             match observer {
+                DeliveryWriteObserver::Delayed { claim } => {
+                    crate::delayed_send::complete_claim_written(self, tab_id, claim)
+                }
                 DeliveryWriteObserver::Report {
                     report_id,
                     plan_id,
