@@ -991,7 +991,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
       const { generals, peerWorkspaces } = pairedInventoryRef.current;
       const general = generals.find(peer => peer.peerId === route.peerId);
       if (remote) {
-        if (remote.remote_peer_id !== route.peerId || remote.remote_tab_id !== route.remoteTabId || !remote.workspace_id) { publishNotice(remoteChatOpenNotice(tabId, "unavailable")); return; }
+        if (remote.remote_peer_id !== route.peerId || remote.remote_tab_id !== route.remoteTabId || !remote.workspace_id) { if (!opts?.background) publishNotice(remoteChatOpenNotice(tabId, "unavailable")); return; }
         workspaceId = remote.workspace_id;
       } else {
         const session = (general?.cached ? undefined : general?.sessions.find(item => item.viewerId === tabId))
@@ -1000,13 +1000,13 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
             .find(item => !item.peerId && item.viewerId === tabId) : undefined);
         const viewerWorkspace = stateRef.current.workspaces.find(workspace => workspace.protected);
         const refusal = remoteChatOpenFailure({ viewerWorkspace: Boolean(viewerWorkspace), peer: Boolean(general), availability: general?.availability, cached: general?.cached, session: Boolean(session) });
-        if (refusal) { publishNotice(remoteChatOpenNotice(tabId, refusal)); return; }
+        if (refusal) { if (!opts?.background) publishNotice(remoteChatOpenNotice(tabId, refusal)); return; }
         if (!general || !session || !viewerWorkspace) return;
         attachRemoteTab(viewerWorkspace.id, { peer_id: route.peerId, peer_name: general.name, tabs: [] }, session.tab, session.status);
         if (general.availability === "online") void guardedInvoke("mux_set_focused_tab", { tabId }).catch(() => undefined);
         return;
       }
-    } else if (tabId.startsWith("mesh:") || remote?.remote_peer_id) { publishNotice(remoteChatOpenNotice(tabId, "unavailable")); return; }
+    } else if (tabId.startsWith("mesh:") || remote?.remote_peer_id) { if (!opts?.background) publishNotice(remoteChatOpenNotice(tabId, "unavailable")); return; }
     // A Team card can list a member that lives in another workspace: open the tab where it is.
     else workspaceId = workspaceIdOfTab(stateRef.current.workspaces, tabId) ?? workspaceId;
     const selected = stateRef.current.activeTabIds[workspaceId];

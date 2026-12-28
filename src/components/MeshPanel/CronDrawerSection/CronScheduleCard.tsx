@@ -58,7 +58,7 @@ export function CronScheduleCard(props: CronScheduleCardProps) {
         {change}
       </dd></div>}
     </dl>
-    {props.quiet && service.last_run_status?.toLowerCase() === "failed" && props.lastRun?.summary && <p className="ct-job-failed ct-detail__prose">{props.lastRun.summary}</p>}
+    {props.quiet && service.last_run_status?.toLowerCase() === "failed" && props.lastRun?.status === service.last_run_status && props.lastRun.summary && <p className="ct-job-failed ct-detail__prose">{props.lastRun.summary}</p>}
     {editing && <div className="flex flex-col gap-2">
       <label className={CRON_LABEL} htmlFor={`cron-schedule-${service.id}`}>Cron expression</label>
       <div className="ct-job-actions">

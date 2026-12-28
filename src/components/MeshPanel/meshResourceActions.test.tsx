@@ -218,6 +218,14 @@ async function main() {
   assert(localCancelConfirmation.includes("Local run") && localCancelConfirmation.includes("Local machine"), "local cancel confirmation identifies schedule and target machine");
   await act(async () => localCancelRoot.unmount());
 
+  for (const status of ["Success", "Failed"]) {
+    const summary = "Opaque run summary";
+    const failedSchedule = resource({ id: "cron_status-summary", name: "Run status", kind: "cron", last_run_status: "Failed" });
+    const { host: summaryHost, root: summaryRoot } = await render(<MeshServiceDrawer state={{ kind: "service", id: failedSchedule.id }} services={[failedSchedule]} peers={[]} thisMachineName="Local machine" onClose={() => {}} onActionDone={() => {}} actionAdapter={adapter({ get: async () => ({ ...cronJob(), last_run: { run_id: "old-or-current", status, summary, started_at: 1, finished_at: 2, tab_id: null } }) })} />);
+    assert(summaryHost.textContent?.includes(summary) === (status === "Failed"), "only a matching failed run supplies the visible failure reason");
+    await act(async () => summaryRoot.unmount());
+  }
+
   const stale = resource({ id: "cron_stale", name: "Stale", kind: "cron", capabilities: { history: { allowed: true }, get: { allowed: true }, trigger: { allowed: false, unavailable_reason: "stale" }, disable: { allowed: false, unavailable_reason: "stale" }, delete: { allowed: false, unavailable_reason: "stale" } }, provenance: { freshness: "stale", offline: false } });
   const staleCalls: string[] = [];
   const { host: staleHost, root: staleRoot } = await render(<MeshServiceDrawer state={{ kind: "service", id: stale.id }} services={[stale]} peers={[]} thisMachineName="Local machine" onClose={() => {}} onActionDone={() => {}} actionAdapter={adapter({ trigger: async () => { staleCalls.push("trigger"); }, setEnabled: async () => { staleCalls.push("toggle"); } })} />);

@@ -1,3 +1,4 @@
+import { verifyRemoteChatOpenSelection } from "./remoteChatOpenSelection.testdata";
 // Run: npx tsx src/store/multiplexer/index.test.tsx
 // codeterm#336 part B: mux_get_state call counts against an injected fake, gated on observed signals only.
 
@@ -307,6 +308,7 @@ async function mountProvider(options: {
     get focusedTabId() { return latestState.focused_tab_id; },
     get tabStatuses() { return latestState.tabStatuses; },
     get tabs() { return latestState.tabs; },
+    get toasts() { return latestState.toasts; },
     peerListeners,
     resumedPeers,
     get actions() { return actions; },
@@ -1178,6 +1180,7 @@ void resyncCase("daemon context rebind", () => {
   window.dispatchEvent(new CustomEvent("codeterm-peer-switch-rebind", { detail: { switchId } }));
 });
 
+test("remote selection explains clicks but keeps background restoration quiet", () => verifyRemoteChatOpenSelection(mountProvider, onlinePeer));
 async function main() {
   let failed = 0;
   for (const [name, fn] of tests) {

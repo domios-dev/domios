@@ -383,9 +383,35 @@ console.log("ok - tool event lifecycle");
   const event = first[0].event;
   assert(event.id === snapshot.id && event.fileChangeSummary && event.editRun?.[0].fileDiffs?.length === 18, "snapshot owns its stable identity and folded summary");
   const older: NormalizedChatMessage = { ...snapshot, id: "older-edit", toolName: "FileChange", toolId: "older-call", fileDiffs: [diffs[0]] };
-  const loaded = reduceToolEvents([older, snapshot]);
+  const separator: NormalizedChatMessage = { id: "older-page-prose", type: "assistant", content: "An intervening turn update", sourceSessionId: "session" };
+  const loaded = reduceToolEvents([older, separator, snapshot]);
   const residual = loaded.find(item => item.kind === "tool" && item.event.id === event.id);
-  assert(residual?.kind === "tool" && residual.event.fileChangeSummary && residual.event.editRun?.[0].fileDiffs?.length === 17, "loading a known edit shrinks the same summary rather than joining its run");
+  assert(residual?.kind === "tool" && residual.event.fileChangeSummary && residual.event.editRun?.[0].fileDiffs?.length === 17, "loading an older edit behind intervening prose shrinks the same standalone summary");
+  const adjacent = reduceToolEvents([older, snapshot]);
+  assert(adjacent.length === 1 && adjacent[0].kind === "tool", "an adjacent same-turn snapshot extends one existing edit tree");
+  assert(adjacent[0].event.id === "older-edit:edits" && !adjacent[0].event.fileChangeSummary
+    && adjacent[0].event.editRun?.flatMap(member => member.fileDiffs ?? []).length === 18,
+    "the tree retains its call anchor and shows known and snapshot-only files once");
+  for (const liveTools of [false, true]) {
+    const running = reduceToolEvents([{ ...older, toolStatus: "running" }, snapshot], undefined, liveTools);
+    const ended = reduceToolEvents([older, snapshot, { id: "turn-ended", type: "assistant", content: "Done" }], undefined, liveTools);
+    assert(running.length === 1 && running[0].kind === "tool" && ended[0].kind === "tool",
+      "a running creation and its residual snapshot occupy one item");
+    const before = running[0].event;
+    const after = ended[0].event;
+    const paths = (event: typeof before) => event.editRun?.flatMap(member => member.fileDiffs?.map(diff => diff.path) ?? []);
+    assert(before.id === after.id && !before.fileChangeSummary && !after.fileChangeSummary
+      && JSON.stringify(paths(before)) === JSON.stringify(paths(after)),
+      "ending the turn preserves the tree identity, presentation and visible files");
+    const echoOnly = reduceToolEvents([{ ...older, toolStatus: "running" }, { ...snapshot, fileDiffs: [diffs[0]] }], undefined, liveTools);
+    assert(echoOnly.length === 1, "an exact echo of an already displayed running edit adds no item");
+  }
+  const differentTurn = reduceToolEvents([{ ...older, toolFlowId: "other-turn" }, snapshot]);
+  assert(differentTurn.length === 2 && differentTurn[1].kind === "tool" && differentTurn[1].event.fileChangeSummary,
+    "an adjacent edit from a different turn cannot adopt the snapshot");
+  const differentSession = reduceToolEvents([{ ...older, sourceSessionId: "other-session" }, snapshot]);
+  assert(differentSession.length === 2 && differentSession[1].kind === "tool" && differentSession[1].event.fileChangeSummary,
+    "colliding turn ids in different sessions cannot share a snapshot tree");
   const allKnown = reduceToolEvents([{ ...older, fileDiffs: diffs }, snapshot]);
   assert(!allKnown.some(item => item.kind === "tool" && item.event.id === event.id), "fully known snapshot changes stay suppressed");
   const batch = reduceToolEvents([{ ...older, fileDiffs: diffs }]);
