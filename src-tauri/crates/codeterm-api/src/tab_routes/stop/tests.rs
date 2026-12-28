@@ -1,5 +1,38 @@
 use super::*;
 
+#[tokio::test]
+async fn stop_route_treats_a_json_request_without_a_body_like_an_empty_object() {
+    use tower::ServiceExt;
+    let fixture = codeterm_neighbors_service::test_support::fixture(
+        codeterm_service_core::multiplexer::state::MultiplexerState::empty(),
+    );
+    let app = axum::Router::new()
+        .route("/api/tabs/{id}/stop", axum::routing::post(stop_tab))
+        .with_state(crate::test_support::app_state(&fixture));
+    let send = |body: &'static str| {
+        let app = app.clone();
+        async move {
+            let request = axum::http::Request::post("/api/tabs/missing/stop")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(body))
+                .unwrap();
+            app.oneshot(request).await.unwrap().status()
+        }
+    };
+    let without_body = send("").await;
+    assert_ne!(without_body, StatusCode::BAD_REQUEST);
+    assert_eq!(without_body, send("{}").await);
+}
+
+#[test]
+fn stop_request_reads_its_origin_and_refuses_broken_json() {
+    assert!(!stop_request(b"").unwrap().agent);
+    assert!(!stop_request(b"{}").unwrap().agent);
+    assert!(stop_request(br#"{"agent":true}"#).unwrap().agent);
+    let (status, _) = stop_request(b"{").err().unwrap();
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
 #[test]
 fn refused_stop_returns_conflict_with_plain_error_never_http_500() {
     let (status, Json(body)) = stop_error_response(StopTabError::Refused {

@@ -1,5 +1,6 @@
 use crate::routes::AppState;
 use axum::{
+    body::Bytes,
     extract::{Path, State as AxumState},
     http::{HeaderMap, StatusCode},
     Json,
@@ -10,6 +11,22 @@ use codeterm_service_core::service::{stop_execution::StopOrigin, StopTabError};
 pub struct StopRequest {
     #[serde(default)]
     agent: bool,
+}
+
+/// Clients announce JSON but send Stop without a body; `Option<Json<_>>` refuses that.
+fn stop_request(body: &[u8]) -> Result<StopRequest, (StatusCode, Json<serde_json::Value>)> {
+    if body.is_empty() {
+        return Ok(StopRequest::default());
+    }
+    serde_json::from_slice(body).map_err(|error| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "ok": false,
+                "error": { "code": "invalid_request", "message": error.to_string() }
+            })),
+        )
+    })
 }
 
 fn stop_origin(actor: crate::auth::RequestActor, request: StopRequest) -> StopOrigin {
@@ -51,11 +68,11 @@ pub async fn stop_tab(
     AxumState(state): AxumState<AppState>,
     headers: HeaderMap,
     Path(raw_tab_id): Path<String>,
-    request: Option<Json<StopRequest>>,
+    body: Bytes,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let actor = crate::auth::RequestActor::authenticate(&state, &headers)
         .map_err(|(status, message)| (status, Json(serde_json::json!({"error": message}))))?;
-    let origin = stop_origin(actor, request.map(|Json(body)| body).unwrap_or_default());
+    let origin = stop_origin(actor, stop_request(&body)?);
     let tab_id = crate::routes::resolve_tab_async(&state, &raw_tab_id)
         .await
         .map_err(|(status, message)| {
