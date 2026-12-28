@@ -139,7 +139,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
         data-tool-kind={toolRun.kind}
         data-expanded={expanded}
         aria-label={heading}
-        className={`ct-card ct-tool-heading-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md${commandRun ? " ct-command-group" : ""}${status === "error" ? " ct-card--error" : ""}`}
+        className={`ct-card ct-tool-heading-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md${commandRun ? " ct-command-group" : ""}`}
       >
         <div className="ct-command-inline__head ct-tool-heading">
           <button type="button" className="ct-tool-heading__subject" data-testid="chat-tool-run-toggle"

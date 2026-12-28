@@ -484,8 +484,7 @@
 .ct-msg-dot__button::before { content: none; }
 .ct-msg-dot .ct-message-marker:not([data-state]) { opacity: 0; background: radial-gradient(circle, var(--ct-muted-fg) 2px, transparent 2px) center / 12px 12px; }
 .ct-msg-row:is(:hover, :focus-within, [data-actions-open]) .ct-message-marker { opacity: 1; }
-.ct-msg-row[data-marker-state="failed"]:not(:has(.ct-user-bubble, .ct-communication))::after { opacity: 1; background: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-red) 60%, transparent); }
-.ct-msg-row[data-marker-state="failed"] .ct-user-bubble, .ct-msg-row[data-marker-state="failed"] .ct-communication__head { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-red) 60%, transparent); }
+.ct-msg-row[data-message-role="user"][data-marker-state="failed"] .ct-user-bubble { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-red) 60%, transparent); }
 .ct-msg-row[data-marker-state="question"]::after { opacity: 1; background: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 55%, transparent); }
 .ct-msg-menu.ct-menu { width: min(288px, calc(100vw - 24px)); max-height: min(320px, calc(var(--ct-visual-height, 100dvh) - 24px)); overflow-y: auto; }
 @media (max-width: 480px), (pointer: coarse) {

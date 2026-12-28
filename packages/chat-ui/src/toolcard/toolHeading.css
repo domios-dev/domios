@@ -6,7 +6,6 @@
 .ct-tool-heading__menu { width: 32px; height: 32px; }
 .ct-tool-heading__menu .ct-card__menu { opacity: 1; visibility: visible; }
 .ct-tool-heading-card[data-marker-state="question"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 55%, transparent); }
-.ct-tool-heading-card[data-tool-status="error"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-red) 60%, transparent); }
 @media (max-width: 480px), (pointer: coarse) {
   .ct-command-inline .ct-command-inline__head.ct-tool-heading { grid-template-columns: minmax(0, 1fr) 44px 32px 44px; gap: 6px; height: 44px; min-height: 44px; }
   .ct-command-inline .ct-command-inline__head.ct-tool-heading > .ct-tool-heading__subject { height: 44px; min-height: 44px; padding: 0; gap: 6px; }
