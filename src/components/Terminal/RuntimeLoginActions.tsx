@@ -14,8 +14,11 @@ import { openNeighborPage } from "../Neighbors/neighborFocus";
 import { RecoveryNotice, type RecoveryAction } from "./recovery/RecoveryNotice";
 import { t } from "../../i18n";
 import { usePendingLoginProjection } from "./usePendingLoginProjection";
+import { loginIdentityKey } from "./runtimeLoginIdentity";
+import { runtimeLoginErrorMessage } from "./runtimeLoginError";
 
 function runtimeSignedIn(state: AgentRuntimeState): boolean {
+  if (state.login?.status === "pending") return false;
   return state.auth === "signedIn" || (state.auth !== "signedOut" && state.authentication?.state === "authenticated");
 }
 
@@ -44,6 +47,7 @@ const field = "min-w-0 flex-1 rounded-full border border-[var(--ct-border)] bg-[
  * above the composer once the tab has a conversation. The harness supplies its methods through its runtime state.
  */
 interface RuntimeLoginActionsProps {
+  isActive?: boolean;
   providerId?: string; tabId: string; state: AgentRuntimeState; iconSvg?: string | null; onCheck?: () => void; variant?: "center" | "inline" | "dock";
   isGeneralAgent?: boolean;
   neighborFriendshipId?: string | null;
@@ -57,7 +61,7 @@ interface RuntimeLoginActionsProps {
 }
 
 export function RuntimeLoginActions(props: RuntimeLoginActionsProps) {
-  if (runtimeAuthBlockedAfterSignIn(props.state)) {
+  if (props.state.login?.status !== "pending" && runtimeAuthBlockedAfterSignIn(props.state)) {
     return <RuntimeAuthenticatedAuthorityCard {...props} />;
   }
   if (runtimeSignedIn(props.state)) return null;
@@ -79,7 +83,7 @@ export function useReturnToWindow(enabled: boolean, check: () => void) {
   }, [enabled, latest]);
 }
 
-function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneralAgent, neighborFriendshipId, providerDisplayName, variant = "inline", onCheck, onLoginReply }: RuntimeLoginActionsProps) {
+function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isActive = true, isGeneralAgent, neighborFriendshipId, providerDisplayName, variant = "inline", onCheck, onLoginReply }: RuntimeLoginActionsProps) {
   const authority = state.authAuthority;
   const change = runtimeAccountChange(state);
   const isConcierge = Boolean(neighborFriendshipId);
@@ -113,7 +117,7 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneral
     if (providerId || state.loginChoices?.length) void operate({ action: "check" });
     else onCheck?.();
   };
-  useReturnToWindow(!remote && !busy && canRecheck, recheck);
+  useReturnToWindow(isActive && !remote && !busy && canRecheck, recheck);
   if (!summary) return null;
   if (variant === "dock") {
     const accountFacts = !change ? [
@@ -211,23 +215,29 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneral
   );
 }
 
-function RuntimeLoginContext({ tabId, state: incoming, iconSvg, onCheck, providerId, variant = "inline", title: customTitle, hint: customHint,actions:customActions,onCancel,onLoginReply,credentialRecovery }: RuntimeLoginActionsProps) {
-  const {state, checked} = usePendingLoginProjection(tabId, incoming, onLoginReply);
+function RuntimeLoginContext({ tabId, state: incoming, isActive = true, iconSvg, onCheck, providerId, variant = "inline", title: customTitle, hint: customHint,actions:customActions,onCancel,onLoginReply,credentialRecovery }: RuntimeLoginActionsProps) {
+  const {state, checked, receive, currentIdentity} = usePendingLoginProjection(tabId, incoming, isActive, onLoginReply);
+  const identity = loginIdentityKey(state);
   const [keyEntry, setKeyEntry] = useState(false);
   const [keyMethod, setKeyMethod] = useState<string | undefined>();
-  const [code, setCode] = useState("");
+  const [codeEntry, setCodeEntry] = useState({identity, value:""});
+  const code = codeEntry.identity === identity ? codeEntry.value : "";
+  const setCode = (value:string) => setCodeEntry({identity,value});
   const [apiKey, setApiKey] = useState("");
   const [copied, setCopied] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const [linkCopyFailed, setLinkCopyFailed] = useState(false);
+  useEffect(()=>{setCodeEntry({identity,value:""});setApiKey("");setReplacement(null);setCopied(false);setLinkCopied(false);setLinkCopyFailed(false);},[identity]);
   const [sentLogin, setSentLogin] = useState<string | undefined>();
   const [replacement, setReplacement] = useState<string | null>(null);
-  const { busy, error, codeState, operate } = useRuntimeLogin(tabId, providerId, state, onLoginReply);
+  const { busy, error, codeState, operate } = useRuntimeLogin(tabId, providerId, state, receive, currentIdentity);
   const helper = useAiHelperLaunch("sign-in-help-failure");
   const remote = tabId.startsWith("mesh:");
   const expired = state.login?.status === "pending" && state.login.expiresAtMs != null && state.login.expiresAtMs <= Date.now();
   const login = expired ? { ...state.login, status: "failed" as const, url: undefined, userCode: undefined, error: "This sign-in expired. Start again." } : state.login;
   const pending = login?.status === "pending";
-  const serverCodeState = login?.loginId && state.codeSubmission?.loginId === login.loginId ? state.codeSubmission : null;
-  const localCodeState = login?.loginId && codeState?.loginId === login.loginId ? codeState : null;
+  const serverCodeState = pending && login?.loginId && state.codeSubmission?.loginId === login.loginId ? state.codeSubmission : null;
+  const localCodeState = pending && login?.loginId && codeState?.loginId === login.loginId ? codeState : null;
   const activeCodeStatus = serverCodeState?.status ?? (localCodeState?.status === "refused" ? "failed" : localCodeState?.status) ?? null;
   const codeLocked = activeCodeStatus === "submitted" || activeCodeStatus === "accepted" || activeCodeStatus === "completed" || activeCodeStatus === "uncertain";
   const uncertainReason = activeCodeStatus === "uncertain" ? (serverCodeState?.reason ?? localCodeState?.reason ?? "Code delivery is uncertain and was not replayed. Wait or cancel to start a new sign-in.") : null;
@@ -252,7 +262,7 @@ function RuntimeLoginContext({ tabId, state: incoming, iconSvg, onCheck, provide
   const preferredStarted=useRef(false);
   useEffect(()=>{
     const preferred=state.preferredLoginMethod;
-    if(credentialRecovery || !preferred || preferredStarted.current || login || state.state==="loading" || (!checked && !preferred.apiKey) || busy || remote)return;
+    if(!isActive || credentialRecovery || !preferred || preferredStarted.current || login || state.state==="loading" || (!checked && !preferred.apiKey) || busy || remote)return;
     const declaredMethod=preferred.methodId?state.authentication?.methods.find(entry=>entry.id===preferred.methodId && entry.available):undefined;
     const choice=preferred.choice?state.loginChoices?.find(entry=>entry.id===preferred.choice):undefined;
     if(preferred.methodId && !declaredMethod)return;
@@ -261,15 +271,16 @@ function RuntimeLoginContext({ tabId, state: incoming, iconSvg, onCheck, provide
     preferredStarted.current=true;
     if(preferred.apiKey || preferred.method==="apiKey" || declaredMethod?.input==="apiKey") {setKeyMethod(preferred.methodId);setKeyEntry(true);}
     else void operate(preferred.methodId?{methodId:preferred.methodId}:{method:preferred.method,account:preferred.choice});
-  },[state.preferredLoginMethod,state.state,state.authentication?.methods,state.loginChoices,login,busy,remote,methods,operate,credentialRecovery,checked]);
-  const failure = error ?? login?.error ?? (state.state==="degraded" ? state.reason ?? undefined : undefined);
+  },[state.preferredLoginMethod,state.state,state.authentication?.methods,state.loginChoices,login,busy,remote,methods,operate,credentialRecovery,checked,isActive]);
+  const rawFailure = error ?? login?.error ?? (state.state==="degraded" ? state.reason ?? undefined : undefined);
+  const failure = rawFailure ? runtimeLoginErrorMessage(rawFailure) : undefined;
   const center = variant === "center";
   const openLink = (url: string) => (event: React.MouseEvent) => {
     event.preventDefault();
     void nativeBridge.openUrl(url);
   };
   const title = customTitle ?? (pending ? login.userCode ? t("Enter this code to sign in") : t("Finish signing in in your browser") : t("Sign in to {provider}", { provider }));
-  const hint = customHint ?? (pending ? login.instructions ?? (login.userCode ? t("Open the sign-in page and enter the code. This tab continues on its own.")
+  const hint = customHint ?? (pending ? (login.instructions ? t(login.instructions) : undefined) ?? (login.userCode ? t("Open the sign-in page and enter the code. This tab continues on its own.")
     : t("This tab continues on its own once you are signed in.")
     )
     : state.requiredSecrets?.length ? t("Add {join} in Settings › Secrets, then check again.", { join: state.requiredSecrets.join(", ") })
@@ -283,11 +294,14 @@ function RuntimeLoginContext({ tabId, state: incoming, iconSvg, onCheck, provide
       {/* In the dock the sign-in page is already its one filled button; the row does not repeat it. */}
       {login.url && variant !== "dock" && <a href={login.url} target="_blank" rel="noopener noreferrer" aria-label="Open sign-in page"
         className={primary} onClick={openLink(login.url)}>Open sign-in page</a>}
-      {login.url && <button className={quiet} type="button" onClick={() => { void navigator.clipboard.writeText(login.url!); }}>{t("Copy link")}</button>}
+      {login.url && <button className={quiet} type="button" onClick={() => {
+        const copyingFor=identity;
+        void (async()=>{try{await navigator.clipboard.writeText(login.url!);if(copyingFor!==currentIdentity())return;setLinkCopied(true);setLinkCopyFailed(false);}catch{if(copyingFor===currentIdentity())setLinkCopyFailed(true);}})();
+      }}>{linkCopied ? t("Copied") : t("Copy link")}</button>}
       {!login.url && <BusyState inline label={t("Waiting for sign-in")} className="px-1 text-[13px] text-[var(--ct-muted-fg)]" />}
       {login.url && <button className={method} type="button" disabled={busy || sentLogin === login.loginId}
         onClick={() => { void operate({ action: "notify" }).then(sent => { if (sent) setSentLogin(login.loginId); }); }}>{sentLogin === login.loginId ? t("Notification requested") : t("Send to my phone")}</button>}
-      <button className={quiet} type="button" disabled={!login.loginId} onClick={() => { if(onCancel)onCancel();else void operate({ action: "cancel" }); }}>Cancel</button>
+      <button className={quiet} type="button" onClick={() => { if(onCancel)onCancel();else void operate({ action: "cancel" }); }}>Cancel</button>
       {state.loginChoices?.filter(choice => choice.id !== login.choice).map(choice => <button key={choice.id} type="button" className={method} disabled={busy}
         onClick={() => setReplacement(choice.id)}>{choice.label}</button>)}
     </> : !credentialRecovery && <>
@@ -362,11 +376,16 @@ function RuntimeLoginContext({ tabId, state: incoming, iconSvg, onCheck, provide
     </form>}
 
     {customActions ?? actions}
+    {linkCopyFailed && <p role="status" className="text-[12px] text-[var(--ct-muted-fg)]">{t("Touch and hold the sign-in link to copy it.")}</p>}
     {pending && <p className="text-[12px] text-[var(--ct-muted-fg)]">{t("You can leave this screen. The sign-in stays open for 15 minutes.")}
       {login.expiresAtMs && ` ${t("About {minutes} minutes remaining.", {minutes: Math.max(1, Math.ceil((login.expiresAtMs - Date.now()) / 60000))})}`}</p>}
     <button type="button" className={quiet} onClick={() => {
       setCode("");
-      if (!start && !login) { setKeyEntry(true); return; }
+      if (!start && !login) {
+        if (methods.includes("apiKey") || state.authentication?.methods.some(entry=>entry.available && entry.input==="apiKey")) setKeyEntry(true);
+        else void operate({action:"replace",ownerConfirmed:true});
+        return;
+      }
       void operate({...start,action:"replace",ownerConfirmed:true,method:login?.method ?? start?.method ?? "browser",...(login?.choice ? {methodId:login.choice} : {})});
     }}>{t("Start again")}</button>
     {pending && replacement && <div role="group" aria-label={t("Replace the open sign-in?")}>
@@ -379,14 +398,16 @@ function RuntimeLoginContext({ tabId, state: incoming, iconSvg, onCheck, provide
     </div>}
     {!pending && onCancel && <button className={quiet} type="button" disabled={busy} onClick={onCancel}>Cancel</button>}
 
-    {pending && (login.codeInput || state.loginCodeInput) && <form aria-label="Sign-in code" className="flex w-full items-center gap-2"
+    {pending && !login.userCode && (login.codeInput || state.loginCodeInput) && <form aria-label="Sign-in code" className="flex w-full items-center gap-2"
       onSubmit={event => {
         event.preventDefault();
+        if (!code.trim() || busy || codeLocked) return;
+        if (codeEntry.identity !== currentIdentity()) { setCode(""); return; }
         const value = code;
         const fieldEl = event.currentTarget.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]');
         if (fieldEl) fieldEl.value = "";
         setCode("");
-        void operate({ action: "code", code: value });
+        void operate({ action: "code", code: value }, codeEntry.identity);
       }}>
       <input type="password" aria-label="Sign-in code" value={code} autoComplete="off" spellCheck={false} disabled={busy || codeLocked}
         onChange={event => setCode(event.target.value)} placeholder="Paste a code if your browser provides one" className={field} />

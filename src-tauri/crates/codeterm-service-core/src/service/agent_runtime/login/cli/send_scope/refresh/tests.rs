@@ -751,8 +751,9 @@ async fn missing_credentials_require_original_subscription_sign_in_without_sendi
         current_scope_generation(svc, installation, &session.provider, "default", None);
     let (stop, _stopping) = tokio::sync::watch::channel(false);
     JOBS.lock().insert(tab.clone(), Job {
+        service: super::super::super::controls(svc).active.clone(),
         job_id: 1, installation_id: binding.installation_id.clone(), provider: session.provider.clone(),
-        account: "default".into(), profile: None, attempt_generation, session_id: binding.session_id.clone(),
+        account: "default".into(), profile: None, owner_profile: None, attempt_generation, session_id: binding.session_id.clone(),
         nonce: Some(binding.nonce.clone()), epoch: binding.epoch, expires_at_ms: None, code_submission: None,
         state: json!({"login": {"loginId": "credential-flow", "status": "pending", "choice": "subscription"}}),
         stop: Some(stop), notification: None, input: None, credential_recovery: Some(binding.clone()),

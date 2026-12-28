@@ -15,9 +15,11 @@ use std::{
 use zeroize::{Zeroize, Zeroizing};
 
 mod account_context;
+mod account_pending;
 mod cli;
 mod credential_recovery;
 mod declared;
+mod identity;
 mod relay;
 pub(crate) use account_context::OpenedContext;
 pub(crate) use account_context::{close as close_account_context, open as open_account_context};
@@ -35,8 +37,23 @@ impl Completion {
         self.0.send_replace(true);
     }
 }
-pub(crate) fn close_cli(tab: &str) {
-    cli::close(tab);
+pub(crate) fn close_cli(svc: &ServiceContext, tab: &str) {
+    cli::shared::tab_closed(svc, tab);
+    account_pending::tab_closed(svc, tab);
+}
+
+pub(in crate::service::agent_runtime) fn project_account_login(
+    svc: &ServiceContext,
+    tab: &str,
+    state: &mut Value,
+) {
+    account_pending::project(svc, tab, state);
+}
+pub(in crate::service::agent_runtime) fn publish_account_views(svc: &ServiceContext, tab: &str) {
+    account_pending::publish_views(svc, tab);
+}
+pub(super) fn resume_account_waiters(svc: &ServiceContext, session: &Session) {
+    account_pending::resume_waiting(svc, session);
 }
 #[path = "login/terminal.rs"]
 mod terminal;
@@ -173,6 +190,8 @@ pub struct CodeSubmissionRecord {
 #[derive(Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct LoginState {
+    #[serde(skip)]
+    selected_method: Option<String>,
     pub login: Option<RuntimeLoginState>,
     #[serde(skip)]
     pub phone_notification: Option<String>,
@@ -197,6 +216,8 @@ pub(super) struct LoginState {
     #[serde(skip)]
     pub temporary_subscription_scope: Option<Value>,
 }
+
+pub(super) use account_pending::{begin_declared_login, end_declared_login};
 
 /// The account this conversation used before its agent slept, forked or restarted.
 pub(super) fn account_before_restart(svc: &ServiceContext, tab: &str) -> Option<Value> {
@@ -574,16 +595,7 @@ fn request_label(request: &LoginRequest) -> String {
         if method.is_empty() { "" } else { ":" }
     )
 }
-fn matching_completion(pending: Option<&RuntimeLoginState>, event: &RuntimeLoginState) -> bool {
-    pending.is_some_and(|pending| {
-        pending.status == RuntimeLoginStatus::Pending
-            && match (&pending.login_id, &event.login_id) {
-                (Some(expected), Some(actual)) => expected == actual,
-                (None, None) => pending.method == Some(RuntimeLoginMethod::ApiKey),
-                _ => false,
-            }
-    })
-}
+use identity::matching_completion;
 
 pub async fn operate(
     svc: &ServiceContext,
@@ -718,9 +730,14 @@ async fn operate_unlogged(
     if request.action.as_deref() == Some("accept_account") {
         return cli::send_scope::accept_account(svc, tab, request).await;
     }
-    if cli::supported(svc, tab, request.provider_id.as_deref()) {
-        return cli::operate_scoped(svc, tab, request, expected_scope).await;
-    }
+    account_pending::operate_scoped(svc, tab, request, expected_scope).await
+}
+
+async fn operate_native_local(
+    svc: &ServiceContext,
+    tab: &str,
+    request: LoginRequest,
+) -> Result<Value, String> {
     if request.account.is_some() {
         return Err("This provider does not support CLI account sign-in".into());
     }
@@ -871,6 +888,9 @@ async fn operate_unlogged(
         },
     )
     .await;
+    if session.gate.is_closed() {
+        return Err("This sign-in has ended. Start again.".into());
+    }
     if let Err(failure) = result {
         if cancel {
             return Err(format!("Cancel failed: {failure}. Try Cancel again."));
@@ -900,12 +920,13 @@ pub fn apply(
     epoch: u64,
     mut login: RuntimeLoginState,
 ) {
-    if session.context.lock().epoch != epoch {
+    if session.gate.is_closed() || session.context.lock().epoch != epoch {
         return;
     }
     if !declared::accepts(session, &login) {
         return;
     }
+    account_pending::observe(svc, session);
     if login.status == RuntimeLoginStatus::Pending {
         let now = now_ms();
         let mut expiry = login
@@ -941,7 +962,13 @@ pub fn apply(
             session.login.lock().code_submission = None;
             forget(session);
         }
-        session.login.lock().login = Some(login);
+        {
+            let context = session.context.lock();
+            if context.epoch != epoch || session.gate.is_closed() {
+                return;
+            }
+            session.login.lock().login = Some(login);
+        }
         let tab = session.context.lock().tab_id.clone();
         engine::publish(svc, &tab, session);
         declared::start_callback(svc, session);
@@ -1026,6 +1053,7 @@ async fn finish(
         log::warn!("[agent_runtime.login] {error}");
     }
     engine::ensure(svc, &context.tab_id).await?;
+    account_pending::resume_waiting(svc, session);
     Ok(())
 }
 
@@ -1036,30 +1064,7 @@ pub fn show(svc: &ServiceContext, tab: &str) -> Result<Value, String> {
     if cli::has(tab) || cli::supported(svc, tab, None) {
         return cli::show(svc, tab);
     }
-    let session = engine::for_tab(tab).ok_or("Runtime binding unavailable")?;
-    engine::validate_binding(svc, &session).map_err(|error| error.to_string())?;
-    let (login, code_submission) = {
-        let state = session.login.lock();
-        (
-            project(state.login.as_ref(), now_ms()),
-            state.code_submission.clone(),
-        )
-    };
-    let authentication = session.maps.lock().authentication.clone();
-    let api_key_methods = super::auth_env::selected_profile(svc, tab, &session)
-        .map(|profile| super::auth_env::api_key_methods(&profile))
-        .unwrap_or_default();
-    let binding = session_login_binding(svc, tab, &session);
-    let mut payload = json!({
-        "login": login,
-        "authentication": authentication,
-        "apiKeyMethods": api_key_methods,
-        "loginBinding": binding,
-    });
-    if let Some(submission) = code_submission {
-        payload["codeSubmission"] = serde_json::to_value(submission).unwrap_or(Value::Null);
-    }
-    Ok(payload)
+    account_pending::show(svc, tab).ok_or_else(|| "Runtime binding unavailable".into())
 }
 
 pub(super) fn now_ms() -> u64 {

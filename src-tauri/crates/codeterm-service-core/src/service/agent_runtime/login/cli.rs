@@ -1,13 +1,13 @@
 use super::{
     build_login_binding, local_installation_id, now_ms, validate_binding_fields,
-    CodeSubmissionRecord, CodeSubmissionStatus, Completion, LoginRequest,
+    CodeSubmissionRecord, CodeSubmissionStatus, LoginRequest,
 };
 use crate::service::{MuxEmitCause, ServiceContext};
 use codeterm_plugin::provider::{AgentProvider, CliLoginCapability};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, LazyLock,
@@ -23,8 +23,11 @@ type CodeSubmission = (
 
 mod authority;
 mod completion;
+mod identity;
 mod process;
+mod retirement;
 pub(super) mod send_scope;
+pub(super) mod shared;
 pub(in crate::service::agent_runtime) use authority::shareable_check;
 #[cfg(test)]
 use authority::{auth_authority_blocks_inference, classify_auth_authority};
@@ -49,11 +52,13 @@ static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
 static NEXT_JOB_ID: AtomicU64 = AtomicU64::new(1);
 
 struct Job {
+    service: Active,
     job_id: u64,
     installation_id: Option<String>,
     provider: String,
     account: String,
     profile: Option<String>,
+    owner_profile: Option<String>,
     attempt_generation: u64,
     session_id: Option<String>,
     nonce: Option<String>,
@@ -68,6 +73,8 @@ struct Job {
 }
 
 struct Run {
+    job_id: u64,
+    active: Active,
     id: String,
     provider: String,
     account: String,
@@ -78,15 +85,23 @@ struct Run {
 
 static RUNS: LazyLock<Mutex<HashMap<String, Arc<Run>>>> = LazyLock::new(Default::default);
 
-static ACTIVE: LazyLock<Mutex<HashSet<(String, String)>>> = LazyLock::new(Default::default);
-struct Permit((String, String));
+type Active = Arc<Mutex<HashMap<(String, String), u64>>>;
+#[derive(Default)]
+struct AccountControls {
+    active: Active,
+}
+fn controls(svc: &ServiceContext) -> &AccountControls {
+    svc.ext_or_init(AccountControls::default)
+}
+struct Permit(Active, (String, String), u64);
 impl Drop for Permit {
     fn drop(&mut self) {
-        ACTIVE.lock().remove(&self.0);
+        let mut active = self.0.lock();
+        if active.get(&self.1) == Some(&self.2) {
+            active.remove(&self.1);
+        }
     }
 }
-
-static START_GATE: Semaphore = Semaphore::const_new(1);
 
 static JOBS: LazyLock<Mutex<HashMap<String, Job>>> = LazyLock::new(Default::default);
 
@@ -123,7 +138,7 @@ fn provider_for(
 fn matches_tab(job: &Job, target: &crate::multiplexer::types::Tab) -> bool {
     target.session_binding_nonce == job.nonce
         && target.agent_session_id == job.session_id
-        && crate::service::agent_runtime::launch_profile::of_tab(target) == job.profile
+        && crate::service::agent_runtime::launch_profile::of_tab(target) == job.owner_profile
         && target
             .restorable_launch
             .account_id
@@ -182,22 +197,12 @@ pub(super) fn invocation(
 }
 
 pub(super) fn cleanup(svc: &ServiceContext) {
-    JOBS.lock().retain(|tab, job| {
-        let current = svc
-            .mux
-            .read()
-            .get_tab(tab)
-            .is_some_and(|target| matches_tab(job, target));
-        if !current {
-            if let Some(stop) = &job.stop {
-                stop.send_replace(true);
-            }
-        }
-        current
-    });
+    shared::cleanup(svc);
 }
 
+#[cfg(test)]
 pub(super) fn close(tab: &str) {
+    identity::forget(tab);
     if let Some(run) = RUNS.lock().get(tab) {
         run.stop.send_replace(true);
     }
@@ -238,7 +243,7 @@ pub(super) async fn close_and_wait(
     };
     if let Some(run) = &run {
         let mut finished = run.finished.clone();
-        tokio::time::timeout(Duration::from_secs(30), finished.wait_for(|done| *done))
+        tokio::time::timeout(Duration::from_secs(2), finished.wait_for(|done| *done))
             .await
             .map_err(|_| "Sign-in process cleanup timed out; account credentials were retained")?
             .map_err(|_| {
@@ -292,7 +297,8 @@ fn store_idle_job(
     nonce: Option<String>,
     obs: &CliAuthObservation,
     confirmed_billing: Option<&str>,
-) -> (u64, u64, Value) {
+    expected_gate: Option<&Arc<Semaphore>>,
+) -> Result<(u64, u64, Value), String> {
     let live_session = live_session_for_tab(tab, provider.id(), &account, nonce.as_deref());
     let epoch = live_session
         .as_ref()
@@ -319,13 +325,17 @@ fn store_idle_job(
         send_scope::tab_id_supports_local_owner_subscription(svc, tab),
     );
     snapshot["authAuthority"] = authority.clone();
-    JOBS.lock().insert(
+    let mut jobs = JOBS.lock();
+    validate_start(svc, provider.id(), &account, expected_gate)?;
+    jobs.insert(
         tab.into(),
         Job {
+            service: controls(svc).active.clone(),
             job_id,
             installation_id,
             provider: provider.id().into(),
             account,
+            owner_profile: profile.clone(),
             profile,
             attempt_generation: 0,
             session_id,
@@ -340,10 +350,25 @@ fn store_idle_job(
             credential_recovery: None,
         },
     );
+    drop(jobs);
     if live_session.is_none() {
         publish(svc, tab);
     }
-    (job_id, epoch, authority)
+    Ok((job_id, epoch, authority))
+}
+
+fn validate_start(
+    svc: &ServiceContext,
+    provider: &str,
+    account: &str,
+    expected: Option<&Arc<Semaphore>>,
+) -> Result<(), String> {
+    if expected.is_some_and(|expected| {
+        !super::account_pending::gate_is_current(svc, provider, account, expected)
+    }) {
+        return Err("This sign-in has ended. Start again.".into());
+    }
+    Ok(())
 }
 
 fn job_binding(job: &Job, tab: &str) -> super::LoginBinding {
@@ -464,6 +489,10 @@ pub(super) fn pending_official_url(
 }
 
 fn publish(svc: &ServiceContext, tab: &str) {
+    shared::publish(svc, tab);
+}
+
+fn publish_local(svc: &ServiceContext, tab: &str) {
     let jobs = JOBS.lock();
     let Some(job) = jobs.get(tab) else {
         return;
@@ -485,6 +514,9 @@ fn publish(svc: &ServiceContext, tab: &str) {
         super::notify_provider_login_browser_action_changed(svc, tab);
         return;
     }
+    let Ok(state) = identity::project(svc, tab, job, true) else {
+        return;
+    };
     let mut mux = svc.mux.write();
     let Some(target) = mux
         .get_tab_mut(tab)
@@ -492,8 +524,8 @@ fn publish(svc: &ServiceContext, tab: &str) {
     else {
         return;
     };
-    target.agent_runtime_state = Some(job.state.clone());
-    let event = json!({"tab_id":tab,"session_binding_nonce":job.nonce,"state":job.state});
+    target.agent_runtime_state = Some(state.clone());
+    let event = json!({"tab_id":tab,"session_binding_nonce":job.nonce,"state":state});
     drop(mux);
     drop(jobs);
     svc.ui.emit("agent-runtime-state", event);
@@ -503,6 +535,10 @@ fn publish(svc: &ServiceContext, tab: &str) {
 }
 
 pub(super) fn show(svc: &ServiceContext, tab: &str) -> Result<Value, String> {
+    shared::show(svc, tab)
+}
+
+fn show_local(svc: &ServiceContext, tab: &str) -> Result<Value, String> {
     let jobs = JOBS.lock();
     let Some(job) = jobs.get(tab) else {
         drop(jobs);
@@ -527,10 +563,11 @@ pub(super) fn show(svc: &ServiceContext, tab: &str) -> Result<Value, String> {
     {
         return Err("Sign-in tab binding changed".into());
     }
-    let projected = project_job_state(&job.state, job.expires_at_ms, now_ms());
+    let projected = identity::project(svc, tab, job, true)?;
     let binding = job_binding(job, tab);
     let mut payload = json!({
         "login": projected.get("login"),
+        "loginIdentity": projected.get("loginIdentity"),
         "state": projected,
         "loginBinding": binding,
     });
@@ -604,16 +641,26 @@ async fn sync_live_session(
 }
 
 fn set_code_submission(
+    svc: &ServiceContext,
     tab: &str,
     login_id: &str,
     status: CodeSubmissionStatus,
     reason: Option<String>,
 ) {
-    let mut jobs = JOBS.lock();
-    if let Some(job) = jobs
-        .get_mut(tab)
+    shared::cleanup(svc);
+    let target = JOBS
+        .lock()
+        .get(tab)
         .filter(|job| job.state["login"]["loginId"].as_str() == Some(login_id))
-    {
+        .map(|_| tab.to_owned());
+    let Some(target) = target.or_else(|| shared::run_tab(svc, login_id)) else {
+        return;
+    };
+    let mut jobs = JOBS.lock();
+    if let Some(job) = jobs.get_mut(&target).filter(|job| {
+        job.state["login"]["loginId"].as_str() == Some(login_id)
+            && job.state["login"]["status"] == "pending"
+    }) {
         let record = CodeSubmissionRecord {
             status,
             login_id: login_id.to_owned(),
@@ -621,6 +668,8 @@ fn set_code_submission(
         };
         job.code_submission = Some(record.clone());
         job.state["codeSubmission"] = serde_json::to_value(&record).unwrap_or(Value::Null);
+        drop(jobs);
+        publish(svc, &target);
     }
 }
 
@@ -638,6 +687,7 @@ async fn finish_idle_cli_action(
     obs: &CliAuthObservation,
     confirmed_billing: Option<&str>,
     force_respawn: bool,
+    expected_gate: Option<&Arc<Semaphore>>,
 ) -> Result<Value, String> {
     let (job_id, expected_epoch, cli_authority) = store_idle_job(
         svc,
@@ -651,7 +701,8 @@ async fn finish_idle_cli_action(
         nonce.clone(),
         obs,
         confirmed_billing,
-    );
+        expected_gate,
+    )?;
     sync_live_session(
         svc,
         tab,
@@ -694,452 +745,13 @@ async fn operate(svc: &ServiceContext, tab: &str, request: LoginRequest) -> Resu
 pub(super) async fn operate_scoped(
     svc: &ServiceContext,
     tab: &str,
-    mut request: LoginRequest,
+    request: LoginRequest,
     expected_scope: Option<(&str, Option<&str>)>,
 ) -> Result<Value, String> {
-    let provider = provider_for(svc, tab, request.provider_id.as_deref())?;
-    let cap = provider.cli_login().ok_or("CLI sign-in unsupported")?;
-    let (account, nonce, session_id) = tab_identity(svc, tab)?;
-    if let Some((exp_account, exp_profile)) = expected_scope {
-        if account != exp_account || tab_profile(svc, tab).as_deref() != exp_profile {
-            return Err(
-                "Target tab account or profile does not match owner-authorized scope".into(),
-            );
-        }
-    }
-    if request.action.as_deref() != Some("code") {
-        if let Some(binding) = request.binding.as_ref() {
-            let (pending_binding, idle_binding) = {
-                let jobs = JOBS.lock();
-                let job = jobs.get(tab);
-                (
-                    job.filter(|j| j.state["login"]["status"] == "pending")
-                        .map(|j| job_binding(j, tab)),
-                    job.map(|j| job_binding(j, tab)),
-                )
-            };
-            let expected = expected_non_code_binding(
-                svc,
-                tab,
-                provider.id(),
-                &account,
-                session_id.as_deref(),
-                nonce.as_deref(),
-                (pending_binding, idle_binding),
-            );
-            validate_binding_fields(&expected, binding, false)?;
-        }
-    }
-    match request.action.as_deref() {
-        Some("code") => {
-            if !cap.code_input {
-                return Err("Provider does not accept a sign-in code".into());
-            }
-            if request.api_key.is_some() || request.method_id.is_some() || request.method.is_some()
-            {
-                return Err("Invalid sign-in code request".into());
-            }
-            let code = request
-                .code
-                .take()
-                .filter(|code| {
-                    !code.trim().is_empty() && code.len() <= 16384 && !code.contains(['\r', '\n'])
-                })
-                .ok_or("Invalid sign-in code")?;
-            let binding = request
-                .binding
-                .as_ref()
-                .ok_or("Sign-in code submission requires an active login binding")?;
-            let (input, login_id) = {
-                let mut jobs = JOBS.lock();
-                let job = jobs.get_mut(tab).ok_or("No pending CLI sign-in")?;
-                if request
-                    .provider_id
-                    .as_deref()
-                    .is_some_and(|id| id != job.provider)
-                {
-                    return Err("Sign-in belongs to a different provider".into());
-                }
-                let expected = job_binding(job, tab);
-                validate_binding_fields(&expected, binding, true)?;
-                require_challenge(svc, tab, job, &request)?;
-                if job.state["login"]["status"] != "pending" {
-                    return Err("No sign-in accepts a code".into());
-                }
-                if job.expires_at_ms.is_some_and(|expiry| expiry <= now_ms()) {
-                    job.input = None;
-                    mark_login_expired(&mut job.state);
-                    drop(jobs);
-                    publish(svc, tab);
-                    return Err("Sign-in expired. Cancel it and try again.".into());
-                }
-                validate_code_submission_status(job.code_submission.as_ref())?;
-                let input = job.input.take().ok_or("No sign-in accepts a code")?;
-                let login_id = job.state["login"]["loginId"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned();
-                let record = CodeSubmissionRecord {
-                    status: CodeSubmissionStatus::Submitted,
-                    login_id: login_id.clone(),
-                    reason: None,
-                };
-                job.code_submission = Some(record.clone());
-                job.state["codeSubmission"] = serde_json::to_value(&record).unwrap_or(Value::Null);
-                (input, login_id)
-            };
-            publish(svc, tab);
-            let (sent, receipt) = oneshot::channel();
-            if input.try_send((code.into_zeroizing(), sent)).is_err() {
-                let reason = "Sign-in code input is unavailable".to_owned();
-                set_code_submission(
-                    tab,
-                    &login_id,
-                    CodeSubmissionStatus::Failed,
-                    Some(reason.clone()),
-                );
-                publish(svc, tab);
-                return Err(reason);
-            }
-            let write_outcome = match tokio::time::timeout(Duration::from_secs(30), receipt).await {
-                Ok(Ok(outcome)) => outcome,
-                Ok(Err(_)) => process::CodeWriteOutcome::Uncertain(
-                    "Sign-in code acknowledgement channel closed; delivery is uncertain and was not replayed".into(),
-                ),
-                Err(_) => process::CodeWriteOutcome::Uncertain(
-                    "Sign-in code acknowledgement timed out; delivery is uncertain and was not replayed".into(),
-                ),
-            };
-            match write_outcome {
-                process::CodeWriteOutcome::Written => {
-                    let signed_in = JOBS.lock().get(tab).is_some_and(|job| {
-                        job.state["login"]["loginId"].as_str() == Some(&login_id)
-                            && job.state["auth"] == "signedIn"
-                    });
-                    let outcome = if signed_in {
-                        "completed"
-                    } else {
-                        set_code_submission(tab, &login_id, CodeSubmissionStatus::Accepted, None);
-                        "accepted"
-                    };
-                    publish(svc, tab);
-                    let mut response = show(svc, tab)?;
-                    response["outcome"] = json!(outcome);
-                    return Ok(response);
-                }
-                process::CodeWriteOutcome::FailedBeforeWrite(reason) => {
-                    set_code_submission(
-                        tab,
-                        &login_id,
-                        CodeSubmissionStatus::Failed,
-                        Some(reason.clone()),
-                    );
-                    publish(svc, tab);
-                    return Err(reason);
-                }
-                process::CodeWriteOutcome::Uncertain(reason) => {
-                    set_code_submission(
-                        tab,
-                        &login_id,
-                        CodeSubmissionStatus::Uncertain,
-                        Some(reason.clone()),
-                    );
-                    publish(svc, tab);
-                    let mut response = show(svc, tab)?;
-                    response["outcome"] = json!("uncertain");
-                    response["reason"] = json!(reason);
-                    return Ok(response);
-                }
-            }
-        }
-        Some("cancel") => {
-            let mut jobs = JOBS.lock();
-            let job = jobs.get_mut(tab).ok_or("No pending CLI sign-in")?;
-            require_challenge(svc, tab, job, &request)?;
-            if let Some(stop) = &job.stop {
-                let _ = stop.send(true);
-            }
-            job.input = None;
-            job.code_submission = None;
-            if let Some(obj) = job.state.as_object_mut() {
-                obj.remove("codeSubmission");
-            }
-            job.state["login"]["status"] = json!("canceled");
-            if let Some(login) = job.state["login"].as_object_mut() {
-                login.remove("url");
-                login.remove("userCode");
-                login.remove("choice");
-            }
-            let (inst_id, provider_id, acct, prof) = (
-                job.installation_id.clone(),
-                job.provider.clone(),
-                job.account.clone(),
-                job.profile.clone(),
-            );
-            drop(jobs);
-            crate::service::provider_accounts::advance_scope_generation(
-                svc,
-                inst_id.as_deref(),
-                &provider_id,
-                &acct,
-                prof.as_deref(),
-            );
-            publish(svc, tab);
-            return show(svc, tab);
-        }
-        Some("notify") => {
-            let mut jobs = JOBS.lock();
-            let job = jobs.get_mut(tab).ok_or("No pending CLI sign-in")?;
-            require_challenge(svc, tab, job, &request)?;
-            if let Some(id) = &job.notification {
-                return Ok(json!({"notificationId":id}));
-            }
-            let login = serde_json::from_value(job.state["login"].clone())
-                .map_err(|_| "Invalid sign-in state")?;
-            let body = super::relay::phone_body(&login)?;
-            let id = svc.create_login_notification(tab, body)?;
-            job.notification = Some(id.clone());
-            return Ok(json!({"notificationId":id}));
-        }
-        Some("logout") => {
-            if request.api_key.is_some() || request.code.is_some() {
-                return Err("Sign-out cannot carry credentials or codes".into());
-            }
-            let logout_args = cap
-                .logout_args
-                .clone()
-                .filter(|args| !args.is_empty())
-                .ok_or("Provider does not declare CLI sign-out")?;
-            close_and_wait(tab, provider.id(), &account, nonce.as_deref()).await?;
-            process::run_logout(provider.clone(), logout_args).await?;
-            let obs = probe_auth_observation(provider.clone())
-                .await
-                .unwrap_or_default();
-            let installation_id = local_installation_id(svc);
-            let profile = tab_profile(svc, tab);
-            if !obs.logged_in {
-                clear_billing_async(
-                    svc,
-                    installation_id.clone(),
-                    provider.id().to_owned(),
-                    account.clone(),
-                    profile.clone(),
-                )
-                .await?;
-            }
-            let confirmed_billing = crate::service::provider_accounts::confirmed_billing_method(
-                svc,
-                installation_id.as_deref(),
-                provider.id(),
-                &account,
-                profile.as_deref(),
-            );
-            return finish_idle_cli_action(
-                svc,
-                tab,
-                provider.as_ref(),
-                &cap,
-                installation_id,
-                account,
-                profile,
-                session_id,
-                nonce,
-                &obs,
-                confirmed_billing.as_deref(),
-                true,
-            )
-            .await;
-        }
-        Some("confirm_billing") => {
-            return send_scope::billing_choice::confirm(svc, tab, provider, &cap, &request).await;
-        }
-        None | Some("start" | "check" | "recover_send_login") => {}
-        _ => return Err("Unsupported CLI sign-in action".into()),
-    }
-    if request.api_key.is_some() || request.code.is_some() {
-        return Err("Sign-in start cannot carry credentials or codes".into());
-    }
-    let _permit = tokio::time::timeout(Duration::from_secs(30), START_GATE.acquire())
-        .await
-        .map_err(|_| "Sign-in request timed out")?
-        .map_err(|_| "Sign-in unavailable")?;
-    let owner_key = (provider.id().to_owned(), account.clone());
-    if ACTIVE.lock().contains(&owner_key) {
-        return Err(
-            "A sign-in is already pending for this account. Cancel it before trying again.".into(),
-        );
-    }
-    if RUNS
-        .lock()
-        .values()
-        .any(|run| run.provider == provider.id() && run.account == account)
-    {
-        return Err("A sign-in process is still finishing for this account".into());
-    }
-    let profile = tab_profile(svc, tab);
-    if let Some((exp_account, exp_profile)) = expected_scope {
-        if tab_identity(svc, tab)?.0 != exp_account || profile.as_deref() != exp_profile {
-            return Err(
-                "Target tab account or profile does not match owner-authorized scope".into(),
-            );
-        }
-    }
-    let credential_recovery = (request.action.as_deref() == Some("recover_send_login"))
-        .then(|| send_scope::credential_login_start(svc, tab, &request))
-        .transpose()?;
-    let obs = if credential_recovery.is_some() {
-        CliAuthObservation::default()
-    } else {
-        probe_auth_observation(provider.clone()).await?
-    };
-    let signed_in = obs.logged_in;
-    if tab_identity(svc, tab)? != (account.clone(), nonce.clone(), session_id.clone())
-        || tab_profile(svc, tab) != profile
-    {
-        return Err("Sign-in tab binding changed during authentication".into());
-    }
-    let installation_id = local_installation_id(svc);
-    let confirmed_billing = crate::service::provider_accounts::confirmed_billing_method(
-        svc,
-        installation_id.as_deref(),
-        provider.id(),
-        &account,
-        profile.as_deref(),
-    );
-    if signed_in || request.action.as_deref() == Some("check") {
-        return finish_idle_cli_action(
-            svc,
-            tab,
-            provider.as_ref(),
-            &cap,
-            installation_id,
-            account,
-            profile,
-            session_id,
-            nonce,
-            &obs,
-            confirmed_billing.as_deref(),
-            false,
-        )
-        .await;
-    }
-    let _ = store_idle_job(
-        svc,
-        tab,
-        provider.as_ref(),
-        &cap,
-        installation_id.clone(),
-        account.clone(),
-        profile.clone(),
-        session_id.clone(),
-        nonce.clone(),
-        &obs,
-        confirmed_billing.as_deref(),
-    );
-    if request.account.is_some()
-        && request.method_id.is_some()
-        && request.account != request.method_id
-    {
-        return Err("Conflicting CLI sign-in method selection".into());
-    }
-    let selected_choice = request.account.as_deref().or(request.method_id.as_deref());
-    let browser_requested = matches!(
-        request.method,
-        Some(codeterm_plugin::agent_runtime::RuntimeLoginMethod::Browser)
-    ) || (request.method.is_none() && selected_choice.is_some());
-    if !browser_requested {
-        return Err("This provider supports browser sign-in".into());
-    }
-    let method = match selected_choice.or(credential_recovery.as_ref().map(|_| "subscription")) {
-        Some(id) => cap.methods.iter().find(|method| method.id == id),
-        None => cap.methods.first(),
-    }
-    .ok_or("Unsupported provider sign-in method")?;
-    if !ACTIVE.lock().insert(owner_key.clone()) {
-        return Err("A provider sign-in is already pending".into());
-    }
-    let permit = Permit(owner_key);
-    let (stop, stopping) = watch::channel(false);
-    let (completed, finished) = watch::channel(false);
-    let (input, codes) = mpsc::channel(1);
-    let id = uuid::Uuid::new_v4().to_string();
-    let expires_at_ms = now_ms().saturating_add(cap.timeout_ms.clamp(1000, 900_000));
-    let attempt_generation = crate::service::provider_accounts::advance_scope_generation(
-        svc,
-        installation_id.as_deref(),
-        provider.id(),
-        &account,
-        profile.as_deref(),
-    );
-    {
-        let mut jobs = JOBS.lock();
-        let job = jobs.get_mut(tab).ok_or("Sign-in tab is unavailable")?;
-        RUNS.lock().insert(
-            tab.into(),
-            Arc::new(Run {
-                id: id.clone(),
-                provider: provider.id().into(),
-                account: account.clone(),
-                nonce: nonce.clone(),
-                stop: stop.clone(),
-                finished,
-            }),
-        );
-        job.attempt_generation = attempt_generation;
-        job.stop = Some(stop);
-        job.input = Some(input);
-        job.expires_at_ms = Some(expires_at_ms);
-        job.credential_recovery = credential_recovery;
-        job.state["login"] = json!({
-            "status": "pending",
-            "loginId": id,
-            "method": "browser",
-            "choice": method.id,
-            "expiresAtMs": expires_at_ms
-        });
-    }
-    publish(svc, tab);
-    let owner = svc.clone();
-    let target = tab.to_owned();
-    let response = show(svc, tab)?;
-    let args = method.args.clone();
-    let invocation = codeterm_plugin::provider_account::current();
-    crate::async_runtime::spawn(codeterm_plugin::provider_account::scope(
-        invocation,
-        async move {
-            let permit = permit;
-            let completion = Completion(completed);
-            let result = process::run(
-                &owner,
-                &target,
-                &id,
-                process::Request {
-                    provider: provider.clone(),
-                    capability: cap,
-                    args,
-                    stop: stopping,
-                    codes,
-                },
-            )
-            .await;
-            let cleanup_confirmed = result.cleanup_confirmed;
-            let verified = match result.outcome {
-                Ok(()) => probe_auth_observation(provider).await,
-                Err(error) => Err(error),
-            };
-            finish(&owner, &target, &id, verified).await;
-            if cleanup_confirmed {
-                drop(permit);
-                completion.complete();
-                let mut runs = RUNS.lock();
-                if runs.get(&target).is_some_and(|run| run.id == id) {
-                    runs.remove(&target);
-                }
-            }
-        },
-    ));
-    Ok(response)
+    shared::operate(svc, tab, request, expected_scope).await
 }
 
+mod actions;
+use actions::operate_local;
 #[cfg(test)]
 mod tests;

@@ -20,6 +20,42 @@ fn last_runtime_state_event(fixture: &crate::service::test_fixture::ServiceFixtu
 }
 
 #[test]
+fn a_retired_login_publication_cannot_overwrite_the_replacement_runtime_epoch() {
+    let (fixture, id, _peer, _cleanup) =
+        runtime_fixture_without_remote_history(RUNTIME_FIXTURE_SOURCE);
+    let session = for_tab(&id).unwrap();
+    let next_epoch = session.context.lock().epoch + 1;
+    let (entered, release) = hold_publication_for_test(&id);
+    let owner = fixture.service.clone();
+    let target = id.clone();
+    let old = session.clone();
+    let publisher = std::thread::spawn(move || publish(&owner, &target, &old));
+    entered.recv_timeout(Duration::from_secs(10)).unwrap();
+    session.gate.close();
+    let replacement = serde_json::json!({"state":"loginPending","epoch":next_epoch,"login":{"status":"pending","loginId":"replacement"}});
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&id)
+        .unwrap()
+        .agent_runtime_state = Some(replacement.clone());
+    release.send(()).unwrap();
+    publisher.join().unwrap();
+    assert_eq!(
+        fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&id)
+            .unwrap()
+            .agent_runtime_state
+            .as_ref(),
+        Some(&replacement)
+    );
+}
+
+#[test]
 fn stale_masked_loading_publication_cannot_overwrite_newer_degraded() {
     let (fixture, id, _peer, _cleanup) =
         runtime_fixture_without_remote_history(RUNTIME_FIXTURE_SOURCE);

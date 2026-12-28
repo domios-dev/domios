@@ -4,22 +4,29 @@ pub(in crate::service::agent_runtime::login) fn has_credential_recovery(
     svc: &ServiceContext,
     tab: &str,
 ) -> bool {
-    JOBS.lock().get(tab).is_some_and(|job| {
+    shared::cleanup(svc);
+    let owner = shared::owner(svc, tab, None).unwrap_or_else(|| tab.to_owned());
+    JOBS.lock().get(&owner).is_some_and(|job| {
         job.credential_recovery.is_some()
             && svc
                 .mux
                 .read()
-                .get_tab(tab)
+                .get_tab(&owner)
                 .is_some_and(|target| matches_tab(job, target))
     })
 }
 
 pub(super) async fn finish(
     svc: &ServiceContext,
-    tab: &str,
+    _tab: &str,
     id: &str,
     result: Result<CliAuthObservation, String>,
 ) {
+    shared::cleanup(svc);
+    let Some(target) = shared::run_tab(svc, id) else {
+        return;
+    };
+    let tab = target.as_str();
     let (
         provisional_choice,
         inst_id,
@@ -123,6 +130,11 @@ pub(super) async fn finish(
         &account,
         profile.as_deref(),
     );
+    shared::cleanup(svc);
+    let Some(target) = shared::run_tab(svc, id) else {
+        return;
+    };
+    let tab = target.as_str();
     let local_owner_eligible = send_scope::tab_id_supports_local_owner_subscription(svc, tab);
     let mut jobs = JOBS.lock();
     let Some(job) = jobs.get_mut(tab).filter(|job| {
@@ -201,9 +213,17 @@ pub(super) async fn finish(
     };
     drop(jobs);
     publish(svc, tab);
+    if success {
+        shared::resume_waiting(svc, id);
+    }
 }
 
-pub(super) fn observe(svc: &ServiceContext, tab: &str, id: &str, url: String) {
+pub(super) fn observe(svc: &ServiceContext, _tab: &str, id: &str, url: String) {
+    shared::cleanup(svc);
+    let Some(target) = shared::run_tab(svc, id) else {
+        return;
+    };
+    let tab = target.as_str();
     let mut jobs = JOBS.lock();
     let Some(job) = jobs.get_mut(tab).filter(|job| {
         job.state["login"]["loginId"] == id

@@ -194,6 +194,7 @@ export interface AgentRuntimeState {
     nonce: string;
     epoch: number;
   };
+  loginIdentity?: { instance: string; revision: number; loginId: string | null; binding: NonNullable<AgentRuntimeState["loginBinding"]> };
   auth?: "signedIn"|"signedOut"|"unknown";
   authAuthority?: RuntimeAuthAuthority | null;
   /** Set when the account signed in now is not the one this conversation uses. */

@@ -227,9 +227,9 @@ async fn run_inner(
         .map_err(|error| error.to_string())?
         .is_none()
     {
-        child
-            .kill()
+        tokio::time::timeout(Duration::from_secs(2), child.kill())
             .await
+            .map_err(|_| "Sign-in process cleanup did not confirm before its deadline")?
             .map_err(|error| format!("Sign-in process cleanup failed: {error}"))?;
     }
     *cleanup_confirmed = true;

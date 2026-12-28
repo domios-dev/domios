@@ -4,7 +4,7 @@ use crate::{
     service::test_fixture::ServiceFixture,
 };
 
-fn pending() -> (ServiceFixture, String, watch::Receiver<bool>) {
+pub(super) fn pending() -> (ServiceFixture, String, watch::Receiver<bool>) {
     let (mut mux, tab) = MultiplexerState::new();
     let target = mux.get_tab_mut(&tab).unwrap();
     target.tab_type = TabType::Choice;
@@ -12,11 +12,13 @@ fn pending() -> (ServiceFixture, String, watch::Receiver<bool>) {
     let fixture = ServiceFixture::new(mux);
     let (stop, stopping) = watch::channel(false);
     JOBS.lock().insert(tab.clone(), Job {
+        service: controls(&fixture.service).active.clone(),
         job_id: NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed),
         installation_id: None,
         provider: "fixture".into(),
         account: "default".into(),
         profile: None,
+        owner_profile: None,
         attempt_generation: 0,
         session_id: None,
         nonce: Some("own-nonce".into()),
@@ -59,11 +61,11 @@ fn generic_actions_on_a_credential_recovery_job_remain_local_only() {
         .get_tab_mut(&tab)
         .unwrap()
         .session_binding_nonce = Some("replacement".into());
-    assert!(!requires_local());
+    assert!(requires_local());
     JOBS.lock().remove(&tab);
 }
 
-fn signed_in_observation() -> CliAuthObservation {
+pub(super) fn signed_in_observation() -> CliAuthObservation {
     CliAuthObservation {
         logged_in: true,
         account_label: Some("owner@example.test".into()),
@@ -85,6 +87,8 @@ async fn account_cleanup_waits_for_the_owned_cli_process_receipt() {
     RUNS.lock().insert(
         tab.clone(),
         Arc::new(Run {
+            active: Arc::new(Mutex::new(HashMap::new())),
+            job_id: NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed),
             id: "own-login".into(),
             provider: "fixture".into(),
             account: "default".into(),
@@ -117,6 +121,8 @@ async fn account_cleanup_does_not_treat_a_dropped_worker_as_completion() {
     RUNS.lock().insert(
         tab.clone(),
         Arc::new(Run {
+            active: Arc::new(Mutex::new(HashMap::new())),
+            job_id: NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed),
             id: "own-login".into(),
             provider: "fixture".into(),
             account: "default".into(),
@@ -145,6 +151,8 @@ async fn account_cleanup_retains_process_ownership_after_ui_job_removal() {
     RUNS.lock().insert(
         tab.clone(),
         Arc::new(Run {
+            active: Arc::new(Mutex::new(HashMap::new())),
+            job_id: NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed),
             id: "own-login".into(),
             provider: "fixture".into(),
             account: "default".into(),
@@ -217,7 +225,7 @@ async fn cli_login_requires_own_completion_and_verified_authentication() {
 }
 
 #[test]
-fn cli_login_rejects_stale_tab_binding_and_close_cancels_process_owner() {
+fn cli_login_survives_runtime_rebind_but_rejects_the_old_binding_and_close_cancels_owner() {
     let (fixture, tab, mut stopping) = pending();
     fixture
         .service
@@ -232,15 +240,19 @@ fn cli_login_rejects_stale_tab_binding_and_close_cancels_process_owner() {
         "own-login",
         "https://example.test/stale".into(),
     );
-    assert!(show(&fixture.service, &tab).is_err());
-    assert!(fixture
-        .service
-        .mux
-        .read()
-        .get_tab(&tab)
-        .unwrap()
-        .agent_runtime_state
-        .is_none());
+    let restored = show(&fixture.service, &tab).unwrap();
+    assert_eq!(restored["login"]["loginId"], "own-login");
+    assert_eq!(restored["loginBinding"]["nonce"], "new-nonce");
+    assert!(pending_login_binding(
+        &fixture.service,
+        &tab,
+        None,
+        None,
+        Some("own-login"),
+        Some("own-nonce"),
+        None
+    )
+    .is_none());
     close(&tab);
     crate::async_runtime::block_on(async {
         assert!(stopping.changed().await.is_err());
@@ -346,7 +358,7 @@ fn cli_follow_up_requires_the_current_challenge_id() {
     close(&tab);
 }
 
-fn register_cli_login_provider(fixture: &ServiceFixture) {
+pub(super) fn register_cli_login_provider(fixture: &ServiceFixture) {
     let manifest = json!({
         "id": "fixture",
         "version": "1.0.0",
@@ -379,7 +391,7 @@ fn register_cli_login_provider(fixture: &ServiceFixture) {
         .register_provider(Box::new(provider));
 }
 
-fn pending_with_code_channel(
+pub(super) fn pending_with_code_channel(
     epoch: u64,
     expires_at_ms: u64,
 ) -> (ServiceFixture, String, mpsc::Receiver<CodeSubmission>) {
@@ -397,11 +409,13 @@ fn pending_with_code_channel(
     JOBS.lock().insert(
         tab.clone(),
         Job {
+            service: controls(&fixture.service).active.clone(),
             job_id: NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed),
             installation_id: Some("inst-target".into()),
             provider: "fixture".into(),
             account: "default".into(),
             profile: None,
+            owner_profile: None,
             attempt_generation: 0,
             session_id: Some("own-session".into()),
             nonce: Some("own-nonce".into()),

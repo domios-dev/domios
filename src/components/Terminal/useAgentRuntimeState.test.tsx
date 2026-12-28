@@ -59,6 +59,7 @@ const FULL: Required<Omit<AgentRuntimeState, "reason" | "restoreState" | "storeM
   backgroundProcesses: { rootThreadId: "t", bindingNonce: "n", epoch: 1, processes: [] } as never,
   controls: { models: [] } as never, authentication: {} as never, startupNote: "getting", notice: "note", accessFailure: "blocked", requiredSecrets: ["KEY"],
   apiKeyMethods: ["key"], loginBinding: { nonce: "n", epoch: 1 }, auth: "signedIn",
+  loginIdentity: {instance: "host", revision: 1, loginId: "l", binding: {nonce: "n", epoch: 1}},
   authAuthority: { cliAuth: "authenticated", sdkAuth: "authorized", entitlement: "verified", skipLogin: true },
   accountInUse: { change: { from: "a", to: "b", id: "c" } },
   loginCodeInput: true, codeSubmission: { status: "accepted", loginId: "l" }, preferredLoginMethod: { apiKey: false },

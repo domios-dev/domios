@@ -8,6 +8,7 @@ import {takeNeighborFocus} from "../Neighbors/neighborFocus";
 import {mergeRemoteRuntimeLoginReply} from "../../lib/cloudBootstrap/model";
 import {runtimeAuthBlockedSummary, runtimeStateFromSnapshot} from "../../lib/agentRuntimeState";
 import type {AgentRuntimeState} from "../../lib/agentRuntimeState";
+import { LOGIN_REPLACE_TIMEOUT_MS } from "./useRuntimeLogin";
 const bridge=vi.hoisted(()=>({invoke:vi.fn(),openUrl:vi.fn()}));
 const daemon=vi.hoisted(()=>({read:vi.fn(),peer:vi.fn()}));
 vi.mock("../../lib/daemonBootstrap",async original=>({...await original<typeof import("../../lib/daemonBootstrap")>(),daemonTransportForPeer:(peer?:string)=>{daemon.peer(peer);return {json:daemon.read};}}));
@@ -16,6 +17,111 @@ vi.mock("../../lib/nativeBridge",()=>({nativeBridge:{openUrl:bridge.openUrl}}));
 vi.mock("../../store/multiplexer/hooks",()=>({useMuxSelector:(select:(state:unknown)=>unknown)=>select({tabs:{owned:{session_binding_nonce:"own-nonce",agent_session_id:"own-session"}}})}));
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
 beforeEach(()=>{daemon.read.mockReset().mockRejectedValue(new Error("unavailable"));daemon.peer.mockReset();});
+
+function signinState(id:string, revision:number):AgentRuntimeState {
+  const binding={installationId:"computer",tabId:"owned",providerId:"fixture",nonce:"binding",epoch:1};
+  return {state:"loginPending",epoch:1,auth:"signedOut",loginCodeInput:true,loginBinding:binding,
+    loginIdentity:{instance:"host-instance",loginId:id,revision,binding},
+    login:{status:"pending",loginId:id,method:"browser",url:`https://example.test/${id}`,codeInput:true}};
+}
+const signinReply=(state:AgentRuntimeState)=>({state,login:state.login,loginBinding:state.loginBinding,loginIdentity:state.loginIdentity});
+async function enterCode(host:HTMLElement,value:string) {
+  const input=host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')!;
+  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,value);input.dispatchEvent(new Event("input",{bubbles:true}));});
+}
+
+it("authoritative return supersedes stale A with completed or B and clears code typed for A",async()=>{
+  const visibility=vi.spyOn(document,"visibilityState","get");
+  try {for(const completed of [false,true]) {
+    bridge.invoke.mockReset().mockResolvedValue({});daemon.read.mockReset();
+    const a=signinState("A",1),b=signinState("B",2);
+    const next:AgentRuntimeState=completed?{...signinState("A",2),state:"loaded",auth:"signedIn",login:{status:"completed",loginId:"A"}}:b;
+    daemon.read.mockResolvedValueOnce(signinReply(a)).mockResolvedValueOnce(signinReply(next));
+    const host=document.createElement("div"),root=createRoot(host);
+    try {
+      visibility.mockReturnValue("visible");
+      await act(async()=>root.render(<RuntimeLoginActions tabId="mesh:peer/owned" state={a}/>));
+      await enterCode(host,"opaque-code-A");
+      visibility.mockReturnValue("hidden");await act(async()=>document.dispatchEvent(new Event("visibilitychange")));
+      visibility.mockReturnValue("visible");await act(async()=>document.dispatchEvent(new Event("visibilitychange")));
+      if(completed)expect(host.querySelector('input[aria-label="Sign-in code"]')).toBeNull();
+      else {
+        expect(host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')?.value).toBe("");
+        await act(async()=>host.querySelector('form[aria-label="Sign-in code"]')!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
+      }
+      expect(bridge.invoke).not.toHaveBeenCalled();
+    } finally {await act(async()=>root.unmount());}
+  }} finally {visibility.mockRestore();}
+});
+
+it("late A reads and hanging A submissions cannot block or overwrite usable B",async()=>{
+  bridge.invoke.mockReset();
+  let readA!:(value:unknown)=>void,codeA!:(value:unknown)=>void,codeB!:(value:unknown)=>void;
+  daemon.read.mockImplementationOnce(()=>new Promise(resolve=>{readA=resolve;}));
+  const a=signinState("A",1),b=signinState("B",3);
+  bridge.invoke.mockImplementationOnce(()=>new Promise(resolve=>{codeA=resolve;}))
+    .mockResolvedValueOnce(signinReply(b)).mockImplementationOnce(()=>new Promise(resolve=>{codeB=resolve;}));
+  const host=document.createElement("div"),root=createRoot(host);
+  try {
+    await act(async()=>root.render(<RuntimeLoginActions tabId="mesh:peer/owned" state={a}/>));
+    await enterCode(host,"opaque-code-A");
+    await act(async()=>host.querySelector('form[aria-label="Sign-in code"]')!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
+    await act(async()=>Array.from(host.querySelectorAll("button")).find(button=>button.textContent==="Start again")!.click());
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')?.disabled).toBe(false);
+    await enterCode(host,"opaque-code-B");
+    await act(async()=>readA(signinReply(a)));
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')?.value).toBe("opaque-code-B");
+    await act(async()=>host.querySelector('form[aria-label="Sign-in code"]')!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
+    expect(bridge.invoke.mock.calls[2][1].request).toEqual(expect.objectContaining({loginId:"B",code:"opaque-code-B"}));
+    await act(async()=>codeA({...signinReply(signinState("A",2)),outcome:"accepted"}));
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')?.disabled).toBe(true);
+    expect(bridge.invoke).toHaveBeenCalledTimes(3);
+    await act(async()=>codeB({...signinReply({...b,codeSubmission:{loginId:"B",status:"accepted"}}),outcome:"accepted"}));
+  } finally {await act(async()=>root.unmount());}
+});
+
+it("a hung replacement has a short deadline and another press cannot be overwritten by its late result",async()=>{
+  vi.useFakeTimers();bridge.invoke.mockReset();
+  const a=signinState("A",1),b=signinState("B",3);
+  daemon.read.mockResolvedValue(signinReply(a));
+  let old!:(value:unknown)=>void;
+  bridge.invoke.mockImplementationOnce(()=>new Promise(resolve=>{old=resolve;})).mockResolvedValueOnce(signinReply(b));
+  const host=document.createElement("div"),root=createRoot(host);
+  try {
+    await act(async()=>root.render(<RuntimeLoginActions tabId="mesh:peer/owned" state={a}/>));
+    const restart=()=>Array.from(host.querySelectorAll("button")).find(button=>button.textContent==="Start again")!;
+    await act(async()=>restart().click());
+    await act(async()=>vi.advanceTimersByTimeAsync(LOGIN_REPLACE_TIMEOUT_MS));
+    expect(host.textContent).toContain("Start again");
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    await act(async()=>restart().click());
+    expect(bridge.invoke).toHaveBeenCalledTimes(2);
+    await enterCode(host,"opaque-current-code");
+    await act(async()=>old(signinReply(signinState("old-B",2))));
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')?.value).toBe("opaque-current-code");
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')?.disabled).toBe(false);
+  } finally {await act(async()=>root.unmount());vi.useRealTimers();}
+});
+
+it("only the shown chat reads once for a visibility pageshow and focus return",async()=>{
+  daemon.read.mockResolvedValue(signinReply(signinState("A",1)));daemon.peer.mockClear();
+  const visibility=vi.spyOn(document,"visibilityState","get").mockReturnValue("visible");
+  const host=document.createElement("div"),root=createRoot(host);
+  const render=(shown:boolean)=><><RuntimeLoginActions isActive={false} tabId="mesh:hidden/owned" state={{...signinState("hidden",1),login:null}}/>
+    <RuntimeLoginActions isActive={shown} tabId="mesh:shown/owned" state={signinState("A",1)}/></>;
+  try {
+    await act(async()=>root.render(render(true)));
+    expect(daemon.read).toHaveBeenCalledTimes(1);expect(daemon.peer).toHaveBeenCalledExactlyOnceWith("shown");
+    visibility.mockReturnValue("hidden");await act(async()=>document.dispatchEvent(new Event("visibilitychange")));
+    visibility.mockReturnValue("visible");await act(async()=>{document.dispatchEvent(new Event("visibilitychange"));window.dispatchEvent(new Event("pageshow"));});
+    await act(async()=>window.dispatchEvent(new Event("focus")));
+    expect(daemon.read).toHaveBeenCalledTimes(2);
+    expect(daemon.peer.mock.calls.every(call=>call[0]==="shown")).toBe(true);
+    await act(async()=>root.render(render(false)));
+    await act(async()=>{window.dispatchEvent(new Event("pageshow"));window.dispatchEvent(new Event("focus"));});
+    expect(daemon.read).toHaveBeenCalledTimes(2);
+  } finally {visibility.mockRestore();await act(async()=>root.unmount());}
+});
 
 it("keeps the same pending code flow after mail/Safari return and restores it after a killed page",async()=>{
   bridge.invoke.mockReset().mockResolvedValue({});
@@ -30,13 +136,13 @@ it("keeps the same pending code flow after mail/Safari return and restores it af
     visibility.mockReturnValue("visible");
     await act(async()=>root.render(<RuntimeLoginActions tabId="mesh:peer/owned" state={state}/>));
     expect(host.querySelector('input[aria-label="Sign-in code"]')).not.toBeNull();
-    expect(daemon.read).not.toHaveBeenCalled();
+    daemon.read.mockClear();
     visibility.mockReturnValue("hidden");
     await act(async()=>document.dispatchEvent(new Event("visibilitychange")));
     await act(async()=>root.render(<RuntimeLoginActions tabId="mesh:peer/owned" state={{...state,login:null}}/>));
     visibility.mockReturnValue("visible");
     await act(async()=>{document.dispatchEvent(new Event("visibilitychange"));window.dispatchEvent(new Event("pageshow"));});
-    expect(daemon.read).toHaveBeenCalledExactlyOnceWith("GET","/api/tabs/owned/agent/runtime/login");
+    expect(daemon.read).toHaveBeenCalledExactlyOnceWith("GET","/api/tabs/owned/agent/runtime/login",expect.objectContaining({timeoutMs:5000}));
     expect(daemon.peer).toHaveBeenLastCalledWith("peer");
     expect(host.querySelector('input[aria-label="Sign-in code"]')).not.toBeNull();
     expect(host.textContent).toContain("Copy link");
@@ -93,10 +199,11 @@ it("starts browser login once, opens the native browser, and renders the device 
     expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith("agent_runtime_login",{tabId:"owned",request:{method:"browser"}});
     await act(async()=>resolve({login:{status:"pending",url:"https://example.test/login"}}));
     expect(bridge.openUrl).toHaveBeenCalledExactlyOnceWith("https://example.test/login");
-    await act(async()=>root.render(<RuntimeLoginActions tabId="owned" state={{...state,login:{status:"pending",loginId:"fixture",url:"https://example.test/device",userCode:"ABCD-1234"}}}/>));
+    await act(async()=>root.render(<RuntimeLoginActions tabId="owned" state={{...state,loginCodeInput:true,login:{status:"pending",loginId:"fixture",url:"https://example.test/device",userCode:"ABCD-1234"}}}/>));
     expect(host.querySelector('output[aria-label="Device code"]')?.textContent).toBe("ABCD-1234");
     expect(host.querySelector('a[aria-label="Open sign-in page"]')?.getAttribute("href")).toBe("https://example.test/device");
     expect(host.querySelector('button[aria-label="Copy device code"]')).not.toBeNull();
+    expect(host.querySelector('input[aria-label="Sign-in code"]')).toBeNull();
   } finally {await act(async()=>root.unmount());}
 });
 

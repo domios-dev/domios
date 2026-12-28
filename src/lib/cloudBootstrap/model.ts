@@ -94,6 +94,7 @@ export interface RemoteRuntimeLoginReply {
   authentication?: AgentRuntimeState["authentication"];
   apiKeyMethods?: AgentRuntimeState["apiKeyMethods"];
   loginBinding?: AgentRuntimeState["loginBinding"];
+  loginIdentity?: AgentRuntimeState["loginIdentity"];
   codeSubmission?: AgentRuntimeState["codeSubmission"];
 }
 
@@ -114,7 +115,8 @@ export function mergeRemoteRuntimeLoginReply(
     if (typeof reply.loginBinding.epoch === "number") next.epoch = reply.loginBinding.epoch;
   }
   if (reply.codeSubmission !== undefined) next.codeSubmission = reply.codeSubmission;
-  if (next.login?.status === "completed") {
+  if (reply.loginIdentity !== undefined) next.loginIdentity = reply.loginIdentity;
+  if (next.login?.status === "completed" && reply.state?.auth !== "signedOut") {
     next.auth = "signedIn";
     next.state = "loaded";
   }
