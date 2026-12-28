@@ -83,6 +83,24 @@ export function describeSchedule(cron: string): string {
   return cron;
 }
 
+export function describeLocalSchedule(cron: string, nextRun: number | null | undefined, timeZone?: string): string {
+  const parts = cron.trim().split(/\s+/);
+  if (parts.length !== 5) return describeSchedule(cron);
+  if (!nextRun || !Number.isFinite(nextRun)) return cron;
+  const [minute, hour, day, month, weekday] = parts;
+  if (!wholeNumberInRange(minute, 0, 59) || !wholeNumberInRange(hour, 0, 23) || day !== "*" || month !== "*") return describeSchedule(cron);
+  const date = new Date(nextRun);
+  const clock = new Intl.DateTimeFormat(getLocale(), { timeZone, hour: "numeric", minute: "2-digit", hourCycle: "h23" }).formatToParts(date);
+  const localHour = clock.find(part => part.type === "hour")?.value ?? hour;
+  const localMinute = clock.find(part => part.type === "minute")?.value ?? minute;
+  if (weekday === "*") return t("Daily at {hour}:{min}", { hour: String(Number(localHour)), min: localMinute });
+  if (wholeNumberInRange(weekday, 0, 7)) return t("Every {weekday} at {hour}:{min}", {
+    weekday: new Intl.DateTimeFormat(getLocale(), { timeZone, weekday: "short" }).format(date),
+    hour: String(Number(localHour)), min: localMinute,
+  });
+  return describeSchedule(cron);
+}
+
 export function timeAgo(ts: number): string {
   return formatAge(ts, Date.now());
 }

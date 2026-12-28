@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 import { CalendarClock, Pause, Pencil, Play, Square } from "lucide-react";
-import { describeSchedule, formatFuture } from "../../../lib/formatters";
+import { describeLocalSchedule, formatFuture } from "../../../lib/formatters";
 import type { InventoryOperation, Service } from "../types";
 import type { CronRunInfo } from "../../../lib/types";
 import { CRON_DANGER, CRON_DANGER_TONE, CRON_LABEL, CRON_PILL, CRON_PRIMARY, CronCard, runOutcomeLabel, runStatusLabel, Unavailable } from "./parts";
@@ -37,7 +37,7 @@ export function CronScheduleCard(props: CronScheduleCardProps) {
   const { service, busy, running, editing, scheduleInput, toggleOperation, can, reason } = props;
   const nextRun = service.next_run ? formatFuture(service.next_run, true) : t("Not scheduled");
   return <CronCard label={t("Schedule")} icon={<CalendarClock size={14} />} aside={<Status enabled={service.enabled} live={running && service.last_run_status ? runStatusLabel(service.last_run_status) : null} />}>
-    <p className="ct-job-section__lead">{service.schedule ? describeSchedule(service.schedule) : t("Schedule not set")}</p>
+    <p className="ct-job-section__lead">{service.schedule ? describeLocalSchedule(service.schedule, service.next_run) : t("Schedule not set")}</p>
     <dl className="ct-detail__lane">
       <div><dt>Next run</dt><dd>{nextRun}</dd></div>
       <div><dt>Last run</dt><dd>{!service.last_run_status ? t("Not recorded")

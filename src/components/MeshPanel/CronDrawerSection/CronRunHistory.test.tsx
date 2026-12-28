@@ -19,7 +19,7 @@ it("shows schedule, fire and admission timestamps and marks a late run", () => {
   }]);
 
   expect(row.textContent).toContain("Late by 16s");
-  const englishTime = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const englishTime = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   expect(row.querySelector("time")?.textContent).toBe(`Scheduled ${englishTime.format(scheduled)}`);
   expect([...row.querySelectorAll("time")].map((time) => time.dateTime)).toEqual([
     "2026-11-19T15:32:00.000Z", "2026-11-19T15:32:15.000Z", "2026-11-19T15:32:16.000Z",

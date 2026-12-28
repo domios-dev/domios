@@ -1,4 +1,4 @@
-import { describeSchedule, formatTime, formatFuture } from "./formatters";
+import { describeSchedule, describeLocalSchedule, formatTime, formatFuture } from "./formatters";
 
 let passed = 0;
 let failed = 0;
@@ -47,6 +47,11 @@ const oneShot = 1792650940309;
 assert("padded epoch-ms schedule reads as a time", describeSchedule(` ${oneShot} `), `at ${formatTime(oneShot)}`);
 assert("short numeric schedule passthrough", describeSchedule("179265094030"), "179265094030");
 assert("formatFuture tomorrow uses the English UI locale", String(/^tomorrow \d{2}:\d{2}\s(AM|PM)$/.test(formatFuture(Date.now() + 25 * 3_600_000))), "true");
+
+assert("daily UTC becomes local winter time", describeLocalSchedule("0 6 * * *", Date.parse("2026-01-05T06:00:00Z"), "Europe/Berlin"), "Daily at 7:00");
+assert("daily UTC follows summer offset", describeLocalSchedule("0 6 * * *", Date.parse("2026-07-06T06:00:00Z"), "Europe/Berlin"), "Daily at 8:00");
+assert("weekly local day can precede UTC day", describeLocalSchedule("0 1 * * 1", Date.parse("2026-01-05T01:00:00Z"), "America/Los_Angeles"), "Every Sun at 17:00");
+assert("weekly local day can follow UTC day", describeLocalSchedule("0 23 * * 1", Date.parse("2026-01-05T23:00:00Z"), "Asia/Tokyo"), "Every Tue at 8:00");
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) throw new Error(`${failed} test(s) failed`);

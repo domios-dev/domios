@@ -1,5 +1,8 @@
 {
   "strings": {
+    "Week {number}": "Неделя {number}",
+    "No files": "Файлы не найдены",
+    "Memory optimizer. Runs nightly as a graph worker inside Memory Panel. Toggle on/off in settings. Cannot be deleted.": "Оптимизация памяти. Запускается каждую ночь в панели памяти. Можно включить или выключить в настройках. Удалить нельзя.",
     "Agent Client Protocol v1 runtime with host-owned launch profiles. See domios docs ACP for profiles, setup, registry and authentication.": "Среда Agent Client Protocol v1 с профилями запуска, которыми управляет Domios. О профилях, настройке, реестре и авторизации: domios docs ACP.",
     "Edited files": "Изменённые файлы",
     "Deleted files": "Удалённые файлы",
@@ -8145,6 +8148,7 @@
     "Could not manage plugins": "Не удалось выполнить действие с плагином"
   },
   "plurals": {
+    "{count} matches": {"one": "{count} совпадение", "few": "{count} совпадения", "many": "{count} совпадений", "other": "{count} совпадения"},
     "(+{count} more task)|(+{count} more tasks)": {
       "one": "(ещё {count} задача)",
       "few": "(ещё {count} задачи)",
