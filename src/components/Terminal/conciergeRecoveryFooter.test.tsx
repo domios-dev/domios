@@ -11,6 +11,7 @@ import { takeNeighborFocus } from "../Neighbors/neighborFocus";
 import { TabContent } from "./TabContent";
 import { TabFailureNotice } from "./TabFailureNotice";
 import { SessionResumeRecovery } from "./recovery/SessionResumeRecovery";
+import { openChatStatus } from "./chatStatus.testSupport";
 
 vi.mock("../../hooks/useAgentProviders", () => ({ useAgentProviders: () => ({ providers: [], loading: false, error: null }) }));
 vi.mock("./TerminalTab", async () => {
@@ -178,7 +179,7 @@ it.each(NEIGHBOR_WAKE_CASES)("explains $code in plain words across describeError
   }
 });
 
-it("keeps one footer row per state on concierge tabs: hides model/Sleeping chips while recovery is active and restores them once cleared", async () => {
+it("keeps one status control on concierge tabs: recovery replaces model/Sleeping details and clears without replacing the control", async () => {
   __setListenForTest(async () => () => {});
   __setInvokeForTest(<T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
     if (command === "chat_start") {
@@ -219,6 +220,7 @@ it("keeps one footer row per state on concierge tabs: hides model/Sleeping chips
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
+  let statusTrigger: HTMLButtonElement | null = null;
 
   const renderTab = async (next: Tab) => {
     currentTab = next;
@@ -233,16 +235,21 @@ it("keeps one footer row per state on concierge tabs: hides model/Sleeping chips
         </MuxStateStoreContext.Provider>,
       );
     });
+    const controls = host.querySelectorAll<HTMLButtonElement>('button[aria-label^="Chat status"]');
+    expect(controls).toHaveLength(1);
+    if (statusTrigger) expect(controls[0]).toBe(statusTrigger);
+    statusTrigger = controls[0];
   };
 
   try {
-    // 1. Asleep / resuming (no recovery active): status row is shown, no active recovery dock.
+    // Asleep status and model identity remain reachable through the shared control.
     await renderTab({ ...baseConcierge, frozen: true, agent_booting: true, boot_stage: "agent_launching" });
-    expect(host.querySelector(".ct-recovery[data-active]")).toBeNull();
-    expect(host.querySelector(".ct-composer-status")).not.toBeNull();
-    expect(host.querySelector(".ct-composer-status")?.textContent).toContain("Sleeping");
+    let details = await openChatStatus(host);
+    expect(details.querySelector('[data-testid="session-resume-recovery"]')).toBeNull();
+    expect(details.textContent).toContain("Sleeping");
+    expect(details.textContent).toContain("Sonnet 4.6");
 
-    // 2. Refused wake (waiting for Neighbors status): recovery row shows alone, model/Sleeping chips are absent.
+    // Recovery replaces those details without adding a second control or editable input.
     await renderTab({
       ...baseConcierge,
       frozen: true,
@@ -250,14 +257,17 @@ it("keeps one footer row per state on concierge tabs: hides model/Sleeping chips
       boot_stage: "spawn_failed",
       boot_failure_reason: "receiver_status_unknown: Receiving status is not known yet; refresh before choosing",
     });
-    const activeRecovery = host.querySelector(".ct-recovery[data-active]");
+    details = await openChatStatus(host);
+    const activeRecovery = details.querySelector('[data-testid="session-resume-recovery"]');
     expect(activeRecovery).not.toBeNull();
     expect(activeRecovery?.textContent).toContain("Waiting for Neighbors status");
     expect(activeRecovery?.textContent).not.toContain("receiver_status_unknown");
-    expect(host.querySelector(".ct-composer-status")).toBeNull();
+    expect(details.textContent).not.toContain("Sleeping");
+    expect(details.textContent).not.toContain("Sonnet 4.6");
+    expect(host.querySelector("textarea, [contenteditable=true]")).toBeNull();
     expect(host.querySelector('[aria-label="Concierge management"]')?.textContent).toContain("Concierge for");
 
-    // 3. Refused wake (missing permissions): still one row, no floating status chips.
+    // Missing permissions uses the same popup and keeps its concrete recovery action.
     await renderTab({
       ...baseConcierge,
       frozen: true,
@@ -265,10 +275,14 @@ it("keeps one footer row per state on concierge tabs: hides model/Sleeping chips
       boot_stage: "spawn_failed",
       boot_failure_reason: "neighbor_restore_grant_required: missing grant",
     });
-    expect(host.querySelector(".ct-recovery[data-active]")?.textContent).toContain("Waiting for neighbor permissions");
-    expect(host.querySelector(".ct-composer-status")).toBeNull();
+    details = await openChatStatus(host);
+    expect(details.querySelectorAll('[data-testid="session-resume-recovery"]')).toHaveLength(1);
+    expect(details.textContent).toContain("Waiting for neighbor permissions");
+    expect(details.querySelector('button[aria-label="Review concierge access"]')).not.toBeNull();
+    expect(details.textContent).not.toContain("Sleeping");
+    expect(details.textContent).not.toContain("Sonnet 4.6");
 
-    // 4. Generic failed wake: still one row, no floating status chips.
+    // A generic wake failure also leaves only its one recovery in the popup.
     await renderTab({
       ...baseConcierge,
       frozen: true,
@@ -276,10 +290,13 @@ it("keeps one footer row per state on concierge tabs: hides model/Sleeping chips
       boot_stage: "spawn_failed",
       boot_failure_reason: "opaque-wake-failure",
     });
-    expect(host.querySelector(".ct-recovery[data-active]")?.textContent).toContain("This session didn't resume");
-    expect(host.querySelector(".ct-composer-status")).toBeNull();
+    details = await openChatStatus(host);
+    expect(details.querySelectorAll('[data-testid="session-resume-recovery"]')).toHaveLength(1);
+    expect(details.textContent).toContain("This session didn't resume");
+    expect(details.textContent).not.toContain("Sleeping");
+    expect(details.textContent).not.toContain("Sonnet 4.6");
 
-    // 5. Recovered / awake: recovery clears and the status row returns cleanly.
+    // Recovery clears and restores model identity in the same status control.
     await renderTab({
       ...baseConcierge,
       frozen: false,
@@ -287,11 +304,11 @@ it("keeps one footer row per state on concierge tabs: hides model/Sleeping chips
       boot_stage: "agent_ready",
       boot_failure_reason: undefined,
     });
-    expect(host.querySelector(".ct-recovery[data-active]")).toBeNull();
-    expect(host.querySelector(".ct-composer-status")).not.toBeNull();
+    details = await openChatStatus(host);
+    expect(details.querySelector('[data-testid="session-resume-recovery"]')).toBeNull();
+    expect(details.textContent).toContain("Sonnet 4.6");
 
-    // 6. Awake concierge blocked on personal subscription: renders inside RecoveryDock (above wallpaper),
-    // hides floating status chips, uses declared provider name, and wires Change agent + Account settings.
+    // Auth recovery is visible directly, with exact Change agent and Account settings targets.
     const openedPanels: string[] = [];
     const onOpenPanel = (event: Event) => {
       const panel = (event as CustomEvent<{ panel?: string }>).detail?.panel;
@@ -323,15 +340,16 @@ it("keeps one footer row per state on concierge tabs: hides model/Sleeping chips
           },
         },
       });
-      const dock = host.querySelector(".ct-recovery[data-active]");
-      expect(dock).not.toBeNull();
-      const card = dock?.querySelector('[data-testid="chat-auth-blocked"]');
+      const trigger = host.querySelector<HTMLButtonElement>('button[aria-label^="Chat status"]')!;
+      if (trigger.getAttribute("aria-expanded") === "true") await act(async () => trigger.click());
+      expect(document.querySelector('[role="dialog"][aria-label="Chat status"]')).toBeNull();
+      const card = host.querySelector('[data-testid="chat-auth-blocked"]');
       expect(card).not.toBeNull();
       expect(host.querySelectorAll('[data-testid="chat-auth-blocked"]').length).toBe(1);
       expect(card?.textContent).toContain("This concierge can't answer with your personal Opaque Harness subscription");
       expect(card?.textContent).toContain("Choose an API key or another agent for it.");
       expect(card?.textContent).not.toContain("This account can't be used in this tab");
-      expect(host.querySelector(".ct-composer-status")).toBeNull();
+      expect(host.querySelector('[aria-label="Concierge management"]')?.textContent).not.toContain("Sonnet 4.6");
 
       const buttons = Array.from(card!.querySelectorAll<HTMLButtonElement>("button"));
       const changeAgent = buttons.find((button) => button.textContent?.trim() === "Change agent");

@@ -37,6 +37,7 @@ import { AgentStateIndicator } from "./AgentStateIndicator";
 import { tabActivity } from "../../lib/tabActivity";
 import type { Tab } from "../../lib/types";
 import { useChatSession } from "./useChatSession";
+import { openDeliveryActions } from "./chatStatus.testSupport";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -422,10 +423,10 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
         expect(failedIdx).toBeGreaterThan(prevIdx);
         const failedBubble = host.querySelector('[data-message-id="old-codex-failed"]')!;
         expect(failedBubble).not.toBeNull();
-        const trigger = failedBubble.querySelector<HTMLButtonElement>('[role="status"] button')!;
-        expect(trigger).not.toBeNull();
-        await act(async () => { trigger.click(); });
-        const retryBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === "Retry");
+        await openDeliveryActions(failedBubble);
+        const menu = document.querySelector('[role="menu"][aria-label="Message actions"]')!;
+        expect(menu.textContent).toContain("Not delivered: the agent did not start.");
+        const retryBtn = [...menu.querySelectorAll("button")].find((b) => b.textContent === "Retry");
         expect(retryBtn).toBeDefined();
         await act(async () => { retryBtn!.click(); });
         expect(retriedIds).toEqual(["old-codex-failed"]);
@@ -901,9 +902,10 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     expect(canRetryChatSend(freshSend)).toBe(true);
     const freshBubble = host.querySelector('[data-message-id="fresh-failed-now"]')!;
     expect(freshBubble).not.toBeNull();
-    const trigger = freshBubble.querySelector<HTMLButtonElement>('[role="status"] button')!;
-    await act(async () => { trigger.click(); });
-    const retryBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === "Retry");
+    await openDeliveryActions(freshBubble);
+    const menu = document.querySelector('[role="menu"][aria-label="Message actions"]')!;
+    expect(menu.textContent).toMatch(/Not (?:sent|delivered)/);
+    const retryBtn = [...menu.querySelectorAll("button")].find((b) => b.textContent === "Retry");
     expect(retryBtn).toBeDefined();
     await act(async () => { retryBtn!.click(); });
     expect(retriedIds).toEqual(["fresh-failed-now"]);
