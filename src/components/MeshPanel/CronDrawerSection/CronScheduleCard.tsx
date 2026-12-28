@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 import { CalendarClock, Pause, Pencil, Play, Square } from "lucide-react";
-import { describeSchedule, formatFuture } from "../../../lib/formatters";
+import { describeLocalSchedule, formatFuture } from "../../../lib/formatters";
 import type { InventoryOperation, Service } from "../types";
 import type { CronRunInfo } from "../../../lib/types";
 import { CRON_DANGER, CRON_DANGER_TONE, CRON_LABEL, CRON_PILL, CRON_PRIMARY, CronCard, runOutcomeLabel, runStatusLabel, Unavailable } from "./parts";
@@ -35,14 +35,15 @@ function Status({ enabled, live }: { enabled: boolean; live: string | null }) {
 
 export function CronScheduleCard(props: CronScheduleCardProps) {
   const { service, busy, running, editing, scheduleInput, toggleOperation, can, reason } = props;
+  const sourceZone = "schedule_tz" in service && typeof service.schedule_tz === "string" ? service.schedule_tz : undefined;
   const nextRun = service.next_run ? formatFuture(service.next_run, true) : t("Not scheduled");
   return <CronCard label={t("Schedule")} icon={<CalendarClock size={14} />} aside={<Status enabled={service.enabled} live={running && service.last_run_status ? runStatusLabel(service.last_run_status) : null} />}>
-    <p className="ct-job-section__lead">{service.schedule ? describeSchedule(service.schedule) : t("Schedule not set")}</p>
+    <p className="ct-job-section__lead">{service.schedule ? describeLocalSchedule(service.schedule, sourceZone, Date.now(), Intl.DateTimeFormat().resolvedOptions().timeZone) : t("Schedule not set")}</p>
     <dl className="ct-detail__lane">
-      <div><dt>Next run</dt><dd>{nextRun}</dd></div>
-      <div><dt>Last run</dt><dd>{!service.last_run_status ? t("Not recorded")
+      <div><dt>{t("Next run")}</dt><dd>{nextRun}</dd></div>
+      <div><dt>{t("Last run")}</dt><dd>{!service.last_run_status ? t("Not recorded")
         : props.lastRun?.status === service.last_run_status ? runOutcomeLabel(props.lastRun) : runStatusLabel(service.last_run_status)}</dd></div>
-      {!editing && <div><dt>Expression</dt><dd className="flex flex-wrap items-center gap-2">
+      {!editing && <div><dt>{t("Expression")}</dt><dd className="flex flex-wrap items-center gap-2">
         <code className="ct-detail__mono">{service.schedule ?? "—"}</code>
         <button type="button" onClick={props.onEdit} disabled={busy || !can("update_schedule")} className={CRON_PILL} title={reason("update_schedule") ?? t("Edit schedule")}><Pencil size={12} aria-hidden="true" /><span>Edit</span></button>
       </dd></div>}

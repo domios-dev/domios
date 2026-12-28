@@ -83,6 +83,70 @@ export function describeSchedule(cron: string): string {
   return cron;
 }
 
+function zoneCalendar(at: number, timeZone: string): number[] {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(at);
+  return ["year", "month", "day", "hour", "minute"].map(type => Number(parts.find(part => part.type === type)?.value));
+}
+
+function calendarStamp([year, month, day, hour, minute]: number[]): number {
+  return Date.UTC(year, month - 1, day, hour, minute);
+}
+
+function nominalInstant(calendar: number[], zone: string): number | null {
+  const nominal = calendarStamp(calendar);
+  let instant = nominal;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const correction = nominal - calendarStamp(zoneCalendar(instant, zone));
+    if (correction === 0) return instant;
+    instant += correction;
+  }
+  return null;
+}
+
+export function describeLocalSchedule(cron: string, sourceZone: string | null | undefined, now: number, viewerZone: string): string {
+  const parts = cron.trim().split(/\s+/);
+  if (parts.length !== 5) return describeSchedule(cron);
+  const [minute, hour, day, month, weekday] = parts;
+  if (hour === "*" || hour.startsWith("*/")) return describeSchedule(cron);
+  if (sourceZone === "") sourceZone = "UTC";
+  if (!sourceZone || !wholeNumberInRange(minute, 0, 59) || !wholeNumberInRange(hour, 0, 23) || day !== "*" || month !== "*") return cron;
+  const days = weekday === "*" ? [] : weekday.split(",").flatMap(value => {
+    const range = /^([0-7])-([0-7])$/.exec(value);
+    return range && Number(range[1]) <= Number(range[2])
+      ? Array.from({ length: Number(range[2]) - Number(range[1]) + 1 }, (_, index) => String(Number(range[1]) + index)) : [value];
+  });
+  if (days.some(value => !wholeNumberInRange(value, 0, 7))) return cron;
+  try {
+    const [year, sourceMonth, sourceDay] = zoneCalendar(now, sourceZone);
+    const today = Date.UTC(year, sourceMonth - 1, sourceDay);
+    const sourceWeekday = new Date(today).getUTCDay();
+    const requestedDays = days.length ? [...new Set(days.map(value => Number(value) % 7))] : [sourceWeekday];
+    const groups = new Map<string, { hour: string; min: string; weekdays: string[] }>();
+    for (const requested of requestedDays) {
+      let date = new Date(today + ((requested - sourceWeekday + 7) % 7) * 86_400_000);
+      let instant = nominalInstant([date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), Number(hour), Number(minute)], sourceZone);
+      if (instant !== null && instant <= now) {
+        date = new Date(date.getTime() + (days.length ? 7 : 1) * 86_400_000);
+        instant = nominalInstant([date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), Number(hour), Number(minute)], sourceZone);
+      }
+      if (instant === null) return cron;
+      const local = zoneCalendar(instant, viewerZone);
+      const localHour = String(local[3]);
+      const localMinute = String(local[4]).padStart(2, "0");
+      if (!days.length) return t("Daily at {hour}:{min}", { hour: localHour, min: localMinute });
+      const key = `${localHour}:${localMinute}`;
+      const group = groups.get(key) ?? { hour: localHour, min: localMinute, weekdays: [] };
+      group.weekdays.push(new Intl.DateTimeFormat(getLocale(), { timeZone: viewerZone, weekday: "short" }).format(instant));
+      groups.set(key, group);
+    }
+    return [...groups.values()].map(group => t("Every {weekday} at {hour}:{min}", {
+      weekday: new Intl.ListFormat(getLocale(), { type: "conjunction", style: "short" }).format(group.weekdays), hour: group.hour, min: group.min,
+    })).join(" · ");
+  } catch {
+    return cron;
+  }
+}
+
 export function timeAgo(ts: number): string {
   return formatAge(ts, Date.now());
 }

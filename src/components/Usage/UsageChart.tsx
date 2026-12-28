@@ -1,3 +1,5 @@
+import { useChartWidth } from "./useChartWidth";
+import { getLocale, t } from "../../i18n";
 import { useState } from "react";
 import { cumByBucket, findOverspendIndex, type Bucket, type CycleRange } from "./cycle";
 import { BarTooltip, type BarHover } from "./BarTooltip";
@@ -29,7 +31,7 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
   const niceMax = tickCount * step;
   const overspendIdx = showProjection ? findOverspendIndex(buckets, usedPct) : -1;
   const cum = cumByBucket(buckets, usedPct);
-  const chartW = 680;
+  const { ref, width: chartW } = useChartWidth();
   const innerW = chartW - PAD_LEFT - PAD_RIGHT;
   const innerH = CHART_H - PAD_TOP - PAD_BOTTOM;
   const slot = buckets.length > 0 ? innerW / buckets.length : 0;
@@ -37,7 +39,7 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
   const ticks = Array.from({ length: tickCount + 1 }, (_, index) => index * step);
 
   return (
-    <div className="ct-usage-chart-wrap">
+    <div ref={ref} className="ct-usage-chart-wrap">
       <div className="ct-usage-chart-head">
         <span className="ct-usage-chart-title">
           <span className="swatch" style={{ background: color }} />
@@ -52,7 +54,7 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
             return <line key={i} x1={PAD_LEFT} y1={y} x2={chartW - PAD_RIGHT} y2={y} opacity={i === 0 ? 1 : 0.4} />;
           })}
         </g>
-        <g fontFamily="JetBrains Mono, monospace" fontSize={8.5} fill="var(--ct-muted)">
+        <g fontFamily="var(--ct-font-ui)" fontSize={12} fill="var(--ct-muted)">
           {ticks.map((t, i) => {
             const y = PAD_TOP + innerH - (t / niceMax) * innerH;
             return (
@@ -155,25 +157,16 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
                     strokeDasharray="2 2"
                     opacity={0.5}
                   />
-                  <rect
-                    x={cx - 28}
-                    y={PAD_TOP + 1}
-                    width={56}
-                    height={13}
-                    rx={3}
-                    fill="var(--u-danger)"
-                    opacity={0.85}
-                  />
                   <text
                     x={cx}
-                    y={PAD_TOP + 10}
+                    y={PAD_TOP + 13}
                     textAnchor="middle"
-                    fontFamily="JetBrains Mono, monospace"
-                    fontSize={8.5}
+                    fontFamily="var(--ct-font-ui)"
+                    fontSize={12}
                     fontWeight={600}
-                    fill="white"
+                    fill="var(--u-danger)"
                   >
-                    overspend
+                    {t("Overspend")}
                   </text>
                 </g>
               )}
@@ -181,19 +174,19 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
                 x={cx}
                 y={CHART_H - 14}
                 textAnchor="middle"
-                fontFamily="JetBrains Mono, monospace"
-                fontSize={8.5}
+                fontFamily="var(--ct-font-ui)"
+                fontSize={12}
                 fill="var(--ct-muted)"
               >
-                {b.label}
+                {b.label.startsWith("W") && /^W\d+$/.test(b.label) ? t("Week {number}", { number: b.label.slice(1) }) : new Date(b.start).toLocaleDateString(getLocale(), b.end - b.start > 27 * 86_400_000 ? { month: "short" } : { weekday: "short" }).replace(/\.$/, "")}
               </text>
               {labelVal != null && labelVal >= 0.5 && (
                 <text
                   x={cx}
                   y={actualY - 3}
                   textAnchor="middle"
-                  fontFamily="JetBrains Mono, monospace"
-                  fontSize={8.5}
+                  fontFamily="var(--ct-font-ui)"
+                  fontSize={12}
                   fill={color}
                   fontWeight={500}
                 >
@@ -205,8 +198,8 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
                   x={cx}
                   y={targetY - 3}
                   textAnchor="middle"
-                  fontFamily="JetBrains Mono, monospace"
-                  fontSize={8.5}
+                  fontFamily="var(--ct-font-ui)"
+                  fontSize={12}
                   fill="var(--ct-muted)"
                   fontWeight={500}
                 >
@@ -231,14 +224,14 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
             />
             <text
               x={chartW - PAD_RIGHT - 4}
-              y={PAD_TOP + 10}
+              y={PAD_TOP + 13}
               textAnchor="end"
-              fontFamily="JetBrains Mono, monospace"
-              fontSize={8.5}
+              fontFamily="var(--ct-font-ui)"
+              fontSize={12}
               fill="var(--u-warn)"
               opacity={0.85}
             >
-              resets {formatResetMoment(resetsAt)}
+              {t("Resets {time}", { time: formatResetMoment(resetsAt) })}
             </text>
           </g>
         )}
@@ -250,7 +243,7 @@ export function UsageChart({ title, color, buckets, showProjection, usedPct, ran
 
 function formatResetMoment(ms: number): string {
   const d = new Date(ms);
-  const date = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+  const date = d.toLocaleDateString(getLocale(), { month: "short", day: "numeric" });
+  const time = d.toLocaleTimeString(getLocale(), { hour: "2-digit", minute: "2-digit", hour12: false });
   return `${date} ${time}`;
 }
