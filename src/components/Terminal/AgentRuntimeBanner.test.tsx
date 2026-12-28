@@ -70,8 +70,11 @@ it("shows the sign-in card for a launch blocked on a profile secret before an ag
     expect(host.querySelector('[role="group"][aria-label="Sign in to Fixture"]')).toBeNull();
     await act(async () => root.render(<RuntimeLoginActions tabId="owned" state={state} onCheck={retry} variant="center" />));
     expect(host.querySelector('[role="group"][aria-label="Sign in to Fixture"]')).not.toBeNull();
-    expect(host.querySelector('[role="status"][aria-label="Required credentials"]')?.textContent).toContain("domios:provider:fixture:key");
-    const check = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "I already signed in");
+    const otherWays = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "Other ways")!;
+    await act(async () => otherWays.click());
+    const choices = document.querySelector('[role="dialog"][aria-label="Other ways"]')!;
+    expect(choices.querySelector('[role="status"][aria-label="Required credentials"]')?.textContent).toContain("domios:provider:fixture:key");
+    const check = Array.from(choices.querySelectorAll("button")).find(button => button.textContent === "Already signed in?");
     await act(async () => check!.click()); expect(retry).toHaveBeenCalledTimes(1);
   } finally {await act(async () => root.unmount()); host.remove();}
 });

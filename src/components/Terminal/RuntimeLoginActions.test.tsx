@@ -29,6 +29,11 @@ async function enterCode(host:HTMLElement,value:string) {
   const input=host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')!;
   await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,value);input.dispatchEvent(new Event("input",{bubbles:true}));});
 }
+async function openOtherWays(host: HTMLElement) {
+  const trigger = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "Other ways")!;
+  await act(async () => trigger.click());
+  return document.querySelector<HTMLElement>('[role="dialog"][aria-label="Other ways"]')!;
+}
 
 it("authoritative return supersedes stale A with completed or B and clears code typed for A",async()=>{
   const visibility=vi.spyOn(document,"visibilityState","get");
@@ -146,7 +151,7 @@ it("keeps the same pending code flow after mail/Safari return and restores it af
     expect(daemon.peer).toHaveBeenLastCalledWith("peer");
     expect(host.querySelector('input[aria-label="Sign-in code"]')).not.toBeNull();
     expect(host.textContent).toContain("Copy link");
-    expect(host.textContent).toContain("15 minutes");
+    expect(host.textContent).toContain("You can leave this screen, the sign-in stays open.");
     expect(bridge.invoke).not.toHaveBeenCalled();
     await act(async()=>root.unmount());
     root=createRoot(host);
@@ -194,7 +199,7 @@ it("starts browser login once, opens the native browser, and renders the device 
   bridge.openUrl.mockResolvedValue(undefined);
   try {
     await act(async()=>root.render(<RuntimeLoginActions tabId="owned" state={state}/>));
-    const button=Array.from(host.querySelectorAll("button")).find(button=>button.textContent === "Continue in browser")!;
+    const button=Array.from(host.querySelectorAll("button")).find(button=>button.textContent === "Sign in")!;
     await act(async()=>{button.click();button.click();});
     expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith("agent_runtime_login",{tabId:"owned",request:{method:"browser"}});
     await act(async()=>resolve({login:{status:"pending",url:"https://example.test/login"}}));
@@ -213,10 +218,12 @@ it("requests one phone notification for a remote tab without opening a local bro
   const host=document.createElement("div");const root=createRoot(host);
   try {
     await act(async()=>root.render(<RuntimeLoginActions tabId="mesh:opaque-peer/owned" state={{state:"loginPending",epoch:1,login:{status:"pending",loginId:"opaque-id",url:"https://example.invalid/opaque-path",userCode:"opaque-token"}}}/>));
-    const button=Array.from(host.querySelectorAll("button")).find(button=>button.textContent === "Send to my phone")!;
+    const choices = await openOtherWays(host);
+    const button=Array.from(choices.querySelectorAll("button")).find(button=>button.textContent === "Send to my phone")!;
     await act(async()=>{button.click();button.click();});
     expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith("agent_runtime_login",{tabId:"mesh:opaque-peer/owned",request:{action:"notify",loginId:"opaque-id"}});
-    expect(button.disabled).toBe(true);
+    const updatedChoices = await openOtherWays(host);
+    expect(Array.from(updatedChoices.querySelectorAll("button")).find(button=>button.textContent === "Notification requested")?.disabled).toBe(true);
     expect(bridge.openUrl).not.toHaveBeenCalled();
   } finally {await act(async()=>root.unmount());}
 });
@@ -259,7 +266,8 @@ it("renders declared authentication methods and submits only an available method
     expect(group).not.toBeNull();
     // No raw state word in the card.
     expect(host.querySelector('output[aria-label="Authentication state"]')).toBeNull();
-    const buttons=Array.from(group!.querySelectorAll("button"));
+    const choices = await openOtherWays(host);
+    const buttons=Array.from(choices.querySelectorAll("button"));
     const terminal=buttons.find(button=>button.textContent === "Terminal sign-in")!;
     expect(terminal.disabled).toBe(true);
     expect(terminal.getAttribute("aria-description")).toBe("Unsupported extra challenge");
@@ -280,7 +288,8 @@ it("asks for a key before a key-taking declared method and sends both together",
   ]}};
   try {
     await act(async()=>root.render(<RuntimeLoginActions tabId="owned" state={state}/>));
-    const method=Array.from(host.querySelectorAll("button")).find(button=>button.textContent === "Key sign-in")!;
+    const choices = await openOtherWays(host);
+    const method=Array.from(choices.querySelectorAll("button")).find(button=>button.textContent === "Key sign-in")!;
     await act(async()=>method.click());
     expect(bridge.invoke).not.toHaveBeenCalled();
     const input=host.querySelector<HTMLInputElement>('input[aria-label="API key"]')!;
@@ -316,12 +325,14 @@ it("drops old sign-in results and secret input when the runtime binding changes"
   ]}};
   try {
     await act(async()=>root.render(<RuntimeLoginActions tabId="owned" state={state}/>));
-    await act(async()=>Array.from(host.querySelectorAll("button")).find(button=>button.textContent==="Browser method")!.click());
+    const choices = await openOtherWays(host);
+    await act(async()=>Array.from(choices.querySelectorAll("button")).find(button=>button.textContent==="Browser method")!.click());
     const fresh={...state,epoch:2,loginBinding:{nonce:"new-nonce",epoch:2}};
     await act(async()=>root.render(<RuntimeLoginActions tabId="owned" state={fresh}/>));
     await act(async()=>finish({login:{status:"pending",url:"https://example.test/old-account"}}));
     expect(bridge.openUrl).not.toHaveBeenCalled();
-    const key=Array.from(host.querySelectorAll("button")).find(button=>button.textContent==="Key method")!;
+    const freshChoices = await openOtherWays(host);
+    const key=Array.from(freshChoices.querySelectorAll("button")).find(button=>button.textContent==="Key method")!;
     expect(key.disabled).toBe(false);
     await act(async()=>key.click());
     const input=host.querySelector<HTMLInputElement>('input[aria-label="API key"]')!;
@@ -346,7 +357,12 @@ it("submits a challenge code once and allows cancellation while its callback is 
     login:{status:"pending",loginId:"host-login",url:"https://example.test/login",codeInput:true,instructions:"Challenge instructions"}};
   try {
     await act(async()=>root.render(<RuntimeLoginActions tabId="owned" state={state}/>));
-    expect(host.textContent).toContain("Challenge instructions");
+    const choices = await openOtherWays(host);
+    expect(choices.textContent).toContain("Challenge instructions");
+    const instructions = Array.from(choices.querySelectorAll("summary")).find(summary => summary.textContent === "Sign-in instructions")!;
+    await act(async () => instructions.click());
+    expect(instructions.parentElement?.hasAttribute("open")).toBe(true);
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!.click());
     const input=host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')!;
     expect(input.type).toBe("password");
     await act(async()=>{
@@ -375,7 +391,8 @@ it("keeps a remote key method disabled with an accessible explanation", async ()
     await act(async()=>root.render(<RuntimeLoginActions tabId="mesh:peer/owned" state={{state:"loginPending",epoch:1,authentication:{state:"needs_auth",methods:[
       {id:"opaque-key",name:"Key method",available:true,input:"apiKey"},
     ]}}}/>));
-    const button=Array.from(host.querySelectorAll("button")).find(button=>button.textContent==="Key method")!;
+    const choices = await openOtherWays(host);
+    const button=Array.from(choices.querySelectorAll("button")).find(button=>button.textContent==="Key method")!;
     expect(button.disabled).toBe(true);
     expect(button.getAttribute("aria-description")).toBeTruthy();
     await act(async()=>button.click());
@@ -449,7 +466,7 @@ it("renders remote sign-in card, opens link in owner browser, and submits masked
   };
   try {
     await act(async () => root.render(<RuntimeLoginActions tabId={remoteTabId} providerId="claude" state={state} />));
-    expect(host.querySelector('output[aria-label="Sign-in status"]')?.getAttribute("data-login-status")).toBe("pending");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("Finish signing in on the page you opened.");
     const link = host.querySelector<HTMLAnchorElement>('a[aria-label="Open sign-in page"]')!;
     await act(async () => { link.click(); });
     expect(bridge.openUrl).toHaveBeenCalledExactlyOnceWith("https://claude.ai/oauth/authorize?state=remote-flow-9");
@@ -466,7 +483,7 @@ it("renders remote sign-in card, opens link in owner browser, and submits masked
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
     expect(input.value).toBe("");
-    expect(host.querySelector('output[aria-label="Sign-in status"]')?.getAttribute("data-login-status")).toBe("submitted");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("Checking your code. This may take a moment.");
     expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith("agent_runtime_login", {
       tabId: remoteTabId,
       request: {
@@ -485,7 +502,7 @@ it("renders remote sign-in card, opens link in owner browser, and submits masked
       },
     });
     await act(async () => resolveSubmit({ outcome: "accepted", login: state.login }));
-    expect(host.querySelector('output[aria-label="Sign-in status"]')?.getAttribute("data-login-status")).toBe("accepted");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("Checking your code. This may take a moment.");
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')?.disabled).toBe(true);
     expect(host.textContent).not.toContain("remote-pkce-secret");
   } finally {
@@ -526,8 +543,8 @@ it("shows uncertain status on remote code submission uncertainty and prevents re
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => host.querySelector('form[aria-label="Sign-in code"]')!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-    const status = host.querySelector('output[aria-label="Sign-in status"]');
-    expect(status?.getAttribute("data-login-status")).toBe("uncertain");
+    const status = host.querySelector('[role="status"]');
+    expect(status?.textContent).toBe("Still waiting for confirmation. Wait or start again.");
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')?.disabled).toBe(true);
     expect(bridge.invoke).toHaveBeenCalledTimes(1);
     expect(host.textContent).not.toContain("secret-uncertain-code");
@@ -590,8 +607,8 @@ it("preserves uncertain and refused code reasons when a remote card merges updat
     await act(async () =>
       host.querySelector('form[aria-label="Sign-in code"]')!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
     );
-    const status = host.querySelector('output[aria-label="Sign-in status"]');
-    expect(status?.getAttribute("data-login-status")).toBe("uncertain");
+    const status = host.querySelector('[role="status"]');
+    expect(status?.textContent).toBe("Still waiting for confirmation. Wait or start again.");
     expect(status?.textContent).toContain("Still waiting for confirmation");
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')?.disabled).toBe(true);
   } finally {
@@ -618,13 +635,90 @@ it("preserves uncertain and refused code reasons when a remote card merges updat
     await act(async () =>
       host.querySelector('form[aria-label="Sign-in code"]')!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
     );
-    const status = host.querySelector('output[aria-label="Sign-in status"]');
-    expect(status?.getAttribute("data-login-status")).toBe("pending");
-    expect(host.textContent).toContain("Invalid verification code");
+    const status = host.querySelector('[role="status"]');
+    expect(status?.textContent).toBe("That action didn't finish. Try again or start again.");
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("That action didn't finish");
+    const choices = await openOtherWays(host);
+    expect(choices.textContent).toContain("Invalid verification code");
     expect(host.querySelector('form[aria-label="Sign-in code"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
   }
+});
+
+it("reserves the returned-code controls before the owner read and enables them without stealing focus", async () => {
+  let resolve!: (value: unknown) => void;
+  daemon.read.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  const host = document.createElement("div"), root = createRoot(host);
+  document.body.append(host);
+  const focus = document.createElement("button");
+  document.body.append(focus);
+  focus.focus();
+  try {
+    const state = signinState("late-owner", 1);
+    await act(async () => root.render(<RuntimeLoginActions tabId="mesh:peer/owned" state={{ ...state, login: null }} />));
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')!;
+    expect(input.disabled).toBe(true);
+    expect(host.querySelector('button[aria-label="Submit code"]')).not.toBeNull();
+    expect(host.querySelector('a[aria-label="Open sign-in page"]')).toBeNull();
+    expect(document.activeElement).toBe(focus);
+    await act(async () => resolve(signinReply(state)));
+    expect(host.querySelector('input[aria-label="Sign-in code"]')).toBe(input);
+    expect(input.disabled).toBe(false);
+    expect(document.activeElement).toBe(focus);
+  } finally { await act(async () => root.unmount()); host.remove(); focus.remove(); }
+});
+
+it("keeps restart and cancel reachable through checking and failure without duplicate restart actions", async () => {
+  const pending = signinState("fixed-actions", 1);
+  daemon.read.mockResolvedValue(signinReply(pending));
+  const cancel = vi.fn();
+  const host = document.createElement("div"), root = createRoot(host);
+  const render = (state: AgentRuntimeState) => <RuntimeLoginActions tabId="mesh:peer/owned" state={state} onCancel={cancel} />;
+  try {
+    await act(async () => root.render(render(pending)));
+    await act(async () => root.render(render({ ...pending, loginIdentity: { ...pending.loginIdentity!, revision: 2 },
+      codeSubmission: { loginId: "fixed-actions", status: "accepted" } })));
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')?.disabled).toBe(true);
+    expect(Array.from(host.querySelectorAll("button")).filter(button => button.textContent === "Start again")).toHaveLength(1);
+    const cancelButton = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "Cancel")!;
+    expect(cancelButton.disabled).toBe(false);
+    await act(async () => cancelButton.click());
+    expect(cancel).toHaveBeenCalledTimes(1);
+    await act(async () => root.render(render({ ...pending, loginIdentity: { ...pending.loginIdentity!, revision: 3 },
+      login: { status: "failed", loginId: "fixed-actions", error: "opaque failure" } })));
+    expect(host.querySelector('input[aria-label="Sign-in code"]')).toBeNull();
+    expect(Array.from(host.querySelectorAll("button")).filter(button => button.textContent === "Start again")).toHaveLength(1);
+    expect(Array.from(host.querySelectorAll("button")).find(button => button.textContent === "Cancel")).toBe(cancelButton);
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("We couldn't sign you in. Start again.");
+    expect(host.textContent).not.toContain("opaque failure");
+  } finally { await act(async () => root.unmount()); }
+});
+
+it("keeps the existing replacement confirmation and keyboard path behind Other ways", async () => {
+  const state = { ...signinState("replace-choice", 1), loginChoices: [{ id: "another-method", label: "Another method" }] };
+  daemon.read.mockResolvedValue(signinReply(state));
+  bridge.invoke.mockReset().mockResolvedValue({});
+  const host = document.createElement("div"), root = createRoot(host);
+  document.body.append(host);
+  try {
+    await act(async () => root.render(<RuntimeLoginActions tabId="mesh:peer/owned" state={state} />));
+    const select = async () => {
+      const choices = await openOtherWays(host);
+      await act(async () => Array.from(choices.querySelectorAll("button")).find(button => button.textContent === "Another method")!.click());
+      return host.querySelector('[role="group"][aria-label="Replace the open sign-in?"]')!;
+    };
+    const question = await select();
+    expect(bridge.invoke).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(question.querySelector("button"));
+    const keep = Array.from(question.querySelectorAll("button")).find(button => button.textContent === "Keep current sign-in")!;
+    await act(async () => keep.click());
+    expect(document.activeElement?.textContent).toBe("Other ways");
+    const confirmation = await select();
+    await act(async () => confirmation.querySelector<HTMLButtonElement>("button")!.click());
+    expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith("agent_runtime_login", { tabId: "mesh:peer/owned",
+      request: { action: "replace", methodId: "another-method", ownerConfirmed: true, loginId: "replace-choice", binding: state.loginBinding } });
+  } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
 it("skips redundant sign-in when CLI is authenticated and surfaces plain recovery controls without raw state", async () => {
