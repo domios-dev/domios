@@ -64,19 +64,25 @@ export function unlockPendingChatImage(target: HTMLElement): boolean {
 export function MarkdownImage({ onLoad, onError, className, style, ...props }: ImgHTMLAttributes<HTMLImageElement>) {
   const row = useChatRowUiScope();
   const source = typeof props.src === "string" ? props.src.trim() : "";
-  const key = `${row ?? ""}\0${source}`;
+  const width = Number(props.width);
+  const height = Number(props.height);
+  const givenWidth = style?.width ?? (Number.isFinite(width) && width > 0 ? width : undefined);
+  const givenHeight = style?.height ?? (Number.isFinite(height) && height > 0 ? height : undefined);
+  const exact = givenWidth !== undefined || givenHeight !== undefined;
+  const reservationKey = `${row ?? ""}\0${source}`;
+  const key = `${reservationKey}\0${givenWidth ?? ""}\0${givenHeight ?? ""}\0${style?.aspectRatio ?? ""}`;
   const held = useRef<{ key: string; size: ImageSize | null; exact: boolean; layout: Pick<CSSProperties, "width" | "height" | "aspectRatio"> } | null>(null);
   if (held.current?.key !== key) {
-    const width = Number(props.width);
-    const height = Number(props.height);
-    const known = width > 0 && height > 0 ? { width, height } : rememberedImageSizes.get(source) ?? dataImageSize(source);
-    held.current = { key, size: row ? reservations.reserve(key, known) : known, exact: width > 0 && height > 0,
-      layout: { width: style?.width, height: style?.height, aspectRatio: style?.aspectRatio } };
+    const known = rememberedImageSizes.get(source) ?? dataImageSize(source);
+    const ratio = width > 0 && height > 0 ? width / height : known ? known.width / known.height : 16 / 9;
+    const derivedWidth = givenHeight === undefined ? undefined : typeof givenHeight === "number" ? givenHeight * ratio : `calc(${givenHeight} * ${ratio})`;
+    held.current = { key, size: !exact && row ? reservations.reserve(reservationKey, known) : known, exact,
+      layout: { width: givenWidth ?? derivedWidth, height: givenHeight, aspectRatio: style?.aspectRatio ?? (exact ? ratio : undefined) } };
   }
   const size = held.current.size;
   const layout = held.current.layout;
-  const box = held.current.exact && size
-    ? { width: size.width, ratio: size.width / size.height, minHeight: null }
+  const box = held.current.exact
+    ? { width: size?.width, ratio: size ? size.width / size.height : 16 / 9, minHeight: null }
     : singleImageBox(held.current.size);
   const [failed, setFailed] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
