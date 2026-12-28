@@ -470,6 +470,7 @@ impl ServiceContext {
             crate::service::tab_chat::closed_transcript::forget_evicted(self);
         }
         let pty_ids = close_result?;
+        crate::service::agent_runtime::login::close_cli(self, &canonical_tab_id);
         self.neighbors()
             .forget_neighbor_restore_wake(&canonical_tab_id);
         super::team_template_remote::release_hosting_lease(&canonical_tab_id);

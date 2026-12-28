@@ -1,12 +1,21 @@
 import { describe, expect, it } from "vitest";
 import {
   buildRemoteRuntimeLoginState,
+  mergeRemoteRuntimeLoginReply,
   isWarmConsoleReady,
   partitionProviderCards,
   resolveRemoteLoginTabId,
   summarizeCreatePhases,
 } from "./model";
 import type { CloudBootstrapSnapshot, ProviderSignInCardStatus } from "./types";
+
+it("completed account login preserves an explicit signed-out SDK observation", () => {
+  const state = mergeRemoteRuntimeLoginReply({state:"loginPending",epoch:1,auth:"signedOut"}, {
+    state:{state:"loaded",auth:"signedOut"}, login:{status:"completed",loginId:"account-flow"},
+  });
+  expect(state.auth).toBe("signedOut");
+  expect(state.login?.status).toBe("completed");
+});
 
 function makeSnapshot(
   overrides: Partial<NonNullable<CloudBootstrapSnapshot["warm_bootstrap"]>>,

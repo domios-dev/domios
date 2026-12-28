@@ -60,6 +60,9 @@ fn owns(claim: &Claim, login: Option<&RuntimeLoginState>, context: &RuntimeConte
 }
 
 impl Claim {
+    pub(super) fn method_id(&self) -> &str {
+        &self.method
+    }
     fn begin_callback(
         &mut self,
         login: Option<&RuntimeLoginState>,
@@ -104,6 +107,18 @@ pub(super) fn validate_witness(
     } else {
         Err(RuntimeFailure::Superseded)
     }
+}
+
+fn same_attempt(session: &Session, context: &RuntimeContext, witness: &(String, String)) -> bool {
+    let live = session.context.lock().clone();
+    live.epoch == context.epoch
+        && live.binding_nonce == context.binding_nonce
+        && session
+            .login
+            .lock()
+            .declared
+            .as_ref()
+            .is_some_and(|claim| claim.method == witness.0 && claim.id == witness.1)
 }
 
 pub(super) async fn operate(
@@ -283,6 +298,9 @@ pub(super) async fn operate(
     let secret_str = secret.as_deref().map(String::as_str);
     match run(svc, session, &context, value).await {
         Ok(()) => {
+            if !same_attempt(session, &context, &witness) {
+                return Err("This sign-in has ended. Start again.".into());
+            }
             if is_code_action {
                 let signed_in = *session.auth.lock() == RuntimeAuthState::SignedIn;
                 {
@@ -305,6 +323,9 @@ pub(super) async fn operate(
             show(svc, tab)
         }
         Err(failure) if is_code_action && is_uncertain_code_failure(&failure) => {
+            if !same_attempt(session, &context, &witness) {
+                return Err("This sign-in has ended. Start again.".into());
+            }
             let reason = safe_reason(
                 "Sign-in code delivery is uncertain and was not replayed. Wait for completion or cancel and start a new sign-in.",
                 secret_str,

@@ -55,7 +55,6 @@ impl ServiceContext {
                 (stop.0)(&service, &tab)?;
                 return Ok::<_, String>(true);
             }
-            crate::service::agent_runtime::login::close_cli(&tab);
             Ok::<_, String>(false)
         })
         .await

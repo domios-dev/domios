@@ -453,6 +453,16 @@ fn stamp_binding_installation_id(value: &mut serde_json::Value, installation_id:
             .entry("installationId".to_string())
             .or_insert_with(|| serde_json::Value::String(installation_id.to_owned()));
     }
+    for path in ["/loginIdentity/binding", "/state/loginIdentity/binding"] {
+        if let Some(binding) = value
+            .pointer_mut(path)
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            binding
+                .entry("installationId".to_string())
+                .or_insert_with(|| serde_json::Value::String(installation_id.to_owned()));
+        }
+    }
 }
 
 fn typed_login_refusal(code: &str, reason: &str) -> String {

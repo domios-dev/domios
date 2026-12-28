@@ -1,0 +1,737 @@
+use super::*;
+use tokio::sync::Semaphore;
+
+type Scope = (String, String);
+
+pub(in crate::service::agent_runtime) fn begin_declared_login(
+    session: &Arc<Session>,
+    tab: &str,
+    method: &str,
+) -> Result<(), String> {
+    claim(session, tab)?;
+    let mut state = session.login.lock();
+    state.selected_method = Some(method.into());
+    state.login = Some(RuntimeLoginState {
+        status: RuntimeLoginStatus::Pending,
+        method: Some(RuntimeLoginMethod::Browser),
+        login_id: None,
+        url: None,
+        user_code: None,
+        instructions: Some(
+            "Finish signing in in the agent's sign-in window, then return here.".into(),
+        ),
+        code_input: None,
+        expires_at_ms: Some(now_ms() + 15 * 60 * 1000),
+        error: None,
+    });
+    Ok(())
+}
+
+pub(in crate::service::agent_runtime) fn end_declared_login(
+    session: &Arc<Session>,
+    failed: Option<&str>,
+) {
+    let mut state = session.login.lock();
+    if let Some(login) = state.login.as_mut() {
+        login.status = if failed.is_some() {
+            RuntimeLoginStatus::Failed
+        } else {
+            RuntimeLoginStatus::Completed
+        };
+        login.error = failed.map(str::to_owned);
+        login.instructions = None;
+    }
+    drop(state);
+    forget(session);
+}
+#[derive(Default)]
+struct Accounts {
+    sources: Mutex<HashMap<Scope, Source>>,
+    gates: Mutex<HashMap<Scope, Arc<Semaphore>>>,
+    published: Mutex<HashMap<Scope, Value>>,
+}
+
+struct Source {
+    tab: String,
+    session: Weak<Session>,
+}
+impl Source {
+    fn upgrade(&self) -> Option<Arc<Session>> {
+        self.session.upgrade()
+    }
+}
+
+fn accounts(svc: &ServiceContext) -> &Accounts {
+    svc.ext_or_init(Accounts::default)
+}
+
+pub(super) fn account_gate(
+    svc: &ServiceContext,
+    provider: &str,
+    account: &str,
+    replace: bool,
+) -> Arc<Semaphore> {
+    let key = (provider.into(), account.into());
+    let mut gates = accounts(svc).gates.lock();
+    if replace {
+        gates.insert(key.clone(), Arc::new(Semaphore::new(1)));
+    }
+    gates
+        .entry(key)
+        .or_insert_with(|| Arc::new(Semaphore::new(1)))
+        .clone()
+}
+
+pub(super) fn gate_is_current(
+    svc: &ServiceContext,
+    provider: &str,
+    account: &str,
+    gate: &Arc<Semaphore>,
+) -> bool {
+    accounts(svc)
+        .gates
+        .lock()
+        .get(&(provider.into(), account.into()))
+        .is_some_and(|current| Arc::ptr_eq(current, gate))
+}
+
+fn scope(svc: &ServiceContext, tab: &str) -> Option<Scope> {
+    let mux = svc.mux.read();
+    let target = mux.get_tab(tab)?;
+    Some((
+        target.agent_type.clone()?,
+        target
+            .restorable_launch
+            .account_id
+            .clone()
+            .unwrap_or_else(|| "default".into()),
+    ))
+}
+
+fn source(svc: &ServiceContext, tab: &str) -> Option<Arc<Session>> {
+    let key = scope(svc, tab)?;
+    let saved = accounts(svc)
+        .sources
+        .lock()
+        .get(&key)
+        .and_then(Source::upgrade);
+    saved.filter(|session| current_runtime(svc, session))
+}
+
+fn current_runtime(svc: &ServiceContext, session: &Arc<Session>) -> bool {
+    let tab = session.context.lock().tab_id.clone();
+    engine::for_tab(&tab).is_some_and(|current| Arc::ptr_eq(&current, session))
+        && engine::validate_binding(svc, session).is_ok()
+}
+
+pub(super) fn observe(svc: &ServiceContext, session: &Arc<Session>) {
+    let key = (session.provider.clone(), session.account.lock().clone());
+    let tab = session.context.lock().tab_id.clone();
+    let mut sources = accounts(svc).sources.lock();
+    let current = sources.get(&key).and_then(Source::upgrade);
+    if current
+        .as_ref()
+        .is_none_or(|current| Arc::ptr_eq(current, session) || !current_runtime(svc, current))
+    {
+        sources.insert(
+            key,
+            Source {
+                tab,
+                session: Arc::downgrade(session),
+            },
+        );
+    }
+}
+
+fn payload(svc: &ServiceContext, tab: &str, session: &Session) -> Option<Value> {
+    let (provider, account) = scope(svc, tab)?;
+    if session.provider != provider || *session.account.lock() != account {
+        return None;
+    }
+    let sources = accounts(svc).sources.lock();
+    if sources
+        .get(&(provider, account))
+        .and_then(Source::upgrade)
+        .is_some_and(|current| {
+            current_runtime(svc, &current) && !std::ptr::eq(current.as_ref(), session)
+        })
+        || session.gate.is_closed()
+        || engine::validate_binding(svc, session).is_err()
+    {
+        return None;
+    }
+    let owner_tab = session.context.lock().tab_id.clone();
+    let binding = session_login_binding(svc, &owner_tab, session);
+    let auth = session.auth.lock().clone();
+    let state = session.login.lock();
+    let (login, submission) = (
+        project_login(state.login.as_ref()),
+        state.code_submission.clone(),
+    );
+    let mut value = json!({"login":login,"codeSubmission":submission,"auth":auth});
+    if value["login"].is_object() {
+        if let Some(method) = state
+            .selected_method
+            .as_deref()
+            .or_else(|| state.declared.as_ref().map(|claim| claim.method_id()))
+        {
+            value["login"]["choice"] = json!(method);
+        }
+    }
+    identity::project(
+        tab,
+        &format!("runtime:{}:{}", binding.nonce, binding.epoch),
+        &binding,
+        &mut value,
+    );
+    Some(value)
+}
+
+fn project_login(login: Option<&RuntimeLoginState>) -> Option<RuntimeLoginState> {
+    super::project(login, now_ms())
+}
+
+pub(super) fn project(svc: &ServiceContext, tab: &str, state: &mut Value) {
+    if cli::shared::owner(svc, tab, None).is_some() {
+        cli::shared::overlay(svc, tab, state);
+        return;
+    }
+    if state["login"].is_null()
+        && scope(svc, tab).is_none_or(|key| !accounts(svc).sources.lock().contains_key(&key))
+    {
+        return;
+    }
+    let value = source(svc, tab)
+        .or_else(|| engine::for_tab(tab))
+        .and_then(|session| payload(svc, tab, &session));
+    let value = value.unwrap_or_else(|| empty(svc, tab));
+    for field in ["login", "loginBinding", "loginIdentity", "codeSubmission"] {
+        state[field] = value[field].clone();
+    }
+    if source(svc, tab).is_some_and(|session| session.context.lock().tab_id == tab)
+        && !value["auth"].is_null()
+    {
+        state["auth"] = value["auth"].clone();
+    }
+    if value["login"]["status"] == "pending" {
+        state["state"] = json!("loginPending");
+    }
+}
+
+pub(super) fn show(svc: &ServiceContext, tab: &str) -> Option<Value> {
+    scope(svc, tab)?;
+    let session = source(svc, tab).or_else(|| engine::for_tab(tab));
+    let mut value = session
+        .as_ref()
+        .and_then(|session| payload(svc, tab, session))
+        .unwrap_or_else(|| empty(svc, tab));
+    let mut state = svc
+        .mux
+        .read()
+        .get_tab(tab)?
+        .agent_runtime_state
+        .clone()
+        .unwrap_or_else(|| json!({"state":"loginPending","epoch":0}));
+    for field in ["login", "loginBinding", "loginIdentity", "codeSubmission"] {
+        state[field] = value[field].clone();
+    }
+    if session
+        .as_ref()
+        .is_some_and(|session| session.context.lock().tab_id == tab)
+    {
+        state["auth"] = value["auth"].clone();
+    }
+    if value["login"]["status"] == "pending" {
+        state["state"] = json!("loginPending");
+    }
+    value["state"] = state;
+    if let Some(session) = engine::for_tab(tab) {
+        value["authentication"] = json!(session.maps.lock().authentication);
+        value["apiKeyMethods"] =
+            json!(super::super::auth_env::selected_profile(svc, tab, &session)
+                .map(|profile| super::super::auth_env::api_key_methods(&profile))
+                .unwrap_or_default());
+    }
+    Some(value)
+}
+
+fn empty(svc: &ServiceContext, tab: &str) -> Value {
+    let sources = accounts(svc).sources.lock();
+    if scope(svc, tab)
+        .and_then(|key| sources.get(&key))
+        .and_then(Source::upgrade)
+        .is_some_and(|session| !session.gate.is_closed() && current_runtime(svc, &session))
+    {
+        return Value::Null;
+    }
+    let binding = {
+        let mux = svc.mux.read();
+        let Some(target) = mux.get_tab(tab) else {
+            return Value::Null;
+        };
+        build_login_binding(
+            svc,
+            tab,
+            target.agent_type.as_deref().unwrap_or_default(),
+            target
+                .restorable_launch
+                .account_id
+                .as_deref()
+                .or(Some("default")),
+            target.agent_session_id.as_deref(),
+            target.session_binding_nonce.as_deref().unwrap_or_default(),
+            0,
+        )
+    };
+    let mut value = json!({"login":null,"codeSubmission":null});
+    identity::project(tab, "none", &binding, &mut value);
+    value
+}
+
+pub(in crate::service::agent_runtime) fn publish_views(svc: &ServiceContext, owner: &str) {
+    let Some(key) = scope(svc, owner) else {
+        return;
+    };
+    let Some(session) = engine::for_tab(owner) else {
+        return;
+    };
+    let signature = {
+        let state = session.login.lock();
+        if state.login.is_none() {
+            return;
+        }
+        json!({"login":super::project(state.login.as_ref(), now_ms()),"codeSubmission":state.code_submission,"auth":session.auth.lock().clone()})
+    };
+    {
+        let mut sources = accounts(svc).sources.lock();
+        if let Some(current) = sources.get(&key).and_then(Source::upgrade) {
+            if current_runtime(svc, &current) && !Arc::ptr_eq(&current, &session) {
+                return;
+            }
+        }
+        sources.insert(
+            key.clone(),
+            Source {
+                tab: owner.into(),
+                session: Arc::downgrade(&session),
+            },
+        );
+    }
+    {
+        let mut published = accounts(svc).published.lock();
+        if published.get(&key) == Some(&signature) {
+            return;
+        }
+        published.insert(key.clone(), signature);
+    }
+    let tabs = {
+        let mux = svc.mux.read();
+        mux.all_tabs()
+            .filter(|target| {
+                target.id != owner
+                    && target.agent_type.as_deref() == Some(key.0.as_str())
+                    && target
+                        .restorable_launch
+                        .account_id
+                        .as_deref()
+                        .unwrap_or("default")
+                        == key.1
+            })
+            .map(|target| target.id.clone())
+            .collect::<Vec<_>>()
+    };
+    for tab in tabs {
+        let Some(reply) = show(svc, &tab) else {
+            continue;
+        };
+        let state = reply["state"].clone();
+        let nonce = {
+            let mut mux = svc.mux.write();
+            let Some(target) = mux.get_tab_mut(&tab) else {
+                continue;
+            };
+            if target.agent_runtime_state.as_ref() == Some(&state) {
+                continue;
+            }
+            target.agent_runtime_state = Some(state.clone());
+            target.session_binding_nonce.clone()
+        };
+        svc.notify_event(
+            "agent-runtime-state",
+            json!({"tab_id":tab,"session_binding_nonce":nonce,"state":state}),
+        );
+    }
+}
+
+fn same_method(session: &Session, request: &LoginRequest) -> bool {
+    let state = session.login.lock();
+    if let Some(method) = request.method_id.as_deref() {
+        return state
+            .declared
+            .as_ref()
+            .map(|claim| claim.method_id())
+            .or(state.selected_method.as_deref())
+            == Some(method);
+    }
+    request.method.as_ref().is_none_or(|method| {
+        state.login.as_ref().and_then(|login| login.method.as_ref()) == Some(method)
+    })
+}
+
+async fn retire(svc: &ServiceContext, session: &Arc<Session>) -> Result<(), String> {
+    if !current_runtime(svc, session) {
+        return Err("This sign-in has ended. Start again.".into());
+    }
+    let permit = session.gate.try_acquire().ok();
+    let expected = session.context.lock().clone();
+    let tab = expected.tab_id.clone();
+    if session.state.lock().active_turn_started_at_ms.is_some()
+        || !session.prompts.lock().is_empty()
+        || super::super::turn_requests::waiting(session, expected.epoch)
+    {
+        return Err(
+            "The agent is answering. Stop its answer before starting sign-in again.".into(),
+        );
+    }
+    {
+        let mux = svc.mux.read();
+        let target = mux
+            .get_tab(&tab)
+            .ok_or("This sign-in has ended. Start again.")?;
+        let context = session.context.lock();
+        let account = session.account.lock();
+        let auth = session.auth.lock();
+        if target.agent_type.as_deref() != Some(session.provider.as_str())
+            || target
+                .restorable_launch
+                .account_id
+                .as_deref()
+                .unwrap_or("default")
+                != account.as_str()
+            || target.session_binding_nonce.as_deref() != Some(context.binding_nonce.as_str())
+            || context.epoch != expected.epoch
+            || context.binding_nonce != expected.binding_nonce
+        {
+            return Err("This sign-in has ended. Start again.".into());
+        }
+        if context.active_turn_id.is_some() || !context.active_turns.is_empty() {
+            return Err(
+                "The agent is answering. Stop its answer before starting sign-in again.".into(),
+            );
+        }
+        if *auth == RuntimeAuthState::SignedIn {
+            return Err(
+                "This agent is already signed in. Check its account before starting again.".into(),
+            );
+        }
+        session.gate.close();
+        let mut state = session.login.lock();
+        if let Some(login) = state.login.as_mut() {
+            login.status = RuntimeLoginStatus::Canceled;
+            login.url = None;
+            login.user_code = None;
+            login.instructions = None;
+            login.code_input = None;
+        }
+        state.declared = None;
+        if let Some(process) = session.process.lock().clone() {
+            process.stop();
+        }
+    }
+    drop(permit);
+    forget(session);
+    engine::publish(svc, &tab, session);
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        engine::stop_owned_login(svc, &tab, session.clone()),
+    )
+    .await
+    .map_err(|_| "Sign-in could not restart. Start again.".to_owned())?
+}
+
+pub(super) fn tab_closed(svc: &ServiceContext, closed: &str) {
+    let ended = {
+        let mut sources = accounts(svc).sources.lock();
+        let ended = sources
+            .iter()
+            .filter(|(_, source)| source.tab == closed)
+            .map(|(key, _)| key.clone())
+            .collect::<Vec<_>>();
+        for key in &ended {
+            sources.remove(key);
+        }
+        ended
+    };
+    identity::forget(closed);
+    for key in ended {
+        accounts(svc).gates.lock().remove(&key);
+        accounts(svc).published.lock().remove(&key);
+        let tabs = {
+            let mux = svc.mux.read();
+            mux.all_tabs()
+                .filter(|tab| {
+                    tab.agent_type.as_deref() == Some(key.0.as_str())
+                        && tab
+                            .restorable_launch
+                            .account_id
+                            .as_deref()
+                            .unwrap_or("default")
+                            == key.1
+                })
+                .map(|tab| tab.id.clone())
+                .collect::<Vec<_>>()
+        };
+        for tab in tabs {
+            let Some(reply) = show(svc, &tab) else {
+                continue;
+            };
+            let state = reply["state"].clone();
+            let nonce = {
+                let mut mux = svc.mux.write();
+                let Some(target) = mux.get_tab_mut(&tab) else {
+                    continue;
+                };
+                target.agent_runtime_state = Some(state.clone());
+                target.session_binding_nonce.clone()
+            };
+            svc.notify_event(
+                "agent-runtime-state",
+                json!({"tab_id":tab,"session_binding_nonce":nonce,"state":state}),
+            );
+        }
+    }
+}
+
+pub(super) fn resume_waiting(svc: &ServiceContext, session: &Session) {
+    let account = session.account.lock().clone();
+    let tabs = {
+        let mux = svc.mux.read();
+        mux.all_tabs()
+            .filter(|tab| {
+                tab.agent_type.as_deref() == Some(session.provider.as_str())
+                    && tab
+                        .restorable_launch
+                        .account_id
+                        .as_deref()
+                        .unwrap_or("default")
+                        == account
+            })
+            .map(|tab| tab.id.clone())
+            .collect::<Vec<_>>()
+    };
+    for tab in tabs {
+        svc.wake_user_owner_on_state_change(&tab);
+    }
+}
+
+pub(super) async fn operate_scoped(
+    svc: &ServiceContext,
+    tab: &str,
+    request: LoginRequest,
+    expected_scope: Option<(&str, Option<&str>)>,
+) -> Result<Value, String> {
+    if let Some((account, profile)) = expected_scope {
+        if cli::tab_scope(svc, tab)? != (account.into(), profile.map(str::to_owned)) {
+            return Err(
+                "Target tab account or profile does not match owner-authorized scope".into(),
+            );
+        }
+    }
+    if cli::supported(svc, tab, request.provider_id.as_deref()) {
+        cli::operate_scoped(svc, tab, request, expected_scope).await
+    } else {
+        operate(svc, tab, request).await
+    }
+}
+
+async fn operate(
+    svc: &ServiceContext,
+    tab: &str,
+    mut request: LoginRequest,
+) -> Result<Value, String> {
+    let key = scope(svc, tab).ok_or("Sign-in account unavailable")?;
+    if request
+        .provider_id
+        .as_deref()
+        .is_some_and(|provider| provider != key.0)
+        || request
+            .account
+            .as_deref()
+            .is_some_and(|account| account != key.1)
+    {
+        return Err("The sign-in request belongs to a different account".into());
+    }
+    request.account = None;
+    let replacing = request.action.as_deref() == Some("replace");
+    let cancel = request.action.as_deref() == Some("cancel");
+    if matches!(request.action.as_deref(), None | Some("start")) {
+        if let Some(owner) = source(svc, tab).filter(|owner| has_live_pending(owner)) {
+            if !same_method(&owner, &request) {
+                return Err(
+                    "Another sign-in method is open. Replace the open sign-in to use this method."
+                        .into(),
+                );
+            }
+            return show(svc, tab).ok_or_else(|| "Sign-in changed. Start again.".into());
+        }
+    }
+    if replacing
+        && (!request.owner_confirmed || request.api_key.is_some() || request.code.is_some())
+    {
+        return Err("Confirm Start again to replace the sign-in.".into());
+    }
+    let gate = account_gate(svc, &key.0, &key.1, replacing || cancel);
+    let _permit = tokio::time::timeout(Duration::from_secs(2), gate.acquire())
+        .await
+        .map_err(|_| "Sign-in could not restart. Start again.")?
+        .map_err(|_| "Sign-in unavailable")?;
+    if scope(svc, tab).as_ref() != Some(&key) {
+        return Err("This tab's sign-in account changed. Start again.".into());
+    }
+    let current = source(svc, tab);
+    if let Some(owner) = current.as_ref() {
+        let login = owner.login.lock().login.clone();
+        if !replacing {
+            if request.login_id.as_deref().is_some_and(|id| {
+                login.as_ref().and_then(|login| login.login_id.as_deref()) != Some(id)
+            }) {
+                return Err("This sign-in has ended. Start again.".into());
+            }
+            if let Some(binding) = request.binding.as_ref() {
+                let owner_tab = owner.context.lock().tab_id.clone();
+                validate_binding_fields(
+                    &session_login_binding(svc, &owner_tab, owner),
+                    binding,
+                    request.code.is_some(),
+                )?;
+            }
+        }
+        if replacing
+            || cancel
+            || (login
+                .as_ref()
+                .is_some_and(|login| login.status == RuntimeLoginStatus::Pending)
+                && !has_live_pending(owner))
+        {
+            retire(svc, owner).await?;
+            if cancel {
+                return show(svc, tab).ok_or_else(|| "Sign-in ended. Start again.".into());
+            }
+        } else if has_live_pending(owner)
+            && matches!(request.action.as_deref(), None | Some("start"))
+        {
+            if !same_method(owner, &request) {
+                return Err(
+                    "Another sign-in method is open. Replace the open sign-in to use this method."
+                        .into(),
+                );
+            }
+            return show(svc, tab).ok_or_else(|| "Sign-in changed. Start again.".into());
+        } else if has_live_pending(owner)
+            && matches!(request.action.as_deref(), Some("code" | "notify"))
+        {
+            let owner_tab = owner.context.lock().tab_id.clone();
+            return Box::pin(operate_native_local(svc, &owner_tab, request)).await;
+        }
+    } else if request.code.is_some() || cancel {
+        return Err("This sign-in has ended. Start again.".into());
+    }
+    if replacing {
+        request.action = request.method_id.is_none().then(|| "start".into());
+        if request.method_id.is_some() {
+            request.method = None;
+        }
+        request.binding = None;
+        request.login_id = None;
+    }
+    let session = match engine::for_tab(tab) {
+        Some(session) if !session.gate.is_closed() => session,
+        _ => {
+            let result = engine::ensure(svc, tab).await;
+            match engine::for_tab(tab) {
+                Some(session) if !session.gate.is_closed() => session,
+                _ => {
+                    return Err(result
+                        .err()
+                        .map(|failure| failure.to_string())
+                        .unwrap_or_else(|| "Sign-in runtime unavailable. Start again.".into()))
+                }
+            }
+        }
+    };
+    if replacing && request.method.is_none() && request.method_id.is_none() {
+        let declared = session
+            .maps
+            .lock()
+            .authentication
+            .as_ref()
+            .and_then(|auth| {
+                auth.methods
+                    .iter()
+                    .find(|method| {
+                        method.available && method.input != Some(RuntimeAuthenticationInput::ApiKey)
+                    })
+                    .map(|method| method.id.clone())
+            });
+        if let Some(method) = declared {
+            request.method_id = Some(method);
+            request.action = None;
+        } else if let Some(capability) = session
+            .adapter
+            .lock()
+            .as_ref()
+            .and_then(|adapter| adapter.agent_runtime())
+            .and_then(|runtime| runtime.login)
+        {
+            request.method = capability.methods.first().cloned();
+            if request.method.is_none() && capability.terminal_command.is_some() {
+                request.action = Some("terminal".into());
+            }
+        }
+    }
+    if !gate_is_current(svc, &key.0, &key.1, &gate) {
+        return Err("This sign-in has ended. Start again.".into());
+    }
+    if scope(svc, tab).as_ref() != Some(&key)
+        || session.provider != key.0
+        || *session.account.lock() != key.1
+    {
+        return Err("This tab's sign-in account changed. Start again.".into());
+    }
+    accounts(svc).sources.lock().insert(
+        key.clone(),
+        Source {
+            tab: tab.into(),
+            session: Arc::downgrade(&session),
+        },
+    );
+    let starting = matches!(request.action.as_deref(), None | Some("start"));
+    if starting {
+        let mut state = session.login.lock();
+        state.selected_method = request.method_id.clone();
+        state.login = Some(RuntimeLoginState {
+            status: RuntimeLoginStatus::Pending,
+            method: request.method.clone(),
+            login_id: None,
+            url: None,
+            user_code: None,
+            code_input: None,
+            instructions: None,
+            expires_at_ms: Some(now_ms() + 15 * 60 * 1000),
+            error: None,
+        });
+    }
+    drop(_permit);
+    let result = Box::pin(operate_native_local(svc, tab, request)).await;
+    if let Err(reason) = result.as_ref() {
+        let current = gate_is_current(svc, &key.0, &key.1, &gate);
+        if starting && current && !session.gate.is_closed() {
+            end_declared_login(&session, Some(reason));
+            engine::publish(svc, tab, &session);
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests;

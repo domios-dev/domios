@@ -213,6 +213,7 @@ fn capture_snapshot(svc: &ServiceContext, tab: &str, session: &Session) -> Captu
             }
         }
     }
+    super::super::login::project_account_login(svc, tab, &mut value);
     CapturedSnapshot {
         switch_launch,
         conversation_account,
@@ -266,6 +267,15 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
                 || target.agent_type.as_deref() != Some(session.provider.as_str())
                 || target.session_binding_nonce.as_deref()
                     != Some(captured.context.binding_nonce.as_str())
+            {
+                return;
+            }
+            if session.gate.is_closed()
+                && target
+                    .agent_runtime_state
+                    .as_ref()
+                    .and_then(|state| state["epoch"].as_u64())
+                    .is_some_and(|epoch| epoch > captured.context.epoch)
             {
                 return;
             }
@@ -403,6 +413,7 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
         svc.request_curator_reconcile_for_tab(tab);
     }
     crate::service::provider_accounts::login_changed(svc, tab);
+    super::super::login::publish_account_views(svc, tab);
 }
 
 #[cfg(any(test, feature = "test-support"))]

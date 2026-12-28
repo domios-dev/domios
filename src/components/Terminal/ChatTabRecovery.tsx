@@ -25,7 +25,8 @@ type AccountRecovery = { providerId: string; state: AgentRuntimeState; active: b
 const WAITING_RECHECK_MS = 30_000;
 
 /** The chat tab's problems that no other surface owns. */
-export const ChatTabRecovery = memo(function ChatTabRecovery({ tabId, tab, activity, restartable, composerError, onDismissError, accountRecovery, bindingSessionId, canRepair, heldElsewhere, messages, providerName, onResend }: {
+export const ChatTabRecovery = memo(function ChatTabRecovery({ tabId, tab, isActive = true, activity, restartable, composerError, onDismissError, accountRecovery, bindingSessionId, canRepair, heldElsewhere, messages, providerName, onResend }: {
+  isActive?: boolean;
   tabId: string;
   tab: Tab | null | undefined;
   activity: TabActivity;
@@ -57,7 +58,7 @@ export const ChatTabRecovery = memo(function ChatTabRecovery({ tabId, tab, activ
     {refusedModel && <ModelUnavailableCard tab={tab ?? undefined} model={typeof model === "string" ? model : undefined} detail={refusedModel.content} />}
     {composerError?.access ? <AccountAccessNotice
       key={`${composerError.access.key}\0${composerError.access.startedAt}`}
-      tabId={tabId} providerName={providerName} issue={composerError.access} target={accountRecovery} dismiss={onDismissError} />
+      tabId={tabId} isActive={isActive} providerName={providerName} issue={composerError.access} target={accountRecovery} dismiss={onDismissError} />
       : composerError && <RecoveryNotice key={`${tabId}\0${composerError.raw}`}
         cause="composer" severity="grey" testId="chat-composer-error"
         title={composerError.title} detail={composerError.detail} details={composerError.raw}
@@ -69,7 +70,8 @@ export const ChatTabRecovery = memo(function ChatTabRecovery({ tabId, tab, activ
   </>;
 });
 
-function AccountAccessNotice({ tabId, providerName, issue, target, dismiss }: {
+function AccountAccessNotice({ tabId, isActive, providerName, issue, target, dismiss }: {
+  isActive: boolean;
   tabId: string;
   providerName: string;
   issue: AccountAccessIssue;
@@ -81,7 +83,7 @@ function AccountAccessNotice({ tabId, providerName, issue, target, dismiss }: {
   const [checking, setChecking] = useState(false);
   const previousLogin = useRef(target?.state.login?.loginId);
   const signedOut = target?.state.auth === "signedOut";
-  const active = target?.active === true;
+  const active = isActive && target?.active === true;
   const change = runtimeAccountChange(target?.state);
   const sawChange = useRef(false);
   const finish = useLatestCallback(() => dismiss(issue), [issue]);
@@ -157,8 +159,8 @@ function AccountAccessNotice({ tabId, providerName, issue, target, dismiss }: {
     else if (sawChange.current) setPhase("ready");
   }, [change, phase]);
   if (!target) return null;
-  if (change) return <RuntimeLoginActions tabId={tabId} providerId={target.providerId} variant="dock" state={target.state} />;
-  if (phase === "signIn") return <RuntimeLoginActions tabId={tabId} providerId={target.providerId}
+  if (change) return <RuntimeLoginActions isActive={active} tabId={tabId} providerId={target.providerId} variant="dock" state={target.state} />;
+  if (phase === "signIn") return <RuntimeLoginActions isActive={active} tabId={tabId} providerId={target.providerId}
     variant="dock" credentialRecovery hint={t("Sign in here or in your terminal. This tab continues when you're back, and your message is still here.")}
     state={{ ...target.state, state: "loginPending", auth: "signedOut", authAuthority: undefined,
       login: login?.status === "completed" && login.loginId === previousLogin.current ? undefined : login }} />;
