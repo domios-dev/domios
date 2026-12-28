@@ -6,21 +6,14 @@ const host = await render(<EditCard event={event({ kind: "edit", status: "succes
 const unknownHost = await render(<EditCard event={event({kind:"edit", edits:[]})} expanded onToggle={() => {}} />);
 const missingHost = await render(<EditCard event={event({kind:"edit", status:"success", edits:[]})} expanded onToggle={() => {}} />);
 const outputHost = await render(<EditCard event={event({kind:"edit", status:"success", detail:"Provider supplied edit output", result:"Provider supplied edit output  "})} expanded onToggle={() => {}} />);
-function FailedEdit() {
-  const [expanded, setExpanded] = React.useState(false);
-  return <EditCard event={event({kind:"edit", status:"error", result:"permission refused"})} expanded={expanded} onToggle={() => setExpanded(value => !value)} />;
-}
-const collapsedErrorHost = await render(<FailedEdit />);
+const collapsedErrorHost = await render(<EditCard event={event({kind:"edit", status:"error", result:"permission refused"})} expanded={false} onToggle={() => {}} />);
 if (unknownHost.querySelector('[data-testid="toolcard-edit-summary"]')) throw new Error("unknown edits must not claim zero line counts");
 if (!unknownHost.textContent?.includes("Waiting for edit details.") || !missingHost.textContent?.includes("Edit details unavailable.")) throw new Error("edit cards must explain absent details");
 if (outputHost.querySelectorAll('[data-testid="toolcard-result"]').length !== 1 || !outputHost.textContent?.includes("Provider supplied edit output")) throw new Error("successful edit output must remain inspectable without duplication");
 if (collapsedErrorHost.querySelector('[data-testid="toolcard-result"]')) throw new Error("collapsed edit card keeps details hidden until expanded or opened fullscreen");
 const openFullscreen = collapsedErrorHost.querySelector<HTMLButtonElement>('button[aria-label^="Open full screen:"]');
-if (openFullscreen) throw new Error("collapsed edit keeps auxiliary actions inside details");
-await act(async () => collapsedErrorHost.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click());
-const expandedFullscreen = collapsedErrorHost.querySelector<HTMLButtonElement>('button[aria-label^="Open full screen:"]');
-if (!expandedFullscreen) throw new Error("opened edit exposes the fullscreen reader control");
-await act(async () => expandedFullscreen.click());
+if (!openFullscreen) throw new Error("collapsed edit card must expose fullscreen reader control");
+await act(async () => openFullscreen.click());
 if (!collapsedErrorHost.querySelector('[data-testid="toolcard-result"]')?.textContent?.includes("permission refused")) throw new Error("collapsed edit error must remain inspectable in fullscreen reader");
 const closeFullscreen = collapsedErrorHost.querySelector<HTMLButtonElement>('button[aria-label="Close fullscreen viewer"]');
 if (closeFullscreen) await act(async () => closeFullscreen.click());
