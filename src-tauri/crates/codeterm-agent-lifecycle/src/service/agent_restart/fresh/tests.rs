@@ -174,7 +174,7 @@ fn failed_unbound_fresh_restart_ignores_stale_booting_but_never_an_armed_launch(
             &fixture.service,
             &id,
             "new-pty",
-            AgentLaunchOrigin::Fresh,
+            AgentLaunchOrigin::Restart,
         )
         .unwrap();
         {
