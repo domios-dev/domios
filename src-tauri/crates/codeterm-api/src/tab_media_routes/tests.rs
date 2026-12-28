@@ -288,8 +288,15 @@ async fn tab_media_lease_refuses_active_html_svg_and_streams_passive_media_with_
         );
     }
 
-    // Unreferenced and secret-named passive files are refused.
-    for denied_path in [&unreferenced, &secret] {
+    let unnamed = fixture
+        .request_lease(
+            &fixture.owner,
+            &unreferenced,
+            Some("Bearer media-test-token"),
+        )
+        .await;
+    assert_eq!(unnamed.status(), StatusCode::OK);
+    for denied_path in [&secret] {
         let resp = fixture
             .request_lease(&fixture.owner, denied_path, Some("Bearer media-test-token"))
             .await;
@@ -528,13 +535,16 @@ async fn several_large_own_pad_pairs_lease_together_before_the_chat_names_them()
         assert_eq!(response.status(), StatusCode::OK, "{}", path.display());
     }
 
-    // The owning chat also refuses another agent's pad and secret names, with a reason.
+    let foreign = write(fixture.pad(&fixture.sibling).join("shots/a.png"), 1024);
+    assert_eq!(
+        fixture
+            .request_lease(&fixture.owner, &foreign, auth)
+            .await
+            .status(),
+        StatusCode::OK
+    );
     for (path, code) in [
-        (
-            write(fixture.pad(&fixture.sibling).join("shots/a.png"), 1024),
-            "preview_unshared",
-        ),
-        (write(pad.join(".git/shot.png"), 1024), "preview_unshared"),
+        (write(pad.join(".git/shot.png"), 1024), "preview_private"),
         (pad.join("shots/gone.png"), "preview_missing"),
     ] {
         let response = fixture.request_lease(&fixture.owner, &path, auth).await;

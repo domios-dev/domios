@@ -3,7 +3,8 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 pub fn checked_path(raw: &str) -> Result<PathBuf, String> {
-    let raw = raw.trim();
+    let normalized = local_path(raw.trim())?;
+    let raw = normalized.as_str();
     let path = Path::new(raw);
     if !path.is_absolute() {
         return Err("Local preview path must be absolute".into());
@@ -71,6 +72,64 @@ pub fn checked_path(raw: &str) -> Result<PathBuf, String> {
         }
     }
     Ok(path.to_path_buf())
+}
+
+fn local_path(raw: &str) -> Result<String, String> {
+    let file_uri = raw
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file:"));
+    let drive_uri = raw.as_bytes().get(0..4).is_some_and(|prefix| {
+        prefix[0] == b'/'
+            && prefix[1].is_ascii_alphabetic()
+            && prefix[2] == b':'
+            && matches!(prefix[3], b'/' | b'\\')
+    });
+    let raw = if file_uri {
+        let rest = raw
+            .get(7..)
+            .filter(|_| raw[5..].starts_with("//"))
+            .ok_or("Local preview path is not a local disk path")?;
+        let slash = rest
+            .find('/')
+            .ok_or("Local preview path is not a local disk path")?;
+        let host = &rest[..slash];
+        if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+            return Err("Local preview path is not a local disk path".into());
+        }
+        &rest[slash..]
+    } else {
+        raw
+    };
+    let decoded = if file_uri || drive_uri {
+        let mut bytes = Vec::with_capacity(raw.len());
+        let mut input = raw.bytes();
+        while let Some(byte) = input.next() {
+            if byte == b'%' {
+                let high = input.next().and_then(|byte| (byte as char).to_digit(16));
+                let low = input.next().and_then(|byte| (byte as char).to_digit(16));
+                let (Some(high), Some(low)) = (high, low) else {
+                    return Err("Local preview path has invalid percent encoding".into());
+                };
+                bytes.push((high * 16 + low) as u8);
+            } else {
+                bytes.push(byte);
+            }
+        }
+        String::from_utf8(bytes).map_err(|_| "Local preview path has invalid percent encoding")?
+    } else {
+        raw.to_owned()
+    };
+    let bytes = decoded.as_bytes();
+    if bytes.len() >= 4
+        && bytes[0] == b'/'
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2] == b':'
+        && matches!(bytes[3], b'/' | b'\\')
+    {
+        Ok(decoded[1..].to_owned())
+    } else {
+        Ok(decoded)
+    }
 }
 
 /// An authorized file remembered by path and identity, so no handle outlives a read.

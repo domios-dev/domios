@@ -5,7 +5,7 @@ use super::references::{is_shown_image, path_key};
 use crate::html_preview::{checked_path, is_text_media, passive_media_mime};
 
 mod own_files;
-use own_files::{is_grantable, private_places, OwnFolder};
+use own_files::{is_grantable, owner_sensitive, private_places, OwnFolder};
 
 pub struct PreviewPolicy {
     references: std::sync::Arc<HashSet<String>>,
@@ -28,6 +28,8 @@ pub struct PreviewPolicy {
     workspace_denied: Vec<String>,
     own_folders: Vec<OwnFolder>,
     own_files: bool,
+    owner_read: bool,
+    owner_denied: Vec<String>,
     unsettled: Option<String>,
 }
 
@@ -62,6 +64,7 @@ impl PreviewPolicy {
             }
         }
         policy.provisioned_homes = provisioned_homes(&private, roots.ssh.as_deref());
+        policy.owner_denied = private_places(&policy.provisioned_homes);
         policy.provisioned_denied = Self::new(HashSet::new(), &evidence_denied)?.denied;
         if let Some(pad) = roots.own_pad {
             policy = policy.with_own_pad(&pad, &evidence_denied)?;
@@ -104,6 +107,8 @@ impl PreviewPolicy {
             workspace_denied: Vec::new(),
             own_folders: Vec::new(),
             own_files: false,
+            owner_read: false,
+            owner_denied: Vec::new(),
             unsettled: None,
         })
     }
@@ -113,6 +118,45 @@ impl PreviewPolicy {
     pub fn with_own_files(mut self) -> Self {
         self.own_files = true;
         self
+    }
+
+    pub fn with_owner_files(mut self) -> Self {
+        self.owner_read = true;
+        self.own_files = true;
+        self
+    }
+
+    fn authorize_owner(&self, requested: &Path, canonical: Option<&Path>) -> Result<(), String> {
+        if self.exact_pad_read.is_none()
+            && self
+                .own_folders
+                .iter()
+                .any(|folder| folder.admits_owner(requested, canonical))
+        {
+            return Ok(());
+        }
+        if let Some((_, pads)) = &self.agent_pads {
+            let ordinary = std::iter::once(requested).chain(canonical).all(|path| {
+                below(&denial_key(path), &denial_key(pads))
+                    .is_some_and(|relative| !owner_sensitive(relative))
+            });
+            if ordinary && self.inside(pads, &self.pad_denied, requested, canonical) {
+                return Ok(());
+            }
+        }
+        for path in std::iter::once(requested).chain(canonical) {
+            let key = denial_key(path);
+            if owner_sensitive(&key)
+                || self
+                    .denied
+                    .iter()
+                    .chain(&self.owner_denied)
+                    .any(|root| within(&key, root))
+            {
+                return Err("Preview path is private".into());
+            }
+        }
+        Ok(())
     }
 
     /// Adds the host-recorded pictures. They count only together with `with_own_files`, only for
@@ -147,14 +191,15 @@ impl PreviewPolicy {
     /// Where to open `raw`: an own file reached through a link above its folder is opened under the
     /// resolved folder, and every other path stays as requested.
     pub fn location(&self, raw: &str) -> String {
-        let located = checked_path(raw).ok().and_then(|path| {
+        let normalized = checked_path(raw).ok();
+        let located = normalized.as_ref().and_then(|path| {
             let owned = self.own_files && self.exact_pad_read.is_none();
             self.own_folders
                 .iter()
-                .filter(|folder| owned && folder.admits(&path, None))
-                .find_map(|folder| folder.locate(&path))
+                .filter(|folder| owned && folder.admits(path, None))
+                .find_map(|folder| folder.locate(path))
         });
-        located.map_or_else(
+        located.or(normalized).map_or_else(
             || raw.to_owned(),
             |path| path.to_string_lossy().into_owned(),
         )
@@ -409,7 +454,7 @@ impl PreviewPolicy {
         requested: &Path,
         canonical: Option<&Path>,
     ) -> Result<(), String> {
-        if self.exact_pad_read.is_some() {
+        if self.owner_read || self.exact_pad_read.is_some() {
             return self.authorize(requested, canonical);
         }
         if is_shown_image(requested) && self.allows_cross_tab_pad(requested, canonical) {
@@ -431,6 +476,9 @@ impl PreviewPolicy {
         {
             return Err("Unsupported passive media file extension".into());
         }
+        if self.owner_read {
+            return self.authorize(requested, canonical);
+        }
         if self.exact_pad_read.is_none()
             && (self.allows_cross_tab_pad(requested, canonical)
                 || self.allows_provisioned_workspace_media(requested, canonical, |path| {
@@ -443,6 +491,9 @@ impl PreviewPolicy {
     }
 
     pub fn authorize(&self, requested: &Path, canonical: Option<&Path>) -> Result<(), String> {
+        if self.owner_read {
+            return self.authorize_owner(requested, canonical);
+        }
         if self.owns(requested, canonical) {
             return Ok(());
         }
@@ -457,7 +508,7 @@ impl PreviewPolicy {
         requested: &Path,
         canonical: Option<&Path>,
     ) -> Result<(), String> {
-        if is_text_media(requested) || canonical.is_some_and(is_text_media) {
+        if !self.owner_read && (is_text_media(requested) || canonical.is_some_and(is_text_media)) {
             self.authorize_referenced(&checked_path(named)?, None)?;
         }
         self.authorize(requested, canonical)

@@ -9,6 +9,14 @@ use names::{
     is_agent_checkout_home, is_sensitive, secret_folder, SecretFolder, PRIVATE_HOME_FOLDERS,
 };
 
+pub(super) fn owner_sensitive(path: &str) -> bool {
+    let path = format!("/{}/", path.trim_matches('/').to_ascii_lowercase());
+    is_sensitive(path.trim_matches('/'), None)
+        || PRIVATE_HOME_FOLDERS
+            .iter()
+            .any(|folder| path.contains(&format!("/{}/", folder.to_ascii_lowercase())))
+}
+
 /// A folder whose files open without a chat reference.
 pub(super) struct OwnFolder {
     root: PathBuf,
@@ -20,6 +28,17 @@ pub(super) struct OwnFolder {
 }
 
 impl OwnFolder {
+    pub fn admits_owner(&self, requested: &Path, canonical: Option<&Path>) -> bool {
+        self.admits(requested, canonical)
+            && std::iter::once(requested).chain(canonical).all(|path| {
+                let key = denial_key(path);
+                std::iter::once(&self.root_key)
+                    .chain(&self.spelled)
+                    .filter_map(|root| below(&key, root))
+                    .any(|relative| !owner_sensitive(relative))
+            })
+    }
+
     pub fn new(root: PathBuf, spellings: &[&Path], denied: Vec<String>) -> Self {
         let root_key = denial_key(&root);
         Self {

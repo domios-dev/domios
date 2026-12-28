@@ -175,6 +175,16 @@ describe("web results", () => {
 });
 
 describe("image results", () => {
+  it.each([
+    ["/B:/rendom-lane-results/compare%20ink.png", "B:/rendom-lane-results/compare ink.png"],
+    ["file:///B:/rendom-lane-results/compare%20ink.png", "B:/rendom-lane-results/compare ink.png"],
+    ["B:/rendom-lane-results/compare%20ink.png", "B:/rendom-lane-results/compare ink.png"],
+  ])("normalizes a tool image path before the shared loader: %s", async (path, normalized) => {
+    await render([generated({ saved_path: path })]);
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(loader).toHaveBeenCalledWith(normalized, "image", "result-owner", undefined, expect.any(AbortSignal));
+  });
+
   it("shows one generated picture immediately through the shared image component", async () => {
     const view = await render([generated()]);
     const [row] = imageRows(view);

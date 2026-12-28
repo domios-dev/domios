@@ -2,7 +2,7 @@ use super::*;
 use std::path::PathBuf;
 
 #[tokio::test]
-async fn tab_send_grants_an_exact_canvas_and_its_items_to_owner_chat() {
+async fn owner_reads_do_not_depend_on_pad_shares_but_tab_reads_and_writes_stay_scoped() {
     let fixture = Fixture::new();
     let sender = &fixture.sibling;
     let recipient = &fixture.owner;
@@ -22,7 +22,7 @@ async fn tab_send_grants_an_exact_canvas_and_its_items_to_owner_chat() {
     fixture.reference(recipient, &ungranted);
     assert_eq!(
         fixture.read(recipient, &board, "canvas").await.status(),
-        StatusCode::NOT_FOUND
+        StatusCode::OK
     );
 
     let card = format!("<ds-canvas src=\"{}\" />", board.display());
@@ -48,7 +48,7 @@ async fn tab_send_grants_an_exact_canvas_and_its_items_to_owner_chat() {
             .read(recipient, &ungranted, "document")
             .await
             .status(),
-        StatusCode::NOT_FOUND
+        StatusCode::OK
     );
 
     let tab_token = fixture
@@ -101,7 +101,7 @@ async fn tab_send_grants_an_exact_canvas_and_its_items_to_owner_chat() {
             .post(recipient, "read", read_ungranted, owner)
             .await
             .status(),
-        StatusCode::NOT_FOUND
+        StatusCode::OK
     );
     let write = serde_json::json!({"path": board, "base": updated, "document": original});
     assert_eq!(
@@ -115,7 +115,7 @@ async fn tab_send_grants_an_exact_canvas_and_its_items_to_owner_chat() {
     fixture.state.svc.close_tab_async(sender).await.unwrap();
     assert_eq!(
         fixture.read(recipient, &board, "canvas").await.status(),
-        StatusCode::NOT_FOUND
+        StatusCode::OK
     );
 }
 
@@ -182,7 +182,7 @@ async fn copy_attachment_snapshots_canvas_items_in_the_recipient_inbox() {
     assert_eq!(std::fs::read_to_string(&child).unwrap(), "before copying");
     assert_eq!(
         fixture.read(recipient, &board, "canvas").await.status(),
-        StatusCode::NOT_FOUND
+        StatusCode::OK
     );
     fixture.state.svc.close_tab_async(sender).await.unwrap();
     fixture.reference(recipient, copied);

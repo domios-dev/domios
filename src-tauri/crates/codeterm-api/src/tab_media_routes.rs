@@ -261,7 +261,9 @@ async fn lease(
         use codeterm_service_core::service::local_preview::{
             open_canvas_passive_media, open_owner_share_passive_media, open_passive_media,
         };
-        if owner_share_eligible {
+        if owner_share_eligible
+            && own_files != codeterm_service_core::service::local_preview::OwnFiles::Open
+        {
             if let Some(source) = open_owner_share_passive_media(
                 &state.svc,
                 &tab_for_open,
