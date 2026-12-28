@@ -146,18 +146,6 @@
   white-space: nowrap;
 }
 
-.harness-picker__effort {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding-left: 8px;
-}
-
-.harness-picker__label {
-  color: var(--ct-muted-fg);
-  font-size: 11px;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .harness-picker__harness { transition: none; }
 }

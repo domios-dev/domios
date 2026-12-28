@@ -14,6 +14,9 @@ import { PairedWorkspaceInventoryContext } from "../../store/multiplexer/context
 import { usePairedWorkspaces } from "../../store/multiplexer/usePairedWorkspaces";
 import { workspaceBrowseTarget } from "../../lib/workspaceBrowseTarget";
 import { WebPeerPicker } from "./WebPeerPicker";
+import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
+import { PEER_WAKE_EVENT } from "../../lib/peerWakeModel";
+import { fireResync } from "../../lib/resync";
 import { applyCloudAvailability } from "../../lib/cloudMachines/availability";
 import { __setCloudMachinesUiEnabledForTest } from "../../lib/cloudMachines/featureFlag";
 
@@ -492,4 +495,44 @@ it("merges an enrolled cloud machine into one online row, persists switching, lo
     host.remove();
     __setCloudMachinesUiEnabledForTest(null);
   }
+});
+
+it("refreshes the peer list once per joined wake burst (PEER_WAKE_EVENT, EVENT_STREAM_READY, onResync)", async () => {
+  const rogPeer = {
+    instance_id: "rog",
+    instance_name: "ROG",
+    addresses: [],
+    api_port: 7685,
+    relay_protocol_version: RELAY_PROTOCOL_VERSION,
+  };
+  peersResponse.mockResolvedValue({
+    local_instance_name: "BLACKSTAR",
+    paired: [{ ...rogPeer, online: false }],
+  });
+  const chip = await mount();
+  await act(async () => chip.host.querySelector<HTMLButtonElement>('[data-testid="peer-picker-button"]')!.click());
+  expect(document.querySelector<HTMLButtonElement>('[data-peer-id="rog"]')?.getAttribute("aria-label")).toContain("offline");
+
+  peersResponse.mockClear();
+  peersResponse.mockResolvedValue({
+    local_instance_name: "BLACKSTAR",
+    paired: [{ ...rogPeer, online: true }],
+  });
+  await act(async () => {
+    window.dispatchEvent(new Event(PEER_WAKE_EVENT));
+    window.dispatchEvent(new Event(EVENT_STREAM_READY));
+    fireResync("overflow");
+  });
+  expect(peersResponse).toHaveBeenCalledTimes(1);
+  expect(document.querySelector<HTMLButtonElement>('[data-peer-id="rog"]')?.getAttribute("aria-label")).toContain("online");
+
+  peersResponse.mockClear();
+  peersResponse.mockResolvedValue({
+    local_instance_name: "BLACKSTAR",
+    paired: [{ ...rogPeer, online: false }],
+  });
+  await act(async () => { window.dispatchEvent(new Event(PEER_WAKE_EVENT)); });
+  expect(peersResponse).toHaveBeenCalledTimes(1);
+  expect(document.querySelector<HTMLButtonElement>('[data-peer-id="rog"]')?.getAttribute("aria-label")).toContain("offline");
+  await chip.unmount();
 });

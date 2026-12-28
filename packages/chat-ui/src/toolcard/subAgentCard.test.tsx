@@ -68,7 +68,7 @@ function text(scope: ParentNode, testId: string): string | null | undefined {
 }
 
 async function expand(card: HTMLElement) {
-  const toggle = card.querySelector<HTMLButtonElement>("button[aria-expanded]");
+  const toggle = card.querySelector<HTMLButtonElement>("summary[aria-expanded]");
   expect(toggle).toBeTruthy();
   // Expansion persists per card across renders, so an earlier test may have left it open.
   if (toggle?.getAttribute("aria-expanded") !== "true") await act(async () => toggle?.click());
@@ -80,10 +80,10 @@ describe("Claude sub-agent card", () => {
     const view = await render([started, launched, userTurn]);
     const cards = all(view, "chat-agent-activity");
     expect(cards).toHaveLength(1);
+    await expand(cards[0]);
     expect(text(cards[0], "chat-agent-title")).toBe(DESCRIPTION);
     expect(text(cards[0], "chat-agent-header-state")).toBe("running");
     expect(text(cards[0], "chat-agent-facts")).toBe("Haiku");
-    await expand(cards[0]);
     expect(all(cards[0], "chat-agent-detail")).toHaveLength(0);
   });
 
@@ -92,6 +92,7 @@ describe("Claude sub-agent card", () => {
     const cards = all(view, "chat-agent-activity");
     expect(cards).toHaveLength(1);
     const [card] = cards;
+    await expand(card);
     expect(text(card, "chat-agent-header-state")).toBe("completed");
     expect(text(card, "chat-agent-facts")).toBe("Haiku · 8.1s · 3 tool uses · 40.9k tokens");
     expect(view.textContent).not.toContain("Task completed");
@@ -114,12 +115,14 @@ describe("Claude sub-agent card", () => {
     ]);
     const cards = all(view, "chat-agent-activity");
     expect(cards).toHaveLength(1);
+    await expand(cards[0]);
     expect(text(cards[0], "chat-agent-facts")).toBe("Haiku · 12.0s · 5 tool uses · 52.0k tokens");
   });
 
   it("degrades to notification data when the sidechain was unreadable", async () => {
     const view = await render([started, launched, notified("sub-bare", { agent_actions: undefined, agent_model: undefined })]);
     const [card] = all(view, "chat-agent-activity");
+    await expand(card);
     expect(text(card, "chat-agent-facts")).toBe("Haiku · 8.1s · 3 tool uses · 40.9k tokens");
     await expand(card);
     expect(all(card, "chat-tool-stream")).toHaveLength(0);

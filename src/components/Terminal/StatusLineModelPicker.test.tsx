@@ -67,8 +67,15 @@ async function mount(provider: ProviderDescriptor | undefined, currentServiceTie
     picker: () => document.body.querySelector<HTMLElement>('[data-testid="status-model-picker"]'),
     option: (name: string) => Array.from(document.body.querySelectorAll<HTMLElement>('[role="option"]'))
       .find((option) => option.textContent?.startsWith(name))!,
-    effortTabs: () => Array.from(document.body.querySelectorAll<HTMLElement>('[aria-label="Reasoning"] [role="tab"]'))
-      .map((tab) => tab.getAttribute("data-value")),
+    effortOptions: async () => {
+      const trigger = document.body.querySelector<HTMLButtonElement>('button[aria-label^="Reasoning:"]');
+      if (!trigger) return [];
+      await act(async () => trigger.click());
+      const menu = document.body.querySelector<HTMLElement>('[role="menu"][aria-label="Reasoning"]:not([hidden])')!;
+      const labels = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]')).map(option => option.textContent);
+      await act(async () => menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true })));
+      return labels;
+    },
     async unmount() {
       await act(async () => root.unmount());
       host.remove();
@@ -121,6 +128,9 @@ test("a busy apply closes the picker and cancel or Escape clears its staged requ
   const view = await mount(descriptor("live_command"));
   try {
     await act(async () => view.trigger()!.click());
+    assert.equal(view.picker()!.textContent?.includes("Applies now"), false);
+    assert.equal(button("Cancel").isConnected, true);
+    assert.equal(button("Apply").isConnected, true);
     await act(async () => view.option("Fast").click());
     await act(async () => button("Apply").click());
     assert.equal(view.picker(), null);
@@ -285,7 +295,8 @@ test("model rows stage a choice and Apply switches once and closes the picker", 
     await act(async () => view.trigger()!.click());
     assert.ok(view.picker());
     assert.equal(view.trigger()!.getAttribute("aria-expanded"), "true");
-    assert.deepEqual(view.effortTabs(), ["low", "high"]);
+    assert.deepEqual(await view.effortOptions(), ["Low", "High"]);
+    assert.ok(view.picker(), "Escape dismisses the reasoning list without closing the picker");
     await act(async () => view.option("Fast").click());
     assert.deepEqual(calls, []);
     await act(async () => button("Apply").click());
@@ -405,12 +416,21 @@ test("restarting providers confirm first and the effort list follows the staged 
     await act(async () => view.trigger()!.click());
     await act(async () => view.option("Fast").click());
     assert.deepEqual(calls, []);
-    assert.deepEqual(view.effortTabs(), []);
+    assert.deepEqual(await view.effortOptions(), []);
     assert.equal(document.body.querySelector('[aria-label="Confirm restart"]'), null);
     await act(async () => view.option("Deep").click());
-    assert.deepEqual(view.effortTabs(), ["low", "high"]);
-    const low = document.body.querySelector<HTMLElement>('[aria-label="Reasoning"] [data-value="low"]')!;
-    await act(async () => low.click());
+    assert.deepEqual(await view.effortOptions(), ["Low", "High"]);
+    const reasoning = document.body.querySelector<HTMLButtonElement>('button[aria-label="Reasoning: High"]')!;
+    await act(async () => reasoning.click());
+    const menu = document.body.querySelector<HTMLElement>('[role="menu"][aria-label="Reasoning"]:not([hidden])')!;
+    const levels = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'));
+    assert.equal(levels.find(level => level.textContent === "High")?.getAttribute("aria-checked"), "true");
+    await act(async () => menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", bubbles: true })));
+    assert.equal(document.activeElement?.textContent, "High");
+    await act(async () => menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", code: "ArrowUp", bubbles: true })));
+    assert.equal(document.activeElement?.textContent, "Low");
+    await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true })));
+    assert.ok(view.picker());
     assert.deepEqual(calls, []);
     assert.equal(document.body.querySelector('[aria-label="Confirm restart"]'), null);
     await act(async () => button("Apply").click());
@@ -600,7 +620,7 @@ for (const cancel of ["Escape", "Cancel"] as const) {
       await act(async () => view.option("Fast").click());
       await act(async () => view.option("Deep").click());
       assert.equal(button("Apply").disabled, true);
-      await act(async () => button("Low").click());
+      await chooseSetting("Reasoning", "Low");
       assert.equal(button("Apply").disabled, false);
       assert.deepEqual(calls, []);
       await act(async () => {
@@ -611,7 +631,7 @@ for (const cancel of ["Escape", "Cancel"] as const) {
       assert.deepEqual(calls, []);
       await act(async () => view.trigger()!.click());
       assert.equal(view.option("Deep").getAttribute("aria-selected"), "true");
-      assert.equal(button("High").getAttribute("aria-selected"), "true");
+      assert.ok(document.body.querySelector('button[aria-label="Reasoning: High"]'));
       assert.equal(button("Apply").disabled, true);
     } finally {
       await view.unmount();
@@ -625,7 +645,12 @@ test("Enter commits the staged effort once and shows it in the status line", asy
   const view = await mount(descriptor("next_turn"));
   try {
     await act(async () => view.trigger()!.click());
-    await act(async () => button("Low").click());
+    await openSetting("Reasoning");
+    const low = settingOption("Low");
+    assert.ok(low);
+    await act(async () => low.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true })));
+    assert.equal(document.body.querySelector('[role="menu"][aria-label="Reasoning"]:not([hidden])'), null);
+    assert.ok(view.picker(), "Enter in the level list stages the choice without applying it");
     assert.deepEqual(calls, []);
     await act(async () => view.option("Deep").dispatchEvent(new KeyboardEvent("keydown", { code: "Enter", bubbles: true })));
     assert.deepEqual(calls, [["tab", "deep", "low"]]);
@@ -633,7 +658,7 @@ test("Enter commits the staged effort once and shows it in the status line", asy
     assert.equal(view.trigger()!.textContent, "Deep · low");
     await act(async () => view.trigger()!.click());
     assert.equal(button("Apply").disabled, true);
-    assert.equal(button("Low").getAttribute("aria-selected"), "true");
+    assert.ok(document.body.querySelector('button[aria-label="Reasoning: Low"]'));
   } finally {
     await view.unmount();
     __setTabModelApiForTest(null);
@@ -652,7 +677,7 @@ for (const fails of [false, true]) {
       await act(async () => view.trigger()!.click());
       await act(async () => view.option("Fast").click());
       await act(async () => view.option("Deep").click());
-      await act(async () => button("Low").click());
+      await chooseSetting("Reasoning", "Low");
       await act(async () => button("Apply").click());
       assert.equal(view.trigger()!.textContent, "Deep · low");
       assert.equal(view.picker(), null);

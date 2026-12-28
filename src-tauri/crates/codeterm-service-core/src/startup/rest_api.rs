@@ -411,9 +411,13 @@ impl RestApiControl {
     }
 
     pub async fn shutdown_and_wait(&self) -> Result<(), String> {
+        self.shutdown_and_wait_bounded(Duration::from_secs(5)).await
+    }
+
+    pub async fn shutdown_and_wait_bounded(&self, timeout: Duration) -> Result<(), String> {
         let (completed, response) = oneshot::channel();
         self.signal(RestApiCommand::Shutdown { completed })?;
-        tokio::time::timeout(Duration::from_secs(5), response)
+        tokio::time::timeout(timeout, response)
             .await
             .map_err(|_| {
                 "REST API shutdown did not complete before the failure deadline".to_string()

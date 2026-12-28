@@ -62,6 +62,7 @@ function SegmentDetail({ event, row, index, navigation }: { event: ToolEvent; ro
     );
   if (row.event) {
     return <>
+      <ToolOutcomeFacts event={row.event} details />
       {body}
       {row.event.result && <ToolOutputContent text={row.event.result} maxHeight="12rem" />}
     </>;
@@ -114,14 +115,14 @@ function CommandBatchOutcomeFacts({ event, members }: { event: ToolEvent; member
   }
 
   const facts: ReactElement[] = [];
+  if (failed > 0) {
+    facts.push(<span key="failed" data-testid="toolcard-batch-failed" style={{ color: "var(--ct-red)" }}>{t("{count} failed", { count: failed })}</span>);
+  }
   if (status === "pending") {
     if (hasLiveProgressFact(event)) {
       facts.push(<ToolCallProgress key="progress" message={event.message} />);
     }
   } else {
-    if (failed > 0) {
-      facts.push(<span key="failed" data-testid="toolcard-batch-failed">{t("{count} failed", { count: failed })}</span>);
-    }
     if (interrupted > 0) {
       facts.push(<span key="interrupted" data-testid="toolcard-interrupted">{t("{count} interrupted", { count: interrupted })}</span>);
     }
@@ -132,7 +133,7 @@ function CommandBatchOutcomeFacts({ event, members }: { event: ToolEvent; member
 
   if (facts.length === 0) return null;
   return (
-    <span data-testid="toolcard-outcome-facts" className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>
+    <span data-testid="toolcard-outcome-facts" className="inline-flex shrink-0 items-center gap-1.5 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>
       {facts.map((fact, index) => (
         <span key={index} className="rounded px-1 py-0.5" style={{ background: "color-mix(in srgb, var(--ct-muted-fg) 10%, transparent)" }}>
           {fact}
@@ -168,7 +169,7 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
       data-live={live || undefined}
       data-expanded={expanded || fullscreen}
       aria-label={isCommandBatch ? (groupDescription ? `${groupDescription}, ${countLabel}` : countLabel) : t("Command, {countLabel}", { countLabel })}
-      className="ct-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md"
+      className="ct-card ct-command-inline ct-command-group mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md"
     >
       <div className="ct-reader-row ct-command-inline__head flex w-full min-w-0 items-center gap-2 text-xs">
       <button
@@ -181,18 +182,18 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
         className="flex min-w-0 flex-1 items-center gap-2 text-left"
       >
         <SquareTerminal aria-hidden size={16} className="shrink-0" style={{ color: "var(--ct-muted-fg)" }} />
-        <span data-testid="chat-command-group-title" title={title} className="min-w-0 flex-1 truncate font-mono text-[12px]" style={{ color: "var(--ct-fg)" }}>
+        <span data-testid="chat-command-group-title" title={title} className={`min-w-0 flex-1 truncate text-[12px]${!isCommandBatch && !summaryEvent.description ? " font-mono" : ""}`} style={{ color: "var(--ct-fg)" }}>
           {title}
         </span>
         {members ? <CommandBatchOutcomeFacts event={summaryEvent} members={members} /> : <ToolOutcomeFacts event={summaryEvent} />}
         {!expanded && !fullscreen && <LiveLine event={summaryEvent} testId="chat-live-command-output" />}
         {showSeparateCount && (
-          <span data-testid="chat-command-group-count" className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{countLabel}</span>
+          <span data-testid="chat-command-group-count" className="shrink-0 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{countLabel}</span>
         )}
       </button>
       {opener}
       <span className="ct-tool-status-slot">
-      <span data-testid="chat-command-group-status" role="status" aria-label={statusName(status)} className="ct-tool-status-icon flex items-center justify-center">
+      <span data-testid="chat-command-group-status" role="status" aria-label={statusName(status)} className={status === "success" ? "sr-only" : "ct-tool-status-icon flex items-center justify-center"}>
         <StatusGlyph status={status} />
       </span>
       <ChatCardMenu label={t("Actions for {title}", { title })} items={[...readerItems, {
@@ -204,6 +205,7 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
       </div>
       {shellFileOperationPreview(summaryEvent)}
       <div className="pb-1 pr-2">
+        {(expanded || fullscreen) && <ToolOutcomeFacts event={summaryEvent} details />}
         <CommandGroupDetail event={summaryEvent} rows={rows} expanded={expanded || fullscreen} onExpand={() => onToggle(true)} {...navigation} />
       </div>
       <div id={regionId} role="region" aria-label="Command output" hidden={!technicalOpen} className="px-3 pb-2">

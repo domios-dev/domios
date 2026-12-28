@@ -117,6 +117,12 @@ impl RunWatcherRegistry {
         cron: &crate::CronState,
         record: &Record,
     ) -> Result<(), CronCommitError> {
+        if record.unstarted.is_some()
+            && matches!(record.phase, Phase::Planned | Phase::Unspawned)
+            && record.unspawned_on_recovery()
+        {
+            return self.restore_unallocated_cron(cron, record);
+        }
         let (job, run) = (&record.job, &record.run);
         let receipt = commit(cron, |store| {
             let receipt = store.run_receipt(job, run).cloned();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { anchoredPopoverPosition } from "./floatingPosition";
 import { visualViewportBounds } from "./useAnchoredPopoverPosition";
@@ -28,11 +28,21 @@ export function CursorTooltip({ as: Anchor = "div", content, active, opaque = fa
   const frame = useRef<number | null>(null);
 
   const clamp = useCallback((x: number, y: number) => {
-    const size = { width: tipRef.current?.offsetWidth ?? 0, height: tipRef.current?.offsetHeight ?? 0 };
+    const node = tipRef.current;
+    const viewport = visualViewportBounds();
+    const maxWidth = `${Math.max(0, viewport.width - 16)}px`;
+    if (node && node.style.maxWidth !== maxWidth) node.style.maxWidth = maxWidth;
+    const size = { width: node?.offsetWidth ?? 0, height: node?.offsetHeight ?? 0 };
     const pointer = { left: x, right: x, top: y - OFFSET_Y, bottom: y };
-    const { left, top } = anchoredPopoverPosition(pointer, size, visualViewportBounds(), "bottom-start", { gap: 0 });
+    const { left, top } = anchoredPopoverPosition(pointer, size, viewport, "bottom-start", { gap: 0 });
     return { x: left, y: top };
   }, []);
+
+  useLayoutEffect(() => {
+    if (!open || !tipRef.current) return;
+    shown.current = clamp(target.current.x, target.current.y);
+    tipRef.current.style.transform = `translate3d(${Math.round(shown.current.x)}px, ${Math.round(shown.current.y)}px, 0)`;
+  }, [open, clamp]);
 
   useEffect(() => {
     if (!open) return;
@@ -43,10 +53,10 @@ export function CursorTooltip({ as: Anchor = "div", content, active, opaque = fa
         const to = clamp(target.current.x, target.current.y);
         shown.current = reduce
           ? to
-          : {
-              x: shown.current.x + (to.x - shown.current.x) * CHASE,
-              y: shown.current.y + (to.y - shown.current.y) * CHASE,
-            };
+          : clamp(
+              shown.current.x + (to.x - shown.current.x) * CHASE,
+              shown.current.y + (to.y - shown.current.y) * CHASE,
+            );
         node.style.transform = `translate3d(${Math.round(shown.current.x)}px, ${Math.round(shown.current.y)}px, 0)`;
       }
       frame.current = requestAnimationFrame(step);
@@ -87,7 +97,7 @@ export function CursorTooltip({ as: Anchor = "div", content, active, opaque = fa
           <div
             ref={tipRef}
             role="tooltip"
-            className={`ct-cursor-tip${opaque ? " ct-cursor-tip--opaque" : ""} pointer-events-none fixed left-0 top-0 z-[60] whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[11.5px] leading-none`}
+            className={`ct-cursor-tip${opaque ? " ct-cursor-tip--opaque" : ""} pointer-events-none fixed left-0 top-0 z-[60] box-border whitespace-pre-wrap [overflow-wrap:anywhere] rounded-lg px-2.5 py-1.5 text-[11.5px] leading-4`}
           >
             {content}
           </div>,

@@ -256,12 +256,17 @@ fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>
 }
 
 #[test]
-fn stale_signed_out_runtime_respawns_once_when_credentials_appear_on_disk() {
+fn cold_and_slept_envelopes_hold_without_access_then_write_once_when_credentials_appear() {
+    for asleep in [false, true] {
+        exercise_cold_envelope(asleep);
+    }
+}
+
+fn exercise_cold_envelope(asleep: bool) {
     use crate::multiplexer::{state::MultiplexerState, types::TabBacking};
     use crate::service::{
-        delivery_error::DeliveryError as StructuredDeliveryError,
-        message_gateway::{classify, DeliveryError as GatewayDeliveryError},
-        messenger::{Delivery, MessageEnvelope, Messenger},
+        message_gateway::DeliveryClass,
+        messenger::{Delivery, MessageEnvelope},
         test_fixture::ServiceFixture,
     };
     use codeterm_plugin::js_runtime::{JsProvider, PluginManifest, PluginVm};
@@ -346,8 +351,14 @@ module.exports = {
         );
         tab.backing = TabBacking::ChatBackend {
             plugin_id: PROVIDER.into(),
-            session_id: String::new(),
+            session_id: "opaque-thread".into(),
         };
+        tab.agent_type = Some(PROVIDER.into());
+        tab.agent_session_id = Some("opaque-thread".into());
+        tab.agent_runtime_config = Some(json!({"unusedThreadId":"opaque-thread"}));
+        tab.restored_from_snapshot = true;
+        tab.frozen = asleep;
+        tab.slept_at_ms = asleep.then_some(42);
     }
     let fixture = ServiceFixture::new(mux);
     let _storage = fixture.install_seeded_storage_desk();
@@ -398,12 +409,15 @@ module.exports = {
         )));
 
     let spawns = Arc::new(AtomicUsize::new(0));
+    let writes = Arc::new(parking_lot::Mutex::new(Vec::<(String, String)>::new()));
+    let observed_writes = writes.clone();
     let spawn_count = spawns.clone();
     let cred_file = home.path().join("auth.json");
     let _ports = crate::service::agent_runtime::process::test_ports::register(&tab_id, move || {
         spawn_count.fetch_add(1, Ordering::SeqCst);
         let cached_signed_in = cred_file.exists();
         let (process, peer) = crate::service::agent_runtime::process::test_ports::connected();
+        let observed_writes = observed_writes.clone();
         crate::async_runtime::spawn(async move {
             let mut peer = BufReader::new(peer);
             loop {
@@ -414,6 +428,10 @@ module.exports = {
                 }
                 let request: Value = serde_json::from_str(&line).unwrap();
                 let result = if request["method"] == "fixture/submit" {
+                    observed_writes.lock().push((
+                        request["params"]["sendId"].as_str().unwrap().into(),
+                        request["params"]["input"]["text"].as_str().unwrap().into(),
+                    ));
                     json!({ "turnId": "accepted-turn" })
                 } else {
                     json!({ "auth": if cached_signed_in { "signedIn" } else { "signedOut" } })
@@ -433,34 +451,63 @@ module.exports = {
     });
     let _stop = Stop(tab_id.clone());
 
-    transport::launch(&fixture.service, PROVIDER, &tab_id, json!({})).unwrap();
+    fixture
+        .service
+        .pending_delivery_payloads
+        .user_sends
+        .tab(&tab_id)
+        .running
+        .store(true, Ordering::Release);
+    assert!(for_tab(&tab_id).is_none());
+    assert_eq!(spawns.load(Ordering::SeqCst), 0);
+    let envelope = MessageEnvelope::from_codeterm().id(Some("tok-held-access".into()));
+    let deliver = || {
+        fixture.service.gateway_deliver(
+            &tab_id,
+            envelope.clone(),
+            "opaque held body",
+            DeliveryClass::AgentTraffic,
+        )
+    };
+    let Delivery::Pending { delivery_id } = deliver().unwrap() else {
+        panic!("cold envelope must be held before provider access");
+    };
     let session = for_tab(&tab_id).unwrap();
     let initial_epoch = session.context.lock().epoch;
     assert_eq!(spawns.load(Ordering::SeqCst), 1);
     assert_eq!(session.state.lock().snapshot().state, "loginPending");
-
-    assert!(matches!(
-        crate::async_runtime::block_on(ensure(&fixture.service, &tab_id)),
-        Err(RuntimeFailure::SignInRequired)
-    ));
-    assert_eq!(spawns.load(Ordering::SeqCst), 1);
-
-    let frame = Messenger::from(MessageEnvelope::from_codeterm()).framed_delivery("opaque turn");
-    let refused =
-        transport::send_envelope(&fixture.service, &tab_id, &frame, "tok-signed-out", None)
-            .unwrap_err();
-    assert!(
-        refused.starts_with("tab_busy_refused:"),
-        "unexpected refusal: {refused}"
+    assert!(!fixture.service.mux.read().get_tab(&tab_id).unwrap().frozen);
+    let status = fixture
+        .service
+        .chat_send_ledger
+        .status(&delivery_id)
+        .unwrap();
+    assert_eq!(
+        status.state,
+        crate::service::chat_send_transaction::ChatSendState::Pending
     );
-    let gateway_err = classify(&tab_id, refused);
-    assert!(matches!(
-        gateway_err,
-        GatewayDeliveryError::BusyRefused { .. }
-    ));
-    let rendered = gateway_err.to_string();
-    assert!(!rendered.starts_with("transport error:"));
-    assert!(!StructuredDeliveryError::from_opaque(&tab_id, rendered).bytes_written());
+    assert_eq!(
+        status.pending_reason,
+        Some(RuntimeFailure::SignInRequired.to_string())
+    );
+    assert!(!fixture
+        .service
+        .chat_send_ledger
+        .user_payload_may_have_been_written(&delivery_id));
+    assert!(writes.lock().is_empty());
+    assert!(
+        matches!(deliver().unwrap(), Delivery::Pending { delivery_id: id } if id == delivery_id)
+    );
+    assert_eq!(
+        fixture
+            .service
+            .pending_delivery_payloads
+            .user_sends
+            .records(&tab_id)
+            .unwrap()
+            .len(),
+        1
+    );
     assert_eq!(spawns.load(Ordering::SeqCst), 1);
 
     crate::async_runtime::block_on(login::operate(
@@ -506,9 +553,32 @@ module.exports = {
     ))
     .unwrap();
 
-    let delivered =
-        transport::send_envelope(&fixture.service, &tab_id, &frame, "tok-signed-in", None).unwrap();
-    assert!(matches!(delivered, Delivery::ChatBackend { .. }));
+    fixture.service.drain_user_owner(&tab_id).unwrap();
+    assert_eq!(
+        fixture
+            .service
+            .chat_send_ledger
+            .status(&delivery_id)
+            .unwrap()
+            .state,
+        crate::service::chat_send_transaction::ChatSendState::Written
+    );
+    let delivered = deliver().unwrap();
+    assert!(matches!(delivered, Delivery::ChatBackend { message_id } if message_id == delivery_id));
+    assert!(
+        matches!(deliver().unwrap(), Delivery::ChatBackend { message_id } if message_id == delivery_id)
+    );
+    let observed = writes.lock();
+    assert_eq!(observed.len(), 1);
+    assert_eq!(observed[0].0, delivery_id);
+    assert!(observed[0].1.contains("opaque held body"));
+    assert!(fixture
+        .service
+        .pending_delivery_payloads
+        .user_sends
+        .queued(&tab_id)
+        .unwrap()
+        .is_empty());
     assert_eq!(spawns.load(Ordering::SeqCst), 2);
     assert!(session.context.lock().epoch > initial_epoch);
     assert_eq!(session.state.lock().snapshot().state, "loaded");

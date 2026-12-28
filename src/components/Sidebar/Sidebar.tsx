@@ -35,7 +35,7 @@ import {
   WS_PREFIX,
 } from "./sortable";
 import { RemoteFolderPicker } from "../shared/RemoteFolderPicker";
-import { LiquidFlip } from "../shared/LiquidToggle";
+import { LiquidToggle } from "../shared/LiquidToggle";
 import type { MeshPresence } from "./meshPresenceHeader";
 import { flattenSidebarTabs, isGeneralSectionTab, isSidebarTabVisible, tabsInWorkspace } from "./workspaceTabs";
 import { aggregateTabStatuses, countWorkingTabs } from "./tabStatuses";
@@ -55,6 +55,7 @@ import { SidebarScrollLayout } from "./SidebarScrollLayout";
 import { SidebarSkeleton } from "./SidebarSkeleton";
 import type { JobsTarget } from "../Jobs/JobsView";
 import type { JobsOpenScope } from "../Jobs/jobsLayout";
+import { useSidebarWorkspaceInitials } from "./useSidebarWorkspaceInitials";
 import { WorkspaceCardGrid } from "./WorkspaceCardGrid";
 import { WorkspaceBrowseSection } from "./WorkspaceBrowseSection";
 import { usePairedWorkspaceInventory } from "../../store/multiplexer/context";
@@ -268,12 +269,12 @@ export const Sidebar = memo(function Sidebar({
     if (!workspace) return;
     try {
       const inventory = await readTeamClosePlanMetadata(workspaceId, null);
-      if (!workspaceCloseNeedsConfirm(inventory)) {
+      if (!workspaceCloseNeedsConfirm(inventory) && !inventory.guests?.length) {
         closeWorkspace(workspaceId, true);
         return;
       }
       const enriched = enrichWorkspaceCloseTargets(inventory.teams, inventory.agentTitles, inventory.agentTabs, Object.values(state.tabs));
-      setPendingWorkspaceClose({ id: workspaceId, name: workspace.name, tabCount: workspace.tabs.length, ...inventory, ...enriched });
+      setPendingWorkspaceClose({ ...inventory, id: workspaceId, name: workspace.name, tabCount: inventory.tabCount ?? workspace.tabs.length, ...enriched });
     } catch (error) {
       createNoticePublisher({ upsertToast })({ kind: "toast", tabId: null,
         workspaceId,
@@ -581,6 +582,7 @@ export const Sidebar = memo(function Sidebar({
       selected: observed.selected,
     })),
   ], [ordinaryWorkspaces, peerWorkspaces, closedRemoteWorkspaceKeys, activeOrdinaryWorkspaceId]);
+  const workspaceInitials = useSidebarWorkspaceInitials(workspaceCandidates, generalWorkspace);
   const workspaceView = useMemo(() => selectSidebarWorkspaceView(workspaceCandidates, preferredWorkspaceKey, machineFilter),
     [workspaceCandidates, preferredWorkspaceKey, machineFilter]);
   const selectedWorkspace = workspaceView.selected?.workspace ?? null;
@@ -698,6 +700,7 @@ export const Sidebar = memo(function Sidebar({
   const closingTabIds = useMemo(() => new Set(closingTabs.keys()), [closingTabs]);
   const workspaceDetailData = useMemo<SidebarWorkspaceDetailData>(() => ({
     tabs: state.tabs,
+    physicalTabsByWorkspace: Object.fromEntries(state.workspaces.map(workspace => [workspace.id, workspace.tabs])),
     tabStatuses: state.tabStatuses,
     attention,
     teams: state.teams,
@@ -717,7 +720,7 @@ export const Sidebar = memo(function Sidebar({
     sidebarActionText,
     orchestrators: orchestratorTabs,
     newSessionDisabled: false,
-  }), [state.tabs, state.tabStatuses, attention, state.teams, planIndex, fullPlans.plans, visibleProviders,
+  }), [state.tabs, state.workspaces, state.tabStatuses, attention, state.teams, planIndex, fullPlans.plans, visibleProviders,
     providersLoading, closingTabIds, closingTeamIds, state.activeTabIds, state.active_workspace_id,
     isWorkspaceMode, workspaceCanvasActive, touchMode, uiFontScale, isCompact, sidebarActionText, orchestratorTabs]);
   const requestSelectedWorkspaceClose = useCallback((workspaceId: string) => {
@@ -808,7 +811,7 @@ export const Sidebar = memo(function Sidebar({
       const tabs = tabsInWorkspace(tabIds, state.tabs).filter((tab) => isSidebarTabVisible(tab) && !isConciergeTab(tab) && !tab.parent_tab_id && keep(tab));
       const active = tabs.find((tab) => isWorkspaceTabActive(workspaceActive, workspaceCanvasActive, tab.id, state.activeTabIds[workspaceId]));
       const activeTabId = workspaceActive && !workspaceCanvasActive ? state.activeTabIds[workspaceId] ?? active?.id ?? null : active?.id ?? null;
-      return { workspaceId, label, tabs, activeTabId };
+      return { workspaceId, workspaceKey: sidebarWorkspaceKey(null, workspaceId), label, tabs, activeTabId };
     };
     const groups: CompactRailGroup[] = [];
     if (generalWorkspace) {
@@ -828,6 +831,7 @@ export const Sidebar = memo(function Sidebar({
         && !groups.some(group => group.tabs.some(visibleTab => visibleTab.id === viewerId)));
       groups.push({
         workspaceId: workspace.id,
+        workspaceKey: sidebarWorkspaceKey(peerId, workspace.id),
         label: workspace.name,
         wholeWorkspace: true,
         tabs: visible.map(({ viewerId, tab }) => state.tabs[viewerId] ?? { ...tab, id: viewerId }),
@@ -879,6 +883,7 @@ export const Sidebar = memo(function Sidebar({
               {isCompact && !restoring && (
                 <SidebarCompactRail
                   groups={compactGroups}
+                  initials={workspaceInitials.labels}
                   attentionByTab={attention}
                   tabStatuses={state.tabStatuses}
                   touchMode={touchMode}
@@ -910,6 +915,8 @@ export const Sidebar = memo(function Sidebar({
                     return <WorkspaceCardGrid
                       key={index === 0 ? "workspace-grid-primary" : groupKey}
                       workspaces={group.workspaces.map(({ key, workspace }) => ({ ...workspace, id: key }))}
+                      displayInitials={workspaceInitials.labels}
+                      onInitialsChange={workspaceInitials.change}
                       selectedWorkspaceId={selectedWorkspaceKey}
                       statuses={workspaceStatuses}
                       workingByWorkspace={workspaceWorking}
@@ -1015,7 +1022,7 @@ export const Sidebar = memo(function Sidebar({
                   {...navButtonLayout}
                 />
                 {!isCompact && (
-                  <LiquidFlip
+                  <LiquidToggle
                     data-testid="neighbors-toggle"
                     aria-label="Neighbors"
                     className="shrink-0 text-[10px]"
@@ -1035,7 +1042,7 @@ export const Sidebar = memo(function Sidebar({
                   {...navButtonLayout}
                 />
                 {!isCompact && (
-                  <LiquidFlip
+                  <LiquidToggle
                     data-testid="mesh-presence-toggle"
                     aria-label="Mesh presence"
                     className="shrink-0 text-[10px]"
@@ -1124,6 +1131,7 @@ export const Sidebar = memo(function Sidebar({
         <WorkspaceCloseConfirmDialog
           workspaceName={pendingWorkspaceClose.name}
           tabCount={pendingWorkspaceClose.tabCount}
+          guests={pendingWorkspaceClose.guests}
           agentTitles={pendingWorkspaceClose.agentTitles}
           agents={pendingWorkspaceClose.agents}
           crons={pendingWorkspaceClose.crons}
@@ -1143,7 +1151,7 @@ export const Sidebar = memo(function Sidebar({
         const remoteTabs = observedWorkspace?.workspace.id === pending.workspaceId ? observedWorkspace.tabs : undefined;
         const enriched = enrichWorkspaceCloseTargets(pending.teams, pending.agentTitles, undefined, (remoteTabs ?? []).map((entry) => entry.tab));
         return <WorkspaceCloseConfirmDialog workspaceName={pending.workspaceName} machineName={pending.machineName}
-          tabCount={remoteTabs?.length} agentTitles={pending.agentTitles} agents={enriched.agents} crons={pending.crons}
+          tabCount={pending.tabCount ?? remoteTabs?.length} guests={pending.guests} agentTitles={pending.agentTitles} agents={enriched.agents} crons={pending.crons}
           blueprints={pending.blueprints} teams={enriched.teams} warnings={pending.warnings}
           onCancel={remoteWorkspaceClose.cancel} onConfirm={() => { void confirmRemoteWorkspaceClose(); }} />;
       })()}

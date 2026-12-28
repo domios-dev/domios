@@ -4,11 +4,90 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Protocol 2 Shutdown replies attest successful required cleanup before process exit.
+/// Protocol 2 Shutdown replies attest bounded server cleanup before process exit.
 pub const BOOTSTRAP_PROTOCOL: u32 = 2;
 pub const API_VERSION: u32 = 4;
 pub const SERVER_COMPONENT_SCHEMA: u32 = 2;
 pub const CLI_RESOURCE_HINT_FILE: &str = "cli-resources.json";
+
+/// Derived shutdown deadlines shared across server cleanup, attach helper, and native client.
+/// Computing each outer deadline from the inner bounds prevents raising one layer alone.
+pub mod shutdown_deadlines {
+    use std::time::Duration;
+
+    pub const REST_API_SHUTDOWN: Duration = Duration::from_secs(4);
+    pub const SPAWN_GATE_WAIT: Duration = Duration::from_secs(4);
+    pub const SESSION_PERSIST_STOP: Duration = Duration::from_secs(6);
+    pub const AGENT_POLITE_STOP: Duration = Duration::from_secs(4);
+    pub const AGENT_KILL_WAIT: Duration = Duration::from_secs(11);
+    pub const AGENT_RUNTIME_SHUTDOWN: Duration =
+        sum_durations(&[AGENT_POLITE_STOP, AGENT_KILL_WAIT]);
+    pub const PROCESS_TREE_TERMINATE: Duration = Duration::from_secs(6);
+    pub const PTY_REAP_TOTAL: Duration = Duration::from_secs(6);
+    pub const SURFACES_WAIT: Duration = Duration::from_secs(5);
+    pub const SERVER_CLEANUP_MISC_BUDGET: Duration = Duration::from_secs(4);
+    pub const STORAGE_SHUTDOWN: Duration = Duration::from_secs(8);
+    pub const MEM_CHECKPOINT: Duration = Duration::from_secs(5);
+
+    const fn sum_durations(parts: &[Duration]) -> Duration {
+        let mut secs = 0u64;
+        let mut nanos = 0u64;
+        let mut i = 0;
+        while i < parts.len() {
+            secs += parts[i].as_secs();
+            nanos += parts[i].subsec_nanos() as u64;
+            i += 1;
+        }
+        Duration::new(secs + nanos / 1_000_000_000, (nanos % 1_000_000_000) as u32)
+    }
+
+    /// Upper limit for server teardown before the dedicated durability phase.
+    pub const SERVER_TEARDOWN_BOUND: Duration = sum_durations(&[
+        REST_API_SHUTDOWN,
+        SPAWN_GATE_WAIT,
+        SESSION_PERSIST_STOP,
+        AGENT_RUNTIME_SHUTDOWN,
+        PROCESS_TREE_TERMINATE,
+        PTY_REAP_TOTAL,
+        SURFACES_WAIT,
+        SERVER_CLEANUP_MISC_BUDGET,
+    ]);
+
+    /// Dedicated durability budget (`STORAGE_SHUTDOWN` + `MEM_CHECKPOINT`); teardown cannot eat into it.
+    pub const SERVER_DURABILITY_BOUND: Duration =
+        sum_durations(&[STORAGE_SHUTDOWN, MEM_CHECKPOINT]);
+
+    /// Upper limit for the server's entire `shutdown()` cleanup before replying.
+    pub const SERVER_CLEANUP_BOUND: Duration =
+        sum_durations(&[SERVER_TEARDOWN_BOUND, SERVER_DURABILITY_BOUND]);
+
+    /// Margin for writing and reading the shutdown `AttachReply` frame on the local channel.
+    pub const HELPER_REPLY_MARGIN: Duration = Duration::from_secs(15);
+
+    /// Helper (`domios-server attach` with `BootstrapOperation::Shutdown`) deadline.
+    pub const HELPER_SHUTDOWN_DEADLINE: Duration =
+        sum_durations(&[SERVER_CLEANUP_BOUND, HELPER_REPLY_MARGIN]);
+
+    /// Server post-reply Tokio runtime drain limit before process exit.
+    pub const SERVER_POST_REPLY_RUNTIME_DRAIN: Duration = Duration::from_secs(6);
+
+    /// Client pre-dispatch server artifact verification cap.
+    pub const CLIENT_ARTIFACT_VERIFY_BOUND: Duration = Duration::from_secs(10);
+
+    /// Client margin for helper process overhead and OS server-exit observation (`wait_exit`).
+    pub const CLIENT_EXIT_MARGIN: Duration = Duration::from_secs(15);
+
+    /// Human-initiated Quit keeps the 30 s bound so the window does not appear frozen.
+    pub const INTERACTIVE_QUIT_DEADLINE: Duration = Duration::from_secs(30);
+
+    /// Native client deadline for an update's `request_exact_server_shutdown`.
+    pub const CLIENT_SHUTDOWN_DEADLINE: Duration = sum_durations(&[
+        CLIENT_ARTIFACT_VERIFY_BOUND,
+        HELPER_SHUTDOWN_DEADLINE,
+        SERVER_POST_REPLY_RUNTIME_DRAIN,
+        CLIENT_EXIT_MARGIN,
+    ]);
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -124,12 +203,40 @@ pub struct AttachRequest {
     pub expected: Option<ServerExpectation>,
 }
 
+pub const MAX_SHUTDOWN_LEFTOVERS: usize = 16;
+pub const MAX_SHUTDOWN_LEFTOVER_CHARS: usize = 240;
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AttachReply {
     pub challenge: String,
     pub ready: ServerReady,
     pub api_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shutdown_leftovers: Vec<String>,
+}
+
+/// Bounds cleanup leftovers so a shutdown `AttachReply` always fits inside the bootstrap frame cap.
+pub fn bound_shutdown_leftovers(leftovers: &[String]) -> Vec<String> {
+    let mut bounded: Vec<String> = leftovers
+        .iter()
+        .take(MAX_SHUTDOWN_LEFTOVERS)
+        .map(|entry| {
+            let trimmed = entry.trim();
+            if trimmed.chars().count() <= MAX_SHUTDOWN_LEFTOVER_CHARS {
+                trimmed.to_string()
+            } else {
+                let mut out: String = trimmed.chars().take(MAX_SHUTDOWN_LEFTOVER_CHARS).collect();
+                out.push_str("...");
+                out
+            }
+        })
+        .collect();
+    if leftovers.len() > MAX_SHUTDOWN_LEFTOVERS {
+        let extra = leftovers.len() - MAX_SHUTDOWN_LEFTOVERS;
+        bounded.push(format!("... (+{extra} more)"));
+    }
+    bounded
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

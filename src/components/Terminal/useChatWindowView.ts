@@ -139,6 +139,10 @@ export function useChatWindowView({
   const { sends, hydration, dismissalRevision, hostStatuses } = useChatSendSnapshot(tabId);
   useChatSendDismissals(tabId);
   const [backfillLoading, setBackfillLoading] = useHeldState(false);
+  const [initialFillActive, setInitialFillActive] = useHeldState(false);
+  const [initialFillExhausted, setInitialFillExhausted] = useHeldState(false);
+  const initialFillActiveRef = useRef(false);
+  const [initialFillTick, setInitialFillTick] = useState(0);
   const pagingLifetimeRef = useRef<AbortController | null>(null);
   const backfillInFlightRef = useRef<AbortSignal | null>(null);
   const [pendingReveal, setPendingReveal] = useHeldState<AbortSignal | null>(null);
@@ -152,6 +156,9 @@ export function useChatWindowView({
   const [newerInterrupted, setNewerInterrupted] = useHeldState(false);
 
   useLayoutEffect(() => {
+    initialFillActiveRef.current = false;
+    setInitialFillActive(false);
+    setInitialFillExhausted(false);
     setBackfillLoading(false);
     setBackfillNotice(null);
     setPendingReveal(null);
@@ -584,7 +591,7 @@ export function useChatWindowView({
     : backfillNotice === "interrupted" || backfillNotice === "stalled_cursor" ? t("Earlier messages did not load. Try again, or go to the newest message and scroll up from there")
     : earlierMessageLabel(hiddenMessageCount, canBackfillOlder || hasUnprojectedOlder);
   const olderProgressLabel = historyProgressLabel(
-    transcriptOffsetKind(transcript) === "bytes" && backfillCursor !== SOURCE_END ? backfillCursor : null,
+    !initialFillActive && transcriptOffsetKind(transcript) === "bytes" && backfillCursor !== SOURCE_END ? backfillCursor : null,
     !backfillLoading && pendingReveal != null);
   const newerLabel = hole && newerInterrupted ? t("The next messages did not load. Go to the newest")
     : newerMessageLabel(newerMessageCount, unloadedNewerCount > 0);
@@ -646,7 +653,10 @@ export function useChatWindowView({
           setWindowSize(Math.min(CHAT_READING_SIZE, windowSize + CHAT_PAGE_SIZE));
           return Promise.resolve();
         }
-        if (initialFillBudget().exhausted) return false;
+        if (initialFillBudget().exhausted) {
+          setInitialFillExhausted(true);
+          return false;
+        }
       } else if (initialFillRef.current.started || loaded >= CHAT_INITIAL_FILL_SIZE) {
         return false;
       }
@@ -671,9 +681,13 @@ export function useChatWindowView({
       if (loadedAnchorKey == null && firstKey != null) {
         committedStartRef.current = chatWindowAnchorIdentity(allTimelineItems, firstKey);
       }
+    } else {
+      initialFillActiveRef.current = true;
+      setInitialFillActive(true);
     }
     backfillInFlightRef.current = signal;
     setBackfillLoading(true);
+    let continueShortFill = false;
     try {
       if (!canReadServer && leadingGap) {
         // When a re-entered visit carries an inline gap right below the archived-epoch gap, finish the current visit first.
@@ -682,9 +696,13 @@ export function useChatWindowView({
           ? firstEntry.message : leadingGap;
         const count = await gaps.load(targetGap, signal);
         if (signal.aborted) return;
-        if (fill) initialFillRef.current.pages += 1;
+        if (fill) {
+          initialFillRef.current.pages += 1;
+          if (initialFillBudget().exhausted) setInitialFillExhausted(true);
+        }
         if (count === 0) setBackfillNotice("limit");
         else if (!fill) setPendingReveal(signal);
+        else if (overflow === "short" && !initialFillBudget().exhausted) continueShortFill = true;
         return;
       }
       let gained = 0;
@@ -719,18 +737,26 @@ export function useChatWindowView({
       if (fill) {
         initialFillRef.current.pages += stepPages;
         initialFillRef.current.bytes += stepBytes;
+        if (initialFillBudget().exhausted) setInitialFillExhausted(true);
       }
       if (end === "stalled") setBackfillNotice("stalled_cursor");
       else if (end === "dropped") setBackfillNotice("interrupted");
       else if (end === "beginning") setBackfillNotice(leadingGap ? null : "exhausted");
       else if (end === "lost") setBackfillNotice("lost");
       else if (end !== "enough" && !(fill && end === "paused" && shown)) setBackfillNotice(shown ? "resting" : "limit");
+      else if (fill && overflow === "short" && end === "enough" && !initialFillBudget().exhausted) continueShortFill = true;
     } catch {
       if (!signal.aborted) setBackfillNotice("interrupted");
     } finally {
       if (backfillInFlightRef.current === signal) {
         backfillInFlightRef.current = null;
-        setBackfillLoading(false);
+        if (continueShortFill && !signal.aborted) {
+          setInitialFillTick(tick => tick + 1);
+        } else {
+          initialFillActiveRef.current = false;
+          setInitialFillActive(false);
+          setBackfillLoading(false);
+        }
       }
     }
   };
@@ -748,22 +774,40 @@ export function useChatWindowView({
     if (backfillNotice === "limit" || backfillNotice === "resting") setBackfillNotice(null);
   }, [backfillNotice]);
 
-  useEffect(() => {
-    if (!historyReady || transcript.authority == null || backfillInFlightRef.current || !canBackfillOlder) return;
-    if (backfillNotice === "interrupted" || backfillNotice === "stalled_cursor") return;
-    // Let the top sentinel load archive or backend history on demand.
-    if (!canReadServer && leadingGap && isDeferredHistoryGap(leadingGap)) return;
-    const overflow = measureViewOverflow(scrollRef);
-    if (overflow === "overflows") return;
-    if (overflow === "short") {
-      if (initialFillBudget().exhausted || backfillNotice != null) return;
-      void loadOlder(true);
+  useLayoutEffect(() => {
+    if (backfillInFlightRef.current) return;
+    const finishFill = () => {
+      if (!initialFillActiveRef.current) return;
+      initialFillActiveRef.current = false;
+      setInitialFillActive(false);
+      setBackfillLoading(false);
+    };
+    if (!historyReady || transcript.authority == null || !canBackfillOlder
+      || backfillNotice === "interrupted" || backfillNotice === "stalled_cursor"
+      || (!canReadServer && leadingGap && isDeferredHistoryGap(leadingGap))) {
+      finishFill();
       return;
     }
-    if (initialFillRef.current.started || allTimelineItems.length + bounded.unprojectedOlderCount >= CHAT_INITIAL_FILL_SIZE) return;
-    void loadOlder(true);
-  }, [allTimelineItems.length, attachmentGeneration, backfillLoading, backfillNotice, bounded.unprojectedOlderCount, canBackfillOlder, canReadServer, historyReady, leadingGap, loadOlder,
-    scrollRef, transcript.authority, windowKey]);
+    const overflow = measureViewOverflow(scrollRef);
+    if (overflow === "overflows") {
+      finishFill();
+      return;
+    }
+    if (overflow === "short") {
+      if (initialFillBudget().exhausted || backfillNotice != null) {
+        finishFill();
+        return;
+      }
+      if (loadOlder(true) === false) finishFill();
+      return;
+    }
+    if (initialFillRef.current.started || allTimelineItems.length + bounded.unprojectedOlderCount >= CHAT_INITIAL_FILL_SIZE) {
+      finishFill();
+      return;
+    }
+    if (loadOlder(true) === false) finishFill();
+  }, [allTimelineItems.length, attachmentGeneration, backfillLoading, backfillNotice, bounded.unprojectedOlderCount, canBackfillOlder, canReadServer, hiddenMessageCount, historyReady, initialFillTick, leadingGap, loadOlder,
+    scrollRef, transcript.authority, windowKey, windowSize]);
 
   /** Brings back the pages right below the reader, bounded like a step into older history. */
   const loadNewer = useLatestCallback(async () => {
@@ -910,6 +954,7 @@ export function useChatWindowView({
     documentAttachmentNames,
     // A step lasts until its rows are shown, so the next one is decided from where they are.
     backfillLoading: backfillLoading || pendingReveal != null,
+    initialFillExhausted,
     backfillNotice,
     olderResting: backfillNotice === "limit" || backfillNotice === "resting" || backfillNotice === "interrupted" || backfillNotice === "stalled_cursor",
     olderRowsRead: pendingReveal,

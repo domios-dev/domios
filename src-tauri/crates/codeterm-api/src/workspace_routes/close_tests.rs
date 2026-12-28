@@ -73,11 +73,13 @@ fn workspace_close_route_reads_force_from_body() {
 }
 
 fn install_blueprints(fixture: &codeterm_service_core::service::test_fixture::ServiceFixture) {
-    let storage = codeterm_storage::Storage::open(
-        fixture.temp.path().join("preview-storage"),
-        Default::default(),
-    )
-    .unwrap();
+    let storage = fixture.adopt_storage(
+        codeterm_storage::Storage::open(
+            fixture.temp.path().join("preview-storage"),
+            Default::default(),
+        )
+        .unwrap(),
+    );
     let store = codeterm_sentinel_host::store::Store::with_storage(
         &storage,
         codeterm_service_core::cron::clock::MockClock::starting_at(1000),
@@ -294,6 +296,15 @@ async fn workspace_close_preview_reports_complete_facts_warnings_and_never_loads
         t.agent_type = Some("fixture-provider".into());
     }
 
+    let guest_home = mux.create_workspace("Guest home".into(), None).id;
+    let mut guest_team = Team::new(guest_home, 2);
+    guest_team.name = Some("Guest Team".into());
+    let guest_team_id = guest_team.id.clone();
+    mux.upsert_team(guest_team);
+    let guest = mux.create_tab(&ws).unwrap();
+    mux.get_tab_mut(&guest).unwrap().team_id = Some(guest_team_id.clone());
+    mux.get_tab_mut(&guest).unwrap().agent_type = Some("fixture-provider".into());
+
     let fixture = ServiceFixture::new(mux);
     install_blueprints(&fixture);
     let state = crate::test_support::app_state(&fixture);
@@ -380,6 +391,11 @@ async fn workspace_close_preview_reports_complete_facts_warnings_and_never_loads
     assert_eq!(preview.remote_members[0].peer_id, "peer-remote");
     assert_eq!(preview.crons, vec!["WS Cron".to_string()]);
     assert_eq!(preview.teams.len(), 2);
+    assert_eq!(preview.tab_count, 4);
+    assert_eq!(preview.guests.len(), 1);
+    assert_eq!(preview.guests[0].id, guest_team_id);
+    assert_eq!(preview.guests[0].members[0].tab_id, guest);
+    assert!(preview.teams.iter().all(|team| team.id != guest_team_id));
 
     let team = preview
         .teams

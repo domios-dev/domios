@@ -152,7 +152,7 @@ pub(in crate::service::agent_runtime) async fn sync_digest_members(
                 }
                 return;
             }
-            let members = session.maps.lock().take_digest(head);
+            let members = session.maps.lock().digest_members(head);
             for member in members {
                 let status = if let Some(rest) = error.strip_prefix(RPC_MAY_HAVE_READ) {
                     let detail = rest.trim_start_matches(':').trim();

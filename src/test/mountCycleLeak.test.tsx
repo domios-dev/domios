@@ -52,14 +52,21 @@ afterAll(() => {
 
 const frames = new Map<number, FrameRequestCallback>();
 let nextFrame = 0;
+let onFrameRequested: (() => void) | null = null;
 beforeEach(() => {
   frames.clear();
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frames.set(++nextFrame, callback); return nextFrame; });
+  onFrameRequested = null;
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frames.set(++nextFrame, callback);
+    onFrameRequested?.();
+    return nextFrame;
+  });
   vi.stubGlobal("cancelAnimationFrame", (handle: number) => { frames.delete(handle); });
   __setListenForTest(async () => () => {});
   __setInvokeForTest(async () => ({ ok: true }) as never);
 });
 afterEach(() => {
+  onFrameRequested = null;
   vi.unstubAllGlobals();
   __setInvokeForTest(null);
   __setListenForTest(null);
@@ -72,6 +79,22 @@ async function settle() {
       for (const callback of current) callback(nextFrame);
     }
   });
+}
+
+/** Waits for any duty-cycle cooldown timer in frameNotifications to fire its follow-up rAF, then flushes it. */
+async function settlePacedFrames() {
+  while (true) {
+    await settle();
+    const hasCooldown = [...ledger.live().keys()].some((key) =>
+      key.startsWith("timeout @ src/components/Terminal/frameNotifications.ts:"));
+    if (!hasCooldown) return;
+    await new Promise<void>((resolve) => {
+      onFrameRequested = () => {
+        onFrameRequested = null;
+        resolve();
+      };
+    });
+  }
 }
 
 /** Runs `cycle` WARMUP times, then CYCLES times, and returns what stayed live per cycle. */
@@ -323,7 +346,7 @@ async function streamInto(tabId: string, content: string) {
       messages: [{ id: `${tabId}-live`, type: "assistant", content, timestamp: "1700001000000", seq: HISTORY_ROWS + 1 }] };
     for (const handler of chatListeners.get(`tab-chat-msg-${tabId}`) ?? []) handler({ payload });
   });
-  await settle();
+  await settlePacedFrames();
 }
 
 describe("chat surfaces release everything they register per mount cycle", () => {

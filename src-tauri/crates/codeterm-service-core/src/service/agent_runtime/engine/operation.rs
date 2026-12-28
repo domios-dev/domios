@@ -167,6 +167,11 @@ async fn run_inner(
 ) -> Result<RuntimeResult, RuntimeFailure> {
     let origin = authority.origin;
     let direct_local_owner = origin.is_direct_owner();
+    if matches!(&*operation, RuntimeOperation::SubmitTurn { .. })
+        && crate::crash::is_shutting_down()
+    {
+        return Err(RuntimeFailure::Refused("Server is shutting down".into()));
+    }
     let tab_id = session.context.lock().tab_id.clone();
     let transcript_handoff = match &*operation {
         RuntimeOperation::SubmitTurn { send_id, .. } => {

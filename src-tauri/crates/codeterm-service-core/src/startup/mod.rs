@@ -46,9 +46,9 @@ mod state_types;
 pub use state_types::AppStates;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use storage::open_instance_storage_at;
-pub use storage::shutdown_bounded;
 pub use storage::StorageAuthority;
 pub use storage::STORAGE_UNAVAILABLE_MESSAGE;
+pub use storage::{shutdown_bounded, shutdown_bounded_with_timeout};
 
 #[cfg(windows)]
 pub use conpty_cleanup::reap_orphaned_hosts_in_background;

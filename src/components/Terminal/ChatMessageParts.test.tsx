@@ -81,7 +81,7 @@ it("renders source-backed parts and sends the hovered source slice through both 
 
 it("Quote excerpt, quote file content, and Reply content share the part target", async () => {
   await render(); await target(1); await click("Reply");
-  expect(composerReplyStore.take("parts")).toEqual({ label: "Fermi", ref: "one", excerpt: "Second paragraph.", content: "Fermi:\n> Second _paragraph_." });
+  expect(composerReplyStore.take("parts")).toEqual({ label: "Fermi", ref: "one", excerpt: "Second paragraph.", content: "Fermi:\n> Second _paragraph_.", preview: { label: "Fermi", excerpt: "Second paragraph." } });
   expect(composerInsertionStore.take("parts")).toEqual([]);
 });
 

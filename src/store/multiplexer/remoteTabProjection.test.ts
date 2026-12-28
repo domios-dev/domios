@@ -7,6 +7,7 @@ import type { ExtendedState } from "./tree";
 import {
   shouldRefreshRemoteTabs, remoteTabsFromOrdinaryProjection,
   applyRemotePeerAgentStates, refreshAttachedRemoteAgentStates, remoteMemberStatuses,
+  reconcileInFlightRemoteProjection,
 } from "./remoteTabProjection";
 
 const local: Tab = { id: "local", pty_id: null, tab_type: "Terminal", title: "Local", cwd: null };
@@ -199,4 +200,40 @@ test("a remote Team member shows its peer's activity and leaves no status once r
   const gone = reducer(live, { type: "SET_REMOTE_TABS", tabs: {} });
   assert.equal(gone.tabs[busy.id], undefined);
   assert.equal(gone.tabStatuses[busy.id], undefined);
+});
+
+test("reconcileInFlightRemoteProjection keeps recovered control and preserves output/chat changed while the read ran", () => {
+  const before: Tab = {
+    ...attachedTab("chat-1"),
+    remote_channels: { control: "reconnecting", output: "reconnecting", chat: "reconnecting" },
+  };
+  const current: Tab = {
+    ...before,
+    remote_channels: { control: "reconnecting", output: "available", chat: "unavailable" },
+  };
+  const projected: Tab = {
+    ...before,
+    title: "Updated",
+    remote_channels: { control: "available", output: "reconnecting", chat: "reconnecting" },
+  };
+  const newlyAttached = attachedTab("new-tab");
+  const detached = attachedTab("gone-tab");
+  const result = reconcileInFlightRemoteProjection(
+    { [before.id]: before, [detached.id]: detached },
+    { [before.id]: before, [detached.id]: detached },
+    { [before.id]: current, [newlyAttached.id]: newlyAttached },
+    { [before.id]: projected, [detached.id]: detached },
+    {},
+  );
+  assert.deepEqual(result.kept[before.id].remote_channels, {
+    control: "available",
+    output: "available",
+    chat: "unavailable",
+  });
+  assert.deepEqual(result.tabs[before.id], result.kept[before.id]);
+  assert.equal(result.tabs[before.id].title, "Updated");
+  assert.equal(result.kept[newlyAttached.id]?.id, newlyAttached.id);
+  assert.equal(result.tabs[newlyAttached.id]?.id, newlyAttached.id);
+  assert.equal(result.kept[detached.id], undefined);
+  assert.equal(result.tabs[detached.id], undefined);
 });

@@ -13,6 +13,7 @@ import { BusySpinner } from "./shared/BusyState";
 import { Button } from "./shared/Button";
 import { FloatingTooltip } from "./shared/FloatingTooltip";
 import { UpdateBlockingTabs } from "./UpdateBlockingTabs";
+import { UpdatePanelRow, UpdateRowAction } from "./UpdatePanelRow";
 import { t } from "../i18n";
 
 function RowIcon({ group }: { group: UpdateGroup }) {
@@ -28,7 +29,7 @@ function formatErrorTooltip(message: string | null, recovery: string | null, det
 }
 
 /** The one Updates card: the titlebar popover and Settings both render it; `waves` off where the host page owns the dot stage. */
-export function UpdatePanel({ children, waves = true }: { children?: ReactNode; waves?: boolean }) {
+export function UpdatePanel({ children, waves = true, hiddenProviderOffers = [], providerOfferRows }: { children?: ReactNode; waves?: boolean; hiddenProviderOffers?: readonly string[]; providerOfferRows?: ReactNode }) {
   const { busy, error } = useUpdatePanel();
   const reducedMotion = usePrefersReducedMotion();
   const { matrix, emitWave } = useBusyWaves(busy, Boolean(error));
@@ -36,13 +37,14 @@ export function UpdatePanel({ children, waves = true }: { children?: ReactNode; 
     backdrop={waves ? <DotMatrixCanvas ref={matrix} mode="loading" reducedMotion={reducedMotion} intensity={0.35} /> : undefined}
     icon={waves && busy ? <span data-dot-origin className="inline-flex"><BrandMark motion="load" onRelease={emitWave} /></span> : <Download size={16} />}
     title={t("Updates")}>
-    <UpdatePanelContents>{children}</UpdatePanelContents>
+    <UpdatePanelContents hiddenProviderOffers={hiddenProviderOffers} providerOfferRows={providerOfferRows}>{children}</UpdatePanelContents>
   </SettingsCard>;
 }
 
-function UpdatePanelContents({ children }: { children?: ReactNode }) {
+function UpdatePanelContents({ children, hiddenProviderOffers, providerOfferRows }: { children?: ReactNode; hiddenProviderOffers: readonly string[]; providerOfferRows?: ReactNode }) {
   const update = useUpdatePanel();
   const touchMode = useTouchOptimizedUi();
+  const rows = update.rows.filter(row => row.state !== "available" || !update.providerRows.some(provider => provider.id === row.id && hiddenProviderOffers.includes(provider.target.provider)));
   const hasUpdatable = update.rows.some(item =>
     !item.channelError
     && item.state !== "completed"
@@ -55,9 +57,9 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
     : null;
   return (
       <div className="flex flex-col gap-2.5">
-        {update.rows.length > 0 && (
+        {(rows.length > 0 || providerOfferRows) && (
           <div className="min-w-0">
-            {groupUpdates(update.rows).map(section => (
+            {groupUpdates(rows).map(section => (
               <section key={section.group} aria-label={t("{group} updates", { group: section.group })} className="min-w-0">
                 {section.items.map(item => {
                   const row = update.rows.find(current => current.id === item.id)!;
@@ -66,24 +68,11 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
                   const canApply = !item.channelError && (provider ? provider.canApply : update.items.some(current => current.id === item.id))
                     && (row.state === "available" || isQuietManualUpdate || (row.state === "failed" && !update.error && !update.awaitingRetry));
                   const restart = update.appStaged && row.group === "App" ? updateRestartDescription(row, true) : null;
-                  const doneVersion = item.targetVersion ?? item.currentVersion;
-                  const versionTitle = item.targetVersion ? `${item.currentVersion} → ${item.targetVersion}` : item.currentVersion;
                   const rowFailureTooltip = row.state === "failed"
                     ? row.failureReason ?? formatErrorTooltip(update.error, update.errorRecovery, update.errorDetails)
                     : null;
-                  return <div key={item.id} className="grid h-9 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5">
-                    <span aria-hidden="true" className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-[var(--ct-muted)]">
-                      <RowIcon group={item.group} />
-                    </span>
-                    <div className="flex min-w-0 items-baseline gap-2">
-                      <span className="min-w-0 truncate text-xs font-medium text-[var(--ct-fg)]">{item.name}</span>
-                      <span title={versionTitle} className={`shrink-0 text-[11px] tabular-nums ${row.state === "completed" ? "text-[var(--ct-green)]" : "text-[var(--ct-muted)]"}`}>
-                        {row.state === "completed"
-                          ? doneVersion
-                          : <>{item.currentVersion}{item.targetVersion && <> → <span className="text-[var(--ct-muted-fg)]">{item.targetVersion}</span></>}</>}
-                      </span>
-                    </div>
-                    <div className="flex shrink-0 items-center justify-end gap-1.5">
+                  return <UpdatePanelRow key={item.id} name={item.name} currentVersion={item.currentVersion} targetVersion={item.targetVersion}
+                    completed={row.state === "completed"} icon={<RowIcon group={item.group} />}>
                       {restart && (
                         <FloatingTooltip content={restart} placement="left-center" touchMode={touchMode}>
                           <span role="status" aria-label={restart} className="inline-flex h-6 w-6 items-center justify-center text-[var(--ct-accent)]">
@@ -114,22 +103,16 @@ function UpdatePanelContents({ children }: { children?: ReactNode }) {
                         </span>
                       )}
                       {canApply && (
-                        <button
-                          type="button"
+                        <UpdateRowAction name={item.name}
                           disabled={update.busy || update.checking}
-                          aria-label={t("Update {name}", { name: item.name })}
-                          title={t("Update {name}", { name: item.name })}
                           onClick={() => void update.applyItem(item.id)}
-                          className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors disabled:pointer-events-none disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)] ${item.targetVersion !== null ? "text-[var(--ct-accent)] hover:bg-[var(--ct-accent)]/15" : "text-[var(--ct-muted-fg)] hover:bg-[var(--ct-bg-hover)] hover:text-[var(--ct-fg)]"}`}
-                        >
-                          <Download size={14} aria-hidden="true" />
-                        </button>
+                          highlighted={item.targetVersion !== null} />
                       )}
-                    </div>
-                  </div>;
+                  </UpdatePanelRow>;
                 })}
               </section>
             ))}
+            {providerOfferRows}
           </div>
         )}
         {update.installFailure && (

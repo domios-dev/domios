@@ -139,11 +139,11 @@ async function mountProvider(options: {
   refuseInitialOrdinary?: boolean;
   storageUnavailableInitialMux?: boolean;
   pairedPeerCount?: number;
-  roster?: () => MeshPeersResponse["paired"];
+  roster?: () => MeshPeersResponse["paired"] | Promise<MeshPeersResponse["paired"]>;
   installations?: () => MeshPeersResponse["installations"];
   pairedCacheAccount?: string | null;
-  peerMux?: (peerId: string) => Promise<MultiplexerState>;
-  peerTabs?: (peerId: string) => RemotePeerTabs;
+  peerMux?: (peerId: string, signal?: AbortSignal) => Promise<MultiplexerState>;
+  peerTabs?: (peerId: string) => RemotePeerTabs | Promise<RemotePeerTabs>;
   selectedLeaf?: boolean;
   ordinaryTabs?: () => Tab[];
 } = {}) {
@@ -155,10 +155,16 @@ async function mountProvider(options: {
   const { peerEventRail } = await import("../../lib/peerEventRail");
   const { MultiplexerProvider, STORAGE_UNAVAILABLE_MESSAGE, useMuxState, useMultiplexer, usePairedWorkspaceInventory } = await import("./index");
   const originalSubscribe = peerEventRail.subscribe;
+  const originalResume = peerEventRail.resume;
   const peerListeners = new Map<string, (event: PeerEvent) => void>();
+  const resumedPeers: Array<{ peerId: string; wake?: boolean }> = [];
   peerEventRail.subscribe = (peerId, _link, receive) => {
     peerListeners.set(peerId, receive);
     return () => { peerListeners.delete(peerId); };
+  };
+  peerEventRail.resume = (peerId, resumeOptions) => {
+    resumedPeers.push({ peerId, wake: resumeOptions?.wake });
+    return Boolean(resumeOptions?.wake);
   };
 
   let actions!: ReturnType<typeof useMultiplexer>;
@@ -191,19 +197,22 @@ async function mountProvider(options: {
       return { orchestrator_tab_id: "new-lead", planner_tab_id: "new-planner" } as T;
     }
     if (cmd === "mesh_list_peers" && (options.roster || options.pairedPeerCount !== undefined)) {
+      const paired = options.roster
+        ? await options.roster()
+        : Array.from({ length: options.pairedPeerCount ?? 0 }, () => onlinePeer);
       const response: MeshPeersResponse = {
-        paired: options.roster?.() ?? Array.from({ length: options.pairedPeerCount ?? 0 }, () => onlinePeer),
+        paired,
         installations: options.installations?.(),
         local_instance_name: "Local",
       };
       return response as T;
     }
-    if (cmd === "mesh_peer_mux_state" && options.peerMux) return await options.peerMux(String(args?.peerId)) as T;
+    if (cmd === "mesh_peer_mux_state" && options.peerMux) return await options.peerMux(String(args?.peerId), args?.signal as AbortSignal | undefined) as T;
     if (cmd === "mux_set_focused_tab") focusCalls.push(String(args?.tabId));
     if (cmd === "mesh_peer_tabs_list") {
       const peerId = args?.peerId;
       if (typeof peerId !== "string" || (!options.roster && peerId !== onlinePeer.instance_id)) throw new Error(`Unexpected peer tab read: ${peerId}`);
-      const response: RemotePeerTabs = options.peerTabs?.(peerId) ?? {
+      const response: RemotePeerTabs = options.peerTabs ? await options.peerTabs(peerId) : {
         peer_id: peerId, peer_name: onlinePeer.instance_name,
         tabs: options.roster ? [peerMain(peerId)] : [],
       };
@@ -299,6 +308,7 @@ async function mountProvider(options: {
     get tabStatuses() { return latestState.tabStatuses; },
     get tabs() { return latestState.tabs; },
     peerListeners,
+    resumedPeers,
     get actions() { return actions; },
     get muxGetStateCalls() {
       return muxGetStateCalls;
@@ -325,6 +335,7 @@ async function mountProvider(options: {
       __setInvokeForTest(null);
       __setListenForTest(null);
       peerEventRail.subscribe = originalSubscribe;
+      peerEventRail.resume = originalResume;
     },
   };
 }
@@ -863,6 +874,242 @@ test("account change, public key rotation, and signed-out peer never show old wo
     assert(peerWorkspaces().length === 0, "account change hides old peerWorkspaces");
   } finally {
     await harness.act(async () => setWorkspaceBrowseTarget(null));
+    await harness.unmount();
+  }
+});
+
+test("single inventory miss retries once while reconnecting, two misses mark unreachable, and daemon offline cancels retry", async () => {
+  let peer = { ...onlinePeer, instance_id: "retry-peer", instance_name: "ROG", relay_protocol_version: RELAY_PROTOCOL_VERSION };
+  const probe = {
+    mode: "ok" as "ok" | "fail-once" | "fail-all" | "hang-then-offline",
+    workspaceName: "Alpha",
+    muxAttempts: 0,
+    failedOnce: false,
+    lastSignal: undefined as AbortSignal | undefined,
+    retryDeferred: null as Deferred<MultiplexerState> | null,
+  };
+  const { setWorkspaceBrowseTarget } = await import("../../lib/workspaceBrowseTarget");
+  const harness = await mountProvider({
+    roster: () => [peer],
+    peerMux: (id, signal) => {
+      probe.muxAttempts += 1;
+      probe.lastSignal = signal;
+      if (probe.mode === "ok") return Promise.resolve(peerSnapshot(id, probe.workspaceName));
+      if (probe.mode === "fail-once") {
+        if (!probe.failedOnce) {
+          probe.failedOnce = true;
+          return Promise.reject(new Error("transient timeout"));
+        }
+        probe.retryDeferred = deferred<MultiplexerState>();
+        return probe.retryDeferred.promise;
+      }
+      if (probe.mode === "fail-all") return Promise.reject(new Error("peer down"));
+      return new Promise<MultiplexerState>((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    },
+    peerTabs: id => ({ peer_id: id, peer_name: "ROG", tabs: [peerMain(id)] }),
+  });
+  const availability = () => harness.inventory.generals[0]?.availability;
+  const browseAvailability = () => harness.inventory.browse?.availability;
+  const browseNames = () => (harness.inventory.browse?.workspaces ?? []).map(w => w.workspace.name).join(",");
+  const attempts = () => probe.muxAttempts;
+  const signalAborted = () => probe.lastSignal?.aborted;
+  try {
+    await harness.act(async () => setWorkspaceBrowseTarget({ id: peer.instance_id, name: "ROG" }));
+    assert(availability() === "online" && browseNames() === "Alpha", "peer starts online with Alpha");
+
+    // Single miss: stays reconnecting with last-known list while attempt 2 runs, then recovers online.
+    const rail = harness.peerListeners.get(peer.instance_id)!;
+    probe.mode = "fail-once";
+    probe.failedOnce = false;
+    probe.muxAttempts = 0;
+    probe.workspaceName = "AlphaRetry";
+    await harness.act(async () => rail({ type: "mux-state-changed", data: {} }));
+    assert(attempts() === 2, `single miss immediately starts one bounded retry (got ${attempts()})`);
+    assert(availability() === "reconnecting", "availability shows reconnecting during retry, never unreachable");
+    assert(browseAvailability() === "reconnecting", "browse availability shows reconnecting during retry");
+    assert(browseNames() === "Alpha", "last known workspaces remain visible during retry");
+    const pendingRetry = probe.retryDeferred;
+    assert(pendingRetry !== null, "retry attempt is in flight");
+    probe.retryDeferred = null;
+    await harness.act(async () => pendingRetry.resolve(peerSnapshot(peer.instance_id, probe.workspaceName)));
+    assert(availability() === "online", "retry success returns online");
+    assert(browseNames() === "AlphaRetry", "fresh workspaces replace retained after retry");
+
+    // Two consecutive misses: marks unreachable after 2 attempts and keeps last known workspaces.
+    probe.mode = "fail-all";
+    probe.muxAttempts = 0;
+    await harness.act(async () => rail({ type: "mux-state-changed", data: {} }));
+    assert(attempts() === 2, `two consecutive misses stop after 2 bounded attempts (got ${attempts()})`);
+    assert(availability() === "unreachable", "two consecutive misses mark peer unreachable");
+    assert(browseAvailability() === "unreachable", "browse marks peer unreachable after 2 misses");
+    assert(browseNames() === "AlphaRetry", "last known workspaces stay visible when unreachable");
+
+    // Daemon says offline while an inventory read is in flight: aborts signal immediately with zero retry.
+    probe.mode = "hang-then-offline";
+    probe.muxAttempts = 0;
+    await harness.act(async () => rail({ type: "mux-state-changed", data: {} }));
+    assert(attempts() === 1 && signalAborted() === false, "in-flight read receives live AbortSignal");
+    peer = { ...peer, online: false };
+    await harness.act(async () => harness.emit("mesh-state-changed"));
+    assert(signalAborted() === true, "daemon offline aborts in-flight inventory signal");
+    assert(attempts() === 1, "daemon offline cancels without starting a retry");
+    assert(availability() === "offline", "daemon offline shows offline");
+    assert(browseNames() === "AlphaRetry", "offline keeps last known workspaces");
+  } finally {
+    await harness.act(async () => setWorkspaceBrowseTarget(null));
+    await harness.unmount();
+  }
+});
+
+test("phone wake via PEER_WAKE_EVENT, EVENT_STREAM_READY, and onResync staggers rails 2 at a time and coalesces roster refreshes", async () => {
+  let peers = [
+    { ...onlinePeer, instance_id: "wake-a", instance_name: "Alpha", relay_protocol_version: RELAY_PROTOCOL_VERSION },
+    { ...onlinePeer, instance_id: "wake-b", instance_name: "Beta", relay_protocol_version: RELAY_PROTOCOL_VERSION },
+    { ...onlinePeer, instance_id: "wake-c", instance_name: "Gamma", relay_protocol_version: RELAY_PROTOCOL_VERSION },
+  ];
+  let workspaceName = "BeforeSleep";
+  const counts = { rosterReads: 0 };
+  const { EVENT_STREAM_READY } = await import("../../lib/eventStreamReady");
+  const { PEER_WAKE_EVENT } = await import("../../lib/peerWakeModel");
+  const { fireResync } = await import("../../lib/resync");
+  const { setWorkspaceBrowseTarget } = await import("../../lib/workspaceBrowseTarget");
+  const harness = await mountProvider({
+    roster: () => {
+      counts.rosterReads += 1;
+      return peers;
+    },
+    peerMux: async id => peerSnapshot(id, workspaceName),
+    peerTabs: id => ({ peer_id: id, peer_name: id, tabs: [peerMain(id)] }),
+  });
+  const availability = (id: string) => harness.inventory.generals.find(g => g.peerId === id)?.availability;
+  const browseNames = () => (harness.inventory.browse?.workspaces ?? []).map(w => w.workspace.name).join(",");
+  const rosterReads = () => counts.rosterReads;
+  try {
+    await harness.act(async () => setWorkspaceBrowseTarget({ id: "wake-c", name: "Gamma" }));
+    assert(availability("wake-c") === "online" && browseNames() === "BeforeSleep", "visible peer starts online");
+
+    // Simultaneous wake burst (visibility wake + stream ready + overflow resync):
+    // 1. Roster refreshes ONCE for the joined burst.
+    // 2. Peer rails resume 2 at a time, visible computer (wake-c) first.
+    harness.resumedPeers.length = 0;
+    const beforeBurst = rosterReads();
+    await harness.act(async () => {
+      window.dispatchEvent(new Event(PEER_WAKE_EVENT));
+      window.dispatchEvent(new Event(EVENT_STREAM_READY));
+      harness.emit("mesh-state-changed");
+      fireResync("overflow");
+    });
+    assert(rosterReads() - beforeBurst === 1, `joined wake burst refreshes roster once (got ${rosterReads() - beforeBurst})`);
+    const firstBatch = harness.resumedPeers.filter(entry => entry.wake === true).map(entry => entry.peerId);
+    assert(firstBatch.length === 2, `wake opens at most 2 rails at once (got ${firstBatch.join(",")})`);
+    assert(firstBatch[0] === "wake-c", `visible peer resumes first (got ${firstBatch[0]})`);
+
+    // Settling wake-c opens the 3rd peer (wake-b) automatically.
+    await harness.act(async () => harness.peerListeners.get("wake-c")?.({ type: "reconcile" }));
+    const allWoken = harness.resumedPeers.filter(entry => entry.wake === true).map(entry => entry.peerId);
+    assert(allWoken.includes("wake-b"), `settling first slot advances queue to wake-b (got ${allWoken.join(",")})`);
+
+    // Separate visibility wake after settle reflects offline and online changes without reload.
+    peers = peers.map(item => item.instance_id === "wake-a" ? { ...item, online: false } : item);
+    await harness.act(async () => { window.dispatchEvent(new Event(PEER_WAKE_EVENT)); });
+    assert(availability("wake-a") === "offline", "PEER_WAKE_EVENT reflects offline peer without reload");
+
+    peers = peers.map(item => ({ ...item, online: true }));
+    workspaceName = "AfterWake";
+    await harness.act(async () => { window.dispatchEvent(new Event(PEER_WAKE_EVENT)); });
+    assert(availability("wake-a") === "online", "PEER_WAKE_EVENT brings returned peer back online without reload");
+    assert(browseNames() === "AfterWake", "PEER_WAKE_EVENT refreshes workspaces without reload");
+  } finally {
+    await harness.act(async () => setWorkspaceBrowseTarget(null));
+    await harness.unmount();
+  }
+});
+
+test("live mesh-state-changed arriving during an in-flight wake refresh triggers one trailing roster read", async () => {
+  const peer = { ...onlinePeer, instance_id: "midflight-peer", instance_name: "ROG", relay_protocol_version: RELAY_PROTOCOL_VERSION };
+  const state = {
+    online: true,
+    hold: null as Deferred<MeshPeersResponse["paired"]> | null,
+    reads: 0,
+  };
+  const { PEER_WAKE_EVENT } = await import("../../lib/peerWakeModel");
+  const harness = await mountProvider({
+    roster: () => {
+      state.reads += 1;
+      if (state.hold) {
+        const pending = state.hold;
+        state.hold = null;
+        return pending.promise;
+      }
+      return [{ ...peer, online: state.online }];
+    },
+    peerMux: async id => peerSnapshot(id, "Project"),
+    peerTabs: id => ({ peer_id: id, peer_name: "ROG", tabs: [peerMain(id)] }),
+  });
+  const availability = () => harness.inventory.generals[0]?.availability;
+  const reads = () => state.reads;
+  try {
+    assert(availability() === "online", "peer starts online");
+    const slowWake = deferred<MeshPeersResponse["paired"]>();
+    state.hold = slowWake;
+    const before = reads();
+
+    // Wake starts slow GET /api/mesh/peers (snapshot S0 has ROG online).
+    await harness.act(async () => { window.dispatchEvent(new Event(PEER_WAKE_EVENT)); });
+    assert(reads() - before === 1, "wake starts one in-flight roster read");
+
+    // While S0 is still in flight, ROG flips offline and emits live mesh-state-changed twice.
+    state.online = false;
+    await harness.act(async () => {
+      harness.emit("mesh-state-changed");
+      harness.emit("mesh-state-changed");
+    });
+    assert(reads() - before === 1, "mid-flight events wait for active read instead of racing it");
+
+    // S0 arrives with stale online:true; coalesced wake immediately runs exactly one trailing read for S1.
+    await harness.act(async () => slowWake.resolve([{ ...peer, online: true }]));
+    assert(reads() - before === 2, `mid-flight live events coalesce into one trailing read (got ${reads() - before})`);
+    assert(availability() === "offline", "trailing read reflects ROG offline instead of staying stuck online");
+  } finally {
+    await harness.unmount();
+  }
+});
+
+test("async roster offline keeps reconnecting across refresh, and in-flight channel updates merge with recovered control", async () => {
+  let online = true;
+  const peer = { ...onlinePeer, instance_id: "race-peer", instance_name: "Air", relay_protocol_version: RELAY_PROTOCOL_VERSION };
+  const holdTabs = { pending: null as Deferred<RemotePeerTabs> | null };
+  const { publishRemoteTransportState } = await import("../../lib/remoteTabTransportState");
+  const harness = await mountProvider({
+    roster: async () => [{ ...peer, online }],
+    peerMux: async id => peerSnapshot(id, "Project"),
+    peerTabs: id => holdTabs.pending ? holdTabs.pending.promise : { peer_id: id, peer_name: "Air", tabs: [peerMain(id)] },
+  });
+  const viewer = "mesh:race-peer/main";
+  const channels = () => harness.tabs[viewer]?.remote_channels;
+  try {
+    await harness.act(async () => harness.actions.setActiveTab("ws-renewal", viewer));
+    await harness.act(async () => publishRemoteTransportState(viewer, "chat", "available"));
+    assert(channels()?.chat === "available", "starts available");
+    online = false;
+    await harness.act(async () => harness.emit("mesh-state-changed"));
+    assert(channels()?.chat === "reconnecting" && channels()?.control === "reconnecting", "offline reconnecting survives immediate async refresh");
+    const pending = deferred<RemotePeerTabs>();
+    holdTabs.pending = pending;
+    online = true;
+    await harness.act(async () => harness.emit("mesh-state-changed"));
+    await harness.act(async () => {
+      publishRemoteTransportState(viewer, "chat", "unavailable");
+      publishRemoteTransportState(viewer, "output", "available");
+    });
+    holdTabs.pending = null;
+    await harness.act(async () => pending.resolve({ peer_id: peer.instance_id, peer_name: "Air", tabs: [peerMain(peer.instance_id)] }));
+    assert(channels()?.control === "available", "recovered control stays available");
+    assert(channels()?.chat === "unavailable", "channel that died in flight stays unavailable");
+    assert(channels()?.output === "available", "channel that came back in flight stays available");
+  } finally {
     await harness.unmount();
   }
 });

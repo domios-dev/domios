@@ -445,6 +445,9 @@ impl RuntimeMaps {
         head: &str,
         members: Vec<String>,
     ) {
+        if self.digests_retired {
+            return;
+        }
         self.digest_members.insert(head.into(), members);
     }
 
@@ -454,6 +457,26 @@ impl RuntimeMaps {
 
     pub(in crate::service::agent_runtime) fn take_digest(&mut self, head: &str) -> Vec<String> {
         self.digest_members.remove(head).unwrap_or_default()
+    }
+
+    pub(in crate::service::agent_runtime) fn retire_digests(&mut self, context: &RuntimeContext) {
+        if self.epoch == context.epoch
+            && self
+                .restore_binding
+                .as_ref()
+                .is_some_and(|binding| binding.matches(context))
+        {
+            self.digest_members.clear();
+            self.digests_retired = true;
+        }
+    }
+
+    pub(in crate::service::agent_runtime) fn retire_digest_claim(&mut self, send: &str) {
+        self.digest_members.remove(send);
+        self.digest_members.retain(|_, members| {
+            members.retain(|member| member != send);
+            !members.is_empty()
+        });
     }
 
     pub(in crate::service::agent_runtime) fn project_routed_response_item(

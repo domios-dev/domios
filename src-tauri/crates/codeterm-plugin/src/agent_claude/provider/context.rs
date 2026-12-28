@@ -14,6 +14,7 @@ pub(super) fn parse(record: &Value) -> Option<TurnContext> {
             .filter(|tokens| (0.0..=10_000_000.0).contains(tokens) && tokens.fract() == 0.0)?
             as u64;
         return Some(TurnContext {
+            observation: None,
             used_tokens,
             window_tokens: 0,
             compaction_threshold_tokens: None,
@@ -51,6 +52,7 @@ pub(super) fn parse(record: &Value) -> Option<TurnContext> {
         None => 0,
     };
     let context = TurnContext {
+        observation: None,
         used_tokens: input.checked_add(creation)?.checked_add(read)?,
         window_tokens: window,
         compaction_threshold_tokens: None,

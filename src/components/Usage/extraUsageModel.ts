@@ -17,14 +17,14 @@ function formatMinorAmount(amount: number, extra: ExtraUsage): string {
 export function extraUsageLabel(value: unknown): string {
   const extra = extraUsage(value);
   if (!extra) return t("Usage credits unavailable");
-  const parts = [`Usage credits ${extra.enabled ? "on" : "off"}`];
-  if (extra.spend_limit_reached) parts.push("limit reached");
+  const parts = [extra.enabled ? t("Usage credits on") : t("Usage credits off")];
+  if (extra.spend_limit_reached) parts.push(t("limit reached"));
   else if (extra.disabled_reason) {
-    parts.push(extra.disabled_reason === "out_of_credits" ? "no credits left" : extra.disabled_reason.replace(/[_-]+/g, " "));
+    parts.push(extra.disabled_reason === "out_of_credits" ? t("no credits left") : extra.disabled_reason.replace(/[_-]+/g, " "));
   }
   if (extra.enabled) {
-    if (extra.effective_enabled && extra.used != null) parts.push(`${formatMinorAmount(extra.used, extra)} used`);
-    if (extra.limit != null) parts.push(`${formatMinorAmount(extra.limit, extra)}/mo limit`);
+    if (extra.effective_enabled && extra.used != null) parts.push(t("{amount} used", { amount: formatMinorAmount(extra.used, extra) }));
+    if (extra.limit != null) parts.push(t("{amount}/mo limit", { amount: formatMinorAmount(extra.limit, extra) }));
   }
   return parts.join(" · ");
 }

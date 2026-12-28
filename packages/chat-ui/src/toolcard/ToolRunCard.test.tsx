@@ -3,11 +3,12 @@ import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
-import { reduceToolEvents, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { reduceToolEvents, setLocaleRuntime, type LocaleDictionary, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { MessageBubble } from "../MessageBubble";
 import { ChatBlockHostProvider } from "../blocks/ChatBlockHost";
 import { contrastRatio, DEFAULT_THEME, themeToCSS } from "../../../../src/lib/themeCss";
 import type { ThemeConfig } from "../../../../src/lib/types";
+import { ToolRunCard } from "./ToolRunCard";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -15,7 +16,7 @@ function computerStep(
   session: string,
   index: number,
   actionSummary: string,
-  options: { error?: boolean; running?: boolean; interactive?: NormalizedChatMessage["interactive"] } = {},
+  options: { error?: boolean; interrupted?: boolean; running?: boolean; interactive?: NormalizedChatMessage["interactive"] } = {},
 ): NormalizedChatMessage[] {
   const toolId = `tu_${session}_${index}`;
   const call: NormalizedChatMessage = {
@@ -42,6 +43,7 @@ function computerStep(
       toolId,
       toolResult: options.error ? `Error in step ${index}: element not found` : `OK step ${index}`,
       toolError: options.error ?? false,
+      toolInterrupted: options.interrupted,
     },
   ];
 }
@@ -79,6 +81,7 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 
 afterEach(async () => {
+  setLocaleRuntime("en");
   if (root) await act(async () => root?.unmount());
   host?.remove();
   root = null;
@@ -171,7 +174,16 @@ describe("ToolRunCard UI behaviour", () => {
     const run = view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]');
     expect(run?.dataset.expanded).toBe("false");
     expect(run?.querySelector('[data-testid="chat-tool-run-failures"]')?.textContent).toContain("1 failed");
+    expect(run?.dataset.toolStatus).toBe("error");
+    expect(run?.querySelector('[data-testid="chat-tool-run-status"]')?.getAttribute("aria-label")).toBe("Done, 1 failed");
     expect(run?.querySelector('[data-testid="chat-tool-run-error-member"]')).toBeNull();
+    await renderTimeline([
+      ...computerStep(s, 1, "Click Add step"),
+      ...computerStep(s, 2, "Rename checkout step", { error: true }),
+      ...computerStep(s, 3, "Cancel modal", { error: true }),
+    ]);
+    expect(run?.dataset.toolStatus).toBe("error");
+    expect(run?.querySelector('[data-testid="chat-tool-run-status"]')?.getAttribute("aria-label")).toBe("Done, 2 failed");
   });
 
   it("never hides a tool call with a pending prompt inside a collapsed group", async () => {
@@ -198,6 +210,79 @@ describe("ToolRunCard UI behaviour", () => {
     expect(view.querySelector('[data-testid="chat-tool-run-title"]')?.textContent).toBe("mcp__claude-in-chrome__computer × 2");
     expect(view.querySelectorAll('[data-testid="chat-tool-call"]')).toHaveLength(1);
   });
+
+  for (const earlier of ["interrupted", "unresolved"] as const) {
+    it(`keeps an earlier ${earlier} result visible after a later success`, async () => {
+      const session = `earlier-${earlier}`;
+      const first = earlier === "interrupted"
+        ? computerStep(session, 1, "Earlier action", { interrupted: true })
+        : computerStep(session, 1, "Earlier action", { running: true });
+      const view = await renderTimeline([
+        ...first,
+        ...computerStep(session, 2, "Later success"),
+        { id: `${session}-next-turn`, type: "user", sourceSessionId: session, seq: 10, content: "Next turn" },
+      ]);
+      const run = view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]');
+      expect(run?.dataset.toolStatus).toBe(earlier);
+      const status = run?.querySelector('[data-testid="chat-tool-run-status"]');
+      expect(status?.getAttribute("aria-label")).toBe(earlier === "unresolved" ? "no result" : "interrupted");
+      expect(status?.querySelector("svg")).not.toBeNull();
+    });
+  }
+
+  it("keeps a completed member with an explicit error marked as failed", async () => {
+    const [item] = reduceToolEvents([
+      ...computerStep("contradictory", 1, "Failed action", { error: true }),
+      ...computerStep("contradictory", 2, "Later success"),
+    ]);
+    if (item.kind !== "tool" || !item.event.toolRun) throw new Error("expected a run");
+    const event = { ...item.event, toolRun: { ...item.event.toolRun, members: item.event.toolRun.members.map((member, index) => index > 0 ? member : {
+      ...member, status: "success" as const, error: undefined, message: { ...member.message, toolError: true, toolStatus: "completed" as const },
+    }) } };
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root?.render(<ToolRunCard event={event} expanded onToggle={() => {}} renderAction={() => null} />));
+    const member = host.querySelector('[data-testid="chat-tool-run-member"]');
+    expect(member?.getAttribute("data-member-status")).toBe("error");
+    expect(member?.querySelector("button")?.getAttribute("aria-description")).toBe("error");
+    expect(member?.querySelector('[role="img"]')?.getAttribute("aria-label")).toContain("error");
+    expect(member?.textContent).not.toContain("completed");
+  });
+
+  for (const [locale, count, heading, description] of [
+    ["en", 4, "4 commands", undefined],
+    ["ru", 2, "2 команды", "Check the worktree"],
+    ["ru", 4, "4 команды", undefined],
+    ["ru", 5, "5 команд", undefined],
+    ["ru", 21, "21 команда", undefined],
+  ] as const) {
+    it(`names ${count} command calls in ${locale} and previews the first subject without hiding failure`, async () => {
+      setLocaleRuntime(locale, locale === "ru"
+        ? JSON.parse(readFileSync(resolve(process.cwd(), "src/i18n/locales/ru.json"), "utf8")) as LocaleDictionary : null);
+      const messages = Array.from({ length: count }, (_, index) => computerStep(`commands-${locale}-${count}`, index + 1, "", { error: index === 1 }))
+        .flat().map((message): NormalizedChatMessage => message.type !== "tool_call" ? message : {
+          ...message, toolName: "Bash", toolKind: "command", toolSummary: "git status --short", toolDetail: "git status --short",
+          toolInput: { command: "git status --short" }, toolDescription: description,
+        });
+      const view = await renderTimeline(messages);
+      const run = view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]')!;
+      expect(run.getAttribute("aria-label")).toBe(heading);
+      expect(run.querySelector('[data-testid="chat-tool-run-title"]')?.textContent).toBe(heading);
+      expect(run.querySelector('[data-testid="chat-tool-run-subject"]')?.textContent).toBe(description ?? "git status --short");
+      expect(run.querySelector('[data-testid="chat-tool-run-failures"]')?.textContent).toContain("1");
+      expect(run.dataset.toolStatus).toBe("error");
+      const toggle = run.querySelector<HTMLButtonElement>('[data-testid="chat-tool-run-toggle"]')!;
+      expect(toggle.getAttribute("aria-label")).toContain(heading);
+      await click(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(run.querySelector('[data-testid="chat-tool-run-subject"]')).toBeNull();
+      expect(run.querySelectorAll('[data-testid="chat-tool-run-member"]')).toHaveLength(count);
+      await click(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(run.querySelector('[data-testid="chat-tool-run-subject"]')?.textContent).toBe(description ?? "git status --short");
+    });
+  }
 
   it("preserves readable theme tokens across dark and light themes", () => {
     const readTheme = (name: string): ThemeConfig => Object.fromEntries(

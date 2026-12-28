@@ -11,6 +11,9 @@ impl super::super::ServiceContext {
     }
 
     pub fn drain_user_owner(&self, tab_id: &str) -> Result<UserDrain, String> {
+        if crate::crash::is_shutting_down() {
+            return Ok(UserDrain::Idle);
+        }
         if super::super::agent_runtime::requested_for_tab(self, tab_id) {
             return super::super::agent_runtime::user_delivery::drain(self, tab_id);
         }

@@ -10,7 +10,7 @@ import {
   configureHtmlFileLoader,
   configureLocalArtifactLoader,
   configureMediaLeaseLoader,
-  type LocalArtifactKind,
+  type LocalArtifactReadKind,
   type LocalPreviewFile,
 } from "@codeterm/chat-ui";
 
@@ -50,7 +50,7 @@ export const canvasApiUrl = {
   board: (boardId: string) => `./api/boards/${enc(boardId)}`,
   ops: (boardId: string) => `./api/boards/${enc(boardId)}/ops`,
   events: (boardId: string) => `./api/boards/${enc(boardId)}/events`,
-  artifact: (boardId: string, path: string, kind: LocalArtifactKind | "image-original") =>
+  artifact: (boardId: string, path: string, kind: LocalArtifactReadKind) =>
     `./api/boards/${enc(boardId)}/artifact?path=${enc(path)}&kind=${enc(kind)}`,
   html: (boardId: string, path: string) => `./api/boards/${enc(boardId)}/html?path=${enc(path)}`,
   media: (boardId: string, path: string) => `./api/boards/${enc(boardId)}/media?path=${enc(path)}`,
@@ -301,11 +301,12 @@ export function installCanvasAppPorts(
   getBoardId: () => string | null,
   fetchImpl: typeof fetch = fetch,
 ): () => void {
-  configureLocalArtifactLoader(async (path, kind): Promise<LocalPreviewFile> => {
+  configureLocalArtifactLoader(async (path, kind, _tabId, _canvas, signal): Promise<LocalPreviewFile> => {
     const boardId = requireBoardId(getBoardId());
     const response = await fetchImpl(canvasApiUrl.artifact(boardId, path, kind), {
       headers: { Accept: "application/json" },
       cache: "no-store",
+      ...(signal ? { signal } : {}),
     });
     if (!response.ok) {
       const err = await readErrorMessage(response);

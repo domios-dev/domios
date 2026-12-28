@@ -1,3 +1,4 @@
+import type { ErrorOperation } from "../../lib/errorOperations";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import type { Tab } from "../../lib/types";
@@ -136,7 +137,7 @@ export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab:
   </FormDialog>;
 }
 
-function SwitchFailure({ error, id, providerName, operation }: { error: string; id: string; providerName?: string; operation: string }) {
+function SwitchFailure({ error, id, providerName, operation }: { error: string; id: string; providerName?: string; operation: ErrorOperation }) {
   const view = describeError(error, { operation, providerName });
   const [expanded, setExpanded] = useState(false);
   const [copyState, setCopyState] = useState("");

@@ -153,7 +153,7 @@ export function statusLineModelName(
 }
 
 export function switchTimingNote(timing: SwitchTiming): string {
-  if (timing === "live_command" || timing === "live") return t("Applies now");
+  if (timing === "live_command" || timing === "live") return "";
   if (timing === "next_turn") return t("Applies to the next turn");
   return t("Restarts the session");
 }

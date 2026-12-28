@@ -11,11 +11,11 @@ import { DeniedActionNotice, deniedAction } from "./DeniedActionNotice";
 import { ChatMessageRow, type MessageRowHandlers } from "./ChatMessageRow";
 import { ChatDeliveryState, UnreadMessageNotice } from "./ChatDeliveryState";
 import { DroppedUploadNotice } from "./DroppedUploadNotice";
-import { ChatQueueDivider, ChatQueueMore, type ChatQueueHead } from "./ChatQueue";
+import { ChatQueueDivider, type ChatQueueHead } from "./ChatQueue";
 import { VoiceTranscriptionProgress } from "./voice/VoiceTranscriptionProgress";
 import { isTranscriptionFailure, TranscriberSetupAction } from "./voice/TranscriberSetupAction";
 import { isRemoteMessageAttachmentRefusal } from "../../lib/remoteChatState";
-import { STOPPED_BY_PERSON, canRetryChatSend, canDeleteChatSend, canEditChatSend, deliveryError, resendsWithCli, type DeliverySend, type DeliveryState } from "./chatDeliveryModel";
+import { canRetryChatSend, canDeleteChatSend, canEditChatSend, deliveryError, resendsWithCli, type DeliverySend, type DeliveryState } from "./chatDeliveryModel";
 import { ZERO_WRITE_REFUSAL_CODE } from "./chatZeroWriteRefusal";
 import { editChatDelivery } from "./chatDeliveryComposer";
 import { messageForkCursor, messageTurnId, type ForkCursorMode } from "./messageForkModel";
@@ -83,11 +83,9 @@ export interface ChatTranscriptRowProps {
   waitsForLargeChat?: boolean;
   /** The first message waiting while the agent is quietly stopped by the person. */
   waitsForStoppedAgent?: boolean;
-  /** Set on the next message waiting for the agent: draws the queue line over it and the fold under it. */
   queueHead?: ChatQueueHead;
-  /** Set on the queue's last visible message: the head while folded, the newest while open. Renders the fold link under it. */
-  queueTail?: ChatQueueHead;
-  /** A later queued message folded under the head's "N more queued". */
+  queueTray?: ReactNode;
+  /** A later queued message folded under the head. */
   queueFolded?: boolean;
   /** Joined the queue while the transcript was open, so it drops in instead of just appearing. */
   queueFresh?: boolean;
@@ -112,12 +110,14 @@ export function OutboundReportRow({ entry, context }: { entry: OutboundReportEnt
     <div
       data-testid="chat-outbound-report-row"
       data-report-id={entry.descriptor.reportId}
+      data-report-call-id={entry.descriptor.sourceCall?.callId}
       role="article"
       aria-label={t("Report to {recipient}", { recipient: entry.descriptor.recipient })}
     >
       <MessageTimeFrame timestamp={entry.at == null ? undefined : String(entry.at)} side="left">
         <OutboundReportCard
           report={entry.descriptor}
+          timestamp={entry.at == null ? undefined : String(entry.at)}
           onFocusTab={entry.targetTabId ? () => context.onFocusTab(entry.targetTabId) : undefined}
           fontScale={context.uiFontScale}
           onOpenPlan={context.onOpenPlan}
@@ -151,12 +151,15 @@ function sameRowProps(left: ChatTranscriptRowProps, right: ChatTranscriptRowProp
     if (key === "reports" || key === "asks") continue;
     if (left[key] !== right[key]) return false;
   }
+  for (const key of Object.keys(left) as Array<keyof ChatTranscriptRowProps>) {
+    if (!(key in right) && left[key] !== undefined) return false;
+  }
   return sameItems(left.reports, right.reports) && sameItems(left.asks, right.asks);
 }
 
 /** One transcript row; it renders again only when its own message, rails, delivery or selection change. */
 export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySeparator, originProps, reports, asks, liveActivityLabel,
-  deliverySend, deliveryView, deliveryBehindTurn, waitsForLargeChat, waitsForStoppedAgent, queueHead, queueTail, queueFolded, queueFresh, queuePending, sourceOrdinal, selected, joinNext, selecting, cursor, streaming, latestFailedToolCall,
+  deliverySend, deliveryView, deliveryBehindTurn, waitsForLargeChat, waitsForStoppedAgent, queueHead, queueTray, queueFolded, queueFresh, queuePending, sourceOrdinal, selected, joinNext, selecting, cursor, streaming, latestFailedToolCall,
   canContinueTurn, forkable, revertible, ariaLabel, context }: ChatTranscriptRowProps) {
   const { msg, item, origin } = entry;
   const guideQuestion = msg.type === "user" && !origin && !originProps?.origin && !msg.inboundKind && !msg.attachments?.length
@@ -199,13 +202,13 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   const queued = deliveryView === "queued" && !queuePending;
   const waitingNotice = waitsForLargeChat
     ? <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Opening a large chat, this can take a few minutes</p>
-    : (waitsForStoppedAgent || (deliveryView === "queued" && deliverySend?.status?.pending_reason === STOPPED_BY_PERSON))
+    : waitsForStoppedAgent
       ? <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Waiting. Send a message or press Restart to start the agent.</p>
       : undefined;
   return (
     <ChatWindowRow message={msg} liveActivityLabel={liveActivityLabel}>
       <ChatDaySeparator label={daySeparator} />
-      {queueHead && <ChatQueueDivider count={queueHead.count} />}
+      {queueHead && <ChatQueueDivider {...queueHead} tray={queueTray} />}
       <div className={queued ? "ct-chat-queued" : undefined} data-fresh={queued && queueFresh ? "" : undefined}>
       <ChatHighlightRow id={msg.id}>
         <ChatMessageRow
@@ -269,7 +272,6 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
         </ChatMessageRow>
       </ChatHighlightRow>
       </div>
-      {queueTail && <ChatQueueMore hidden={queueTail.count - 1} open={queueTail.open} onToggle={queueTail.onToggle} />}
       {reports.map((report) => <OutboundReportRow key={report.descriptor.reportId} entry={report} context={context} />)}
       {asks.map((ask) => <AskRow key={ask.id} ask={ask} context={context} />)}
     </ChatWindowRow>

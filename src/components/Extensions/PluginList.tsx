@@ -397,9 +397,9 @@ function PluginRow({
         }}
       >
         <span className="flex h-5 w-5 items-center justify-center"><PluginIcon plugin={iconOf(entry)} size={15} /></span>
-        <span className="flex min-w-0 items-baseline gap-2" title={description}>
-          <span className="max-w-[50%] shrink-0 truncate text-xs font-medium">{entry.displayName}</span>
-          <span className="min-w-0 truncate text-[11px] text-[var(--ct-muted)]">{description}</span>
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span title={entry.displayName} className="line-clamp-2 min-w-0 max-w-full break-words text-xs font-medium text-[var(--ct-fg)] [overflow-wrap:anywhere]">{entry.displayName}</span>
+          <span title={description} className="max-w-full truncate text-[11px] text-[var(--ct-muted-fg)]">{description}</span>
         </span>
         <span title={versionLabel} className="max-w-[110px] truncate text-[10px] tabular-nums text-[var(--ct-muted)]">{versionLabel}</span>
         <span data-testid={running ? "extensions-plugin-activity" : undefined} title={running ? `${display.displayName}: ${activity.label}` : label}><ComponentStatus state={state} label={label} /></span>

@@ -104,7 +104,7 @@ impl MeshManager {
         } else {
             None
         };
-        let mut change = {
+        let (mut change, needs_outbound_probe) = {
             let peer = self
                 .paired_peers
                 .get_mut(&ann.instance_id)
@@ -120,9 +120,12 @@ impl MeshManager {
             let api_port = endpoint
                 .as_ref()
                 .map_or(peer.api_port, |endpoint| endpoint.api_port);
+            // Inbound online announce proves B -> A only; never reset misses or mark online until our own outbound probe succeeds.
+            let next_online = if ann.online { peer.online } else { false };
+            let needs_outbound_probe = ann.online && (!peer.online || peer.consecutive_misses > 0);
             let change = PeerAnnounceChange {
                 addresses_changed: !addresses_equal(&previous_addresses, &next_addresses),
-                online_changed: peer.online != ann.online,
+                online_changed: peer.online != next_online,
                 web_ui_changed: peer.web_ui != normalized_web_ui,
                 metadata_changed: ann.domios_version.as_ref().is_some_and(|value| {
                     !value.is_empty() && peer.domios_version.as_ref() != Some(value)
@@ -146,14 +149,17 @@ impl MeshManager {
             }
             peer.addresses = next_addresses;
             peer.api_port = api_port;
-            peer.online = ann.online;
+            peer.online = next_online;
             peer.web_ui = normalized_web_ui;
             peer.relay_protocol_version = ann.relay_protocol_version;
             if !ann.instance_name.is_empty() {
                 peer.instance_name = ann.instance_name.clone();
             }
-            change
+            (change, needs_outbound_probe)
         };
+        if needs_outbound_probe {
+            self.request_peer_probe(sender_id);
+        }
         change.identity_changed = ann
             .machine_identity
             .as_ref()

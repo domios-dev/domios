@@ -423,6 +423,18 @@ not reading. In both modes the send has no deadline: without evidence the end of
 turn leaves it unconfirmed, and it is never resent. A prompt the agent took in before
 its turn was stopped stays in `turnRequests` under its old `turnId`; emit `sendEvidence`
 with that `turnId` when a later turn's output proves the model read it.
+An optional pure `runtimeReplyEndsTurn(ctx, op, state, reply, throughSequence)` may identify a terminal
+reply from the request that opened the turn. The host calls it after applying that
+reply's preceding stream frames, before following joined replies. `throughSequence`
+is the last stream sequence before that reply. The stdio reader pauses at the reply
+until this hook finishes, so newer frames cannot replace its evidence. A true result
+must pin that request's terminal state for `runtimeResponse`; ingress resumes after
+the hook, before the host waits for any other control operation.
+Return true only
+for a terminal condition owned by that request; `runtimeResponse` must then publish
+its final state. The host settles unproven joined input as uncertain and retires the
+transport so untagged late text cannot reach a successor turn. Missing hooks return
+false. This hook adds no filesystem, SQLite, environment or network authority.
 When a stop makes the agent give written input back, emit `sendWithdrawn` before the
 turn's end, but only with proof that the model never read it. The send then fails as
 `withdrawn_unread` and Chat offers to send it again.

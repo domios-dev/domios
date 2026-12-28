@@ -6,6 +6,12 @@ pub(crate) fn merge(
     mut incoming: TurnContext,
     configured_window: Option<u64>,
 ) -> Option<TurnContext> {
+    let previous = previous.filter(|reading| {
+        reading
+            .observation
+            .as_ref()
+            .is_none_or(|observation| !observation.last_known)
+    });
     if !incoming.valid() {
         return None;
     }
@@ -48,6 +54,29 @@ pub fn update(
     nonce: &str,
     incoming: Option<TurnContext>,
 ) -> bool {
+    update_from(
+        svc,
+        tab_id,
+        session_id,
+        nonce,
+        incoming,
+        ContextEvidence::Live,
+    )
+}
+
+enum ContextEvidence {
+    Live,
+    Snapshot,
+}
+
+fn update_from(
+    svc: &crate::service::ServiceContext,
+    tab_id: &str,
+    session_id: &str,
+    nonce: &str,
+    incoming: Option<TurnContext>,
+    evidence: ContextEvidence,
+) -> bool {
     if session_id.is_empty() || nonce.is_empty() {
         return false;
     }
@@ -88,17 +117,31 @@ pub fn update(
     {
         return false;
     }
+    if matches!(evidence, ContextEvidence::Snapshot) {
+        let Some(incoming) = incoming else {
+            return false;
+        };
+        if !tab.record_context_replay(incoming) {
+            return false;
+        }
+        drop(mux);
+        svc.emit_state_changed(MuxEmitCause::ContextFeed);
+        return true;
+    }
     let context = match incoming {
-        Some(incoming) => match merge(tab.context.as_ref(), incoming, window) {
+        Some(incoming) => match merge(tab.fresh_context_reading(), incoming, window) {
             Some(context) => Some(context),
             None => return false,
         },
         None => None,
     };
-    if tab.context == context {
+    let changed = match context {
+        Some(context) => tab.record_context_reading(context, context_now_ms()),
+        None => tab.context.take().is_some(),
+    };
+    if !changed {
         return false;
     }
-    tab.context = context;
     drop(mux);
     svc.emit_state_changed(MuxEmitCause::ContextFeed);
     true
@@ -108,7 +151,7 @@ pub(crate) fn apply_runtime(
     svc: &crate::service::ServiceContext,
     provider: &str,
     context: &codeterm_plugin::agent_runtime::RuntimeContext,
-    incoming: TurnContext,
+    mut incoming: TurnContext,
 ) -> bool {
     let Some(thread) = context
         .thread_id
@@ -131,11 +174,23 @@ pub(crate) fn apply_runtime(
         || tab.cwd.as_deref().unwrap_or_default() != context.cwd
         || !matches!(&tab.backing, crate::multiplexer::types::TabBacking::ChatBackend { plugin_id, session_id }
             if plugin_id == provider && session_id == thread)
-        || tab.context.as_ref() == Some(&incoming)
     {
         return false;
     }
-    tab.context = Some(incoming);
+    if incoming.window_tokens == 0 {
+        if let Some(previous) = tab.fresh_context_reading() {
+            incoming.window_tokens = previous.window_tokens;
+        }
+    }
+    if incoming.compaction_threshold_tokens.is_none() {
+        incoming.compaction_threshold_tokens = tab
+            .fresh_context_reading()
+            .filter(|previous| previous.window_tokens == incoming.window_tokens)
+            .and_then(|previous| previous.compaction_threshold_tokens);
+    }
+    if !tab.record_context_reading(incoming, context_now_ms()) {
+        return false;
+    }
     drop(mux);
     svc.emit_state_changed(MuxEmitCause::ContextFeed);
     true
@@ -159,11 +214,12 @@ pub(crate) fn apply_chatbackend(
     if tab.session_binding_nonce.as_deref() != Some(nonce)
         || !matches!(&tab.backing, crate::multiplexer::types::TabBacking::ChatBackend { plugin_id, session_id }
             if plugin_id == plugin && session_id == session)
-        || tab.context.as_ref() == Some(&incoming)
     {
         return false;
     }
-    tab.context = Some(incoming);
+    if !tab.record_context_reading(incoming, context_now_ms()) {
+        return false;
+    }
     drop(mux);
     svc.emit_state_changed(MuxEmitCause::ContextFeed);
     true
@@ -177,9 +233,20 @@ pub fn apply_snapshot(
     context: Option<&TurnContext>,
 ) {
     if let (Some(nonce), Some(context)) = (nonce, context) {
-        apply(svc, tab_id, session_id, nonce, context.clone());
+        update_from(
+            svc,
+            tab_id,
+            session_id,
+            nonce,
+            Some(context.clone()),
+            ContextEvidence::Snapshot,
+        );
     }
 }
 
 #[cfg(test)]
 mod tests;
+
+fn context_now_ms() -> u64 {
+    chrono::Utc::now().timestamp_millis().max(0) as u64
+}

@@ -10,6 +10,7 @@ import {
 } from "../shared/closeConfirmModel";
 import type { TeamCloseResource } from "./teamCloseResources";
 import { t } from "../../i18n";
+import type { WorkspaceGuestReturn } from "./workspaceClosePreview";
 
 export interface WorkspaceCloseAgent {
   title: string;
@@ -19,6 +20,7 @@ export interface WorkspaceCloseAgent {
 }
 
 function workspaceConsequence(tabCount: number | undefined, hasAgents: boolean): string {
+  if (tabCount === 0) return "The workspace closes.";
   if (tabCount !== undefined && tabCount > 0) {
     const base = tabCount === 1 ? "Its tab closes" : `Its ${tabCount} tabs close`;
     return hasAgents ? `${base} and running agents stop.` : `${base}.`;
@@ -48,6 +50,7 @@ export function WorkspaceCloseConfirmDialog({
   blueprints = [],
   teams,
   warnings = [],
+  guests = [],
   onConfirm,
   onCancel,
 }: {
@@ -61,6 +64,7 @@ export function WorkspaceCloseConfirmDialog({
   blueprints?: readonly string[];
   teams: readonly TeamCloseResource[];
   warnings?: readonly string[];
+  guests?: readonly WorkspaceGuestReturn[];
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -176,7 +180,9 @@ export function WorkspaceCloseConfirmDialog({
       machineName={machineName}
       machineKind={machineKind}
       consequence={workspaceConsequence(tabCount, hasAgents)}
-      warnings={warnings}
+      warnings={[...guests.map(guest => guest.count === 1
+        ? t("1 agent moves back to {team}.", { team: guest.name })
+        : t("{count} agents move back to {team}.", { count: guest.count, team: guest.name })), ...warnings]}
       warningsAriaLabel="Workspace close warnings"
       groups={groups}
       confirmLabel="Close workspace"

@@ -24,7 +24,7 @@ export function PlanChangeDialog({ selection, currentTier, periodEnd, planChange
     <h2 id={title}>{selection.direction === "upgrade" ? t("Upgrade to {tier}", { tier: tierName(selection.tier) }) : t("Downgrade to {tier}", { tier: tierName(selection.tier) })}</h2>
     {timing && <p>{timing}</p>}
     <p>{copy.terms}</p>
-    {error && <InlineErrorNotice error={error} operation={t("changing your plan")} role="status" />}
+    {error && <InlineErrorNotice error={error} operation="changing your plan" role="status" />}
     <Button type="submit" disabled={pending || submitted}>Confirm plan change</Button>
     <Button type="button" onClick={onClose}>Cancel</Button>
   </FormDialog>;

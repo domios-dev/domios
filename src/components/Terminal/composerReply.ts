@@ -1,8 +1,9 @@
-import { formatAttachmentMarker } from "@codeterm/chat-core";
+import { formatAttachmentMarker, type QuotePreview } from "@codeterm/chat-core";
 import { getCurrentTabUiMode, setClientTabUiMode } from "../../lib/clientTabUiMode";
 
 /** A quote the composer will send as a reply; `content` is stored to a temp file the agent reads. */
 export interface ReplyRequest {
+  preview?: QuotePreview;
   label: string;
   excerpt: string;
   /** The quoted message's id, so the sent bubble can jump back to it. */
@@ -12,6 +13,7 @@ export interface ReplyRequest {
 
 /** The composer's docked reply once its quote is stored (or held inline for text-only harnesses). */
 export interface ComposerReply {
+  preview?: QuotePreview;
   label: string;
   excerpt: string;
   ref: string;
@@ -60,6 +62,8 @@ export function decodeComposerReply(raw: string): ComposerReply | null {
       ref: typeof value.ref === "string" ? value.ref : "",
       path,
       ...(content !== undefined ? { content } : {}),
+      ...(value.preview && typeof value.preview.label === "string" && typeof value.preview.excerpt === "string"
+        ? { preview: { label: value.preview.label, excerpt: value.preview.excerpt, translateLabel: value.preview.translateLabel === true } } : {}),
     };
   } catch {
     return null;
@@ -70,7 +74,9 @@ export function sameComposerReply(left: ComposerReply | null, right: ComposerRep
   if (left === right) return true;
   if (!left || !right) return false;
   return left.path === right.path && left.ref === right.ref && left.label === right.label
-    && left.excerpt === right.excerpt && left.content === right.content;
+    && left.excerpt === right.excerpt && left.content === right.content
+    && left.preview?.label === right.preview?.label && left.preview?.excerpt === right.preview?.excerpt
+    && Boolean(left.preview?.translateLabel) === Boolean(right.preview?.translateLabel);
 }
 
 /** The quote attachment a reply sends as, at `path` (a target-local copy for a remote tab). */

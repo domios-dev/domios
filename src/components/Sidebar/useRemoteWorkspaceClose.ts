@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { WorkspaceClosePreview } from "../../../gen/WorkspaceClosePreview";
+import { workspaceGuestReturns, type WorkspaceClosePreview, type WorkspaceGuestReturn } from "./workspaceClosePreview";
 import { daemonTransportForPeer, onDaemonTransport } from "../../lib/daemonBootstrap";
 import { createTabsTransport } from "../../lib/transport/tabs";
 import type { TransportClient } from "../../lib/transportClient";
@@ -19,6 +19,8 @@ export interface RemoteWorkspaceCloseTarget {
 }
 
 export interface RemoteWorkspaceCloseConfirmation extends RemoteWorkspaceCloseTarget {
+  tabCount?: number;
+  guests?: WorkspaceGuestReturn[];
   agentTitles: string[];
   crons: string[];
   blueprints: string[];
@@ -28,7 +30,7 @@ export interface RemoteWorkspaceCloseConfirmation extends RemoteWorkspaceCloseTa
 }
 
 type RemoteWorkspaceCloseInventory = Pick<RemoteWorkspaceCloseConfirmation,
-  "workspaceName" | "agentTitles" | "crons" | "blueprints" | "teams" | "warnings" | "remoteMemberCount">;
+  "workspaceName" | "agentTitles" | "crons" | "blueprints" | "teams" | "warnings" | "remoteMemberCount" | "guests" | "tabCount">;
 
 export interface RemoteWorkspaceClosePort {
   readInventory(peerId: string, workspaceId: string, signal: AbortSignal): Promise<RemoteWorkspaceCloseInventory>;
@@ -103,6 +105,8 @@ export const remoteWorkspaceClosePort: RemoteWorkspaceClosePort = {
       .map(tab => tab.title);
     const warnings = preview.warnings.map(warning => warning.detail);
     return {
+      tabCount: preview.tab_count,
+      guests: workspaceGuestReturns(preview),
       workspaceName: preview.workspace_name,
       agentTitles,
       crons: preview.crons,
@@ -210,7 +214,7 @@ export function useRemoteWorkspaceClose(
       const inventory = await port.readInventory(target.peerId, target.workspaceId, controller.signal);
       if (isStale()) return { kind: "stale" };
       const confirmation = { ...target, ...inventory };
-      if (!workspaceCloseNeedsConfirm(confirmation)) {
+      if (!workspaceCloseNeedsConfirm(confirmation) && !confirmation.guests?.length) {
         generation.current++;
         if (inventoryRead.current === controller) inventoryRead.current = null;
         const outcome = await executeRemoteClose(confirmation);

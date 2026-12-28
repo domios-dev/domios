@@ -737,6 +737,9 @@ impl super::ServiceContext {
     }
 
     pub fn wake_user_owner(&self, tab_id: &str, reason: UserWake) {
+        if crate::crash::is_shutting_down() {
+            return;
+        }
         if reason == UserWake::Admission {
             super::agent_runtime::engine::note_send_admission(tab_id);
         }

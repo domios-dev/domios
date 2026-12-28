@@ -567,6 +567,7 @@ function subscribe(key: string, onChange: () => void): () => void {
     existing.delete(onChange);
     if (existing.size === 0) {
       listeners.delete(key);
+      notifications.remove(key);
       // Trim older backfilled pages on unmount when the reader is at the tail; keep the live tail for instant remount.
       const current = windows.get(key);
       if (current && current.anchorKey === null) {

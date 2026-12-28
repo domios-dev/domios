@@ -1,5 +1,6 @@
 import { expect, finish, it } from "../test/standaloneTest";
-import { createPeerEventRail, type PeerEvent } from "./peerEventRail";
+import { createPeerEventRail, peerRailBackoffMode, type PeerEvent } from "./peerEventRail";
+import { REMOTE_SILENCE_TIMEOUT_MS } from "./remoteChannelRecovery";
 import type { TransportClient } from "./transportClient";
 
 it("shares a link, resumes its cursor and reconciles once after each replay", () => {
@@ -171,6 +172,139 @@ it("preserves explicit focus flag on workspace-app-open-link peer frames and fai
   receive("workspace-app-open-link", { delivery_id: "", app_id: "surface:tab-b", workspace_id: "ws-1", slug: "browser", reused: true, instance }, 4);
   const openLinks = events.filter((ev): ev is Extract<PeerEvent, { type: "workspace-app-open-link" }> => ev.type === "workspace-app-open-link");
   expect(openLinks.map((ev) => ev.data.focus)).toEqual([false, true, false]);
+  stop();
+});
+
+it("applies bounded backoff to every parked end, shortens non-auth pauses on wake, and keeps 401/403/426 blocked", async () => {
+  expect(peerRailBackoffMode({ reason: "http", status: 500 })).toBe("transport");
+  expect(peerRailBackoffMode({ reason: "http", status: 502 })).toBe("transport");
+  expect(peerRailBackoffMode({ reason: "http", status: 503 })).toBe("transport");
+  expect(peerRailBackoffMode({ reason: "http", status: 504 })).toBe("transport");
+  expect(peerRailBackoffMode({ reason: "error" })).toBe("transport");
+  expect(peerRailBackoffMode({ reason: "capacity" })).toBe("transport");
+  expect(peerRailBackoffMode({ reason: "eof" })).toBe("transport");
+  expect(peerRailBackoffMode({ reason: "http", status: 401 })).toBe("refusal");
+  expect(peerRailBackoffMode({ reason: "http", status: 403 })).toBe("refusal");
+  expect(peerRailBackoffMode({ reason: "http", status: 426 })).toBe("refusal");
+
+  let clock = 5_000;
+  let nextHandle = 0;
+  const timers = new Map<number, { dueAt: number; callback: () => void }>();
+  const scheduler = {
+    now: () => clock,
+    schedule(callback: () => void, timeoutMs: number) {
+      const id = ++nextHandle;
+      timers.set(id, { dueAt: clock + timeoutMs, callback });
+      return id;
+    },
+    cancel(handle: unknown) {
+      timers.delete(handle as number);
+    },
+  };
+  const advance = async (ms: number) => {
+    clock += ms;
+    for (const [id, timer] of [...timers]) {
+      if (timer.dueAt <= clock) {
+        timers.delete(id);
+        timer.callback();
+      }
+    }
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+
+  const calls: Parameters<TransportClient["subscribe"]>[] = [];
+  const subscribe: TransportClient["subscribe"] = (...args) => { calls.push(args); return () => {}; };
+  let refreshes = 0;
+  const rail = createPeerEventRail(() => ({ subscribe }) as TransportClient, {
+    now: () => clock,
+    random: () => 1,
+    scheduler,
+    firstMs: 1_000,
+    capMs: 30_000,
+    refreshCredentials: async () => { refreshes += 1; },
+  });
+
+  const stop = rail.subscribe("blackstar", "link-504", () => {});
+  expect(calls.length).toBe(1);
+
+  // HTTP 502 (and 500/504/capacity/zero-progress eof) never parks forever: schedules bounded backoff.
+  calls[0][2]?.onEnd?.({ reason: "http", status: 502 });
+  expect(rail.resume("blackstar")).toBe(false);
+  expect(calls.length).toBe(1);
+  await advance(999);
+  expect(calls.length).toBe(1);
+  await advance(1);
+  expect(calls.length).toBe(2);
+  expect(refreshes).toBe(0);
+
+  // Zero-progress eof also schedules bounded retry (2000ms); wake shortens immediately.
+  calls[1][2]?.onEnd?.({ reason: "eof" });
+  expect(rail.resume("blackstar")).toBe(false);
+  expect(rail.resume("blackstar", { wake: true })).toBe(true);
+  expect(calls.length).toBe(3);
+
+  // HTTP 503 respects backoff on plain resume, but explicit wake shortens it immediately.
+  calls[2][2]?.onEnd?.({ reason: "http", status: 503, retryAfterMs: 10_000 });
+  expect(rail.resume("blackstar")).toBe(false);
+  expect(rail.resume("blackstar", { wake: true })).toBe(true);
+  expect(calls.length).toBe(4);
+
+  // 401/403/426 refusals still block explicit wake until backoff expires.
+  calls[3][2]?.onEnd?.({ reason: "http", status: 401 });
+  expect(rail.resume("blackstar", { wake: true })).toBe(false);
+  expect(calls.length).toBe(4);
+  await advance(1_000);
+  expect(calls.length).toBe(5);
+  expect(refreshes).toBe(1);
+  stop();
+});
+
+it("treats an open rail silent past 30s as dead immediately on wake even when browser timers were frozen", async () => {
+  let clock = 10_000;
+  let nextHandle = 0;
+  const timers = new Map<number, { dueAt: number; callback: () => void }>();
+  const scheduler = {
+    now: () => clock,
+    schedule(callback: () => void, timeoutMs: number) {
+      const id = ++nextHandle;
+      timers.set(id, { dueAt: clock + timeoutMs, callback });
+      return id;
+    },
+    cancel(handle: unknown) {
+      timers.delete(handle as number);
+    },
+  };
+
+  const calls: Parameters<TransportClient["subscribe"]>[] = [];
+  const subscribe: TransportClient["subscribe"] = (...args) => { calls.push(args); return () => {}; };
+  const events: PeerEvent[] = [];
+  const rail = createPeerEventRail(() => ({ subscribe }) as TransportClient, {
+    now: () => clock,
+    random: () => 1,
+    scheduler,
+    firstMs: 1_000,
+    capMs: 30_000,
+  });
+
+  const stop = rail.subscribe("rog", "link-wake", event => events.push(event));
+  calls[0][2]?.onReady?.();
+  calls[0][1]("message", { event_type: "peer-replay-complete", boot: "boot-a", seq: 2, data: null });
+  expect(events).toEqual([{ type: "reconcile" }]);
+
+  // Fresh open rail (only 5s silent) stays untouched on wake.
+  clock += 5_000;
+  expect(rail.resume("rog", { wake: true })).toBe(false);
+  expect(calls.length).toBe(1);
+
+  // Mobile OS freezes timers for 40s (no timer callback fires): wake detects silence >= 30s and reconnects immediately.
+  clock += REMOTE_SILENCE_TIMEOUT_MS + 10_000;
+  expect(rail.resume("rog", { wake: true })).toBe(true);
+  expect(calls[0][2]?.signal?.aborted).toBe(true);
+  expect(calls.length).toBe(2);
+  expect(new URL(calls[1][0], "http://local").searchParams.get("since")).toBe("boot-a:2");
+  calls[1][1]("message", { event_type: "peer-replay-complete", boot: "boot-a", seq: 3, data: null });
+  expect(events).toEqual([{ type: "reconcile" }, { type: "invalidate" }, { type: "reconcile" }]);
   stop();
 });
 

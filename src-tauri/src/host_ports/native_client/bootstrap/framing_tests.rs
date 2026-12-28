@@ -120,3 +120,44 @@ async fn newline_observation_never_replaces_exact_eof_validation() {
         io::ErrorKind::InvalidData
     );
 }
+
+#[test]
+fn shutdown_helper_failure_preserves_exit_code_and_server_error_detail() {
+    let exited = HelperFailure::Exit {
+        code: Some(1),
+        request_forwarded: true,
+        detail: Some(
+            "domios-server refused: Server closed bootstrap channel before shutdown reply".into(),
+        ),
+    };
+    let uncertainty = uncertainty_from_helper_failure(&exited);
+    let formatted = uncertainty.to_string();
+    assert!(formatted.contains("HelperOutcomeUnknown"));
+    assert!(formatted.contains("exit_code=1"));
+    assert!(formatted.contains("Server closed bootstrap channel before shutdown reply"));
+
+    let timed_out = HelperFailure::Deadline {
+        request_forwarded: true,
+        last_step: Some("attach process started".into()),
+    };
+    let deadline_text = uncertainty_from_helper_failure(&timed_out).to_string();
+    assert!(deadline_text.contains("HelperDeadlineAfterDispatch"));
+    assert!(deadline_text.contains("attach process started"));
+
+    let unobserved = format_unobserved_detail(
+        "Exact process exit deadline",
+        &["PTY tab-9 reap timed out".into()],
+    );
+    assert!(unobserved.contains("Exact process exit deadline"));
+    assert!(unobserved.contains("PTY tab-9 reap timed out"));
+
+    let pre_dispatch = HelperFailure::Exit {
+        code: Some(127),
+        request_forwarded: false,
+        detail: Some("missing shared library".into()),
+    };
+    let refusal = refusal_from_helper_failure(&pre_dispatch).to_string();
+    assert!(refusal.contains("HelperUnavailable"));
+    assert!(refusal.contains("exit_code=127"));
+    assert!(refusal.contains("missing shared library"));
+}

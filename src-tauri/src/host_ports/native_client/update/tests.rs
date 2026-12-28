@@ -8,7 +8,7 @@ struct DetachedStop;
 
 #[async_trait::async_trait]
 impl ServerStop for DetachedStop {
-    async fn stop_server(&self) -> Result<(), ServerStopError> {
+    async fn stop_server(&self) -> Result<Vec<String>, ServerStopError> {
         unreachable!("detached preparation must not stop the server")
     }
 }

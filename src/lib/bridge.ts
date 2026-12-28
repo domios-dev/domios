@@ -200,7 +200,7 @@ async function invokeTransport<T>(cmd: string, args?: Args): Promise<T> {
       method: remote.method,
       suffix: remote.suffix,
       body: remote.body,
-      signal: args?.signal,
+      ...(args?.signal ? { signal: args.signal } : {}),
     });
     return (remote.select ? remote.select(value) : value) as T;
   }
@@ -210,7 +210,7 @@ async function invokeTransport<T>(cmd: string, args?: Args): Promise<T> {
   return await invokeRaw<T>(cmd, args);
 }
 
-/** `signal` only stops the automatic retries of a preview read. */
+/** Local artifact reads cancel their HTTP transfer; other capabilities retain their cancellation contract. */
 export async function invoke<T>(cmd: string, args?: Args, signal?: AbortSignal): Promise<T> {
   const t0 = performance.now();
   try {
@@ -226,7 +226,8 @@ export async function invoke<T>(cmd: string, args?: Args, signal?: AbortSignal):
       const tabId = String(args?.tabId ?? "");
       if (!tabId) throw new Error("Local previews require a tab identity");
       if (cmd !== "check_local_preview_files") {
-        return await recoverPreview(tabId, () => invokeTransport<T>(cmd, args), signal);
+        const request = cmd === "read_local_preview_file" && signal ? { ...args, signal } : args;
+        return await recoverPreview(tabId, () => invokeTransport<T>(cmd, request), signal);
       }
       // A batch check omits refused paths silently, so it settles the index first when it can.
       // `sizesOnly` only reserves media boxes: no answer is harmless, and it must not wait.

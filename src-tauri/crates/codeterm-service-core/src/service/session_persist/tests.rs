@@ -1124,4 +1124,27 @@ fn paced_persistence_coalesces_volatile_burst_and_promotes_prompt_and_shutdown_a
     );
 }
 
+#[test]
+fn final_snapshot_and_stop_fences_all_subsequent_session_writes() {
+    let (fixture, _root, storage, _backend) = fixture_desk();
+    let adapter = crate::session::store::StorageDeskAdapter::from_storage(storage.clone());
+    install_storage_desk_adapter(&fixture.service, adapter).unwrap();
+    let outcome = commit_final_snapshot_and_stop_bounded(
+        &fixture.service,
+        &fixture.service.mux,
+        Duration::from_secs(5),
+    )
+    .expect("final snapshot and stop");
+    assert!(matches!(outcome, SaveOutcome::Saved));
+
+    let late = submit_session_snapshot_with_intent(
+        &fixture.service,
+        &fixture.service.mux,
+        SaveIntent::PreserveDesk,
+    )
+    .unwrap_err();
+    assert!(late.contains("stopping"), "unexpected error: {late}");
+    storage.shutdown().wait(PERSISTENCE_DEADLINE).unwrap();
+}
+
 mod storage_desk;

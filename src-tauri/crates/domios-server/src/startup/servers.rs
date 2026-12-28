@@ -335,7 +335,19 @@ pub(crate) fn start_servers(
         let mux = states.mux.read();
         cron::RestoredCronSession::from_mux(&mux)
     };
-    let scheduler_ready = port_ready
+    let unallocated_ready = port_ready
+        && match service_state
+            .run_watcher
+            .restore_unallocated_crons_before_reconcile(&cron_state)
+        {
+            Ok(()) => true,
+            Err(error) => {
+                log::error!("[cron] startup unallocated admission recovery failed: {error}");
+                cron_state.lock().mark_scheduler_unavailable(error);
+                false
+            }
+        };
+    let scheduler_ready = unallocated_ready
         && match cron::reconcile_restored_runs(&cron_state, &restored_cron_session) {
             Ok((retained, terminalized)) => {
                 if retained + terminalized > 0 {

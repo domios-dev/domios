@@ -14,11 +14,19 @@ import {
   planSelection,
   pickerSelection,
   statusLineSwitchGate,
+  switchTimingNote,
   pickerHarnessName,
   withRetiredModel,
 } from "./statusLinePickerModel";
 
 const live = { hasSession: true };
+
+test("switch timing notes describe deferred or restarting changes only", () => {
+  assert.equal(switchTimingNote("live"), "");
+  assert.equal(switchTimingNote("live_command"), "");
+  assert.equal(switchTimingNote("next_turn"), "Applies to the next turn");
+  assert.equal(switchTimingNote("restart_resume"), "Restarts the session");
+});
 
 test("profile-based pickers use declared runtime identity while native headers stay unchanged", () => {
   const profileBased = provider({ id: "arbitrary", display_name: "Harness", agent_runtime: { launchProfiles: {} } });

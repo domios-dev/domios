@@ -55,6 +55,14 @@ export function resultImageBox(size: MediaSize | null): MediaBox {
   return fittedBox(size, RESULT_MAX_HEIGHT, 0);
 }
 
+export function viewedImageBox(size: MediaSize | null, single = true): MediaBox {
+  if (!single) return { width: 192, ratio: null, height: 144, minHeight: null };
+  const natural = size ?? { width: 192, height: 144 };
+  const scale = Math.min(1, 280 / natural.width, 144 / natural.height);
+  const width = natural.width * scale;
+  return { width, ratio: null, height: 144, minHeight: null };
+}
+
 /** A gallery tile: one row height, the width follows the picture. */
 export function rowImageBox(size: MediaSize | null): MediaBox {
   const natural = size ? size.width / size.height : UNKNOWN_RATIO;

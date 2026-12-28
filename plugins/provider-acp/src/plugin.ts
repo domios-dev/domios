@@ -1,6 +1,6 @@
 import {defineProviderIo} from "@codeterm/plugin-sdk";
-import { runtimePlan, runtimeResponse, runtimeReduce } from "./runtime";
-export { runtimePlan, runtimeResponse, runtimeReduce };
+import { runtimePlan, runtimeResponse, runtimeReduce, runtimeReplyEndsTurn } from "./runtime";
+export { runtimePlan, runtimeResponse, runtimeReduce, runtimeReplyEndsTurn };
 import type {AgentCommandCtx} from "@codeterm/plugin-sdk";
 import {discoveryCommand} from "./discovery";
 import {readProfileLimits as readLimits, type LimitsPorts, type ProfileLimitsRequest} from "./limits";
@@ -12,4 +12,4 @@ const limitsPorts: LimitsPorts = {
 export function readProfileLimits(request: ProfileLimitsRequest, nowMs: number) {
   return readLimits(limitsPorts, request, nowMs);
 }
-export default defineProviderIo({ usageAccounting: () => "runtime_turn" as const, runtimePlan, runtimeResponse, runtimeReduce, onAgentCommand, readProfileLimits }, () => host.io);
+export default defineProviderIo({ usageAccounting: () => "runtime_turn" as const, runtimePlan, runtimeResponse, runtimeReduce, runtimeReplyEndsTurn, onAgentCommand, readProfileLimits }, () => host.io);

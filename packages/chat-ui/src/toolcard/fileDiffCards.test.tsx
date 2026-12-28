@@ -301,13 +301,9 @@ describe("file diff cards", () => {
     expect(rows).toHaveLength(2);
     expect(rows.map((row) => row.querySelector('[data-testid="edit-run-counts"]')?.textContent)).toEqual(["+1", "+1 −1"]);
     expect(rows.every((row) => row.querySelector('[role="status"]')?.getAttribute("aria-label"))).toBe(true);
-    expect(all(run, "edit-run-duration").map((duration) => duration.textContent)).toEqual(["0s", "0s"]);
-    for (const row of rows) {
-      const duration = row.querySelector('[data-testid="edit-run-duration"]')!;
-      const status = row.querySelector('[role="status"]')!;
-      expect(duration.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    }
+    expect(all(run, "edit-run-duration")).toHaveLength(0);
     await act(async () => rows[0].querySelector("button")?.click());
+    expect(all(run, "edit-run-duration")[0].textContent).toBe("0s");
     expect(all(run, "edit-run-diff")).toHaveLength(1);
     expect(all(run, "edit-run-diff")[0].textContent).toContain("PUBLIC_OPEN131_CREATED");
   });
@@ -319,7 +315,9 @@ describe("file diff cards", () => {
     }} />);
     expect(all(host, "file-diff-header")[0].textContent).toBe("Created domios-open131-1d8cadc0/cards-created.txt +1");
     expect(all(host, "file-diff-status")[0].getAttribute("aria-label")).toBe("success");
-    expect(all(host, "file-diff-duration")[0].textContent).toBe("0s");
+    expect(all(host, "toolcard-duration")).toHaveLength(0);
+    await act(async () => all(host, "file-diff-toggle")[0].click());
+    expect(all(host, "toolcard-duration")[0].textContent).toBe("0ms");
     expect(host.textContent).not.toContain("completed");
   });
 
@@ -328,9 +326,10 @@ describe("file diff cards", () => {
     const host = await mount(<FileDiffCards event={{
       ...diffEvent([{ path, kind: "modify", additions: 1, deletions: 1, hunks: [] }]), status: "success", durationMs: 2800,
     }} />);
-    const duration = all(host, "file-diff-duration")[0];
-    const status = all(host, "file-diff-status")[0];
-    expect(duration.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(all(host, "toolcard-duration")).toHaveLength(0);
+    expect(all(host, "file-diff-status")[0].getAttribute("aria-label")).toBe("success");
+    await act(async () => all(host, "file-diff-toggle")[0].click());
+    expect(all(host, "toolcard-duration")[0].textContent).toBe("2.8s");
   });
 
   it("merges an edit with a structured diff into one card per file with exact counts and reachable raw input", async () => {

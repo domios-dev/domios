@@ -636,7 +636,7 @@ function LocalSecretsTab({
           <div className="text-[11px] rounded border border-[var(--ct-border)] bg-[var(--ct-surface)] p-3 text-[var(--ct-red)] space-y-2">
             <div>
               <div className="font-medium mb-1">Backend unavailable</div>
-              <InlineErrorNotice error={status.status.reason} operation={t("opening the secret store")} />
+              <InlineErrorNotice error={status.status.reason} operation="opening the secret store" />
             </div>
             {backend === "bitwarden" && (
               <div className="flex items-center gap-2 pt-1">
@@ -656,7 +656,7 @@ function LocalSecretsTab({
         )}
 
         {error && (
-          <div data-testid="settings-secrets-error"><InlineErrorNotice error={error} operation={t("opening the secret store")} blocking /></div>
+          <div data-testid="settings-secrets-error"><InlineErrorNotice error={error} operation="opening the secret store" blocking /></div>
         )}
       </SettingsCard>
 

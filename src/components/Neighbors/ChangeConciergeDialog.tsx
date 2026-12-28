@@ -77,7 +77,7 @@ export function ChangeConciergeDialog({ friendship, name, currentProvider, machi
     {!loading && providers.length === 0 && <p role="status" className="text-xs text-[var(--ct-muted-fg)]">No installed agent can be a concierge with this friend's machine access.</p>}
     {advisory && <p className="text-xs text-[var(--ct-muted-fg)]">On this machine its file access is a guideline the agent is asked to keep, not a sandbox.</p>}
     {receiveControl}
-    {error && <InlineErrorNotice error={error} operation={t("changing the concierge")} role="alert" />}
+    {error && <InlineErrorNotice error={error} operation="changing the concierge" role="alert" />}
     <div className="flex justify-end gap-2">
       <Button size="sm" disabled={busy} onClick={onClose}>Cancel</Button>
       <Button size="sm" variant="primary" type="submit" loading={busy} disabled={!provider || unavailable.has(providerId)}>Change agent</Button>

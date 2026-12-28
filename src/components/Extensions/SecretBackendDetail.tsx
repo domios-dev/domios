@@ -289,13 +289,13 @@ export function SecretBackendDetail({
                   New secrets are filed here by default.
                 </div>
               </div>
-              {scopeError && <div data-testid="extensions-secret-scope-error"><InlineErrorNotice error={scopeError} operation={t("updating the secret store")} /></div>}
+              {scopeError && <div data-testid="extensions-secret-scope-error"><InlineErrorNotice error={scopeError} operation="updating the secret store" /></div>}
             </div>
           )}
         </>
       )}
 
-      {error && <div data-testid="extensions-secret-error"><InlineErrorNotice error={error} operation={t("updating the secret store")} /></div>}
+      {error && <div data-testid="extensions-secret-error"><InlineErrorNotice error={error} operation="updating the secret store" /></div>}
     </div>
   );
 }

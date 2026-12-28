@@ -61,8 +61,8 @@ for (const kind of ["tab"] as const) {
         const [entry] = enrichTimelineItems(messages.map(message => ({ kind: "message" as const, message })), new WeakMap());
         await act(async () => root.render(<MessageBubble key={state} message={entry.msg} origin={entry.origin} onOriginClick={() => { focused = true; }} />));
         const card = host.querySelector<HTMLElement>('[data-testid="chat-inbound-message"]');
-        expect(card?.textContent).toContain("Received from Weaver");
-        expect(card?.textContent).toContain("opaque-model");
+        expect(card?.querySelector("summary")?.textContent).toContain("Weaver");
+        expect(card?.querySelector("summary")?.textContent).not.toContain("opaque-model");
         expect(host.textContent).not.toContain("Reply details");
         expect(host.textContent).not.toContain("Open sender tab");
         expect(host.textContent).not.toContain(`${kind} · Weaver · opaque-model`);
@@ -71,11 +71,11 @@ for (const kind of ["tab"] as const) {
         expect(host.textContent).not.toContain("Opaque reply command");
         const opener = host.querySelector<HTMLButtonElement>('button[aria-label="Expand tool details"]');
         if (opener) await act(async () => opener.click());
-        const notice = host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');
+        const notice = host.querySelector<HTMLButtonElement>('summary[aria-expanded="false"]');
         if (!host.querySelector("strong") && notice) await act(async () => notice.click());
         expect(host.querySelector("strong")?.textContent).toBe("Opaque body");
         focused = false;
-        await act(async () => card?.querySelector<HTMLButtonElement>('button[title="Show Tab"]')?.click());
+        await act(async () => card?.querySelector<HTMLButtonElement>('button[title="Open tab"]')?.click());
         expect(focused).toBe(true);
       }
     } finally {
@@ -180,13 +180,19 @@ test("agent sender fixture renders its model and message-specific controls", asy
   const root = createRoot(host);
   try {
     await act(async () => root.render(<MessageBubble message={entry.msg} origin={entry.origin} onOriginClick={() => {}} />));
-    expect(host.querySelector('[role="group"][aria-label="Received from AGENT"]')?.textContent).toContain("gpt-6.1-sol");
+    const card = host.querySelector<HTMLElement>('[role="group"][aria-label="Received from AGENT"]');
+    expect(card).not.toBeNull();
+    expect(card?.querySelector("summary")?.textContent).not.toContain("gpt-6.1-sol");
+    const toggle = card!.querySelector<HTMLElement>('summary[aria-expanded]')!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(card!.querySelectorAll('summary[aria-controls]')).toHaveLength(1);
+    await act(async () => toggle.click());
+    expect(card?.textContent).toContain("gpt-6.1-sol");
     expect(host.querySelector('button[aria-label="Show tab AGENT"]')).not.toBeNull();
-    const collapseControls = [...host.querySelectorAll<HTMLButtonElement>('button[aria-label="Collapse message"]')];
-    expect(collapseControls).toHaveLength(2);
-    expect(collapseControls.filter((button) => button.tabIndex >= 0)).toHaveLength(1);
-    await act(async () => collapseControls.find((button) => button.tabIndex >= 0)?.click());
-    expect(host.querySelector('button[aria-label="Expand message"]')).not.toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -288,7 +294,7 @@ test("routed frames with peer/mesh attributes and from=mesh render as inbound ca
         body: "**Opaque bold**",
         tip: "outer <tip>inner</tip>",
       }],
-      expectedSender: "OpaquePeer",
+      expectedSender: "OpaquePeer @ peer-opaque",
     },
     {
       id: "from-mesh-labeled",
@@ -301,7 +307,7 @@ test("routed frames with peer/mesh attributes and from=mesh render as inbound ca
         body: "**Mesh bold**",
         tip: "opaque-tip",
       }],
-      expectedSender: "OpaqueMesh",
+      expectedSender: "OpaqueMesh @ peer-opaque",
     },
   ];
   const host = document.createElement("div");
@@ -316,7 +322,10 @@ test("routed frames with peer/mesh attributes and from=mesh render as inbound ca
       await act(async () => root.render(<MessageBubble key={item.id} message={entry.msg} origin={entry.origin} />));
       const card = host.querySelector<HTMLElement>('[data-testid="chat-inbound-message"]');
       expect(card).not.toBeNull();
-      expect(card?.textContent).toContain(`Received from ${item.expectedSender}`);
+      expect(card?.getAttribute("role")).toBe("group");
+      expect(card?.getAttribute("aria-label")).toBe(`Received from ${item.expectedSender}`);
+      const disclosure = card!.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+      if (disclosure) await act(async () => disclosure.click());
       expect(host.querySelector('[data-testid="user-bubble-row"]')).toBeNull();
       expect(host.querySelector("strong")).not.toBeNull();
       expect(host.textContent).not.toContain("<domios");
@@ -375,17 +384,18 @@ test("system-context inbound frames render as collapsed quiet rows that expand i
   const root = createRoot(host);
   try {
     await act(async () => root.render(<>{entries.map((entry) => <MessageBubble key={entry.msg.id} message={entry.msg} origin={entry.origin} />)}</>));
-    const rows = Array.from(host.querySelectorAll<HTMLElement>('[data-testid="chat-system-event"]'));
+    const rows = Array.from(host.querySelectorAll<HTMLElement>('[data-testid="chat-system-event"], [data-testid="chat-inbound-digest"]'));
     expect(rows).toHaveLength(2);
     expect(host.querySelector('[data-testid="user-bubble-row"]')).toBeNull();
     expect(host.querySelector(".ct-card")).toBeNull();
     expect(host.querySelector('button[aria-label^="Open full screen:"]')).toBeNull();
     expect(host.textContent).not.toContain("<domios");
 
-    const toggles = rows.map((row) => row.querySelector<HTMLButtonElement>("button[aria-expanded]")!);
-    expect(toggles.map((button) => button.textContent)).toEqual(["System · inbound-digest", "System · opaque-context"]);
+    const toggles = rows.map((row) => row.querySelector<HTMLButtonElement>("summary[aria-expanded], button[aria-expanded]")!);
+    expect(toggles[0].getAttribute("aria-label")).toBe("Agent exchange");
+    expect(toggles[1].textContent).toBe("System · opaque-context");
     expect(toggles.map((button) => button.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
-    expect(host.textContent).not.toContain("Opaque held digest payload alpha");
+    expect(rows[0].querySelector('[role="region"]')?.textContent).not.toContain("Opaque held digest payload alpha");
     expect(host.textContent).not.toContain("Opaque system payload beta");
 
     await act(async () => toggles[0].click());
@@ -398,7 +408,7 @@ test("system-context inbound frames render as collapsed quiet rows that expand i
 
     await act(async () => toggles[0].click());
     expect(toggles[0].getAttribute("aria-expanded")).toBe("false");
-    expect(host.textContent).not.toContain("Opaque held digest payload alpha");
+    expect(rows[0].querySelector('[role="region"]')?.textContent).not.toContain("Opaque held digest payload alpha");
   } finally {
     await act(async () => root.unmount());
     host.remove();

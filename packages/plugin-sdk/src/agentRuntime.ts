@@ -25,6 +25,7 @@ export type RuntimeListedSession = import("./gen/RuntimeListedSession").RuntimeL
 export type RuntimePermissionAction = import("./gen/RuntimePermissionAction").RuntimePermissionAction;
 export type RuntimePermissionDecision = import("./gen/RuntimePermissionDecision").RuntimePermissionDecision;
 export type RuntimePermission = Omit<import("./gen/RuntimePermission").RuntimePermission, "options"> & {options: Readonly<import("./gen/RuntimePermission").RuntimePermission["options"]>};
+/** Context threshold: positive is the compaction boundary, zero disables it, omission is a partial update. */
 export type TokenUsage = OptionalWireFields<import("./gen/TokenUsage").TokenUsage, "cost_micros" | "cache_read_tokens" | "cache_write_tokens" | "used_tokens" | "window_tokens" | "compaction_threshold_tokens">;
 export type OpenItem = import("./gen/OpenItem").OpenItem;
 export type RuntimeFailureCode = import("./gen/RuntimeFailureCode").RuntimeFailureCode | "session_store_unavailable";
@@ -93,6 +94,7 @@ export interface AgentRuntime {
   runtimeStoredRecords?(sessionId:string, records:readonly ParsedSessionRecord[], meta:SessionRecordsMeta): readonly ChatMsg[];
   runtimePlan(ctx:RuntimeContext, op:Operation): RuntimePlan;
   runtimeResponse(ctx:RuntimeContext, op:Operation, state:JsonValue, reply:RpcReply): RuntimeStep;
+  runtimeReplyEndsTurn?(ctx:RuntimeContext, op:Operation, state:JsonValue, reply:RpcReply, throughSequence:number): boolean;
   runtimeReduce(ctx:RuntimeContext, state:JsonValue, frames:readonly RuntimeFrame[]): RuntimeReduction;
 }
 export type RuntimeRateLimit = OptionalWireFields<import("./gen/RuntimeRateLimit").RuntimeRateLimit, "resetsAt" | "windowMinutes">;

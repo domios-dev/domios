@@ -204,6 +204,9 @@ pub(super) fn update(
 
 impl ModelValues {
     fn swap_into(&mut self, tab: &mut Tab) {
+        if tab.agent_session_model != self.model {
+            tab.context = None;
+        }
         std::mem::swap(&mut tab.agent_session_model, &mut self.model);
         std::mem::swap(&mut tab.agent_provider_resolved_model, &mut self.resolved);
         std::mem::swap(&mut tab.agent_session_model_identity, &mut self.identity);

@@ -165,7 +165,7 @@ export function WebAccessPanel({ config, network, serve, loading, actions, onAct
           {shouldShowWebSetupHelper(route.kind, ready) && <Button type="button" disabled={busy} variant="ghost" className="whitespace-normal" onClick={() => void run(onSetup)}>Set up Tailscale with AI</Button>}
         </div>
         {message && <p role="status">{message}</p>}
-        {error != null && !embedded && <InlineErrorNotice error={error} operation={t("setting up web access")} blocking />}
+        {error != null && !embedded && <InlineErrorNotice error={error} operation="setting up web access" blocking />}
       </div>
     </div>
   );

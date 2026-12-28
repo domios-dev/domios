@@ -279,7 +279,7 @@ export function NeighborPermissionsEditor({ neighbor, name, permission, pending,
     {conflicts.length > 0 && <div role="status" className="neighbor-scope-conflicts">
       {conflicts.map(conflict => <p key={conflict.grant} className="neighbor-note">{conflict.line}</p>)}
     </div>}
-    {error && <InlineErrorNotice error={error} operation={t("saving Neighbor permissions")} role="alert" />}
+    {error && <InlineErrorNotice error={error} operation="saving Neighbor permissions" role="alert" />}
     <div className="neighbor-apply">
       {changed && <p className="neighbor-note neighbor-apply__note">{t("Applying restarts {name}'s concierge with a fresh session.", { name })}</p>}
       <div className="neighbor-apply__actions">

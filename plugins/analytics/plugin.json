@@ -1,6 +1,6 @@
 {
   "id": "analytics",
-  "version": "1.10.59",
+  "version": "1.10.60",
   "minCodeterm": "1.25.0",
   "hostApi": 2,
   "displayName": "Analytics",

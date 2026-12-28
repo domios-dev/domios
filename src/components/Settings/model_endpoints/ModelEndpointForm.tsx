@@ -235,7 +235,7 @@ export function ModelEndpointForm({
         </span>
       </div>
 
-      {error && <InlineErrorNotice error={error} operation={t("saving this model endpoint")} blocking />}
+      {error && <InlineErrorNotice error={error} operation="saving this model endpoint" blocking />}
 
       <div className="flex items-center justify-end gap-2">
         <Button size="sm" variant="ghost" onClick={onCancel} disabled={busy === "save"}>Cancel</Button>

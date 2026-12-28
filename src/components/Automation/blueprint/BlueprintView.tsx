@@ -171,7 +171,7 @@ export function BlueprintView({ pipeline, initialRunId, initialRoute, onRouteCha
   const notices = <>
     {building && graph && <p role="status" className="bp-notice">Updating graph…</p>}
     {planLock}{heldNotice}{evidenceNotice}{hostNotices}
-    {stopError != null && <InlineErrorNotice error={stopError} operation={t("stopping this Blueprint")} blocking />}
+    {stopError != null && <InlineErrorNotice error={stopError} operation="stopping this Blueprint" blocking />}
     {recordedStop && !anchored("failed") && <section aria-label="Recorded stop" className="bp-notice" data-tone="failed">
       <span className="font-semibold">{t("Stopped at {step}", { step: recordedStop.step_name })}</span>
       <span>{recordedStop.reason ?? t("Reason unavailable")}</span>
@@ -249,7 +249,7 @@ export function BlueprintView({ pipeline, initialRunId, initialRoute, onRouteCha
             {history && runsToggle}
             {!shown ? <p role="status" className="bp-notice">Selected run unavailable.</p>
               : shown.historical_graph_available === false ? <p role="status" aria-label="Historical graph unavailable" className="bp-notice">The graph for this run was not retained. Its journal is listed under Runs.</p>
-                : error ? <InlineErrorNotice error={error} operation={t("building this Blueprint graph")} blocking />
+                : error ? <InlineErrorNotice error={error} operation="building this Blueprint graph" blocking />
                   : <p role="status" className="bp-notice">Building Blueprint graph…</p>}
             <CanvasNotices>{notices}</CanvasNotices>
           </div>}

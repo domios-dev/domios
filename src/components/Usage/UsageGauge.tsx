@@ -3,14 +3,12 @@ import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { formatResetsAt } from "./format";
 import { t } from "../../i18n";
 
-function shortDesc(title: string): string {
-  switch (title) {
-    case "End of cycle":
+function shortDesc(kind: GaugeMarker["projectionKind"]): string {
+  switch (kind) {
+    case "cycle_end":
       return t("by end of cycle");
-    case "Projection at reset":
+    case "session_reset":
       return t("by session reset");
-    default:
-      return "";
   }
 }
 
@@ -19,6 +17,7 @@ function shortDesc(title: string): string {
 type MarkerVariant = "session" | "weekly" | "success" | "warn" | "danger";
 
 export interface GaugeMarker {
+  projectionKind: "cycle_end" | "session_reset";
   posPct: number; // pinned to right edge if > 100
   valuePct: number;
   variant: MarkerVariant;
@@ -33,6 +32,7 @@ interface UsageGaugeProps {
   note?: string;
   /** Overrides the right-aligned primary value text (defaults to rounded percentage or "—"). */
   valueText?: string;
+  valueNote?: string;
   pct: number | null;
   /** Optional vertical tick mark on the gauge bar (0..100%), e.g. compaction point within a larger window. */
   thresholdPct?: number | null;
@@ -55,14 +55,17 @@ export function UsageGauge({
   showIntroHint = false,
   note,
   valueText,
+  valueNote,
 }: UsageGaugeProps) {
   const width = pct == null ? 0 : Math.max(0, Math.min(100, pct));
   const projectionLabels = markers.some((marker) => marker.posPct <= 100) || (showIntroHint && markers.length > 0);
   return (
     <div className={`ct-usage-gauge ${variant} ${state}`}>
       <span className="label">{label}</span>
-      <span className="pct">{valueText ?? (pct == null ? "—" : `${Math.round(pct)}%`)}</span>
-      <div className="bar-wrap" data-projection-labels={projectionLabels || undefined}>
+      <span className="pct">{valueText ?? (pct == null ? t("No data") : `${Math.round(pct)}%`)}
+        {valueNote && <small className="ct-usage-value-note">{valueNote}</small>}
+      </span>
+      {pct != null && <div className="bar-wrap" data-projection-labels={projectionLabels || undefined}>
         <div className="bar">
           <div className="fill" style={{ width: `${width}%` }} />
         </div>
@@ -87,7 +90,7 @@ export function UsageGauge({
             />
           ));
         })()}
-      </div>
+      </div>}
       <span className="reset">{note ?? (resetsAt ? formatResetsAt(resetsAt, now) : "—")}</span>
     </div>
   );
@@ -95,9 +98,9 @@ export function UsageGauge({
 
 function introFor(m: GaugeMarker): string {
   if (m.posPct > 100) {
-    return "at this pace, will overspend by cycle end";
+    return t("at this pace, will overspend by cycle end");
   }
-  return `projected ${Math.round(m.valuePct)}% ${shortDesc(m.title)}`;
+  return t("projected {pct}% {when}", { pct: Math.round(m.valuePct), when: shortDesc(m.projectionKind) });
 }
 
 // Hide labels that would collide with earlier markers.
@@ -151,7 +154,10 @@ function Marker({ marker, variantDefault, introHint, showLabel = true }: MarkerP
     <div
       ref={ref}
       className={`ct-usage-mark ${variant} ${isPinned ? "pinned" : ""} ${edgeClass}`.trim()}
-      style={{ left: `${left}%` }}
+      style={{ left: `clamp(8px, ${left}%, calc(100% - 8px))` }}
+      role="img"
+      aria-label={`${marker.title} · ${Math.round(marker.valuePct)}%. ${marker.desc}`}
+      title={`${marker.title}: ${marker.desc}`}
       onMouseEnter={show}
       onMouseLeave={hide}
       onFocus={show}

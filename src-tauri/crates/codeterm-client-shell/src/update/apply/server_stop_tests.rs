@@ -6,9 +6,9 @@ async fn reservation_refusal_never_dispatches_server_shutdown() {
     struct Stop(std::sync::atomic::AtomicUsize);
     #[async_trait::async_trait]
     impl crate::application_host::ServerStop for Stop {
-        async fn stop_server(&self) -> Result<(), ServerStopError> {
+        async fn stop_server(&self) -> Result<Vec<String>, ServerStopError> {
             self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(())
+            Ok(Vec::new())
         }
     }
     let stop = Stop(std::sync::atomic::AtomicUsize::new(0));
@@ -31,7 +31,7 @@ async fn only_a_stop_refused_before_dispatch_releases_the_reservation() {
     }
     #[async_trait::async_trait]
     impl crate::application_host::ServerStop for Stop {
-        async fn stop_server(&self) -> Result<(), ServerStopError> {
+        async fn stop_server(&self) -> Result<Vec<String>, ServerStopError> {
             Err(ServerStopError {
                 dispatched: self.dispatched,
                 reason: "stop refused".into(),
@@ -62,12 +62,13 @@ async fn only_a_stop_refused_before_dispatch_releases_the_reservation() {
 
 #[test]
 fn confirmed_server_stop_owes_a_relaunch_after_a_failed_install() {
-    assert!(server_stop_owes_relaunch(&Ok(())));
+    assert!(server_stop_owes_relaunch(&Ok(Vec::<String>::new())));
+    assert!(server_stop_owes_relaunch(&Ok(vec!["leftover".to_string()])));
 }
 
 #[test]
 fn refusal_before_dispatch_keeps_the_running_pair_without_relaunch() {
-    let refused = Err(ServerStopError {
+    let refused: Result<Vec<String>, ServerStopError> = Err(ServerStopError {
         dispatched: false,
         reason: "opaque-refusal".into(),
     });
@@ -76,7 +77,7 @@ fn refusal_before_dispatch_keeps_the_running_pair_without_relaunch() {
 
 #[test]
 fn unconfirmed_exit_after_dispatch_still_owes_a_relaunch() {
-    let uncertain = Err(ServerStopError {
+    let uncertain: Result<Vec<String>, ServerStopError> = Err(ServerStopError {
         dispatched: true,
         reason: "opaque-uncertainty".into(),
     });

@@ -119,7 +119,7 @@ function SkillDetailPanel({
         <strong>{title}</strong>
         <span className="plan-skill-detail-slug">{slug}</span>
       </div>
-      {error && <InlineErrorNotice error={error} operation={t("loading plan skills")} />}
+      {error && <InlineErrorNotice error={error} operation="loading plan skills" />}
       {body && (
         <div data-testid="plan-skill-markdown" className="plan-skill-markdown">
           <RichMarkdown text={body} />

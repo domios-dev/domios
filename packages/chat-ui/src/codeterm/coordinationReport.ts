@@ -1,6 +1,7 @@
 import { decodeCliMessageText } from "./messageText";
 
 export interface CoordinationReportDescriptor {
+  kind: string;
   event: string;
   state: string;
   task?: string;
@@ -105,6 +106,7 @@ export function parseCoordinationReport(reportText: string): CoordinationReportD
   const planId = displayText(rawPlanId, 80);
   const taskId = displayText(rawTaskId, 80);
   return {
+    kind,
     event: eventLabel(kind),
     state: actionableState(kind, payload),
     task: planId && taskId ? `${planId}/${taskId}` : taskId,

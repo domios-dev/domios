@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type ImgHTMLAttributes } from "react";
+import "./chatImageFrame.css";
 
 interface ImageSize {
   width: number;
@@ -79,7 +80,7 @@ export function MarkdownImage({ onLoad, onError, className, style, ...props }: I
   return (
     <img
       ref={imgRef}
-      className={className ?? "my-1 inline-block h-auto max-w-full rounded"}
+      className={`ct-chat-image-edge ${className ?? "my-1 inline-block h-auto max-w-full rounded"}`}
       style={style}
       {...props}
       onLoad={(event) => {

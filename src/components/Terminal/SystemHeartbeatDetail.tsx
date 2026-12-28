@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+import { useChatBlockActivity } from "../../../packages/chat-ui/src/blocks/liveBinding";
 import { Timer, X } from "lucide-react";
 import { createPortal } from "react-dom";
 import { formatClock, type DelayedMessage } from "./delayedSend";
@@ -10,9 +12,19 @@ export function SystemHeartbeatDetail({ message, busy, onClose }: {
   busy: boolean;
   onClose: () => void;
 }) {
+  const active = useChatBlockActivity();
   const api = usePlansApiOptional();
   const view = presentSystemReminder(message, Date.now(), formatClock);
   const plan = useSidebarPlansOptional().plans.find((candidate) => candidate.id === view.planId);
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !busy) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active, busy, onClose]);
+  if (!active) return null;
   const facts: Array<[string, string, string]> = [
     ["Why", view.why ?? "", "heartbeat-reason"],
     ["When", view.condition, "heartbeat-condition"],

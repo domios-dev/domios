@@ -8,6 +8,8 @@ use crate::service::pending_delivery_payloads::user_sends::continuity::ReceiptSt
 use codeterm_plugin::agent_runtime::RuntimeMidTurnReply;
 use futures_util::FutureExt;
 
+mod terminal_reply;
+
 fn source() -> String {
     SOURCE.replace(
         "state:'idle'}",

@@ -137,6 +137,7 @@ export function createSilenceDeadline<C>(
   controller: AbortController,
   timeoutMs: number = REMOTE_SILENCE_TIMEOUT_MS,
   scheduler: SilenceDeadlineScheduler = systemSilenceDeadlineScheduler,
+  onStalled?: () => void,
 ): SilenceDeadline {
   let timer: unknown | null = null;
   let lastActivityAt = 0;
@@ -160,7 +161,7 @@ export function createSilenceDeadline<C>(
           return;
         }
       }
-      parkStalledConnection(recovery, generation, controller);
+      if (parkStalledConnection(recovery, generation, controller)) onStalled?.();
     }, delayMs);
   };
   const arm = (): void => {

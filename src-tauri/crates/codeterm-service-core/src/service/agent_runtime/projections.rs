@@ -55,6 +55,9 @@ fn carry_compaction_threshold(
     next_window: Option<u64>,
     next_threshold: Option<u64>,
 ) -> Option<u64> {
+    if next_threshold.is_some() {
+        return next_threshold;
+    }
     match next_window {
         Some(0) => None,
         None if previous_window == Some(0) => None,
@@ -383,11 +386,10 @@ pub fn context(
         &session.provider,
         &context,
         codeterm_types::agent::context::TurnContext {
+            observation: None,
             used_tokens,
             window_tokens,
-            compaction_threshold_tokens: (window_tokens > 0)
-                .then_some(compaction_threshold_tokens)
-                .flatten(),
+            compaction_threshold_tokens,
             cost_usd: cost_micros.map(|cost| cost as f64 / 1_000_000.0),
             tokens_per_sec: None,
             source: "agent-runtime".into(),

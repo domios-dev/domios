@@ -21,6 +21,7 @@ pub(crate) mod compact_origin;
 pub(crate) mod handoff_origin;
 pub(super) mod history_window;
 mod projection;
+mod tail_scan;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoredHistoryFailure {
@@ -387,6 +388,7 @@ fn read_with_budgets(
     budgets: &[u64],
     min_rows: usize,
 ) -> Result<Option<Window>, String> {
+    let priority = tail_scan::tab_scan_priority(svc, tab_id);
     let tab = svc
         .mux
         .read()
@@ -408,7 +410,7 @@ fn read_with_budgets(
     let store_env = store_environment(svc, &tab, provider.id());
     let Some(mut stored) =
         codeterm_plugin::provider_account::with_store_environment(store_env, || {
-            read_stored_window_adaptive(
+            tail_scan::read_stored_window_adaptive(
                 provider.as_ref(),
                 tab.cwd.as_deref().unwrap_or_default(),
                 &session,
@@ -417,6 +419,7 @@ fn read_with_budgets(
                     || tab.agent_booting,
                 budgets,
                 min_rows,
+                priority,
             )
         })?
     else {
@@ -568,6 +571,7 @@ fn read_stored_delta(
     project_stored_input(provider, session, input, started, read_us)
 }
 
+#[cfg(test)]
 fn read_stored_tail_at_path(
     provider: &dyn AgentProvider,
     path: &Path,
@@ -576,74 +580,20 @@ fn read_stored_tail_at_path(
     before: Option<u64>,
     min_rows: usize,
 ) -> Result<StoredWindow, String> {
-    let mut last = None;
-    for &budget in budgets {
-        let window = read_stored_window_at_path(provider, path, session, before, budget)?;
-        if window.start == 0 || page_has_conversation(&window.messages, min_rows) {
-            return Ok(window);
-        }
-        last = Some(window);
-    }
-    Ok(last.expect("budgets must not be empty"))
-}
-
-fn page_has_conversation(messages: &[ChatMsg], min_rows: usize) -> bool {
-    messages.len() >= min_rows
-        && (min_rows == 0
-            || messages.iter().any(|message| {
-                matches!(message.kind.as_str(), "user" | "assistant")
-                    && (!message.content.trim().is_empty()
-                        || message
-                            .attachments
-                            .as_ref()
-                            .is_some_and(|files| !files.is_empty()))
-            }))
-}
-
-fn read_stored_window_adaptive(
-    provider: &dyn AgentProvider,
-    cwd: &str,
-    session: &str,
-    before: Option<u64>,
-    live_session_may_be_unmaterialized: bool,
-    budgets: &[u64],
-    min_rows: usize,
-) -> Result<Option<StoredWindow>, String> {
-    // An offset inside the source came from a page already read from it, so its head is not read again.
-    let continues = before.is_some_and(|offset| offset < SOURCE_END);
-    if !provider
-        .agent_runtime()
-        .is_some_and(|capability| capability.stored_history)
-        || !(continues || provider.runtime_stored_history_available(cwd, session))
-    {
-        return Ok(None);
-    }
-    let path = provider
-        .session_file_path_checked(cwd, session)
-        .map_err(|error| StoredHistoryFailure::Unavailable.error(error))?
-        .ok_or_else(|| {
-            StoredHistoryFailure::Missing.error("Provider has no recorded runtime session")
-        })?;
-    if !path
-        .try_exists()
-        .map_err(|error| StoredHistoryFailure::Unavailable.error(error))?
-    {
-        return if live_session_may_be_unmaterialized {
-            Ok(None)
-        } else {
-            Err(StoredHistoryFailure::Missing.error(format!(
-                "Stored runtime history is unavailable for session {session}"
-            )))
-        };
-    }
-    Ok(Some(read_stored_tail_at_path(
+    tail_scan::read_stored_tail_at_path_with_priority(
         provider,
-        path.as_path(),
+        path,
         session,
         budgets,
         before,
         min_rows,
-    )?))
+        tail_scan::ScanPriority::Active,
+    )
+}
+
+fn page_has_conversation(messages: &[ChatMsg], min_rows: usize) -> bool {
+    super::visible_rows::visible_row_count(messages) >= min_rows
+        && (min_rows == 0 || super::visible_rows::has_conversation_message(messages))
 }
 
 fn read_stored_window(
@@ -653,7 +603,7 @@ fn read_stored_window(
     before: Option<u64>,
     live_session_may_be_unmaterialized: bool,
 ) -> Result<Option<StoredWindow>, String> {
-    read_stored_window_adaptive(
+    tail_scan::read_stored_window_adaptive(
         provider,
         cwd,
         session,
@@ -661,6 +611,7 @@ fn read_stored_window(
         live_session_may_be_unmaterialized,
         &[WINDOW_BYTES],
         0,
+        tail_scan::ScanPriority::Background,
     )
 }
 
@@ -1069,13 +1020,15 @@ pub fn start_with_known(
             if !availability_checked && !provider.runtime_stored_history_available(cwd, session) {
                 return Ok(None);
             }
-            let mut stored = read_stored_tail_at_path(
+            let priority = tail_scan::tab_scan_priority(svc, tab_id);
+            let mut stored = tail_scan::read_stored_tail_at_path_with_priority(
                 provider.as_ref(),
                 &path,
                 session,
                 &[INITIAL_WINDOW_BYTES, INITIAL_EXPANDED_BYTES, WINDOW_BYTES],
                 None,
                 INITIAL_MIN_ROWS,
+                priority,
             )?;
             bootstrap_origin::restore(tab_id, provider.id(), session, cwd, &mut stored.messages);
             let total =

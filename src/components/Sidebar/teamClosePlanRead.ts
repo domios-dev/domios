@@ -1,4 +1,4 @@
-import type { WorkspaceClosePreview } from "../../../gen/WorkspaceClosePreview";
+import { workspaceGuestReturns, type WorkspaceClosePreview, type WorkspaceGuestReturn } from "./workspaceClosePreview";
 import { baseDaemonTransport } from "../../lib/daemonBootstrap";
 import type { TransportClient } from "../../lib/transportClient";
 import type { Tab } from "../../lib/types";
@@ -10,6 +10,7 @@ export interface PendingLocalWorkspaceClose {
   id: string;
   name: string;
   tabCount: number;
+  guests?: WorkspaceGuestReturn[];
   agentTitles: string[];
   agents?: WorkspaceCloseAgent[];
   crons: string[];
@@ -26,6 +27,8 @@ export async function readTeamClosePlanMetadata(
 ): Promise<{
   agentTitles: string[];
   agentTabs?: Array<{ tabId: string; title: string }>;
+  tabCount?: number;
+  guests?: WorkspaceGuestReturn[];
   crons: string[];
   blueprints: string[];
   warnings: string[];
@@ -64,6 +67,8 @@ export async function readTeamClosePlanMetadata(
     .filter(tab => !teamMemberIds.has(tab.tab_id))
     .map(tab => ({ tabId: tab.tab_id, title: tab.title }));
   return {
+    tabCount: preview.tab_count,
+    guests: workspaceGuestReturns(preview),
     agentTitles: standaloneTabs.map(tab => tab.title),
     agentTabs: standaloneTabs,
     crons: preview.crons,

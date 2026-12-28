@@ -1,9 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { Download, X } from "lucide-react";
 import { useProviderCliStatus } from "../../hooks/useProviderCliStatus";
 import { resolveProviderCliTarget } from "../../lib/providerCliTarget";
 import { launchProviderUpdate } from "../../lib/providerUpdate";
 import { providerUpdateModel, type ProviderUpdateModel } from "../../lib/providerUpdateModel";
+import {
+  publishProviderUpdateOffer,
+  removeProviderUpdateOffer,
+  claimProviderUpdateNotice,
+  dismissProviderUpdateNotice,
+  isProviderUpdateNoticeDismissed,
+  providerUpdateNoticeOwner,
+  providerUpdateNoticeSnapshot,
+  releaseProviderUpdateNotice,
+  subscribeProviderUpdateNotice,
+} from "../../lib/providerUpdateNoticeStore";
 import { Button } from "../shared/Button";
 import { RecoveryNotice } from "./recovery/RecoveryNotice";
 import { t } from "../../i18n";
@@ -20,13 +31,28 @@ export function ProviderUpdateNotice({ model, onUpdate, onDismiss }: {
   </div>;
 }
 
-export function ProviderUpdateBubble({ providerId, callerTabId, peerId, turnInProgress = false }: {
-  providerId: string; callerTabId?: string; peerId?: string | null; turnInProgress?: boolean;
+export function ProviderUpdateBubble({
+  providerId,
+  callerTabId,
+  peerId,
+  turnInProgress = false,
+  singleInstance = false,
+  active = true,
+  offerInHeader = false,
+}: {
+  providerId: string;
+  callerTabId?: string;
+  peerId?: string | null;
+  turnInProgress?: boolean;
+  singleInstance?: boolean;
+  active?: boolean;
+  offerInHeader?: boolean;
 }) {
+  const instanceId = useId();
   const target = resolveProviderCliTarget({ callerTabId, peerId });
   const targetKey = `${target.peerId ?? "local"}:${providerId}`;
   const { status, refresh } = useProviderCliStatus(providerId, target.peerId);
-  const [dismissed, setDismissed] = useState<string | null>(null);
+  useSyncExternalStore(subscribeProviderUpdateNotice, providerUpdateNoticeSnapshot);
   const [launching, setLaunching] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const activeTarget = useRef(targetKey);
@@ -36,8 +62,21 @@ export function ProviderUpdateBubble({ providerId, callerTabId, peerId, turnInPr
     setFailure(null);
   }, [targetKey]);
   const model = providerUpdateModel(status?.display_name ?? providerId, status);
-  // A finished update needs nothing from the owner, so the chat never announces it.
-  if (turnInProgress || !model || model.state === "succeeded" || dismissed === `${targetKey}:${model.key}`) return null;
+  // A clean finished update needs nothing from the owner, so the chat never announces it.
+  const eligible = Boolean(model) && (!turnInProgress || launching || failure !== null || model?.state === "running" || model?.state === "failed" || model?.warning) && !(model?.state === "succeeded" && !model.warning);
+  const noticeKey = model ? `${targetKey}:${model.key}` : null;
+  const ownerId = callerTabId ?? instanceId;
+  const isDismissed = noticeKey ? isProviderUpdateNoticeDismissed(noticeKey) : false;
+  const currentOwner = noticeKey ? providerUpdateNoticeOwner(noticeKey) : undefined;
+  useEffect(() => {
+    if (singleInstance && active && eligible && noticeKey && !isDismissed && currentOwner === undefined) {
+      claimProviderUpdateNotice(noticeKey, ownerId);
+    }
+  }, [singleInstance, active, eligible, noticeKey, ownerId, isDismissed, currentOwner]);
+  useEffect(() => {
+    if (!singleInstance || !noticeKey) return;
+    return () => releaseProviderUpdateNotice(noticeKey, ownerId);
+  }, [singleInstance, noticeKey, ownerId]);
   const update = async () => {
     if (launching) return;
     const launchedFor = targetKey;
@@ -55,11 +94,30 @@ export function ProviderUpdateBubble({ providerId, callerTabId, peerId, turnInPr
       if (activeTarget.current === launchedFor) setLaunching(false);
     }
   };
-  const shown = launching ? { ...model, state: "running" as const, message: t("Starting CLI update…"), canUpdate: false }
-    : failure ? { ...model, state: "failed" as const, message: failure } : model;
-  const dismiss = () => setDismissed(`${targetKey}:${model.key}`);
+  const updateRef = useRef(update);
+  updateRef.current = update;
+  const shown = launching && model ? { ...model, state: "running" as const, message: t("Starting CLI update…"), canUpdate: false }
+    : failure && model ? { ...model, state: "failed" as const, message: failure } : model;
+  const showHere = eligible && !isDismissed && (!singleInstance || currentOwner === ownerId);
+  const headerOffer = offerInHeader && showHere && shown?.state === "available";
+  const offerMessage = shown?.message;
+  const offerModelRef = useRef(model);
+  offerModelRef.current = model;
+  const offerName = `${status?.display_name ?? providerId} CLI`;
+  const currentVersion = status?.detected_version ?? null;
+  const targetVersion = status?.latest_version ?? null;
+  useEffect(() => {
+    const offerModel = offerModelRef.current;
+    if (!headerOffer || !offerModel || !noticeKey) return;
+    publishProviderUpdateOffer({ key: noticeKey, ownerId, providerId, peerId: target.peerId, model: offerModel,
+      name: offerName, currentVersion, targetVersion,
+      update: () => void updateRef.current(), dismiss: () => dismissProviderUpdateNotice(noticeKey) });
+    return () => removeProviderUpdateOffer(noticeKey, ownerId);
+  }, [headerOffer, noticeKey, ownerId, providerId, target.peerId, offerMessage, offerName, currentVersion, targetVersion]);
+  if (!showHere || !shown || !noticeKey || headerOffer) return null;
+  const dismiss = () => dismissProviderUpdateNotice(noticeKey);
   if (shown.state === "failed") return <RecoveryNotice cause={`update:${targetKey}`} severity="grey" testId="provider-update-failed"
-    title={t("The CLI update failed")} detail={shown.message} details={shown.message}
+    title={t("The CLI update failed")} detail={shown.message}
     primary={shown.canUpdate ? { label: t("Try again"), run: () => void update() } : undefined} onDismiss={dismiss} />;
   return <ProviderUpdateNotice model={shown} onUpdate={() => void update()} onDismiss={dismiss} />;
 }

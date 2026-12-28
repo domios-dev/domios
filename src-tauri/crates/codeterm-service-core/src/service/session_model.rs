@@ -966,6 +966,9 @@ fn apply_runtime_controls(
 ) -> bool {
     let mut persisted_choice = false;
     if let Some(model) = settings.model.as_ref() {
+        if tab.agent_session_model.as_ref() != Some(model) {
+            tab.context = None;
+        }
         tab.agent_session_model = Some(model.clone());
         tab.agent_provider_resolved_model = Some(model.clone());
         tab.agent_session_model_identity = session_model_identity(tab, thread, None, true);

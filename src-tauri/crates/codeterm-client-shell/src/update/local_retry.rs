@@ -47,7 +47,8 @@ pub(crate) async fn rerun(
     let cli = installed_cli()?;
     codeterm_update::apply::begin_apply(state);
     let stopped = AtomicBool::new(false);
-    if let Err(cause) = admit_then_launch(state, stop, &stopped, cli, installer.clone()).await {
+    if let Err(cause) = admit_then_launch(app, state, stop, &stopped, cli, installer.clone()).await
+    {
         if stopped.load(Ordering::SeqCst) {
             log::error!("[updater] installer retry failed after the server stopped: {cause}");
             keep_failure(installer, cause.clone()).await;
@@ -61,20 +62,38 @@ pub(crate) async fn rerun(
 
 /// Holders, blocking tabs and saved shell commands are settled before the server stops.
 async fn admit_then_launch(
+    app: &AppHandle,
     state: &UpdateStateHandle,
     stop: &dyn ServerStop,
     stopped: &AtomicBool,
     cli: PathBuf,
     installer: PathBuf,
 ) -> Result<(), String> {
+    super::restart::preflight_relaunch(app)?;
     stop.ensure_attached().await?;
     let server = stop.install_identity()?;
     let holders = super::install_holders::preflight(server, stop, None).await?;
     state.lock().set_phase(UpdatePhase::Applying);
-    super::apply::stop_pair_server(stop, stopped, holders).await?;
+    let leftovers = super::apply::stop_pair_server(stop, stopped, holders).await?;
+    if !leftovers.is_empty() {
+        log::warn!(
+            "[updater] retry server stop reported cleanup leftovers: {}",
+            leftovers.join("; ")
+        );
+    }
     tokio::task::spawn_blocking(move || launch(&cli, &installer))
         .await
         .map_err(|error| format!("install retry task failed: {error}"))?
+        .map_err(|error| {
+            if leftovers.is_empty() {
+                error
+            } else {
+                format!(
+                    "{error} (server cleanup leftovers: {})",
+                    leftovers.join("; ")
+                )
+            }
+        })
 }
 
 /// The relaunched app reads this; otherwise a failed retry would come back silently.

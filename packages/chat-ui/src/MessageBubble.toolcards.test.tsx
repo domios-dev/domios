@@ -559,7 +559,11 @@ test("chatBackend structured inbound renders an expanded typed message card", as
     },
   ]);
   try {
-    assertIncludes(host, "from Worker A", "structured inbound sender");
+    const card = host.querySelector<HTMLElement>('[role="group"][aria-label="Received from Worker A"]');
+    assert(card, "structured inbound sender retains its accessible direction and name");
+    const disclosure = card.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+    assert(disclosure, "ordinary inbound row starts collapsed");
+    await act(async () => disclosure.click());
     assertIncludes(host, "gpt-5", "structured inbound model");
     assertIncludes(host, "Please inspect the last run.", "expanded inbound body");
     assert(host.querySelector('[data-testid="chat-inbound-message"]'), "expected typed inbound message card");
@@ -590,12 +594,12 @@ test("structured report uses compact typed card instead of a nested message bubb
   }]);
   try {
     assert(host.querySelector('[data-testid="chat-inbound-report"]'), "expected typed inbound report card");
-    assertIncludes(host, "Report from Hugo", "report sender");
-    assertIncludes(host, "task_2iw42e", "report task summary");
-    const disclosure = host.querySelector<HTMLButtonElement>('[data-testid="chat-inbound-report"] button[aria-controls]');
+    assertIncludes(host, "Hugo", "report sender");
+    const disclosure = host.querySelector<HTMLButtonElement>('[data-testid="chat-inbound-report"] summary[aria-controls]');
     assert(disclosure, "report body has an explicit disclosure");
     await act(async () => disclosure.click());
     assertIncludes(host, "Added provider matrix.", "report Markdown content");
+    assertIncludes(host, "task_2iw42e", "report task retained in Details");
     assert(!host.querySelector(`[data-testid="${CROSS_TAB_BUBBLE_TESTID}"]`), "report must not use nested cross-tab bubble");
   } finally {
     await act(async () => root.unmount());
@@ -618,7 +622,12 @@ test("chatBackend structured mesh inbound renders peer in sender header", async 
     },
   ]);
   try {
-    assertIncludes(host, "Received from Edison @ BLACKSTAR", "structured mesh sender");
+    const card = host.querySelector<HTMLElement>('[role="group"][aria-label="Received from Edison @ BLACKSTAR"]');
+    assert(card, "structured mesh sender retains the computer in its accessible name");
+    assertIncludes(card, "Edison @ BLACKSTAR", "structured mesh sender");
+    const disclosure = card.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+    assert(disclosure, "ordinary mesh correspondence starts collapsed");
+    await act(async () => disclosure.click());
     assertIncludes(host, "sonnet", "structured mesh model");
     assertIncludes(host, "Remote status is green.", "expanded mesh body");
     assert(host.querySelector('[data-testid="chat-inbound-message"]'), "expected typed mesh message card");

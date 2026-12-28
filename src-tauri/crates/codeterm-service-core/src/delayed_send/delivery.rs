@@ -1,6 +1,21 @@
 use super::DelayedMessage;
+use crate::multiplexer::types::{Tab, TabBacking};
 use crate::service::ServiceState;
+use codeterm_types::pty::BootStage;
 use std::time::Duration;
+
+fn recipient_ready(tab: &Tab, live_pty: Option<&str>) -> bool {
+    if matches!(&tab.backing, TabBacking::ChatBackend { .. }) {
+        // The gateway starts lazy chat runtimes; waiting here would prevent that start.
+        true
+    } else if tab.agent_type.is_some() {
+        tab.boot_stage == Some(BootStage::AgentReady)
+    } else {
+        tab.pty_id
+            .as_deref()
+            .is_some_and(|pty| live_pty == Some(pty))
+    }
+}
 
 pub(super) async fn deliver(svc: &ServiceState, msg: &DelayedMessage) -> Result<(), String> {
     let ready = {
@@ -10,14 +25,20 @@ pub(super) async fn deliver(svc: &ServiceState, msg: &DelayedMessage) -> Result<
             service.ensure_tab_pty_for_send(&tab_id)?;
             let deadline = std::time::Instant::now() + Duration::from_secs(120);
             let ready = crate::service::boot_wait::wait_until(deadline, || {
-                service.mux.read().get_tab(&tab_id).is_some_and(|tab| {
-                    tab.boot_stage == Some(codeterm_types::pty::BootStage::AgentReady)
-                })
+                let live_pty = service.resolve_pty_id(&tab_id).ok();
+                service
+                    .mux
+                    .read()
+                    .get_tab(&tab_id)
+                    .is_some_and(|tab| recipient_ready(tab, live_pty.as_deref()))
             });
             if ready {
                 Ok(())
             } else {
-                Err("recipient did not reach AgentReady before the delivery deadline".to_string())
+                Err(
+                    "recipient did not reach its ready stage before the delivery deadline"
+                        .to_string(),
+                )
             }
         })
         .await
@@ -63,3 +84,6 @@ pub(super) async fn deliver(svc: &ServiceState, msg: &DelayedMessage) -> Result<
     .map_err(|e| format!("delayed delivery task failed: {e}"))
     .and_then(|res| res)
 }
+
+#[cfg(test)]
+mod tests;

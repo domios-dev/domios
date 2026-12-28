@@ -40,7 +40,7 @@ export function useComposerReply(tabId: string, onError: (message: string) => vo
       const request = composerReplyStore.take(tabId);
       if (!request) return;
       if (keepInlineRef.current) {
-        set({ label: request.label, excerpt: request.excerpt, ref: request.ref, path: "", content: request.content });
+        set({ ...request, path: "" });
         callbacks.current.onDocked();
         return;
       }
@@ -49,7 +49,7 @@ export function useComposerReply(tabId: string, onError: (message: string) => vo
       void storeBlob(new Blob([request.content], { type: "text/plain" }), contextFileName({ kind: "quote", detail: request.label }))
         .then((path) => {
           if (generation.current !== ticket || !path.trim()) return;
-          set({ label: request.label, excerpt: request.excerpt, ref: request.ref, path, content: request.content });
+          set({ ...request, path });
           callbacks.current.onDocked();
         })
         .catch((error: unknown) => callbacks.current.onError(error instanceof Error ? error.message : String(error)));

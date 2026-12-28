@@ -1,5 +1,7 @@
+import { useReportPresentation } from "./codeterm/ReportPresentationScope";
+import { isAgentReport, ReportCallCard } from "./codeterm/ReportCallCard";
 import type { NormalizedChatMessage as ChatMessage, ToolEvent } from "@codeterm/chat-core";
-import { askedQuestions, materializeToolEvent, planSteps, proposedPlan } from "@codeterm/chat-core";
+import { askedQuestions, toolCommand, materializeToolEvent, planSteps, proposedPlan, toolImageResult } from "@codeterm/chat-core";
 import { useState } from "react";
 import { retainStreamedCommandShell } from "./toolPresentationState";
 import type { PeerNameResolver, TabNameResolver } from "./codeterm/templates";
@@ -19,6 +21,7 @@ import { PlanCard } from "./toolcard/PlanCard";
 import { QuestionCard } from "./toolcard/QuestionCard";
 import { ReadCard } from "./toolcard/ReadCard";
 import { RichResultCard } from "./toolcard/RichResultCard";
+import { ToolImageResult } from "./toolcard/ToolImageResult";
 import { SearchCard } from "./toolcard/SearchCard";
 import { ProposedPlanCard } from "./toolcard/ProposedPlanCard";
 import { TaskCard } from "./toolcard/TaskCard";
@@ -46,7 +49,15 @@ interface ToolCallBubbleProps {
 export function ToolCallBubble(props: ToolCallBubbleProps) {
   const event = props.event ?? (props.message ? materializeToolEvent(props.message) : null);
   const [retainCommandShell] = useState(() => event ? retainStreamedCommandShell(event) : false);
+  const reportPresentation = useReportPresentation(event?.id);
   if (!event) return null;
+  const communicationShape = toolCommandShape(event);
+  if (communicationShape.kind === "codeterm" && isAgentReport(communicationShape.invocation) && !event.stream && !event.commandBatch && !event.toolRun) {
+    if (reportPresentation.owned) return reportPresentation.inCommandRun
+      ? <CommandCard event={event} expanded={props.expanded} onToggle={() => props.onToggle(!props.expanded)} /> : null;
+    return <ReportCallCard event={event} invocation={communicationShape.invocation} resolveTabName={props.resolveTabName}
+      onFocusTab={props.onFocusTab} onOpenPlan={props.onOpenPlan} resolvePlanRef={props.resolvePlanRef} fontScale={props.fontScale} />;
+  }
   if (retainCommandShell && event.kind === "command" && !event.stream && !event.commandBatch && !event.toolRun) {
     const navigation = { resolveTabName: props.resolveTabName, resolvePeerName: props.resolvePeerName,
       onFocusTab: props.onFocusTab, onOpenPlan: props.onOpenPlan, resolvePlanRef: props.resolvePlanRef, fontScale: props.fontScale };
@@ -57,6 +68,12 @@ export function ToolCallBubble(props: ToolCallBubbleProps) {
       <StreamedCommandDetail event={event} {...navigation} />
     </CommandCard>;
   }
+  if (communicationShape.kind === "codeterm" && isSend(communicationShape.invocation) && !event.stream && !event.commandBatch && !event.toolRun) {
+    return <CodetermSentContent event={event} invocation={communicationShape.invocation} technicalCommand={toolCommand(event).command}
+      resolveTabName={props.resolveTabName} resolvePeerName={props.resolvePeerName} onFocusTab={props.onFocusTab}
+      onOpenPlan={props.onOpenPlan} resolvePlanRef={props.resolvePlanRef} fontScale={props.fontScale} />;
+  }
+
   return <ToolCallBubbleContent {...props} event={event} />;
 }
 
@@ -80,6 +97,8 @@ function ToolCallBubbleContent({
     <ToolCallBubble event={member} expanded={memberExpanded} onToggle={onMemberToggle} openDiffs={memberExpanded} {...codetermProps} />
   );
   if (event.agents) return <AgentActivityCard event={event} expanded={expanded} onToggle={onToggle} renderAction={renderAction} />;
+  if (event.toolRun?.kind === "image") return <ToolImageResult events={event.toolRun.members} />;
+  if (!event.stream && !event.toolRun && toolImageResult(event)) return <ToolImageResult events={[event]} />;
   if (event.stream) return <ToolActivityStream event={event} expanded={expanded} onToggle={onToggle} renderAction={renderAction} />;
   if (event.toolRun) return <ToolRunCard event={event} expanded={expanded} onToggle={onToggle} renderAction={renderAction} />;
 
@@ -114,8 +133,7 @@ function ToolCallBubbleContent({
   case "search": return <SearchCard {...props} />;
   case "task": return <TaskCard {...props} />;
   case "fetch": return <FetchCard {...props} />;
-  case "web":
-  case "image": return <RichResultCard {...props} />;
+  case "web": return <RichResultCard {...props} />;
   case "generic": {
     const plan = proposedPlan(event);
     return plan ? <ProposedPlanCard {...props} plan={plan} /> : <GenericCard {...props} />;

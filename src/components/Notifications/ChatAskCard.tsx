@@ -172,7 +172,7 @@ export function ChatAskCard({ notification, onAnswer, fontScale }: Props) {
           </div>
         )}
         {state.error && (
-          <InlineErrorNotice error={state.error} operation={t("answering this question")} blocking />
+          <InlineErrorNotice error={state.error} operation="answering this question" blocking />
         )}
         {state.phase === "resolved" ? (
           <div

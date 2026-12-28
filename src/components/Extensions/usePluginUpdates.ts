@@ -123,7 +123,7 @@ export function usePluginUpdates({
           failures.push({
             id: entry.id,
             displayName: entry.displayName,
-            reason: plainPluginErrorReason(error, `updating ${entry.displayName}`, "Update failed."),
+            reason: plainPluginErrorReason(error, "updating {name}", "Update failed.", { name: entry.displayName }),
             raw: extractRawPluginError(error),
           });
         }

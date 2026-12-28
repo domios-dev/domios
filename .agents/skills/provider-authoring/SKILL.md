@@ -15,6 +15,14 @@ never edit generated bundles or downgrade a newer installed channel release.
 Legacy synchronous APIs remain explicitly non-cancellable for external plugins
 in 1.19; their separate migration precedes removal.
 
+For `midTurnReply: "turn"`, the optional pure `runtimeReplyEndsTurn` hook may
+recognize a terminal refusal only after the owning request replies. Match a
+profile's declared limit form at the start of its final assistant message;
+never search quoted text. `limitMessage.alternatePrefixes` are bounded complete
+literal message prefixes immediately followed by the exact reset duration or timestamp.
+Keep native/SDK manifest validation on the shared fixtures. See the SDK's
+turn-scoped request contract for settlement and transport retirement.
+
 Chat backends with append-only transcripts use the optional `host.io.fs.appendFile`,
 `readFileRange` and `fileSize` (feature-detect each; fallbacks stay for older hosts)
 and page older rows through `historyPage` behind `capabilities.chatBackend.historyPage`.

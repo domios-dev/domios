@@ -8,6 +8,7 @@ pub use file::checked_path;
 mod media_header;
 mod media_info;
 mod pad_inbox;
+mod pdf;
 mod video_header;
 use file::{PinnedFile, PreviewSource};
 pub use media_header::inspect_image_header;
@@ -52,6 +53,7 @@ const HTML_PREVIEW_FILE_LIMIT: u64 = 200_000;
 const DOCUMENT_PREVIEW_FILE_LIMIT: u64 = 1_000_000;
 const IMAGE_PREVIEW_FILE_LIMIT: u64 = 10 * 1024 * 1024;
 const VIDEO_PREVIEW_FILE_LIMIT: u64 = 48 * 1024 * 1024;
+const PDF_PREVIEW_FILE_LIMIT: u64 = 32 * 1024 * 1024;
 
 pub fn refusal_reason(error: &str) -> &'static str {
     match error {
@@ -238,6 +240,7 @@ fn media(path: &std::path::Path, kind: &str) -> Result<(&'static str, u64), Stri
         ("document", "yaml" | "yml") => ("application/yaml", DOCUMENT_PREVIEW_FILE_LIMIT),
         ("document", "toml") => ("application/toml", DOCUMENT_PREVIEW_FILE_LIMIT),
         ("document", "csv") => ("text/csv", DOCUMENT_PREVIEW_FILE_LIMIT),
+        ("document", "pdf") => ("application/pdf", PDF_PREVIEW_FILE_LIMIT),
         ("image", "png") => ("image/png", IMAGE_PREVIEW_FILE_LIMIT),
         ("image", "jpg" | "jpeg") => ("image/jpeg", IMAGE_PREVIEW_FILE_LIMIT),
         ("image", "gif") => ("image/gif", IMAGE_PREVIEW_FILE_LIMIT),
@@ -274,8 +277,15 @@ pub fn read_local_preview_file_guarded(
     guard: impl Fn(&std::path::Path, Option<&std::path::Path>) -> Result<(), String>,
 ) -> Result<LocalPreviewFile, String> {
     let mut source = PreviewSource::open(path, &guard)?;
+    if kind == "pdf-info" {
+        return pdf::info(&mut source);
+    }
     let (media_type, limit) = media(&source.path, kind)?;
     let bytes = source.read(limit)?;
+    if media_type == "application/pdf" {
+        pdf::validate_header(&bytes)?;
+        return Ok(binary_file(media_type, &bytes));
+    }
     if kind == "image" || kind == "video" {
         return Ok(binary_file(media_type, &bytes));
     }
@@ -350,6 +360,9 @@ pub fn check_local_preview_files_guarded(
             };
             if media(&source.path, "image").is_ok_and(|(_, limit)| source.size <= limit) {
                 return true;
+            }
+            if extension(&source.path) == "pdf" {
+                return pdf::info(&mut source).is_ok();
             }
             let result = media(&source.path, "document")
                 .and_then(|(_, limit)| source.read(limit))

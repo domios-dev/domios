@@ -103,6 +103,12 @@ pub trait EngineStore: Send + Sync {
         claim: &dyn Fn() -> bool,
     ) -> Result<bool, String>;
     fn checkpoint(&self) -> Result<(i64, i64, i64), String>;
+    fn checkpoint_and_close_bounded(
+        &self,
+        _timeout: std::time::Duration,
+    ) -> Result<(i64, i64, i64), String> {
+        self.checkpoint()
+    }
     fn purge_precompact(
         &self,
         ctx: &WriteContext,

@@ -21,6 +21,8 @@ async function render(node: React.ReactElement) {
   document.body.append(host);
   const root = createRoot(host);
   await act(async () => root.render(node));
+  const disclosure = host.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+  if (disclosure) await act(async () => disclosure.click());
   return { host, root };
 }
 
@@ -110,7 +112,7 @@ if (failedCreateHost.host.querySelector('[data-testid="toolcard-summary"]')?.tex
 const focusCalls: string[] = [];
 const sendHost = await render(<CodetermActionCard event={event('codeterm send --tab e3fa0754 "hello"')} expanded onToggle={() => {}} resolveTabName={(ref) => ref === "e3fa0754" ? "Hugo" : undefined} onFocusTab={(ref) => focusCalls.push(ref)} />);
 const focusTab = sendHost.host.querySelector<HTMLButtonElement>('[data-testid="codeterm-focus-tab"]');
-if (!focusTab || focusTab.textContent !== "Show Tab" || focusTab.textContent.includes("e3fa0754")) throw new Error("tab navigation label regression");
+if (!focusTab || focusTab.textContent !== "Open tab" || focusTab.textContent.includes("e3fa0754")) throw new Error("tab navigation label regression");
 if (!sendHost.host.textContent?.includes("Tab ID e3fa0754")) throw new Error("resolved send row must show the stable recipient id secondarily");
 await act(async () => focusTab.click());
 if (focusCalls[0] !== "e3fa0754") throw new Error("tab focus callback regression");
@@ -258,8 +260,10 @@ const descriptorCases: Array<[string, string]> = [
 for (const [command, lead] of descriptorCases) {
   const descriptorHost = await render(<CodetermActionCard event={event(command)} expanded={false} onToggle={() => {}} />);
   const text = descriptorHost.host.textContent ?? "";
-  const rawDetails = descriptorHost.host.querySelector<HTMLDetailsElement>('[data-testid="raw-command-disclosure"]');
-  if (!text.includes(lead) || (text.includes(command) && !(rawDetails && !rawDetails.open))) throw new Error(`descriptor regression: ${lead}`);
+  const rawDetails = descriptorHost.host.querySelector<HTMLDetailsElement>('[data-testid="raw-command-disclosure"]')
+    ?? [...descriptorHost.host.querySelectorAll<HTMLDetailsElement>("details")].find(details => details.querySelector("pre")?.closest("details") === details && details.querySelector("pre")?.textContent === command);
+  const descriptor = lead === "Sent to" ? descriptorHost.host.querySelector('[role="group"]')?.getAttribute("aria-label") ?? "" : text;
+  if (!descriptor.includes(lead) || (text.includes(command) && !(rawDetails && !rawDetails.open))) throw new Error(`descriptor regression: ${lead}`);
 }
 const collapsedHost = await render(<CodetermActionCard event={event("codeterm plan task add pl_d17yp2 --name Implement")} expanded={false} onToggle={() => {}} />);
 if (collapsedHost.host.querySelector('[data-testid="toolcard-command"]')) throw new Error("raw command leaked while collapsed");
@@ -269,7 +273,7 @@ if (!chipHost.host.textContent?.includes("gpt-5.6-luna") || chipHost.host.queryS
 
 const reportCard = await render(<CodetermActionCard event={event('codeterm agent report --status in_review --sha 979a8683e --text "STATUS: in_review\nCHANGES: Added cards\nTESTS RUN: 12 passed"')} expanded onToggle={() => {}} />);
 if (!reportCard.host.textContent?.includes("in_review") || !reportCard.host.textContent.includes("979a8683e")) throw new Error("report header regression");
-if (!reportCard.host.textContent.includes("changes") || !reportCard.host.textContent.includes("Added cards") || !reportCard.host.textContent.includes("tests") || !reportCard.host.textContent.includes("12 passed")) throw new Error("report fields regression");
+if (!reportCard.host.textContent.includes("CHANGES: Added cards") || !reportCard.host.textContent.includes("TESTS RUN: 12 passed")) throw new Error("report fields regression");
 
 const tabOutputHost = await render(<CodetermActionCard event={event("codeterm tab get-text --tab e3fa0754")} expanded={false} onToggle={() => {}} resolveTabName={() => "Hugo"} />);
 if (!tabOutputHost.host.textContent?.includes("tab get-text") || !tabOutputHost.host.textContent.includes("Hugo")) throw new Error("tab get-text descriptor regression");
@@ -309,10 +313,10 @@ const catalogVisuals: Array<[string, string]> = [
   ["codeterm plan skill new verify", "lucide-sparkles"],
   ["codeterm plan state pl_d17yp2", "lucide-activity"],
   ["codeterm agent spawn codex --role Worker", "lucide-bot"],
-  ["codeterm agent report --status in_review", "lucide-message-square-text"],
+  ["codeterm agent report --status in_review", "lucide-arrow-up-right"],
   ["codeterm orchestrator status", "lucide-users"],
-  ['codeterm send --tab e3fa0754 "hi"', "lucide-send"],
-  ['codeterm send --mesh host "go"', "lucide-radio-tower"],
+  ['codeterm send --tab e3fa0754 "hi"', "lucide-arrow-up-right"],
+  ['codeterm send --mesh host "go"', "lucide-arrow-up-right"],
   ["codeterm mesh peers", "lucide-network"],
   ['codeterm mem save "fact"', "lucide-brain"],
   ['codeterm mem search "query"', "lucide-search"],

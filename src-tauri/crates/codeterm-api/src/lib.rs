@@ -19,6 +19,7 @@ pub mod routes;
 mod runtime_login;
 pub mod secrets_routes;
 pub mod secure_input_routes;
+mod shutdown_gate;
 
 pub mod agent_done_routes;
 pub mod agent_fork_routes;
