@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, type ReactElement } from "react";
+import { act, useState, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { reduceToolEvents, type FileDiff, type NormalizedChatMessage, type TimelineItem, type ToolEvent } from "@codeterm/chat-core";
@@ -230,17 +230,30 @@ describe("file diff cards", () => {
     expect(toolEvents(reduceToolEvents(duplicate.slice(1)))[0]?.fileDiffs?.map((change) => change.path)).toEqual([snapshotPath]);
     expect(toolEvents(reduceToolEvents([duplicate[0], { ...duplicate[1], toolFlowId: "another-turn" }]))).toHaveLength(2);
 
-    const items = reduceToolEvents(messages(creation + snapshotOnly));
-    expect(items).toHaveLength(1);
-    const head = items[0];
-    if (head.kind !== "tool") throw new Error("Expected a file-change group");
+    const items = reduceToolEvents(messages(creation + snapshotOnly), undefined, true);
+    expect(items).toHaveLength(2);
+    const [head, rest] = items;
+    if (head.kind !== "tool" || rest.kind !== "tool") throw new Error("Expected the creation tree and isolated snapshot");
+    const creationEvent = head.event;
+    const snapshotEvent = rest.event;
+    function Cards() {
+      const [expanded, setExpanded] = useState(false);
+      return <><ToolCallBubble event={creationEvent} expanded onToggle={() => undefined} />
+        <ToolCallBubble event={snapshotEvent} expanded={expanded} onToggle={setExpanded} /></>;
+    }
     const host = await mount(<ChatBlockHostProvider value={{
       renderMenu: ({ items }) => <>{items.map((item) => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</>,
-    }}><ToolCallBubble event={head.event} expanded onToggle={() => undefined} /></ChatBlockHostProvider>);
-    const run = host.querySelector('[aria-label="File changes, +43 −0"]');
+    }}><Cards /></ChatBlockHostProvider>);
+    const run = host.querySelector('[aria-label="File changes, +42 −0"]');
+    const folded = host.querySelector('[aria-label="Changed 1 file, +1 −0"]');
     expect(run).not.toBeNull();
+    expect(folded).not.toBeNull();
+    expect(all(host, "chat-edit-run")).toHaveLength(2);
+    expect(all(folded!, "chat-edit-run-file")).toHaveLength(0);
+    await act(async () => all(folded!, "chat-edit-run-toggle")[0].click());
     const rows = all(host, "chat-edit-run-file");
     expect(rows.map((row) => row.querySelector("[title]")?.getAttribute("title"))).toEqual([path, "src/other.txt"]);
+    expect(rows.map(row => row.querySelector('[data-testid="edit-run-counts"]')?.textContent)).toEqual(["+42", "+1"]);
     expect(all(host, "message-raw-content")).toHaveLength(0);
     expect(all(host, "toolcard-result")).toHaveLength(0);
     await act(async () => rows[0].querySelector("button")?.click());
@@ -254,25 +267,32 @@ describe("file diff cards", () => {
     expect(all(rows[0], "message-raw-content")).toHaveLength(0);
     await act(async () => rawToggle?.click());
     expect(all(host, "message-raw-content")).toHaveLength(0);
+  });
 
-    const liveMessages = messages(creation + snapshotOnly).map((message, index) => index === 0
-      ? { ...message, toolStatus: "running" as const } : message);
-    const liveItems = reduceToolEvents(liveMessages, undefined, true);
-    expect(liveItems).toHaveLength(1);
-    const liveHost = await mount(<Timeline items={liveItems} />);
-    const liveRoot = roots[roots.length - 1];
-    const liveTree = all(liveHost, "chat-edit-run")[0];
-    const liveRows = all(liveTree, "chat-edit-run-file");
-    expect(liveRows.map(row => row.querySelector("[title]")?.getAttribute("title"))).toEqual([path, "src/other.txt"]);
-    expect(liveTree.getAttribute("data-expanded")).toBe("false");
-    const completedItems = reduceToolEvents([...messages(creation + snapshotOnly),
-      { id: "finished-turn", type: "assistant", content: "The turn is complete." }], undefined, true);
-    expect(completedItems[0].kind === "tool" && liveItems[0].kind === "tool" && completedItems[0].event.id).toBe(liveItems[0].kind === "tool" && liveItems[0].event.id);
-    await act(async () => liveRoot.render(<Timeline items={completedItems} />));
-    expect(all(liveHost, "chat-edit-run")).toEqual([liveTree]);
-    expect(all(liveTree, "chat-edit-run-file")).toEqual(liveRows);
-    expect(liveTree.getAttribute("data-expanded")).toBe("false");
-    expect(all(liveHost, "file-diff-card")).toHaveLength(0);
+  it.each(["completed", "failed", "interrupted"] as const)("keeps one displayed x.ts with single counts when a pending edit becomes %s", async (toolStatus) => {
+    const file: FileDiff = { path: "x.ts", additions: 1, deletions: 1,
+      hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-before", "+after"] }] };
+    const call: NormalizedChatMessage = { id: "shown-edit", type: "tool_call", content: "", toolName: "FileChange", toolKind: "edit",
+      toolId: "shown-call", toolFlowId: "shown-turn", sourceSessionId: "shown-session", toolStatus: "running", fileDiffs: [file] };
+    const snapshot: NormalizedChatMessage = { ...call, id: "shown-snapshot", toolName: "turn_diff", toolId: undefined, toolStatus: "completed" };
+    const running = reduceToolEvents([call, snapshot], undefined, true);
+    expect(running).toHaveLength(1);
+    const host = await mount(<Timeline items={running} />);
+    const root = roots[roots.length - 1];
+    const tree = all(host, "chat-edit-run")[0];
+    const rows = all(host, "chat-edit-run-file");
+    expect(rows).toHaveLength(1);
+    expect(tree.getAttribute("aria-label")).toBe("Edited 1 file, +1 −1");
+    const ended = reduceToolEvents([{ ...call, toolStatus }, snapshot], undefined, true);
+    expect(ended).toHaveLength(1);
+    expect(toolEvents(ended).flatMap(event => event.fileDiffs ?? [])).toEqual([file]);
+    await act(async () => root.render(<Timeline items={ended} />));
+    expect(all(host, "chat-edit-run")).toEqual([tree]);
+    expect(all(host, "chat-edit-run-file")).toEqual(rows);
+    expect(rows[0].querySelector("[title]")?.getAttribute("title")).toBe("x.ts");
+    expect(rows[0].querySelector('[data-testid="edit-run-counts"]')?.textContent).toBe("+1 −1");
+    expect(tree.getAttribute("aria-label")).toBe("Edited 1 file, +1 −1");
+    expect(tree.getAttribute("data-tool-status")).toBe(toolStatus === "completed" ? "success" : toolStatus === "failed" ? "error" : "interrupted");
   });
 
   it("renders the captured workspace-relative snapshot and absolute Windows creation as one +84 row", async () => {

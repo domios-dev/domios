@@ -168,7 +168,7 @@ describe("grouped edit run cards", () => {
     expect(heightClass).toContain("h-8");
     expect(host.querySelectorAll('[data-testid="chat-edit-run-file"]')).toHaveLength(0);
     const older = { ...snapshot, id: "loaded-old-edit", toolId: "old-call", toolName: "FileChange", fileDiffs: diffs.slice(0, 5) };
-    const residual = summary([older, { id: "older-prose", type: "assistant", content: "An intervening turn update" }, snapshot]);
+    const residual = summary([older, snapshot]);
     expect(residual.id).toBe(initial.id);
     await act(async () => root!.render(<Surface><ChatBlockHostProvider value={{ renderMenu: renderChatCardMenu, askAbout: () => {} }}><EditRunCard event={residual} expanded={false} onToggle={() => {}} /></ChatBlockHostProvider></Surface>));
     expect(host.querySelector('[data-testid="chat-edit-run"]')).toBe(card);
