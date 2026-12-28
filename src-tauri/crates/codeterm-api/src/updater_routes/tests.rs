@@ -371,6 +371,12 @@ fn auto_install_outcome_mapping_never_reports_success_for_failed_handoff() {
         InstallFailureCode::ServerAttachmentUnavailable
     );
     assert!(failure.recovery.contains("Relaunch"));
+    let mac = "Domios cannot replace itself in Applications on this Mac. Ask an administrator to update Domios there. The current version will keep running.";
+    let (status, failure) = super::map_auto_install_outcome(Err(mac.into())).unwrap_err();
+    assert!(!status.is_success());
+    assert_eq!(failure.message, mac);
+    assert!(failure.recovery.contains("administrator"));
+    assert!(!failure.recovery.contains("Relaunch"));
 }
 
 #[tokio::test]

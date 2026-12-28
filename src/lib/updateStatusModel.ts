@@ -90,17 +90,25 @@ export function blockingUpdateTabs(raw: string | null | undefined): BlockingUpda
 
 const RELAUNCH_RECOVERY = "Relaunch the Domios desktop app and retry the update.";
 
+function updateRefusalMessage(raw: string): string | null {
+  const mac = msg("Domios cannot replace itself in Applications on this Mac. Ask an administrator to update Domios there. The current version will keep running.");
+  if (raw.includes(mac)) return t(mac);
+  const changed = raw.match(/Update paused: the tab "(.*?)" in workspace "(.*?)" changed\./);
+  return changed ? t('Update paused: the tab "{tab}" in workspace "{workspace}" changed. Review it, then try the update again.', { tab: changed[1], workspace: changed[2] }) : null;
+}
+
 /** Describes a failed update the owner started; a failed check never reaches here. */
 export function classifyUpdateFailure(detail: unknown): UpdateFailure {
   const raw = detail instanceof Error ? detail.toString() : String(detail);
+  const refusalMessage = updateRefusalMessage(raw);
+  if (refusalMessage) return { message: refusalMessage, details: raw, channelUnavailable: false };
   const blockers = blockingUpdateTabs(raw);
   if (blockers.length) return { message: raw.slice(0, raw.indexOf(BLOCKING_TABS_MARKER)).replace(/^Error: /, "").trim(), details: raw, channelUnavailable: false };
-  if (/Update failed: expected version|installer launch|client cleanup did not complete/.test(raw)) {
-    return { message: raw.replace(/^Error: /, ""), details: raw, channelUnavailable: false };
-  }
   try {
     const refusal: unknown = JSON.parse(raw.replace(/^Error: /, ""));
     if (typeof refusal === "object" && refusal !== null && "kind" in refusal && "message" in refusal && typeof refusal.message === "string") {
+      const message = updateRefusalMessage(refusal.message);
+      if (message) return { message, details: raw, channelUnavailable: false };
       if (refusal.kind === "native_update_admission_refused" || refusal.kind === "install_same_build") {
         return { message: refusal.message, details: raw, channelUnavailable: false };
       }
@@ -110,6 +118,9 @@ export function classifyUpdateFailure(detail: unknown): UpdateFailure {
       }
     }
   } catch {}
+  if (/Update failed: expected version|installer launch|client cleanup did not complete/.test(raw)) {
+    return { message: raw.replace(/^Error: /, ""), details: raw, channelUnavailable: false };
+  }
   if (/server attachment is unavailable|native host(?: attachment)? is unavailable|native updater attachment is unavailable|attached server process identity changed|NotAttached/i.test(raw)) {
     return {
       message: t("The native host attachment to the Domios server is unavailable; the installer handoff was refused."),

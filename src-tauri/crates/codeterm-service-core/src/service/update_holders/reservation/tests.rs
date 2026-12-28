@@ -26,6 +26,36 @@ fn snapshot(queue: &WriteQueue) -> HolderTab {
 }
 
 #[test]
+fn exited_child_can_reserve_the_same_shell_but_a_foreign_process_cannot() {
+    for (owner, allowed) in [
+        (HolderOwner::Exited, true),
+        (HolderOwner::Tab("tab-build".into()), true),
+        (HolderOwner::Foreign, false),
+        (HolderOwner::Tab("another-tab".into()), false),
+    ] {
+        let queue = WriteQueue::new(Box::new(std::io::sink()));
+        let tab = snapshot(&queue);
+        let gate = Arc::new(Mutex::new(GateState::default()));
+        let mut owner = Some(owner);
+        let result = reserve_with(
+            &gate,
+            std::slice::from_ref(&tab),
+            strict(),
+            |expected| {
+                approved_owner(expected, owner.take().unwrap())?;
+                queue.reserve_update_shutdown(Some(expected.input_revision))
+            },
+            || Ok(vec![tab.clone()]),
+        );
+        assert_eq!(result.is_ok(), allowed);
+        assert_eq!(gate.lock().reservation.is_some(), allowed);
+        if !allowed {
+            assert!(queue.admit_work().is_ok());
+        }
+    }
+}
+
+#[test]
 fn idle_to_busy_before_shutdown_refuses_and_releases_every_input_reservation() {
     let queue = WriteQueue::new(Box::new(std::io::sink()));
     let expected = snapshot(&queue);
@@ -65,7 +95,10 @@ fn new_input_after_preflight_refuses_even_before_busy_state_is_reported() {
         |tab| queue.reserve_update_shutdown(Some(tab.input_revision)),
         || Ok(vec![expected]),
     );
-    assert!(result.unwrap_err().contains("Build in Project"));
+    assert_eq!(
+        result.unwrap_err(),
+        codeterm_update::holders::changed_tab(&snapshot(&queue))
+    );
     assert!(state.lock().reservation.is_none());
 }
 
@@ -103,7 +136,10 @@ fn active_service_admission_prevents_shutdown_without_freezing_or_teardown() {
         |_| panic!("in-flight work must refuse before freezing"),
         || panic!("no shutdown authority"),
     );
-    assert!(result.unwrap_err().contains("input admission is in flight"));
+    assert_eq!(
+        result.unwrap_err(),
+        codeterm_update::holders::changed_tab(&snapshot(&queue))
+    );
     assert!(state.lock().reservation.is_none());
 }
 
@@ -183,9 +219,10 @@ fn changed_holder_identity_cannot_authorize_shutdown() {
             |tab| queue.reserve_update_shutdown(Some(tab.input_revision)),
             || Ok(vec![current]),
         );
-        assert!(refused
-            .unwrap_err()
-            .contains("holder identity changed during reservation"));
+        assert_eq!(
+            refused.unwrap_err(),
+            codeterm_update::holders::changed_tab(&snapshot(&queue))
+        );
         assert!(state.lock().reservation.is_none());
         assert!(queue.admit_work().is_ok());
     }

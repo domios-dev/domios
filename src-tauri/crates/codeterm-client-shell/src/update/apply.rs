@@ -302,6 +302,7 @@ pub(super) async fn stop_pair_server(
     stopped: &std::sync::atomic::AtomicBool,
     holders: super::install_holders::PreparedHolders,
 ) -> Result<Vec<String>, String> {
+    let holders = holders.refresh(stop).await?;
     log::info!("[updater] stopping the attached server before installing the pair");
     let request = holders.shutdown_reservation_request();
     let reservation = stop.reserve_install_shutdown(request);

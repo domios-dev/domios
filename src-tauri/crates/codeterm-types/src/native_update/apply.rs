@@ -75,6 +75,7 @@ impl NativeUpdateAdmissionRefusal {
 
 pub const INSTALL_HANDOFF_FAILED_KIND: &str = "install_handoff_failed";
 pub const RELAUNCH_RECOVERY: &str = "Relaunch the Domios desktop app and retry the update.";
+pub const MAC_APPLICATIONS_REFUSAL: &str = "Domios cannot replace itself in Applications on this Mac. Ask an administrator to update Domios there. The current version will keep running.";
 /// The command every update hint names for reading the version that is actually running.
 pub const VERSION_CHECK_COMMAND: &str = "domios identify";
 
@@ -226,6 +227,14 @@ impl InstallHandoffFailure {
                 code: InstallFailureCode::UpdateOutcomeUncertain,
                 message: trimmed.to_owned(),
                 recovery: format!("Run {VERSION_CHECK_COMMAND} and relaunch Domios if the new version did not start."),
+                detail: None,
+            };
+        }
+        if trimmed == MAC_APPLICATIONS_REFUSAL {
+            return Self {
+                code: InstallFailureCode::InstallHandoffFailed,
+                message: trimmed.to_owned(),
+                recovery: "Ask an administrator to update Domios in Applications. The current version will keep running.".into(),
                 detail: None,
             };
         }

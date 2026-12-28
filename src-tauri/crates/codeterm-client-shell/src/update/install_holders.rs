@@ -5,6 +5,8 @@ mod windows;
 
 pub(super) struct PreparedHolders {
     #[cfg(windows)]
+    server: crate::application_host::AttachedServerIdentity,
+    #[cfg(windows)]
     owned_server: windows::OwnedServerHolders,
     #[cfg(windows)]
     tabs: Vec<codeterm_update::holders::HolderTab>,
@@ -12,6 +14,31 @@ pub(super) struct PreparedHolders {
 }
 
 impl PreparedHolders {
+    pub(super) async fn refresh(
+        self,
+        _stop: &dyn crate::application_host::ServerStop,
+    ) -> Result<Self, String> {
+        #[cfg(windows)]
+        {
+            let processes = tokio::task::spawn_blocking(windows::holder_processes)
+                .await
+                .map_err(|error| format!("update process refresh failed: {error}"))??;
+            let tabs = _stop.describe_install_holders(processes).await?;
+            codeterm_update::holders::validate_refreshed_tabs(&self.tabs, &tabs)?;
+            tokio::task::spawn_blocking(move || {
+                windows::preflight_with_tabs(self.server.clone(), &tabs).map(|owned_server| Self {
+                    server: self.server,
+                    tabs,
+                    owned_server,
+                    initiating_tab: self.initiating_tab,
+                })
+            })
+            .await
+            .map_err(|error| format!("update refresh task failed: {error}"))?
+        }
+        #[cfg(not(windows))]
+        Ok(self)
+    }
     pub(super) fn shutdown_reservation_request(&self) -> codeterm_update::holders::ReserveHolders {
         codeterm_update::holders::ReserveHolders {
             #[cfg(windows)]
@@ -48,10 +75,13 @@ pub(super) async fn preflight(
         let tabs = _stop.describe_install_holders(processes).await?;
         let initiating_tab = _initiating_tab.map(str::to_owned);
         return tokio::task::spawn_blocking(move || {
-            windows::preflight_with_tabs(_server, &tabs).map(|owned_server| PreparedHolders {
-                owned_server,
-                tabs,
-                initiating_tab,
+            windows::preflight_with_tabs(_server.clone(), &tabs).map(|owned_server| {
+                PreparedHolders {
+                    server: _server,
+                    owned_server,
+                    tabs,
+                    initiating_tab,
+                }
             })
         })
         .await

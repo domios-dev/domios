@@ -7,6 +7,14 @@ use std::sync::Arc;
 const RESERVED: &str =
     "tab_busy_refused: update shutdown has reserved input; wait for the update outcome";
 
+fn approved_owner(expected: &HolderTab, owner: HolderOwner) -> Result<(), String> {
+    match owner {
+        HolderOwner::Exited => Ok(()),
+        HolderOwner::Tab(tab) if tab == expected.tab_id => Ok(()),
+        _ => Err("holder process identity or PTY ownership changed".into()),
+    }
+}
+
 struct Reservation {
     id: String,
     initiating_tab: Option<String>,
@@ -146,11 +154,7 @@ impl super::super::ServiceContext {
             &request.tabs,
             policy,
             |expected| {
-                if self.update_holder_tab(&expected.process)?.as_deref()
-                    != Some(expected.tab_id.as_str())
-                {
-                    return Err("holder process identity or PTY ownership changed".into());
-                }
+                approved_owner(expected, self.update_holder_tab(&expected.process)?)?;
                 let mux = self.mux.read();
                 let tab = mux
                     .get_tab(&expected.tab_id)
@@ -176,8 +180,8 @@ impl super::super::ServiceContext {
                 self.require_update_ready(policy.initiating_tab, policy.require_idle)?;
                 let mut actual = Vec::new();
                 for expected in &request.tabs {
-                    actual.extend(
-                        self.describe_update_holders(vec![expected.process.clone()])
+                    actual.push(
+                        self.snapshot_update_holder(&expected.tab_id, expected.process.clone())
                             .map_err(|reason| changed(expected, &reason))?,
                     );
                 }
@@ -222,10 +226,12 @@ impl super::super::ServiceContext {
 }
 
 fn changed(tab: &HolderTab, reason: &str) -> String {
-    format!(
-        "Update holder changed for {} in {}: {reason}. Retry the update.",
-        tab.title, tab.workspace
-    )
+    log::warn!(
+        "[updater] shutdown refused tab={} workspace={}: {reason}",
+        tab.tab_id,
+        tab.workspace
+    );
+    codeterm_update::holders::changed_tab(tab)
 }
 
 #[derive(Clone, Copy, Default)]

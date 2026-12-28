@@ -25,6 +25,29 @@ pub struct ReserveHolders {
     pub initiating_tab: Option<String>,
 }
 
+pub fn changed_tab(tab: &HolderTab) -> String {
+    format!("Update paused: the tab \"{}\" in workspace \"{}\" changed. Review it, then try the update again.", tab.title, tab.workspace)
+}
+
+pub fn validate_refreshed_tabs(expected: &[HolderTab], actual: &[HolderTab]) -> Result<(), String> {
+    for current in actual {
+        let same_shell = expected.iter().any(|old| {
+            old.tab_id == current.tab_id
+                && old.pty_id == current.pty_id
+                && old.pty_generation == current.pty_generation
+                && old.input_revision == current.input_revision
+        });
+        let reused = expected.iter().any(|old| {
+            old.process.pid == current.process.pid && old.process.created != current.process.created
+        });
+        if !same_shell || reused {
+            log::warn!("[updater] refreshed process refused tab={} same_shell={same_shell} reused_pid={reused}", current.tab_id);
+            return Err(changed_tab(current));
+        }
+    }
+    Ok(())
+}
+
 pub const REFUSAL_PREFIX: &str = "Update blocked by busy tabs: ";
 
 #[derive(Serialize)]
