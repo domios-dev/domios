@@ -1,7 +1,7 @@
 import { useReportPresentation } from "./ReportPresentationScope";
 import { t, type ToolEvent } from "@codeterm/chat-core";
 import { ArrowUpRight } from "lucide-react";
-import { useState } from "react";
+import { usePersistedRowUiState } from "../chatRowUiState";
 import { InboundActivityCard } from "./InboundActivityCard";
 import { CompactMessageContent } from "./CompactMessageContent";
 import { communicationPreview } from "./communicationPreview";
@@ -17,7 +17,7 @@ export function isAgentReport(invocation: CodetermInvocation): boolean {
 }
 
 export function ReportCallCard({ event, invocation, ...navigation }: CodetermNavigationProps & { event: ToolEvent; invocation: CodetermInvocation }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = usePersistedRowUiState<boolean>("report-call:expanded", false);
   const resolveName = useLiveTabNameResolver(navigation.resolveTabName);
   const { owned } = useReportPresentation(event.id);
   if (owned) return null;
@@ -39,7 +39,8 @@ export function ReportCallCard({ event, invocation, ...navigation }: CodetermNav
     testId="chat-report-call" title={t("Report to {recipient}", { recipient })} peerName={recipient} kind="report" kindLabel={t("report")} outgoing
     askTitle={`Report to ${rawRecipient}`} askKind="report" askSummary="" summary="" chips={chips}
     previewText={body ? communicationPreview(body, t("report")) : ""}
-    status={status} attention={proposal} expanded={expanded} onToggle={() => setExpanded(value => !value)}
+    status={status} attention={proposal} statusLabel={outcomeLine ?? undefined}
+    statusDetail={failed && !outcomeLine ? event.result : undefined} expanded={expanded} onToggle={() => setExpanded(value => !value)}
     visual={{ glyph: ArrowUpRight, color: "var(--ct-muted-fg)", label: t("report") }}
     technicalCommand={invocation.raw} subtitle={event.result ? <pre>{event.result}</pre> : undefined}
     onFocusTab={target && resolvedName && navigation.onFocusTab ? () => navigation.onFocusTab!(target) : undefined}

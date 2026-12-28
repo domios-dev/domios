@@ -3,7 +3,13 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearRememberedChatImageSizes, MarkdownImage } from "@codeterm/chat-ui";
 import { chatNativeScrollTop } from "./chatViewport";
-import { useMountedChatWindow } from "./useMountedChatWindow";
+import { quietChatRowEstimate, useMountedChatWindow } from "./useMountedChatWindow";
+
+it("estimates folded correspondence at the shared desktop and touch row heights", () => {
+  expect(quietChatRowEstimate({ msg: { id: "opaque", inboundKind: "tab" } }, false)).toBe(32);
+  expect(quietChatRowEstimate({ msg: { id: "opaque", inboundKind: "mesh" } }, true)).toBe(44);
+  expect(quietChatRowEstimate({ msg: { id: "prose" } }, false)).toBeUndefined();
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let viewportHeight = 300;

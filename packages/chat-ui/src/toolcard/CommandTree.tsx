@@ -67,7 +67,7 @@ function segmentBranch(row: CommandRow, resolvePlugin: PluginNameResolver | unde
   };
 }
 
-export const LINE_CLASS ="flex w-full min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden whitespace-nowrap rounded px-1 text-left leading-[18px] hover:bg-[var(--ct-surface)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]";
+export const LINE_CLASS = "ct-chat-child-row flex w-full min-w-0 flex-nowrap items-center gap-2 whitespace-nowrap rounded text-left leading-5 hover:bg-[var(--ct-surface)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]";
 const QUIET = "var(--ct-muted-fg)";
 
 /** Compact inline branches under a call, capped with "+N more"; at most one detail opens inline. */
@@ -88,7 +88,7 @@ export function BranchList({ branches, cap, openIndex, onBranch, renderDetail, l
   const branchColor = { color: QUIET, opacity: 0.6 };
 
   return (
-    <ol data-testid="chat-command-tree" aria-label={label} className="m-0 min-w-0 list-none py-0.5 pl-4 pr-2 font-mono text-[11.5px]">
+    <ol data-testid="chat-command-tree" aria-label={label} className="ct-chat-child-list m-0 min-w-0 list-none font-mono text-[11.5px]">
       {branches.slice(0, visible).map((branch, index) => {
         const open = renderDetail != null && openIndex === index;
         const Glyph = branch.glyph;
@@ -104,8 +104,8 @@ export function BranchList({ branches, cap, openIndex, onBranch, renderDetail, l
               onClick={() => onBranch(index)}
               className={LINE_CLASS}
             >
-              <span aria-hidden="true" className="shrink-0" style={branchColor}>{index === branches.length - 1 ? "└" : "├"}</span>
-              {Glyph && <Glyph aria-hidden="true" size={12} className="shrink-0" style={{ color: branch.iconColor ?? branch.color }} />}
+              <span aria-hidden="true" className="ct-chat-child-rail" style={branchColor}>{index === branches.length - 1 ? "└" : "├"}</span>
+              {Glyph && <Glyph aria-hidden="true" size={16} className="shrink-0" style={{ color: branch.iconColor ?? branch.color }} />}
               <span
                 data-testid="chat-command-tree-lead"
                 className="min-w-0 truncate"
@@ -138,7 +138,7 @@ export function BranchList({ branches, cap, openIndex, onBranch, renderDetail, l
                 </span>
               )}
             </button>
-            {open && <div data-testid="chat-command-tree-detail" className="mb-1 ml-[5ch] mt-0.5 min-w-0">{renderDetail?.(index)}</div>}
+            {open && <div data-testid="chat-command-tree-detail" className="mb-1 ml-6 mt-0.5 min-w-0">{renderDetail?.(index)}</div>}
           </li>
         );
       })}
@@ -152,7 +152,7 @@ export function BranchList({ branches, cap, openIndex, onBranch, renderDetail, l
             className={LINE_CLASS}
             style={{ color: QUIET }}
           >
-            <span aria-hidden="true" style={branchColor}>└</span>
+            <span aria-hidden="true" className="ct-chat-child-rail" style={branchColor}>└</span>
             <span>{tp("Show all {count} remaining step", "Show all {count} remaining steps", hidden)}</span>
           </button>
         </li>

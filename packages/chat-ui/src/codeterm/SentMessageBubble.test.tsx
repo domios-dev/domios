@@ -30,7 +30,7 @@ function assert(cond: unknown, name: string) {
   }
 }
 
-async function render(node: React.ReactElement): Promise<HTMLElement> {
+async function render(node: React.ReactElement, open = true): Promise<HTMLElement> {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -38,7 +38,7 @@ async function render(node: React.ReactElement): Promise<HTMLElement> {
     root.render(node);
   });
   const toggle = host.querySelector<HTMLElement>('summary[aria-expanded="false"]');
-  if (toggle) await act(async () => toggle.click());
+  if (toggle && open) await act(async () => toggle.click());
   return host;
 }
 
@@ -51,6 +51,14 @@ function inv(cmd: string) {
 const PLAN = "pl_" + "a".repeat(32);
 const TASK = "task_" + "b".repeat(32);
 const SECTION = "sec_vecy77";
+
+await (async () => {
+  const host = await render(<SentMessageBubble inv={inv('codeterm send --tab recipient "Question?"')} activityStatus="error" result="Error: opaque refusal" />, false);
+  const summary = host.querySelector('summary[aria-expanded="false"]');
+  assert(summary?.textContent?.includes("opaque refusal"), "failed send stays closed with its refusal visible");
+  assert(host.querySelector('[data-testid="chat-sent-to-card"]')?.getAttribute("data-tool-status") === "error", "closed refusal keeps its error state");
+  assert(!host.querySelector('[data-testid="chat-sent-message"]'), "failed send does not force its body open");
+})();
 
 // basic bubble + tab-name resolution
 await (async () => {

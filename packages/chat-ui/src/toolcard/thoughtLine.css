@@ -13,7 +13,13 @@
   color: color-mix(in srgb, var(--ct-magenta, var(--ct-accent)) 72%, var(--ct-fg));
 }
 
-.ct-thought-body { position: relative; padding-left: 10px; }
+.ct-thought-row { min-height: 32px; padding-block: 6px; }
+.ct-thought-row > button { min-height: 20px; }
+.ct-thought-caption { font-size: 13px; line-height: 20px; font-family: var(--ct-font-ui); }
+.ct-thought-body { position: relative; padding-left: 24px; }
+@media (max-width: 480px), (pointer: coarse) {
+  .ct-thought-row { min-height: 44px; padding-block: 12px; }
+}
 .ct-thought-body::before {
   content: "";
   position: absolute;

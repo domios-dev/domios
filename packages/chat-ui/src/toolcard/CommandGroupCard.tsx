@@ -181,7 +181,7 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
         onClick={() => onToggle(!expanded)}
         className="flex min-w-0 flex-1 items-center gap-2 text-left"
       >
-        <SquareTerminal aria-hidden size={16} className="shrink-0" style={{ color: "var(--ct-muted-fg)" }} />
+        <span data-testid="chat-command-group-status" role="status" aria-label={statusName(status)} className="flex size-4 shrink-0 items-center justify-center">{status === "success" ? <SquareTerminal aria-hidden size={16} style={{ color: "var(--ct-muted-fg)" }} /> : <StatusGlyph status={status} />}</span>
         <span data-testid="chat-command-group-title" title={title} className={`min-w-0 flex-1 truncate text-[12px]${!isCommandBatch && !summaryEvent.description ? " font-mono" : ""}`} style={{ color: "var(--ct-fg)" }}>
           {title}
         </span>
@@ -191,18 +191,14 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
           <span data-testid="chat-command-group-count" className="shrink-0 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{countLabel}</span>
         )}
       </button>
-      {opener}
-      <span className="ct-tool-status-slot">
-      <span data-testid="chat-command-group-status" role="status" aria-label={statusName(status)} className={status === "success" ? "sr-only" : "ct-tool-status-icon flex items-center justify-center"}>
-        <StatusGlyph status={status} />
-      </span>
+      <CardChevron expanded={expanded} label={expanded ? t("Collapse command group") : t("Expand command group")} onToggle={() => onToggle(!expanded)} />
+      </div>
+      {(expanded || fullscreen) && <div className="ct-chat-detail-actions">{opener}
       <ChatCardMenu label={t("Actions for {title}", { title })} items={[...readerItems, {
         label: t("Details"), kind: "details", icon: <SquareTerminal size={14} aria-hidden />, checked: technicalOpen,
         onSelect: () => setTechnicalOpen(value => !value),
-      }]} joinRow />
-      </span>
-      <CardChevron expanded={expanded} label={expanded ? t("Collapse command group") : t("Expand command group")} onToggle={() => onToggle(!expanded)} />
-      </div>
+      }]} />
+      </div>}
       {shellFileOperationPreview(summaryEvent)}
       <div className="pb-1 pr-2">
         {(expanded || fullscreen) && <ToolOutcomeFacts event={summaryEvent} details />}

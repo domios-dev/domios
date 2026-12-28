@@ -11,6 +11,11 @@ export function syncChatTimeGutter(surface: HTMLElement, width: number, composer
   if (surface.style.getPropertyValue("--ct-chat-composer-inset") !== composerValue) {
     surface.style.setProperty("--ct-chat-composer-inset", composerValue);
   }
+  const root = surface.closest<HTMLElement>("[data-tab-id]");
+  if (root) {
+    root.style.setProperty("--ct-chat-content-inset", contentValue);
+    root.style.setProperty("--ct-chat-composer-inset", composerValue);
+  }
   const showAttr = String(show);
   if (surface.dataset.timeGutter !== showAttr) surface.dataset.timeGutter = showAttr;
   for (const time of surface.querySelectorAll<HTMLElement>("[data-testid='chat-message-time']")) {

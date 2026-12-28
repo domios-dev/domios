@@ -23,6 +23,8 @@ try {
   assert.equal(host.querySelectorAll("details[open]").length, 1);
   assert.ok(target.textContent?.includes("Opaque full body"));
   assert.equal(host.querySelectorAll('summary[aria-expanded="true"]').length, 1);
+  await act(async () => host.querySelector<HTMLElement>("summary")!.click());
+  assert.equal(host.querySelectorAll("details[open]").length, 0, "search-revealed correspondence can be closed again");
 } finally {
   await act(async () => root.unmount());
   host.remove();

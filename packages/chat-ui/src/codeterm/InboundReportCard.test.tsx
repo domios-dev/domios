@@ -221,7 +221,8 @@ for (const fixture of [
   const rendered = await renderCoordination(`task: pl_one/task_one\n${JSON.stringify(fixture.json)}`, fixture.id);
   if (!rendered.cardHost.textContent?.includes(fixture.event)) throw new Error(`${fixture.id} summary regression`);
   const disclosure = rendered.cardHost.querySelector<HTMLElement>('summary[aria-expanded]')!;
-  if (fixture.id === "failed" && disclosure.getAttribute("aria-expanded") !== "true") throw new Error("failure must stay open");
+  if (disclosure.getAttribute("aria-expanded") !== "false") throw new Error("coordination correspondence must arrive collapsed, including failures");
+  if (fixture.id === "failed" && !rendered.cardHost.querySelector('summary')?.textContent?.includes(fixture.json.error!)) throw new Error("closed failure must retain its short reason");
   if (disclosure.getAttribute("aria-expanded") !== "true") await act(async () => disclosure.click());
   if (!rendered.cardHost.textContent?.includes(fixture.state)) throw new Error(`${fixture.id} state lost from Details`);
   if (!rendered.cardHost.querySelector('[data-testid="chat-coordination-details"]')?.textContent?.endsWith(JSON.stringify(fixture.json))) throw new Error(`${fixture.id} lost the untouched diagnostic`);

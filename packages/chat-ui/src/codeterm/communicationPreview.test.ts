@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { communicationPreview } from "./communicationPreview";
+import { communicationAttachmentCounts } from "./communicationAttachments";
+
+assert.deepEqual(communicationAttachmentCounts({ id: "attachments", type: "user", content: "Question? ![first](/one.png) ![same](/one.png) [file](/two.txt) [site](https://example.test)", attachments: [{ id: "one", mimeType: "image/png", path: "/one.png" }] }), { images: 1, files: 1 });
 
 assert.equal(communicationPreview("plan: pl_opaque\n## Changes\nbranch: lane/opaque\nsha: abcdef0123\n\n- **Delivered** [result](https://example.test)\nMore", "Message"), "Delivered result");
 assert.equal(communicationPreview("## Changes\nplan: opaque\n", "Message"), "Message");

@@ -11,6 +11,8 @@ assert.equal(showChatTimeGutter(Number.NaN, 28, 896), false);
 assert.deepEqual(chatHorizontalInsets(1007, 20, 28, 896), { composerInset: 20, contentInset: 20, timeGutter: 0 });
 assert.deepEqual(chatHorizontalInsets(1008, 20, 28, 896), { composerInset: 20, contentInset: 20, timeGutter: 36 });
 assert.deepEqual(chatHorizontalInsets(1700, 402, 34, 896), { composerInset: 20, contentInset: 20, timeGutter: 42 });
+assert.deepEqual(chatHorizontalInsets(390, 0, 28, 768), { composerInset: 12, contentInset: 44, timeGutter: 36 });
+assert.deepEqual(chatHorizontalInsets(390, 0, 43.2, 768), { composerInset: 12, contentInset: 60, timeGutter: 52 });
 for (const composerInset of [0, 16, 20, 52, 402]) {
   for (const timestampWidth of [0, 28, 80]) {
     const insets = chatHorizontalInsets(1700, composerInset, timestampWidth, 896);

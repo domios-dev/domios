@@ -39,13 +39,12 @@ interface Props {
   onOpenPlan?: OpenPlan;
   resolvePlanRef?: (planId: string, focusId?: string, focusKind?: "plan" | "task" | "section") => ResolvedChatPlanRef | null;
   fontScale?: number;
-  defaultExpanded?: boolean;
 }
 
-export function OutboundReportCard({ report, timestamp, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, defaultExpanded = false }: Props) {
+export function OutboundReportCard({ report, timestamp, onFocusTab, onOpenPlan, resolvePlanRef, fontScale }: Props) {
   const [expanded, setExpanded] = usePersistedRowUiState<boolean>(
     `outboundReport:${report.reportId}`,
-    defaultExpanded,
+    false,
     report.reportId ? `outboundReport:${report.reportId}` : undefined,
   );
   const outcome = report.taskOutcome;
@@ -78,6 +77,7 @@ export function OutboundReportCard({ report, timestamp, onFocusTab, onOpenPlan, 
       subtitle={report.sourceCall?.output ? <pre>{report.sourceCall.output}</pre> : undefined}
       attention={outcome?.reportOutcome === "block_proposed"}
       status={failed ? "error" : "success"}
+      statusLabel={outcomeLine ?? undefined}
       expanded={expanded}
       onToggle={() => setExpanded((previous) => !previous)}
       title={taskReport ? t("Report to {recipient}", { recipient }) : t("Update to {recipient}", { recipient })}

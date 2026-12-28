@@ -1,5 +1,3 @@
-import type { MessageSegment, NormalizedChatMessage } from "@codeterm/chat-core";
-
 /** Preview only: the original body remains the copy and delivery source. */
 export function communicationPreview(text: string, fallback: string): string {
   for (const raw of text.split(/\r?\n/)) {
@@ -13,18 +11,4 @@ export function communicationPreview(text: string, fallback: string): string {
     if (plain) return plain.slice(0, 240);
   }
   return fallback;
-}
-
-function richSegments(segments: readonly MessageSegment[]): boolean {
-  return segments.some((segment) => segment.type === "attachment" || segment.type === "unknown_frame"
-    || segment.type === "partial_frame" || (segment.type === "frame" && richSegments(segment.segments ?? [])));
-}
-
-/** Unknown interactive content stays open; only plain routed correspondence can fold. */
-export function communicationNeedsAttention(message: NormalizedChatMessage, structured = false): boolean {
-  return Boolean(message.interactive?.length || message.attachments?.length
-    || richSegments(message.segments ?? [])
-    || (!structured && (/<ds-|<domios\s+type=|!\[|\[[^\]]+\]\((?:file:|[A-Za-z]:|\/)/i.test(message.content)
-      || /[?？]/.test(message.content)
-      || /(?:^|\n)\s*[\[{]/.test(message.content))));
 }
