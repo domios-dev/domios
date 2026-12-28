@@ -16,7 +16,13 @@ interface CachedTranscriptProjection {
 }
 
 const tailLineageCache = new WeakMap<TranscriptState, TranscriptTailLineage>();
+const choiceLineageCache = new WeakMap<TranscriptState, TranscriptTailLineage>();
 const projectionCache = new WeakMap<TranscriptState, Partial<Record<TranscriptOrder, CachedTranscriptProjection>>>();
+
+export function transcriptProseTailChange(previous: TranscriptState, next: TranscriptState): Readonly<TranscriptTailLineage> | undefined {
+  const lineage = choiceLineageCache.get(next);
+  return lineage?.prevState === previous ? lineage : undefined;
+}
 
 /** A plain prose tail row whose content growth cannot change send reconciliation,
  *  command deduplication, compaction folding, or tool grouping. */
@@ -83,6 +89,13 @@ export function trySeedTailDeltaCache(params: {
   }
   const prevTail = prevRows[prevRows.length - 1];
   const candidate = incoming[0];
+  const prose = (row: NormalizedChatMessage) => (row.type === "assistant" || row.type === "thinking")
+    && !row.toolId && !row.timelineMarker && !row.contextCompaction && !row.systemSubtype && !row.interactive && !row.inheritedFromSessionId;
+  if (prose(prevTail) && prose(candidate) && prevTail.id === candidate.id
+    && [...new Set([...Object.keys(prevTail), ...Object.keys(candidate)])].every(key => key === "content" || key === "seq" || key === "segments" || key === "payload"
+      || prevTail[key as keyof NormalizedChatMessage] === candidate[key as keyof NormalizedChatMessage])) {
+    choiceLineageCache.set(nextState, { prevState, prevTail, nextTail: reconcileRow(prevTail, candidate, "delta") });
+  }
   if (!isPlainProseTailRow(prevTail) || !isPlainProseTailRow(candidate) || !sameTailMetadata(prevTail, candidate)) {
     return;
   }

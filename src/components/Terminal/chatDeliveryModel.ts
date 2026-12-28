@@ -33,6 +33,7 @@ export interface ChatSendTarget {
   expectedRecipient?: ExpectedChatRecipient;
 }
 export type DeliverySend = ChatSend & { target?: ChatSendTarget; localAttempt?: { ptyId: string; bindingNonce: string }; droppedUploads?: string[]; dismissed?: boolean; status?: ChatSendStatus; requestFailed?: boolean; requestError?: string; requestUncertain?: boolean; requestHadResponse?: boolean; admissionSettled?: boolean; draft?: DeliveryDraft;
+  choiceReply?: { questionId: string; key: string; label: string };
   wasHeld?: boolean; queueEdit?: { version: number; appended: string }; remoteFailure?: RemoteChatFailure & { state: RemoteChatState };
   /** True once the host wrote this send as the active turn's own prompt (not queued inside an earlier turn). */
   startedTurn?: boolean;

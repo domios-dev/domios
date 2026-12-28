@@ -30,6 +30,7 @@ test("durable sends round-trip authority, recovery fields, and only exact duplic
     echoBoundary: { sourceSessionId: "source-session", sessionBindingNonce: "nonce-1", lastRowId: "prior-row" },
     localAttempt: { ptyId: "own-pty", bindingNonce: "nonce-1" },
     droppedUploads: ["private.bin"],
+    choiceReply: { questionId: "question-A", key: "source-A", label: "Accept" },
     dismissed: true,
     status: {
       send_id: "backend-send-1", tab_id: "ignored-runtime-tab", state: "delivered", error: null,
@@ -64,6 +65,7 @@ test("durable sends round-trip authority, recovery fields, and only exact duplic
     echoBoundary: send.echoBoundary,
     localAttempt: send.localAttempt,
     droppedUploads: send.droppedUploads,
+    choiceReply: send.choiceReply,
     dismissed: true,
     status: { ...send.status, tab_id: "tab-1" },
     requestFailed: false,

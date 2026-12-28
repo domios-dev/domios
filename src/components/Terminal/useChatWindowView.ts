@@ -82,6 +82,7 @@ import { chatScrollDiagnostic } from "./chatScrollDiagnostic";
 import { releaseTranscriptReading, setTranscriptAnchor, trimTranscriptReading } from "./transcriptStore";
 import { CHAT_HISTORY_PAGE_BYTES, INITIAL_FILL_BYTES, INITIAL_FILL_PAGES, NEWER_STEP_PAGES, readChatHistoryPage, readOlderChatStep, type OlderChatPage } from "./chatHistorySearch";
 import { useVisibleChatTools } from "./useVisibleChatTools";
+import { ChoiceTranscriptInputs } from "./choiceTranscriptInputs";
 
 type ViewOverflowState = "overflows" | "short" | "unknown";
 
@@ -233,6 +234,10 @@ export function useChatWindowView({
       : visible, compaction.history));
     return hostRows?.length ? mergeAccountNoticeRows(rows,hostRows):rows;
   }, [compactDismissals, hydration, projection, sends, compaction.history,hostRows]);
+  const choiceSelector = useRef(new ChoiceTranscriptInputs());
+  useMemo(() => {
+    choiceSelector.current.project(allMessages, transcript, [compactDismissals, hydration, sends, liveSends, compaction.history, hostRows]);
+  }, [allMessages, transcript, compactDismissals, hydration, sends, liveSends, compaction.history, hostRows]);
 
   // Both layers reuse prior objects for unchanged messages so MessageBubble
   // memo keeps skipping untouched bubbles on every streamed chunk.

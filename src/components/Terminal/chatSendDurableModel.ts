@@ -31,6 +31,7 @@ interface DurableDraft {
 }
 
 interface DurableSend {
+  choiceReply?: DeliverySend["choiceReply"];
   target?: DeliverySend["target"];
   localAttempt?: DeliverySend["localAttempt"];
   id: string;
@@ -121,6 +122,7 @@ export function encodeChatSend(tabId: string, send: DeliverySend, revision = 0, 
     && stableJson(send.matchedRow) === stableJson(send.status.matched_row);
   const encoded: DurableSend = {
     id: send.id,
+    ...(send.choiceReply !== undefined ? { choiceReply: send.choiceReply } : {}),
     content: body(send.content),
     sentAtMs: send.sentAtMs,
     ...(send.target !== undefined ? { target: send.target } : {}),
@@ -369,6 +371,7 @@ export function decodeChatSend(record: ChatSendDurableRecord): DeliverySend | nu
     if (value.draft && draftText === null) return null;
     return {
       id: value.id,
+      ...(value.choiceReply && typeof value.choiceReply.questionId === "string" && typeof value.choiceReply.key === "string" && typeof value.choiceReply.label === "string" ? { choiceReply: value.choiceReply } : {}),
       content,
       sentAtMs: value.sentAtMs,
       ...(value.target !== undefined ? { target: value.target } : {}),
@@ -423,6 +426,7 @@ export function mergeChatSendRecord(
     && !current.status?.system_send
     && !next.status?.system_send;
   let merged: DeliverySend = { ...current };
+  if (current.choiceReply ?? next.choiceReply) merged.choiceReply = current.choiceReply ?? next.choiceReply;
   if (retry) {
     merged = {
       ...merged,

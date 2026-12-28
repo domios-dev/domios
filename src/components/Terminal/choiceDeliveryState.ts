@@ -5,8 +5,8 @@ import { choiceReplyStatesByMessage, hasUnansweredFirstRunChoice } from "../../l
 import { chatDeliveryPresentation } from "./ChatDeliveryState";
 import { deliveryError, deliverySendForRow, deliveryState, type DeliverySend } from "./chatDeliveryModel";
 import { t } from "../../i18n";
+import { bindChatSendChoice } from "./chatSendStore";
 
-const bindingKey = (tabId: string, sendId: string) => JSON.stringify(["choice-reply", tabId, sendId]);
 const questionKeys = new WeakMap<NormalizedChatMessage, string>();
 const owners = new WeakMap<readonly DeliverySend[], WeakMap<NormalizedChatMessage, DeliverySend | undefined>>();
 function questionKey(message: NormalizedChatMessage) {
@@ -23,7 +23,7 @@ function sendOwner(sends: readonly DeliverySend[], message: NormalizedChatMessag
 const failureKey = (tabId: string, question: NormalizedChatMessage) => JSON.stringify(["choice-failure", tabId, questionKey(question), question.id]);
 
 export function bindChoiceReply(tabId: string, sendId: string, question: NormalizedChatMessage, label: string) {
-  writeChatRowUiValue(bindingKey(tabId, sendId), JSON.stringify([questionKey(question), question.id, label]));
+  bindChatSendChoice(tabId, sendId, { key: questionKey(question), questionId: question.id, label });
 }
 
 export function rememberChoicePreparationFailure(tabId: string, question: NormalizedChatMessage, quoteFailed: boolean) {
@@ -35,15 +35,6 @@ function previousFailureLabel(error: string) {
     return t("Not sent — {detail}", { detail: error === "choice_quote_failed_before_send" ? t("Could not save the quote. Please try again.") : t("Could not send this answer. Please try again.") });
   }
   return chatDeliveryPresentation({ state: "failed", error })?.marker.label;
-}
-
-function readBinding(tabId: string, sendId: string): readonly [string, string, string] | undefined {
-  const value = readChatRowUiValue<string>(bindingKey(tabId, sendId));
-  if (typeof value !== "string") return;
-  try {
-    const parsed: unknown = JSON.parse(value);
-    if (Array.isArray(parsed) && parsed.length === 3 && parsed.every(part => typeof part === "string")) return parsed as [string, string, string];
-  } catch { /* Invalid row state carries no reply authority. */ }
 }
 
 function stateForSend(send: DeliverySend, reply: string): ChoiceBlockState {
@@ -66,17 +57,18 @@ export function projectChoiceDelivery(tabId: string, messages: readonly Normaliz
     questions.set(key, questions.has(key) ? null : message.id);
   }
   const bindings = new Map(sends.flatMap(send => {
-    const binding = readBinding(tabId, send.id);
-    const same = binding && exact.get(binding[1]);
-    const target = binding ? same && questionKey(same) === binding[0] ? same.id : questions.get(binding[0]) ?? null : null;
-    return binding ? [[send.id, { target, label: binding[2] }] as const] : [];
+    const binding = send.choiceReply;
+    const same = binding && exact.get(binding.questionId);
+    const target = binding ? same && questionKey(same) === binding.key ? same.id : questions.get(binding.key) ?? null : null;
+    return binding ? [[send.id, { target, label: binding.label }] as const] : [];
   }));
   const owner = (message: NormalizedChatMessage) => sendOwner(sends, message);
   const states = choiceReplyStatesByMessage(messages, (message, reply) => {
     const send = owner(message as NormalizedChatMessage);
     if (!send) return { state: { reply, delivery: "delivered" } };
     const binding = bindings.get(send.id);
-    return { state: stateForSend(send, binding?.label ?? reply), ...(binding ? { target: binding.target } : {}) };
+    const state = stateForSend(send, binding?.label ?? reply);
+    return { state: !binding && state.delivery === "failed" ? { reply, delivery: "pending", notice: state.error } : state, ...(binding ? { target: binding.target } : {}) };
   });
   const priority = (state: ChoiceBlockState) => state.delivery === "delivered" ? 4 : state.delivery === "uncertain" ? 3 : state.delivery === "pending" ? 2 : state.delivery === "failed" ? 1 : 0;
   const rememberedFailures = new Map<string, string | null>();
@@ -86,6 +78,14 @@ export function projectChoiceDelivery(tabId: string, messages: readonly Normaliz
     const next = stateForSend(send, binding.label);
     const prior = states.get(binding.target);
     if (!prior || priority(next) >= priority(prior)) states.set(binding.target, next);
+  }
+  const unidentified = sends.find(send => !send.choiceReply && !send.status?.system_send && deliveryState(send) !== "delivered");
+  if (unidentified) {
+    const state = stateForSend(unidentified, "");
+    for (const [id, current] of states) if (current.delivery === "open") states.set(id, {
+      reply: state.reply, delivery: state.delivery === "failed" ? "pending" : state.delivery,
+      notice: state.error ?? state.notice,
+    });
   }
   for (const send of sends) {
     const binding = bindings.get(send.id);
