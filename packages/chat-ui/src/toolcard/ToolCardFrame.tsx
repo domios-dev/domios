@@ -167,7 +167,7 @@ export function ToolCardFrame({ marker, testId = "chat-tool-call", event, expand
       data-compact={compact}
       data-live={live || undefined}
       data-marker-state={stateMarker?.state}
-      className={`ct-card ct-tool-heading-card group/toolcard mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden${communication ? " ct-communication-card" : ""}${inlineRow ? " ct-command-inline ct-tool-frame" : ""}${quiet ? " ct-card--quiet" : ""}${error ? " ct-card--error" : ""}`}
+      className={`ct-card ct-tool-heading-card group/toolcard mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden${communication ? " ct-communication-card" : ""}${inlineRow ? " ct-command-inline ct-tool-frame" : ""}${quiet ? " ct-card--quiet" : ""}`}
       style={{ minHeight, "--ct-card-tone": error || quietOperation || stopKind ? "var(--ct-muted-fg)" : visual.color } as CSSProperties}
     >
       <div data-testid={headerTestId} className="ct-card__header ct-command-inline__head ct-tool-heading">

@@ -72,11 +72,6 @@
   background: color-mix(in srgb, var(--ct-fg) 1.5%, var(--ct-bg));
 }
 
-.ct-card--error {
-  border-style: dashed;
-  border-color: color-mix(in srgb, var(--ct-muted-fg) 34%, transparent);
-}
-
 .ct-command-inline,
 .ct-card.ct-command-inline {
   min-height: 0 !important;
