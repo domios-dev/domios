@@ -207,6 +207,8 @@ pub(super) struct LoginState {
     pub phone_notification: Option<String>,
     #[serde(skip)]
     declared: Option<declared::Claim>,
+    #[serde(skip)]
+    terminal: Option<terminal::Binding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code_submission: Option<CodeSubmissionRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

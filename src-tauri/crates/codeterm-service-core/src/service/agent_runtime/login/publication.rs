@@ -9,6 +9,7 @@ const FIELDS: &[&str] = &[
     "loginProviderName",
     "loginChoices",
     "loginMethods",
+    "loginTerminalTabId",
 ];
 
 pub(super) fn redact(state: &mut Value) {
@@ -35,7 +36,7 @@ pub(super) fn public_part(state: &Value) -> Value {
             part[*field] = value.clone();
         } else if matches!(
             *field,
-            "login" | "loginBinding" | "loginIdentity" | "codeSubmission"
+            "login" | "loginBinding" | "loginIdentity" | "codeSubmission" | "loginTerminalTabId"
         ) {
             part[*field] = Value::Null;
         }

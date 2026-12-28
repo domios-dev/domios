@@ -175,6 +175,11 @@ fn payload(svc: &ServiceContext, tab: &str, session: &Session) -> Option<Value> 
             value["login"]["choice"] = json!(method);
         }
     }
+    let terminal = state.terminal.clone();
+    drop(state);
+    value["loginTerminalTabId"] = json!(terminal
+        .filter(|terminal| terminal.live(svc))
+        .map(|terminal| terminal.tab));
     identity::project(
         tab,
         &format!("runtime:{}:{}", binding.nonce, binding.epoch),
@@ -228,7 +233,13 @@ pub(super) fn project(svc: &ServiceContext, tab: &str, state: &mut Value) {
         .or_else(|| engine::for_tab(tab))
         .and_then(|session| payload(svc, tab, &session));
     let value = value.unwrap_or_else(|| empty(svc, tab));
-    for field in ["login", "loginBinding", "loginIdentity", "codeSubmission"] {
+    for field in [
+        "login",
+        "loginBinding",
+        "loginIdentity",
+        "codeSubmission",
+        "loginTerminalTabId",
+    ] {
         state[field] = value[field].clone();
     }
     if source(svc, tab).is_some_and(|session| session.context.lock().tab_id == tab)
@@ -252,7 +263,13 @@ pub(super) fn show(svc: &ServiceContext, tab: &str) -> Option<Value> {
         .agent_runtime_state
         .clone()
         .unwrap_or_else(|| json!({"state":"loginPending","epoch":0}));
-    for field in ["login", "loginBinding", "loginIdentity", "codeSubmission"] {
+    for field in [
+        "login",
+        "loginBinding",
+        "loginIdentity",
+        "codeSubmission",
+        "loginTerminalTabId",
+    ] {
         state[field] = value[field].clone();
     }
     if session
@@ -320,7 +337,8 @@ pub(in crate::service::agent_runtime) fn publish_views(svc: &ServiceContext, own
         if state.login.is_none() {
             return;
         }
-        json!({"login":super::project(state.login.as_ref(), now_ms()),"codeSubmission":state.code_submission})
+        json!({"login":super::project(state.login.as_ref(), now_ms()),"codeSubmission":state.code_submission,
+            "terminal":state.terminal.as_ref().map(|terminal| terminal.tab.clone())})
     };
     #[cfg(any(test, feature = "test-support"))]
     engine::expected_launch_commit(svc, "login_view_after_login");
@@ -373,6 +391,9 @@ pub(in crate::service::agent_runtime) fn publish_views(svc: &ServiceContext, own
 
 fn same_method(session: &Session, request: &LoginRequest) -> bool {
     let state = session.login.lock();
+    if request.action.as_deref() == Some("terminal") {
+        return state.selected_method.as_deref() == Some("terminal");
+    }
     if let Some(method) = request.method_id.as_deref() {
         return state
             .declared
@@ -456,6 +477,15 @@ fn prepare_retirement(svc: &ServiceContext, session: &Arc<Session>) -> Result<St
 
 async fn retire(svc: &ServiceContext, session: &Arc<Session>) -> Result<(), String> {
     let tab = prepare_retirement(svc, session)?;
+    let terminal = session.login.lock().terminal.take();
+    if let Some(terminal) = terminal {
+        let owner = svc.clone();
+        let _ = tokio::time::timeout(
+            Duration::from_secs(2),
+            tokio::task::spawn_blocking(move || terminal.close(&owner)),
+        )
+        .await;
+    }
     engine::publish(svc, &tab, session);
     tokio::time::timeout(
         Duration::from_secs(2),
@@ -568,7 +598,7 @@ async fn operate(
     request.account = None;
     let replacing = request.action.as_deref() == Some("replace");
     let cancel = request.action.as_deref() == Some("cancel");
-    if matches!(request.action.as_deref(), None | Some("start")) {
+    if matches!(request.action.as_deref(), None | Some("start" | "terminal")) {
         if let Some(owner) = source(svc, tab).filter(|owner| has_live_pending(owner)) {
             if !same_method(&owner, &request) {
                 return Err(
@@ -593,6 +623,10 @@ async fn operate(
         return Err("This tab's sign-in account changed. Start again.".into());
     }
     let current = source(svc, tab);
+    let terminal_replacement = replacing
+        && current.as_ref().is_some_and(|session| {
+            session.login.lock().selected_method.as_deref() == Some("terminal")
+        });
     if let Some(owner) = current.as_ref() {
         let login = owner.login.lock().login.clone();
         if !replacing {
@@ -619,7 +653,7 @@ async fn operate(
                 return show(svc, tab).ok_or_else(|| "Sign-in ended. Start again.".into());
             }
         } else if has_live_pending(owner)
-            && matches!(request.action.as_deref(), None | Some("start"))
+            && matches!(request.action.as_deref(), None | Some("start" | "terminal"))
         {
             if !same_method(owner, &request) {
                 return Err(
@@ -671,7 +705,11 @@ async fn operate(
             }
         }
     };
-    if replacing && request.method.is_none() && request.method_id.is_none() {
+    if terminal_replacement {
+        request.action = Some("terminal".into());
+        request.method = None;
+        request.method_id = None;
+    } else if replacing && request.method.is_none() && request.method_id.is_none() {
         let declared = session
             .maps
             .lock()
@@ -717,14 +755,18 @@ async fn operate(
             session: Arc::downgrade(&session),
         },
     );
-    let starting = matches!(request.action.as_deref(), None | Some("start"));
+    let terminal = request.action.as_deref() == Some("terminal");
+    let starting = terminal || matches!(request.action.as_deref(), None | Some("start"));
     if starting {
         let mut state = session.login.lock();
-        state.selected_method = request.method_id.clone();
+        state.selected_method = request
+            .method_id
+            .clone()
+            .or_else(|| terminal.then(|| "terminal".into()));
         state.login = Some(RuntimeLoginState {
             status: RuntimeLoginStatus::Pending,
             method: request.method.clone(),
-            login_id: None,
+            login_id: terminal.then(|| uuid::Uuid::new_v4().to_string()),
             url: None,
             user_code: None,
             code_input: None,

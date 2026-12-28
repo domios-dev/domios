@@ -210,6 +210,7 @@ export interface AgentRuntimeState {
   loginMethods?: ("browser"|"device"|"apiKey")[];
   loginProviderName?: string;
   loginTerminal?: boolean;
+  loginTerminalTabId?: string | null;
   login?: {status:"pending"|"completed"|"failed"|"canceled";loginId?:string;method?:string;choice?:string;url?:string;userCode?:string;instructions?:string;codeInput?:boolean; expiresAtMs?:number|null;error?:string}|null;
   state: "loading" | "loginPending" | "loaded" | "unloaded" | "degraded";
   epoch: number;

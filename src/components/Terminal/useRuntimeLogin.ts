@@ -5,6 +5,8 @@ import {parseCompositeTabId} from "../../lib/remoteTabTransport";
 import type {AgentRuntimeState} from "../../lib/agentRuntimeState";
 import {runtimeLoginErrorMessage} from "./runtimeLoginError";
 import {loginAttemptKey, loginIdentityKey} from "./runtimeLoginIdentity";
+import {focusTab} from "../../lib/generalAgent";
+import {useMuxSelector} from "../../store/multiplexer/hooks";
 
 export type CodeSubmissionUiState = {
   loginId: string;
@@ -71,6 +73,11 @@ export function useRuntimeLogin(
   tabId:string, providerId?:string, state?:AgentRuntimeState,
   onResult?:(reply:RuntimeLoginReply)=>void, currentIdentity?:()=>string,
 ) {
+  const workspaceId = useMuxSelector(snapshot => snapshot.workspaces?.find(workspace => workspace.tabs.includes(tabId))?.id ?? snapshot.tabs[tabId]?.workspace_id ?? null);
+  const openTerminal = (terminal = state?.loginTerminalTabId) => {
+    const remote = parseCompositeTabId(tabId);
+    if (terminal) focusTab(remote ? `mesh:${remote.peerId}/${terminal}` : terminal, workspaceId);
+  };
   const identity = loginIdentityKey(state);
   const attempt = loginAttemptKey(state);
   const [working,setWorking]=useState<{attempt:string;token:number}|null>(null);
@@ -126,6 +133,7 @@ export function useRuntimeLogin(
       }
       const accepted=owns();
       if(accepted)onResult?.(result);
+      if(accepted && result.state?.loginTerminalTabId && (request.action === "terminal" || request.action === "replace"))openTerminal(result.state.loginTerminalTabId);
       if(accepted && !request.action && (request.method==="browser" || request.methodId) && result.login?.url && !tabId.startsWith("mesh:"))await nativeBridge.openUrl(result.login.url);
       return accepted;
     }catch(failure){
@@ -145,5 +153,5 @@ export function useRuntimeLogin(
       if(current.current)setWorking(previous=>previous?.token===token?null:previous);
     }
   }
-  return {busy:working?.attempt===attempt,error,codeState,operate};
+  return {busy:working?.attempt===attempt,error,codeState,operate,openTerminal};
 }
