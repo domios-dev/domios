@@ -54,17 +54,8 @@ pub(super) fn team_pair_to_api(
 /// Resolve free-text content for mesh relay from (inline value, file, `-`=stdin).
 /// File wins; a literal `-` reads stdin; otherwise the value is cloned.
 fn resolve_remote_text(value: &Option<String>, file: &Option<String>) -> Option<String> {
-    use std::io::Read as _;
     let read = |path: &str| -> String {
-        let res = if path == "-" {
-            let mut buf = String::new();
-            std::io::stdin()
-                .read_to_string(&mut buf)
-                .map(|_| buf)
-                .map_err(|e| format!("failed to read stdin: {}", e))
-        } else {
-            std::fs::read_to_string(path).map_err(|e| format!("failed to read {}: {}", path, e))
-        };
+        let res = crate::cmd::payload_source::read_file_or_stdin(path, "message body");
         match res {
             Ok(s) => s,
             Err(e) => {

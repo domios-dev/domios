@@ -544,16 +544,13 @@ fn rest_request(cmd: &Commands) -> (String, String, Option<String>) {
                     crate::cmd::payload_source::read_from_pad(path)
                         .unwrap_or_else(|e| crate::cmd::print::fail(1, e.to_string()))
                 } else if *from_stdin {
-                    use std::io::Read;
-                    let mut buf = String::new();
-                    if let Err(e) = std::io::stdin().read_to_string(&mut buf) {
+                    crate::cmd::payload_source::read_text(&mut std::io::stdin()).unwrap_or_else(|e| {
                         crate::cmd::print::fail(1, format!("failed to read --from-stdin: {}", e));
-                    }
-                    buf
+                    })
                 } else if let Some(path) = from_file.as_ref() {
                     // Surface paste read errors explicitly.
                     // Local path exits on failure; /stats fallback used to hide real errors.
-                    match std::fs::read_to_string(path) {
+                    match crate::cmd::payload_source::read_file(path) {
                         Ok(s) => s,
                         Err(e) => {
                             crate::cmd::print::fail(1, format!("failed to read --from-file {}: {}", path, e));

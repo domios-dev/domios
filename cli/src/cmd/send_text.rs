@@ -1154,9 +1154,7 @@ pub fn resolve_send_text_input<R: std::io::Read>(
         return crate::cmd::payload_source::read_from_pad(&path).map(|s| (s, "--from-pad"));
     }
     if from_stdin {
-        let mut buf = String::new();
-        stdin
-            .read_to_string(&mut buf)
+        let buf = crate::cmd::payload_source::read_text(stdin)
             .map_err(|e| format!("failed to read --stdin: {}", e))?;
         return Ok((buf, "--stdin"));
     }
