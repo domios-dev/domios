@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, test, vi } from "vitest";
 import { ChatStatusContent, ChatStatusScope } from "./ChatStatusScope";
@@ -11,8 +11,68 @@ import { RecoveryNotice } from "./recovery/RecoveryNotice";
 import { RecoveryScope } from "./recovery/RecoveryScope";
 import { InputWriteFailureLine } from "./InputWriteFailureLine";
 import type { Tab } from "../../lib/types";
+import { AnchoredPopover } from "../shared/AnchoredPopover";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+function NestedStatusDetail() {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  return <><input aria-label="Retained detail" /><button ref={anchor} onClick={() => setOpen(true)}>Open nested detail</button>
+    <AnchoredPopover open={open} anchor={anchor}><div role="dialog" aria-label="Nested detail">Exact target</div></AnchoredPopover></>;
+}
+
+test("closing the strip hides nested popovers while retaining its editor", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<ChatStatusScope><ChatStatusStrip /><ChatStatusContent label="Details"><NestedStatusDetail /></ChatStatusContent></ChatStatusScope>));
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Chat status"]')!;
+    await act(async () => trigger.click());
+    const field = document.querySelector<HTMLInputElement>('input[aria-label="Retained detail"]')!;
+    field.value = "Unsubmitted change";
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Open nested detail")!.click());
+    expect(document.querySelector('[role="dialog"][aria-label="Nested detail"]')).not.toBeNull();
+    await act(async () => trigger.click());
+    expect(document.querySelector('[role="dialog"][aria-label="Nested detail"]')).toBeNull();
+    expect(document.querySelector('input[aria-label="Retained detail"]')).toBeNull();
+    await act(async () => trigger.click());
+    expect(document.querySelector('input[aria-label="Retained detail"]')).toBe(field);
+    expect(field.value).toBe("Unsubmitted change");
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+test("sign-in appears directly over the mounted editor independently of other recovery", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const render = (signIn: boolean) => root.render(<RecoveryScope>
+    <ChatComposerSurface view={{ kind: "none" }}><textarea aria-label="Message draft" /></ChatComposerSurface>
+    <RecoveryNotice cause="connection" severity="red" title="Connection failed" needsAttention />
+    {signIn && <RecoveryNotice cause="auth" severity="yellow" title="Sign in" needsAttention presentation="card"
+      body={<section aria-label="Sign-in card"><input aria-label="Sign-in code" /><button>Cancel</button></section>} />}
+  </RecoveryScope>);
+  try {
+    await act(async () => render(false));
+    const draft = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message draft"]')!;
+    draft.value = "Keep this draft";
+    await act(async () => render(true));
+    const code = host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')!;
+    expect(code).not.toBeNull();
+    expect(draft.parentElement?.hasAttribute("inert")).toBe(true);
+    expect(host.querySelector('button[aria-expanded="true"]')).toBeNull();
+    code.value = "Partial code";
+    await act(async () => render(true));
+    expect(host.querySelector('input[aria-label="Sign-in code"]')).toBe(code);
+    expect(code.value).toBe("Partial code");
+    await act(async () => render(false));
+    expect(host.querySelector('input[aria-label="Sign-in code"]')).toBeNull();
+    expect(host.querySelector('textarea[aria-label="Message draft"]')).toBe(draft);
+    expect(draft.value).toBe("Keep this draft");
+    expect(draft.parentElement?.hasAttribute("inert")).toBe(false);
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
 
 test("late status uses the same opener and preserves focus and an unsaved overlay field", async () => {
   const host = document.createElement("div");

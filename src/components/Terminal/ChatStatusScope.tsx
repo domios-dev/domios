@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useId, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { AnchoredPopoverVisibility } from "../shared/AnchoredPopover";
 
 interface StatusMeta {
   attention?: boolean;
@@ -13,6 +14,8 @@ interface StatusScope {
   content: HTMLDivElement | null;
   signInContent: HTMLDivElement | null;
   hosted: boolean;
+  popoverOpen: boolean;
+  setPopoverOpen: (open: boolean) => void;
   setHosted: (hosted: boolean) => void;
   publish: (id: string, meta: StatusMeta | null) => void;
   entries: ReadonlyMap<string, StatusMeta>;
@@ -24,6 +27,7 @@ function useChatStatusState(): StatusScope {
   const [content] = useState(() => typeof document === "undefined" ? null : document.createElement("div"));
   const [signInContent] = useState(() => typeof document === "undefined" ? null : document.createElement("div"));
   const [hosted, setHosted] = useState(false);
+  const [popoverOpen, setPopoverOpen] = useState(false);
   const [entries, setEntries] = useState<ReadonlyMap<string, StatusMeta>>(new Map());
   const publish = useCallback((id: string, meta: StatusMeta | null) => {
     setEntries(previous => {
@@ -33,7 +37,7 @@ function useChatStatusState(): StatusScope {
       return next;
     });
   }, []);
-  return useMemo(() => ({ content, signInContent, hosted, setHosted, publish, entries }), [content, signInContent, hosted, publish, entries]);
+  return useMemo(() => ({ content, signInContent, hosted, setHosted, popoverOpen, setPopoverOpen, publish, entries }), [content, signInContent, hosted, popoverOpen, publish, entries]);
 }
 
 export function ChatStatusScope({ children }: { children: ReactNode }) {
@@ -62,5 +66,6 @@ function useChatStatusContent({ attention, label, queued, limit, signIn }: Statu
 
 export function ChatStatusContent({ children, ...meta }: StatusMeta & { children: ReactNode }) {
   const target = useChatStatusContent(meta);
-  return target ? createPortal(children, target) : <>{children}</>;
+  const scope = useChatStatusScope();
+  return target ? createPortal(meta.signIn ? children : <AnchoredPopoverVisibility visible={scope?.popoverOpen ?? false}>{children}</AnchoredPopoverVisibility>, target) : <>{children}</>;
 }

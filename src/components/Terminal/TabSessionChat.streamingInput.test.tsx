@@ -11,6 +11,7 @@ import type { ExtendedState } from "../../store/multiplexer/tree";
 import { TabContent } from "./TabContent";
 import { clearTranscriptWindows } from "./transcriptStore";
 import { insertIntoComposer } from "./composerInsertion";
+import { openChatStatus } from "./chatStatus.testSupport";
 
 vi.mock("../../hooks/useAgentProviders", () => ({ useAgentProviders: () => ({ providers: [], loading: false, error: null }) }));
 vi.mock("../../hooks/terminal/useXterm", () => ({ useXterm: () => ({
@@ -155,12 +156,13 @@ it("same-tab streaming assistant growth preserves immediate composer edits witho
     expect(host.querySelector('[data-testid="composer-capsule-mirror"]')?.textContent).toContain("kept.md");
     expect(host.querySelector('textarea[aria-label="Message composer"]')).toBe(editor);
 
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Session goal"]')!.click());
-    expect(host.querySelector('[role="dialog"][aria-label="Session goal"]')?.textContent).toContain("Initial objective");
+    const status = await openChatStatus(host);
+    await act(async () => status.querySelector<HTMLButtonElement>('button[aria-label="Session goal"]')!.click());
+    expect(status.querySelector('[role="dialog"][aria-label="Session goal"]')?.textContent).toContain("Initial objective");
     goal = { title: "Updated title", goal: "Updated objective", goalStatus: "paused" };
     await emit(`tab-chat-msg-${tabId}`, { tab_id: tabId, messages: [{ ...intent, sessionIntent: goal }], source_session_id: "thread", session_binding_nonce: "binding" });
     await frame();
-    const goalDialog = host.querySelector('[role="dialog"][aria-label="Session goal"]');
+    const goalDialog = status.querySelector('[role="dialog"][aria-label="Session goal"]');
     expect(goalDialog?.textContent).toContain("Updated objective");
     expect(goalDialog?.querySelector('[role="status"][aria-label="Goal status"]')?.textContent).toBe("Paused");
 
@@ -189,12 +191,12 @@ it("same-tab streaming assistant growth preserves immediate composer edits witho
     expect(editor.value).toBe("/fi");
     await edit(editor, composed);
     await emit("agent-runtime-state", { tab_id: tabId, session_binding_nonce: "binding", state: { state: "degraded", epoch: 1, reason: "Fixture failure" } });
-    const notice = host.querySelector('[data-testid="runtime-chat-notice"]');
+    const notice = status.querySelector('[data-testid="runtime-chat-notice"]');
     const retry = [...(notice?.querySelectorAll("button") ?? [])].find(button => button.textContent === "Try again")!;
     expect(retry).toBeDefined();
     await act(async () => retry.click());
     expect(calls.filter(call => call.command === "agent_runtime_retry")).toEqual([{ command: "agent_runtime_retry", args: { tabId } }]);
-    expect(host.querySelector('[data-testid="runtime-chat-notice"]')).toBeNull();
+    expect(status.querySelector('[data-testid="runtime-chat-notice"]')).toBeNull();
     expect(editor.value).toBe(composed);
     expect(host.textContent).toContain(growing);
     expect([...host.querySelectorAll('[data-testid="chat-message"]')].filter(row => row.textContent?.includes(growing))).toHaveLength(1);

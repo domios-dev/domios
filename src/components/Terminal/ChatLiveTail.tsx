@@ -4,6 +4,7 @@ import { t } from "../../i18n";
 import { usePrefersReducedMotion } from "../brand/usePrefersReducedMotion";
 import { liveTurnElapsedText, type ChatTurnTailView } from "./chatTurnTailModel";
 import { useChatTurnTailView } from "./useChatTurnTail";
+import { useChatBlockActivity } from "../../../packages/chat-ui/src/blocks/liveBinding";
 
 export function liveCompactionLabel(startedAtMs: number | null, now: number): string {
   const minutes = startedAtMs === null ? 0 : Math.max(0, Math.floor((now - startedAtMs) / 60_000));
@@ -11,7 +12,8 @@ export function liveCompactionLabel(startedAtMs: number | null, now: number): st
 }
 
 const CompactionLabel = memo(function CompactionLabel({ startedAtMs }: { startedAtMs: number | null }) {
-  const now = useVisibleSecondClock(true);
+  const active = useChatBlockActivity();
+  const now = useVisibleSecondClock(active);
   return <>{liveCompactionLabel(startedAtMs, now)}</>;
 });
 
@@ -25,7 +27,8 @@ export const LiveTurnElapsed = memo(function LiveTurnElapsed({
   fixed?: boolean;
 }) {
   const validStart = startedAtMs !== null && Number.isFinite(startedAtMs) && startedAtMs >= 0;
-  const now = useVisibleSecondClock(validStart);
+  const active = useChatBlockActivity();
+  const now = useVisibleSecondClock(active && validStart);
   const elapsed = !validStart ? 0 : Math.max(0, Math.floor((now - startedAtMs) / 1000));
   const text = fixed
     ? !validStart ? "" : [Math.floor(elapsed / 3600), Math.floor(elapsed / 60) % 60, elapsed % 60].map(value => String(value).padStart(2, "0")).join(":")
