@@ -7,6 +7,24 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.25.4]
+
+### Highlights
+
+- Messages between agents always arrive folded, also with pictures, files or questions. You open the ones you want, and they stay as you left them. The folded line shows when something failed, waits, needs your answer, or holds pictures.
+- Everything in a chat shares one set of lines: answers, commands, file changes, agent messages, the queue and the input field. On the phone too.
+- The plan in the sidebar shows every stage: to do, in progress, blocked, in review and done. Point at a stage to read its name and count.
+
+### Fixed
+
+- An update goes on when a build is running in a tab you agreed to stop. If it cannot go on, it names the tab and says what to do.
+- On a Mac where Domios may not replace itself, the update says that an administrator has to do it. The old version keeps running.
+- When two agents ask you something, answering one leaves the other question open.
+- A message that starts with a number or a version no longer loses it in the folded line.
+- Text sent from a file in another Windows encoding arrives readable.
+- Clicking a greyed-out chat of an offline computer says why it cannot open.
+- Month names in the yearly usage chart no longer overlap on narrow screens.
+
 ## [1.25.3]
 
 ### Highlights
