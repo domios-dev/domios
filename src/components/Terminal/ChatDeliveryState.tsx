@@ -1,3 +1,4 @@
+import { deliveryReasonBelow } from "./chatPendingPresentation";
 import { useRef, useState } from "react";
 import { describeError, isAuthoredCause, parseMissingFolderFailure } from "../../lib/describeError";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
@@ -177,13 +178,14 @@ export function ChatDeliveryState({ state, error, pendingReason, systemSend = fa
       { label: refusalMarker === KEPT_BY_AGENT || refusalMarker === MAY_HAVE_READ ? t(RESEND_MAY_REPEAT) : t(EDIT_AND_RESEND), run: state === "uncertain" ? onEdit : undefined },
       { label: t("Remove"), run: onRemove }].filter(action => action.run)
     : [];
+  const reasonBelow = Boolean(waitingLabel) && deliveryReasonBelow(state, pendingReason, queuedBehindTurn);
   return <span role="status" aria-live="polite" aria-label={label}
-    className={inline ? "ct-delivery ct-delivery--inline" : "ct-delivery"} data-state={state} title={label}>
+    className={`ct-delivery${inline ? " ct-delivery--inline" : ""}${reasonBelow ? " ct-delivery--below" : ""}`} data-state={state} title={label}>
     {/* Every state is just the dot, with the reason in its tooltip; when something needs the person (failed /
         uncertain) the dot opens a small menu with the actions, inline in a notice header as well as under a bubble. */}
     {actions.length > 0 ? <DeliveryActions key={state} label={label} actions={actions} />
       : <span className="ct-delivery__dot" aria-hidden="true" />}
-    {limitLabel && <span>{limitLabel}</span>}
+    {reasonBelow && waitingLabel && <span className="ct-delivery__reason">{waitingLabel}</span>}
   </span>;
 }
 

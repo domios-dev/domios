@@ -1,3 +1,4 @@
+import { readFilePaths } from "./ReadCard";
 import { ReportCommandMember } from "../codeterm/ReportPresentationScope";
 import { t, tp, toolCallDisplaySummaryLine, type ToolEvent } from "@codeterm/chat-core";
 import { ChevronRight } from "lucide-react";
@@ -67,8 +68,11 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
   const count = toolRun.members.length;
   const visual = toolEventVisual(toolRun.members[0]);
   const commandRun = toolRun.kind === "command";
-  const displayName = commandRun ? t(visual.label) : toolRun.toolName;
-  const heading = commandRun ? tp("{count} command", "{count} commands", count) : `${displayName} × ${count}`;
+  const readPaths = toolRun.kind === "read" ? toolRun.members.map(readFilePaths) : [];
+  const fileReadRun = readPaths.length > 0 && readPaths.every(paths => paths.length > 0)
+    && toolRun.members.every(member => /^(?:read|read_file|read_text_file|read_multiple_files)$/i.test(member.message.toolName ?? ""));
+  const displayName = commandRun || toolRun.kind === "read" ? t(visual.label) : toolRun.toolName;
+  const heading = commandRun ? tp("{count} command", "{count} commands", count) : fileReadRun ? tp("Read {count} file", "Read {count} files", new Set(readPaths.flat()).size) : `${displayName} × ${count}`;
   const subject = commandRun ? toolCallDisplaySummaryLine(toolRun.members[0]) : undefined;
   const Glyph = visual.glyph;
   const quietIcon = toolRun.kind === "read" || toolRun.kind === "search" || toolRun.kind === "generic" || toolRun.kind === "fetch";
@@ -151,8 +155,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
             </span>
             <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden text-[12.5px]" style={{ fontFamily: "var(--ct-font-ui)" }}>
               <span data-testid="chat-tool-run-title" className={`flex items-baseline font-medium ${commandRun ? "shrink-0" : "min-w-0"}`} style={{ color: "var(--ct-fg)" }}>
-                <span className="min-w-0 truncate">{commandRun ? heading : displayName}</span>
-                {!commandRun && <span className="shrink-0 whitespace-pre" style={{ color: "var(--ct-muted-fg)" }}>{` × ${count}`}</span>}
+                <span className="min-w-0 truncate">{heading}</span>
               </span>
               {!expanded && !liveMember && subject && (
                 <span data-testid="chat-tool-run-subject" title={subject} className={`min-w-0 flex-1 truncate${!toolRun.members[0].description ? " font-mono" : ""}`} style={{ color: "var(--ct-muted-fg)" }}>{subject}</span>

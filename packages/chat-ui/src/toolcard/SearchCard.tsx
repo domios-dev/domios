@@ -7,7 +7,7 @@ import { searchModel } from "./searchModel";
 
 export function SearchCard({ event, expanded, onToggle }: { event: ToolEvent; expanded: boolean; onToggle: () => void }) {
   const result = searchModel(event);
-  return <ToolCardFrame event={event} expanded={expanded} onToggle={onToggle} title={result.title} summary={result.subject} chips={<span data-testid="toolcard-search-counts" className="ct-search-counts shrink-0 font-mono text-[10px]" style={{ color: "var(--ct-muted-fg)" }}><CardFacts full={result.counts} brief={result.fact} /></span>}>
+  return <ToolCardFrame event={event} expanded={expanded} onToggle={onToggle} title={result.title} summary={result.subject} chips={<span data-testid="toolcard-search-counts" className="ct-search-counts shrink-0 text-[10px]" style={{ color: "var(--ct-muted-fg)", fontFamily: "var(--ct-font-ui)" }}><CardFacts full={result.counts} brief={result.fact} /></span>}>
     <SearchDetail event={event} />
   </ToolCardFrame>;
 }
