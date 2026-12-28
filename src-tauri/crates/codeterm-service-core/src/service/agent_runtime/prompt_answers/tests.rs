@@ -805,6 +805,38 @@ fn answered_elicitation_never_stores_a_secret_or_a_cancelled_answer() {
         assert!(!serde_json::to_string(&rows)
             .unwrap()
             .contains("opaque-secret-value"));
+        ask_with(
+            svc,
+            &session,
+            "form",
+            serde_json::json!({"mode":"form","message":"Configure target","fields":[
+                {"name":"retries","title":"Retries","type":"integer"},
+                {"name":"password","title":"Token","type":"string","format":"password"}
+            ]}),
+        );
+        let reply =
+            r#"{"action":"accept","content":{"retries":3,"password":"opaque-form-secret"}}"#;
+        assert!(matches!(
+            respond(svc, &tab, reply, None).await.unwrap().unwrap(),
+            RespondPromptOutcome::Structured
+        ));
+        let rows = session.cache.lock().snapshot();
+        let form = rows
+            .iter()
+            .filter(|row| row.id.starts_with("answered-question:"))
+            .last()
+            .unwrap();
+        assert_eq!(
+            form.tool_input.as_ref().unwrap()["answers"]["Configure target · Retries"],
+            "3"
+        );
+        assert_eq!(
+            form.tool_input.as_ref().unwrap()["answers"]["Configure target · Token"],
+            "Hidden answer"
+        );
+        assert!(!serde_json::to_string(&rows)
+            .unwrap()
+            .contains("opaque-form-secret"));
         let context = session.context.lock().clone();
         let detail = serde_json::json!({"elicitation":{"mode":"questions","questions":[{"id":"q","question":"Which?"}]}});
         answered::record(
@@ -825,7 +857,7 @@ fn answered_elicitation_never_stores_a_secret_or_a_cancelled_answer() {
                 .iter()
                 .filter(|row| row.id.starts_with("answered-question:"))
                 .count(),
-            1
+            2
         );
     });
 }
