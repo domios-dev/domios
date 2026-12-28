@@ -58,7 +58,7 @@ test("chatBackend exec tool_call renders command card and attached result", asyn
     assert(host.querySelector('[data-testid="chat-tool-call"]'), "expected command card");
     const commandCard = host.querySelector('[data-testid="chat-tool-call"]') as HTMLElement;
     assert(commandCard.querySelector("svg"), "command card should render its glyph");
-    assert(commandCard.textContent?.includes("command"), "command card should render its label");
+    assert(commandCard.querySelector('[data-testid="toolcard-summary"]')?.textContent === "npm test -- --runInBand", "command card should render its own command as the visible subject");
     assertIncludes(host, "npm test -- --runInBand", "exec card command");
     assert(!commandCard.querySelector('[data-testid="toolcard-result"]'), "collapsed exec card hides result body");
     const expandDetails = commandCard.querySelector<HTMLButtonElement>('[aria-label="Show full command"]');
@@ -154,7 +154,7 @@ test("shell transcript exposes stable tool-call markers while hiding attached re
     const run = host.querySelector('[data-testid="chat-tool-run"]');
     assert(run !== null, "consecutive shell tool_calls collapse into a chat-tool-run card");
     assert(host.querySelectorAll('[data-testid="chat-tool-run"]').length === 1, "expected one folded run for consecutive shell tool_calls");
-    assertIncludes(host, "command", "folded shell tool run title");
+    assert(run!.querySelector('[data-testid="chat-tool-run-title"]')?.textContent === "echo ok", "folded shell tool run keeps its first command as the visible subject");
     const runMenu = await openMessageMenu(run!);
     assertIncludes(runMenu, "2 failed", "folded run surfaces the exact failed call count one tap away");
     assert(run!.querySelector('[data-message-menu-trigger]')?.getAttribute("aria-label")?.includes("2 failed"), "folded failure count stays accessible without opening");
@@ -437,7 +437,8 @@ test("codex sparse tool_call rows between exec commands do not render ghost butt
   try {
     const runs = Array.from(host.querySelectorAll('[data-testid="chat-tool-run"]'));
     assert(runs.length === 1, `only the two real codex exec rows should fold into one command run (${runs.length})`);
-    assertIncludes(host, "command", "folded codex exec run label");
+    assert(runs[0].querySelector('[data-testid="chat-tool-run-title"]')?.textContent === "npm test", "folded codex exec run keeps its first command as the visible subject");
+    assert(runs[0].getAttribute("aria-label") === "2 commands", "folded codex exec run exposes its exact command count");
     assertIncludes(host, "npm test", "first codex exec command");
     assertIncludes(host, "npm run build", "second codex exec command");
     const members = Array.from(host.querySelectorAll('[data-testid="chat-tool-run-member"]'));
