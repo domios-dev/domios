@@ -46,7 +46,7 @@ export interface ChatTurnTailInput {
   /** Currently streaming tail row id (from streamingMessageId). */
   streamingId?: string | null;
   /** Runtime state for active_turn_started_at_ms and degraded/unloaded guard. */
-  runtimeState?: Pick<AgentRuntimeState, "state" | "active_turn_started_at_ms"> | null;
+  runtimeState?: Pick<AgentRuntimeState, "state" | "active_turn_started_at_ms" | "compaction"> | null;
   /** Detached background work items — never treated as the foreground turn action. */
   backgroundWorkItems?: readonly ComposerBackgroundWorkItem[];
   /** Queued (not-yet-delivered) user row ids at the tail, excluded from the current turn boundary. */
@@ -483,13 +483,20 @@ export function projectChatTurnTail(input: ChatTurnTailInput): ChatTurnTailCandi
     const text = t("Sending", undefined, "live");
     return { kind: "sending", turnKey: `${sessionKey}|sending`, text, fullText: text, shimmer: true, tone: "muted", startedAtMs: null, revealMessageId: null };
   }
+  const compaction = runtimeState?.state === "loaded" ? runtimeState.compaction : null;
+  if (compaction) {
+    const text = t("Compacting the conversation…");
+    return { kind: "compacting", turnKey: `${sessionKey}|compaction|${compaction.generation}`, text, fullText: text, shimmer: true, tone: "muted", startedAtMs: compaction.started_at, revealMessageId: null };
+  }
   if (activity.kind !== "working") return null;
 
   // 1. Compacting context
-  if (activity.phase === "compacting") {
-    const text = t("Compacting context", undefined, "live");
-    return { kind: "compacting", turnKey, text, fullText: text, shimmer: true, tone: "muted", startedAtMs, revealMessageId: null };
+  if (activity.phase === "compacting" && (!runtimeState || !Object.hasOwn(runtimeState, "compaction"))) {
+    const text = t("Compacting the conversation…");
+    return { kind: "compacting", turnKey, text, fullText: text, shimmer: true, tone: "muted", startedAtMs: null, revealMessageId: null };
   }
+
+  if (activity.phase === "compacting") return null;
 
   // 2. Provider retry (warning colour, no shimmer)
   if (!activity.genericWork) {

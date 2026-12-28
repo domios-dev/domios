@@ -1181,6 +1181,8 @@
     "Content to write": "Текст для записи",
     "Context": "Контекст",
     "Context cleared. The messages above stay here, but the agent no longer sees them.": "Контекст очищен. Сообщения выше остаются здесь, но агент их больше не видит.",
+    "Compacting the conversation…": "Сжимаю разговор…",
+    "Compacting the conversation, {minutes} min": "Сжимаю разговор, {minutes} мин",
     "Context compacted": "Контекст сжат",
     "Context compaction could not finish. Try again in a moment.": "Не удалось завершить сжатие контекста. Попробуйте снова чуть позже.",
     "Context compaction failed": "Не удалось сжать контекст",

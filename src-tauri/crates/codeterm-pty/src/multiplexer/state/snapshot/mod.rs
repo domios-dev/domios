@@ -207,6 +207,7 @@ impl MultiplexerState {
                     agent_runtime_state: p.agent_runtime_state.clone().map(|mut state| {
                         if let Some(fields) = state.as_object_mut() {
                             fields.remove("backgroundProcesses");
+                            fields.remove("compaction");
                         }
                         state
                     }),

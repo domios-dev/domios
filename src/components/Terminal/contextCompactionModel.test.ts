@@ -22,10 +22,10 @@ test("cached completed compactions do not populate an empty transcript", () => {
   assert.deepEqual(projectCompactionRows([], history), []);
 });
 
-test("compaction starts once, remains last while running, and settles at its last anchor", () => {
+test("legacy observation stays out of the transcript while running and settles at its last anchor", () => {
   const started = observeCompaction(emptyCompactionHistory, start);
   assert.equal(observeCompaction(started, { ...start, id: "duplicate" }), started);
-  assert.deepEqual(projectCompactionRows(rows, started).map((row) => row.id), ["a", "b", "compact-1"]);
+  assert.deepEqual(projectCompactionRows(rows, started).map((row) => row.id), ["a", "b"]);
   const advanced = observeCompaction(started, { ...start, afterId: "b" });
   const finished = observeCompaction(advanced, { ...start, phase: "other", at: start.at + 2000, afterId: "b" });
   assert.deepEqual(finished.rows[0], { id: "compact-1", afterId: "b", startedAt: start.at, endedAt: start.at + 2000, state: "completed" });
@@ -41,13 +41,13 @@ test("unknown state does not end compaction, errors do, and repeated failures ar
   assert.equal(reconcileCompactionRows(failed, [{ id: "provider", type: "system", content: "", timelineMarker: { kind: "context_compaction" } }], start.at + 30), failed);
 });
 
-test("provider completion replaces its running row once without moving its identity", () => {
+test("provider completion keeps its own identity without a synthetic duplicate", () => {
   const started = observeCompaction(emptyCompactionHistory, start);
   const messages: NormalizedChatMessage[] = [rows[0], { id: "provider", type: "system", content: "", timelineMarker: { kind: "context_compaction" } }, rows[1]];
   const completed = reconcileCompactionRows(started, messages, start.at + 500);
   assert.equal(completed.rows[0].state, "completed");
   assert.equal(completed.rows[0].providerRowId, "provider");
-  assert.deepEqual(projectCompactionRows(messages, completed).map((row) => row.id), ["a", "compact-1", "b"]);
+  assert.deepEqual(projectCompactionRows(messages, completed).map((row) => row.id), ["a", "provider", "b"]);
   assert.equal(reconcileCompactionRows(completed, messages, start.at + 900), completed);
   assert.equal(observeCompaction(completed, start), completed);
 });
@@ -60,9 +60,10 @@ test("reload deduplicates active and completed rows before accepting phase obser
   };
   const first = createCompactionStore(persistence, () => start.at, () => "stable");
   await first.observe("own-session", "compacting", "a");
+  assert.equal(saved.get("own-session")?.rows.length, 0);
   const restored = createCompactionStore(persistence, () => start.at + 100, () => "duplicate");
   await restored.observe("own-session", "compacting", "a");
-  assert.deepEqual(restored.get("own-session").rows.map((row) => row.id), ["stable"]);
+  assert.deepEqual(restored.get("own-session").rows.map((row) => row.id), ["duplicate"]);
   await restored.observe("own-session", "other", "a");
   const reopened = createCompactionStore(persistence);
   await reopened.hydrate("own-session");
@@ -85,8 +86,8 @@ test("distinct compactions remain distinct even without intervening messages", (
   history = observeCompaction(history, { ...start, phase: "other", at: start.at + 10 });
   history = observeCompaction(history, { ...start, id: "compact-2", at: start.at + 20 });
   const projected = projectCompactionRows([rows[0]], history);
-  assert.deepEqual(projected.map((row) => row.id), ["a", "compact-1", "compact-2"]);
-  assert.equal(reduceToolEvents(projected).length, 3);
+  assert.deepEqual(projected.map((row) => row.id), ["a", "compact-1"]);
+  assert.equal(reduceToolEvents(projected).length, 2);
 });
 
 test("a paged window cannot move a historical marker into an unrelated older or newer page", () => {
@@ -107,7 +108,7 @@ test("a completed observation ignores a tail anchor newer than the compaction", 
   const newer = { ...rows[1], timestamp: String(start.at + 60_000) };
   const running = observeCompaction(emptyCompactionHistory, start);
   const history = observeCompaction(running, { ...start, afterId: newer.id, phase: "other", at: start.at + 1000 });
-  assert.deepEqual(projectCompactionRows([before, newer], running).map(row => row.id), ["a", "b", "compact-1"]);
+  assert.deepEqual(projectCompactionRows([before, newer], running).map(row => row.id), ["a", "b"]);
   assert.deepEqual(projectCompactionRows([before, newer], history).map(row => row.id), ["a", "compact-1", "b"]);
   assert.deepEqual(projectCompactionRows([newer], history), [newer]);
 });
@@ -139,7 +140,7 @@ test("reconciled provider compaction keeps /compact before the marker and preser
   ];
   const completed = reconcileCompactionRows(started, messages, start.at + 50);
   const projected = projectCompactionRows(messages, completed);
-  assert.deepEqual(projected.map((row) => row.id), ["a", "compact-cmd", "compact-1"]);
+  assert.deepEqual(projected.map((row) => row.id), ["a", "compact-cmd", "provider-cmp"]);
   assert.equal(projected[2].isCompactSummary, true);
   assert.equal(projected[2].collapsed, true);
   assert.equal(projected[2].content, "Summary carried by provider.");
@@ -162,4 +163,46 @@ test("interrupted compaction maps to cancelled and removes the running divider i
   assert.deepEqual(cancelled.rows, []);
   assert.deepEqual(projectCompactionRows(rows, cancelled).map((row) => row.id), ["a", "b"]);
   assert.equal(observeCompaction(cancelled, { ...start, phase: "cancelled", at: start.at + 500 }), cancelled);
+});
+
+test("late provider boundaries replace completed and failed fallbacks regardless of peer clock", () => {
+  for (const phase of ["other", "failed"] as const) {
+    const history = observeCompaction(observeCompaction(emptyCompactionHistory, start),
+      { ...start, phase, at: start.at + 180_000 });
+    for (const timestamp of [start.at + 196_000, start.at + 3_600_000, start.at - 3_600_000]) {
+      const boundary: NormalizedChatMessage = { id: "late-provider", type: "system", content: "Opaque summary.",
+        timestamp: String(timestamp), isCompactSummary: true, timelineMarker: { kind: "context_compaction" } };
+      const messages = [rows[0], boundary, rows[1]];
+      const reconciled = reconcileCompactionRows(history, messages, start.at + 200_000);
+      assert.equal(reconciled.rows[0].providerRowId, boundary.id);
+      assert.deepEqual(projectCompactionRows(messages, reconciled), messages);
+      assert.deepEqual(projectCompactionRows(messages, history), messages);
+    }
+  }
+});
+
+test("ordered provider boundaries keep consecutive compactions distinct and paged anchors local", () => {
+  const boundary = (id: string): NormalizedChatMessage => ({ id, type: "system", content: id,
+    timestamp: String(start.at + 196_000), timelineMarker: { kind: "context_compaction" } });
+  const first = boundary("first-provider");
+  const second = boundary("second-provider");
+  for (const sharedAnchor of [false, true]) {
+    const history: CompactionHistory = { compacting: false, rows: [
+      { id: "first-fallback", afterId: "a", startedAt: start.at, endedAt: start.at + 180_000, state: "failed" },
+      { id: "second-fallback", afterId: sharedAnchor ? "a" : "b", startedAt: start.at + 181_000, endedAt: start.at + 190_000, state: "completed" },
+    ] };
+    const messages = sharedAnchor ? [rows[0], first, second, rows[1]] : [rows[0], first, rows[1], second];
+    const reconciled = reconcileCompactionRows(history, messages, start.at + 200_000);
+    assert.deepEqual(reconciled.rows.map(row => row.providerRowId), [first.id, second.id]);
+    assert.deepEqual(projectCompactionRows(messages, history), messages);
+    assert.deepEqual(projectCompactionRows([rows[0], first], reconciled), [rows[0], first]);
+    assert.deepEqual(projectCompactionRows([rows[sharedAnchor ? 0 : 1], second], reconciled), [rows[sharedAnchor ? 0 : 1], second]);
+    if (sharedAnchor) {
+      assert.deepEqual(projectCompactionRows([rows[0], first], history).map(row => row.id), ["a", first.id, "second-fallback"]);
+    }
+    if (!sharedAnchor) {
+      assert.deepEqual(projectCompactionRows([rows[1], second], history), [rows[1], second]);
+      assert.equal(reconcileCompactionRows(history, [rows[0], rows[1], second], start.at + 200_000).rows[0].providerRowId, undefined);
+    }
+  }
 });
