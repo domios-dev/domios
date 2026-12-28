@@ -8,6 +8,10 @@ fn refusals_name_a_reason_without_leaking_details() {
         ("Local preview path must be absolute", "preview_bad_path"),
         ("Preview path is private", "preview_private"),
         (
+            "Unable to open preview file: gone (os error 2)",
+            "preview_missing",
+        ),
+        (
             "Unable to resolve preview file: gone (os error 2)",
             "preview_missing",
         ),

@@ -36,13 +36,13 @@ const renders = new Map<string, number>();
 
 function Card({ id, joins = true }: { id: string; joins?: boolean }) {
   renders.set(id, (renders.get(id) ?? 0) + 1);
-  const row = useRowMenu(id, [], joins);
+  const row = useRowMenu(id, joins);
   return <span data-card={id} data-speaks={row ? "yes" : "no"} />;
 }
 
 describe("joining a card to its row", () => {
   it("claims without changing the row's context, and hands the row to the next card when the owner leaves", async () => {
-    const bridge: MessageMenuBridge = { owner: createRowMenuOwner(), publish: () => {}, messageItems: () => [] };
+    const bridge: MessageMenuBridge = { owner: createRowMenuOwner(), messageItems: () => [] };
     renders.clear();
     host = document.createElement("div");
     document.body.append(host);

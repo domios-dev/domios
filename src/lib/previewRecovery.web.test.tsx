@@ -122,7 +122,7 @@ it.each([
   ["preview_too_large", "Preview exceeds 10485760 bytes", /too large.*10 MB/],
   ["preview_too_large", "Preview exceeds 100000000 pixels", /too large.*100 megapixels/],
   ["preview_unshared", "Preview unavailable", /No message here grants this file/],
-  ["preview_bad_path", "Preview unavailable", /not a plain path/],
+  ["preview_bad_path", "Preview unavailable", /network and device paths are not allowed/],
   ["preview_private", "Preview unavailable", /private/],
   ["preview_unsupported", "Preview unavailable", /format/],
 ])("explains %s in plain words", (code, message, expected) => {

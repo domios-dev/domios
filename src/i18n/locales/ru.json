@@ -1,5 +1,6 @@
 {
   "strings": {
+    "Only files on a local disk can be previewed; network and device paths are not allowed.": "Можно просматривать только файлы на локальном диске; сетевые пути и пути к устройствам недоступны.",
     "The provider is still signed out. Start again.": "Провайдер пока не подтвердил вход. Начните заново.",
     "Finish signing in in the agent's sign-in window, then return here.": "Завершите вход в окне агента и вернитесь сюда.",
     "Sign-in runtime unavailable. Start again.": "Не удалось открыть вход. Начните заново.",

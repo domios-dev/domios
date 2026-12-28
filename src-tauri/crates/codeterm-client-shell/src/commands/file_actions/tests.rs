@@ -1,6 +1,23 @@
 use std::path::Path;
 
-use super::{linux_show_items_args, windows_select_raw_arg};
+use super::{linux_show_items_args, reveal_disk_path, windows_select_raw_arg};
+
+#[test]
+fn reveal_interprets_a_drive_slash_on_its_own_host_and_preserves_percent_names() {
+    let raw = "/B:/results/report%20final.png";
+    assert_eq!(
+        reveal_disk_path(raw),
+        if cfg!(windows) {
+            "B:/results/report%20final.png"
+        } else {
+            raw
+        }
+    );
+    assert_eq!(
+        reveal_disk_path("B:/results/100%.png"),
+        "B:/results/100%.png"
+    );
+}
 
 #[test]
 fn windows_select_strips_verbatim_prefix_and_quotes_spaces() {

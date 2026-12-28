@@ -320,6 +320,33 @@ impl Fixture {
         .await
     }
 
+    pub fn tab_auth(&self, tab: &str) -> String {
+        self.state
+            .svc
+            .mux
+            .write()
+            .get_tab_mut(tab)
+            .unwrap()
+            .session_binding_nonce = Some("preview-nonce".into());
+        format!(
+            "Bearer {}",
+            self.state
+                .svc
+                .mint_tab_credential(tab, "preview-nonce")
+                .unwrap()
+        )
+    }
+
+    pub async fn read_as_tab(&self, tab: &str, path: &Path, kind: &str) -> Response {
+        self.post(
+            tab,
+            "read",
+            serde_json::json!({"path":path,"kind":kind}),
+            Some(&self.tab_auth(tab)),
+        )
+        .await
+    }
+
     pub(super) async fn send(
         &self,
         sender: &str,

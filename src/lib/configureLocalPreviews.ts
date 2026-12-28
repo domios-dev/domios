@@ -34,7 +34,7 @@ const REFUSAL_MESSAGES: Record<string, string> = {
   preview_missing: msg("This file does not exist. It may have been moved or deleted."),
   preview_empty: msg("This file is empty."),
   preview_unshared: msg("No message here grants this file. Messages from other agents grant pictures only."),
-  preview_bad_path: msg("This is not a plain path on this machine's disk, so chats do not show it."),
+  preview_bad_path: msg("Only files on a local disk can be previewed; network and device paths are not allowed."),
   preview_private: msg("This file is private, so chats do not show it."),
   preview_linked: msg("This path goes through a link, so chats do not show it."),
   preview_unsupported: msg("This file cannot be previewed. Its format is not supported or it is damaged."),

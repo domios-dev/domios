@@ -1,5 +1,6 @@
 import { t } from "@codeterm/chat-core";
-import { ArrowDownLeft, ArrowUpRight, ChevronRight } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
+import type { MessageMarkerState } from "../MessageMarker";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChatCardMenu } from "../ChatCardMenu";
 import type { ChatCardMenuItem } from "../blocks/ChatBlockHost";
@@ -7,7 +8,8 @@ import { CHAT_DISCLOSURE_READY, CHAT_DISCLOSURE_REMOVED, CHAT_DISCLOSURE_REVEAL,
 import "./communicationRow.css";
 
 export function CommunicationRow({ name, kind, label, preview, outgoing, expanded, onToggle, status, children, attachments,
-  details, footer, menu, notice, testId, headerTestId, toolStatus }: {
+  details, footer, menu, notice, marker, testId, headerTestId, toolStatus }: {
+  marker?: MessageMarkerState;
   name: ReactNode; kind?: "received" | "sent" | "report"; label: string; preview: string; outgoing?: boolean; expanded: boolean;
   onToggle: () => void; status?: ReactNode; children: ReactNode; details?: ReactNode; footer?: ReactNode;
   menu?: readonly ChatCardMenuItem[]; testId?: string; headerTestId?: string;
@@ -36,7 +38,8 @@ export function CommunicationRow({ name, kind, label, preview, outgoing, expande
     return () => { if (disclosure && !disclosure.isConnected) signalChatDisclosure(disclosure, CHAT_DISCLOSURE_REMOVED); };
   }, []);
   const Icon = outgoing ? ArrowUpRight : ArrowDownLeft;
-  return <section role="group" className="ct-communication" data-testid={testId} data-tool-status={toolStatus} data-communication-kind={kind ?? (outgoing ? "sent" : "received")} aria-label={label}>
+  return <section role="group" className="ct-communication" data-testid={testId} data-marker-state={marker?.state} data-tool-status={toolStatus} data-communication-kind={kind ?? (outgoing ? "sent" : "received")} aria-label={label}>
+    <span className="sr-only" role="status" aria-live="polite">{marker?.label}</span>
     <details ref={disclosureRef} open={open} data-chat-disclosure data-chat-disclosure-managed>
       <summary className="ct-communication__head" data-testid={headerTestId} role="button" aria-label={label} aria-expanded={open} aria-controls={regionId} aria-describedby={`${regionId}-name ${regionId}-preview`} onClick={(event) => {
         const target = event.target as Element;
@@ -49,11 +52,10 @@ export function CommunicationRow({ name, kind, label, preview, outgoing, expande
         <Icon size={14} aria-hidden className="ct-communication__direction" />
         <span id={`${regionId}-name`} className="ct-communication__name" title={typeof name === "string" ? name : undefined}>{name}</span>
         <span className="ct-communication__content">
-          {status && <span className="ct-communication__status">{status}</span>}
           <span id={`${regionId}-preview`} className="ct-communication__preview">{preview}</span>
         </span>
-        <span className="ct-communication__attachments">{attachments}{menu?.length ? <ChatCardMenu joinRow label={t("Message actions")} items={menu} /> : null}</span>
-        <ChevronRight size={12} aria-hidden className="ct-communication__chevron" />
+        <span className="ct-communication__attachments">{attachments}</span>
+        <span className="ct-communication__marker"><ChatCardMenu joinRow fallback label={t("Message actions")} marker={marker ?? (status ? { state: "waiting", label, content: status } : undefined)} items={menu ?? []} /></span>
       </summary>
       <div id={regionId} role="region" aria-label={label} className="ct-communication__body">
         {open && <>
@@ -63,6 +65,6 @@ export function CommunicationRow({ name, kind, label, preview, outgoing, expande
         </>}
       </div>
     </details>
-    {notice && <div className="ct-communication__body">{notice}</div>}
+    {notice && open && <div className="ct-communication__body">{notice}</div>}
   </section>;
 }

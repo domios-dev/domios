@@ -24,6 +24,7 @@ lives in `git log` with no aggregated narrative.
 - Text sent from a file in another Windows encoding arrives readable.
 - Clicking a greyed-out chat of an offline computer says why it cannot open.
 - Month names in the yearly usage chart no longer overlap on narrow screens.
+- The switches for Neighborhood and Mesh at the bottom of the sidebar say "off" and "on" again.
 
 ## [1.25.3]
 

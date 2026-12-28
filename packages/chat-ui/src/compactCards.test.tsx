@@ -47,7 +47,7 @@ async function mount(phone: boolean, content: React.ReactNode) {
   await act(async () => root!.render(<Surface><ChatBlockHostProvider value={{ renderMenu: renderChatCardMenu, askAbout: () => {} }}>{content}</ChatBlockHostProvider></Surface>));
 }
 
-const labelled = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+const labelled = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`);
 const readerOpeners = () => host.querySelectorAll('button[aria-label^="Open full screen:"]');
 
 async function menu(label: string): Promise<string[]> {
@@ -133,24 +133,17 @@ describe("chat boxes on a phone", () => {
   });
 });
 
-describe("chat boxes on desktop are unchanged", () => {
-  it("keeps the full-screen icon, chevron and facts beside the menu", async () => {
-    await mount(false, <>
-      <ThoughtLine text={"A long thought.\n".repeat(12)} />
-      <InteractiveGroup />
-      <InteractiveSearch />
-    </>);
+describe("chat boxes on desktop share their state and action target", () => {
+  it("keeps reader access in the command marker and preserves the explicit disclosure", async () => {
+    await mount(false, <><ThoughtLine text={"A long thought.\\n".repeat(12)} /><InteractiveGroup /><InteractiveSearch /></>);
     expect(labelled("Open full screen: Thinking")).not.toBeNull();
-    expect(labelled("Actions for Thinking")).toBeNull();
-    expect(labelled("Open full screen: Inspect the repo")).not.toBeNull();
-    expect(labelled("Expand command group")).not.toBeNull();
-    expect(host.querySelector('[data-testid="toolcard-duration"]')).toBeNull();
+    expect(labelled("Open full screen: Inspect the repo")).toBeNull();
+    expect(labelled("Expand command group")).toBeNull();
+    expect(labelled("Show commands in Inspect the repo")).not.toBeNull();
     expect(host.querySelector('[data-testid="toolcard-search-counts"]')?.textContent).toBe("10 matches · 2 files");
-    await act(async () => host.querySelector<HTMLButtonElement>('.ct-thought-row button')!.click());
-    expect(labelled("Open full screen: Thinking")).not.toBeNull();
-    await act(async () => labelled("Expand command group")!.click());
-    expect(labelled("Open full screen: Inspect the repo")).not.toBeNull();
     expect(await menu("Actions for Inspect the repo")).toEqual(["Open full screen", "Details"]);
+    await choose("Open full screen");
+    expect(dialog("Inspect the repo")?.textContent).toContain("git status");
   });
 });
 
@@ -190,7 +183,8 @@ describe("grouped edit run cards", () => {
     await act(async () => root!.render(<Surface><ChatBlockHostProvider value={{ renderMenu: renderChatCardMenu, askAbout: () => {} }}><EditRunCard event={residual} expanded={false} onToggle={() => {}} /></ChatBlockHostProvider></Surface>));
     expect(host.querySelector('[data-testid="chat-edit-run"]')).toBe(card);
     expect(card.firstElementChild!.className).toBe(heightClass);
-    expect(host.querySelector('[data-testid="chat-edit-run-title"]')?.textContent).toBe("Changed 13 files");
+    expect(host.querySelector('[data-testid="chat-edit-run-title"]')?.textContent).toBe("File changes");
+    expect(host.querySelector('[aria-label="13 file changes"]')?.textContent).toBe("13");
     const grown = summary([{ ...snapshot, toolStatus: "running", fileDiffs: [...diffs, modifyDiff("r2/another.ts", "a", "b")] }]);
     await act(async () => root!.render(<Surface><ChatBlockHostProvider value={{ renderMenu: renderChatCardMenu, askAbout: () => {} }}><EditRunCard event={grown} expanded={false} onToggle={() => {}} /></ChatBlockHostProvider></Surface>));
     expect(card.firstElementChild!.className).toBe(heightClass);
@@ -232,13 +226,13 @@ describe("grouped edit run cards", () => {
 
     const card = host.querySelector('[data-testid="chat-edit-run"]')!;
     expect(card.getAttribute("aria-label")).toBe("Edited 4 files, +5 −5");
-    expect(host.querySelector('[data-testid="chat-edit-run-title"]')?.textContent).toBe("Edited 4 files");
+    expect(host.querySelector('[data-testid="chat-edit-run-title"]')?.textContent).toBe("File changes");
     expect(host.querySelector('[data-testid="chat-edit-run-files"]')?.getAttribute("aria-label")).toBe("5 file changes");
     expect(host.querySelector('[data-testid="chat-edit-run-more"]')?.textContent).toContain("Show all 2 remaining files");
     expect(host.querySelectorAll('[data-testid="toolcard-result"]')).toHaveLength(0);
 
     await act(async () => root!.render(<Surface><ChatBlockHostProvider value={{ renderMenu: renderChatCardMenu, askAbout: () => {} }}><EditRunCard event={runEvent} expanded onToggle={() => {}} /></ChatBlockHostProvider></Surface>));
-    expect(host.querySelector('[data-testid="chat-edit-run-title"]')?.textContent).toBe("Edited 4 files");
+    expect(host.querySelector('[data-testid="chat-edit-run-title"]')?.textContent).toBe("File changes");
     expect(host.querySelectorAll('[data-testid="chat-edit-run-file"]')).toHaveLength(5);
   });
 

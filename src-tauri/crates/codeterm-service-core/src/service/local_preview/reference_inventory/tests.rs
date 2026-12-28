@@ -162,7 +162,7 @@ fn historical_reference_previews_beyond_tail_and_warm_reads_never_parse() {
     assert!(super::super::read(
         &fixture.service,
         &tab,
-        super::super::OwnFiles::Open,
+        super::super::OwnFiles::Itself,
         &[],
         historical.to_str().unwrap(),
         "image"
@@ -174,7 +174,7 @@ fn historical_reference_previews_beyond_tail_and_warm_reads_never_parse() {
         super::super::read(
             &fixture.service,
             &tab,
-            super::super::OwnFiles::Open,
+            super::super::OwnFiles::Itself,
             &[],
             unreferenced.to_str().unwrap(),
             "image"
@@ -191,6 +191,33 @@ fn historical_reference_previews_beyond_tail_and_warm_reads_never_parse() {
         .unwrap()
         .unwrap()
         .contains(&references::path_key(&historical)));
+}
+
+#[test]
+fn owner_unnamed_document_reads_never_parse_or_allocate_a_reference_index() {
+    let (fixture, tab, reads) = fixture();
+    let artifacts = tempfile::tempdir().unwrap();
+    let path = codeterm_local_preview::html_preview::preview_test_root(artifacts.path())
+        .join("unnamed.md");
+    std::fs::write(&path, "owner document").unwrap();
+    let file = super::super::read(
+        &fixture.service,
+        &tab,
+        super::super::OwnFiles::Open,
+        &[],
+        path.to_str().unwrap(),
+        "document",
+    )
+    .unwrap();
+    assert_eq!(file.data, "owner document");
+    assert!(reads.lock().is_empty());
+    assert!(fixture
+        .service
+        .chat_registry
+        .preview_references
+        .entries
+        .lock()
+        .is_empty());
 }
 
 #[test]
@@ -325,8 +352,10 @@ fn only_a_delivered_local_message_opens_another_agents_image() {
     read(Open, &reported).unwrap();
     read(Itself, &reported).unwrap();
     refused(ReferencedOnly, &reported);
-    refused(Open, &forged);
-    refused(Open, &outside);
+    read(Open, &forged).unwrap();
+    read(Open, &outside).unwrap();
+    refused(Itself, &forged);
+    refused(Itself, &outside);
 
     // A closed Neighbor tab vouches for nothing; a closed worker's delivered picture stays.
     for id in [&friend, &worker] {
@@ -337,7 +366,7 @@ fn only_a_delivered_local_message_opens_another_agents_image() {
         &MessageEnvelope::tab("friend", friend.as_str()),
         &tag(&outside),
     );
-    refused(Open, &outside);
+    refused(Itself, &outside);
     *svc.chat_registry.preview_references.grants.lock() = None;
     read(Open, &reported).unwrap();
 
@@ -349,7 +378,8 @@ fn only_a_delivered_local_message_opens_another_agents_image() {
     refused(Itself, &reported);
     read(Open, &reported).unwrap();
     svc.revoke_image_grants(&tab);
-    refused(Open, &reported);
+    refused(Itself, &reported);
+    read(Open, &reported).unwrap();
 }
 
 #[test]
@@ -379,7 +409,7 @@ fn inventory_still_denies_referenced_private_and_secret_paths() {
             super::super::read(
                 &fixture.service,
                 &tab,
-                super::super::OwnFiles::Open,
+                super::super::OwnFiles::Itself,
                 &[private.to_string_lossy().into_owned()],
                 path.to_str().unwrap(),
                 "image"
@@ -396,7 +426,7 @@ fn empty_check_never_reads_transcript_or_allocates_an_index() {
     let result = super::super::check(
         &fixture.service,
         &tab,
-        super::super::OwnFiles::Open,
+        super::super::OwnFiles::Itself,
         &[],
         Vec::new(),
     )
@@ -441,7 +471,7 @@ async fn prepare_waitable_settles_to_ready_directly_and_read_catches_up_on_appen
         super::super::read(
             &fixture.service,
             &tab,
-            super::super::OwnFiles::Open,
+            super::super::OwnFiles::Itself,
             &[],
             first_page.to_str().unwrap(),
             "page",
@@ -456,7 +486,7 @@ async fn prepare_waitable_settles_to_ready_directly_and_read_catches_up_on_appen
         super::super::read(
             &fixture.service,
             &tab,
-            super::super::OwnFiles::Open,
+            super::super::OwnFiles::Itself,
             &[],
             first_page.to_str().unwrap(),
             "page",
@@ -484,7 +514,7 @@ async fn prepare_waitable_settles_to_ready_directly_and_read_catches_up_on_appen
         super::super::read(
             &fixture.service,
             &tab,
-            super::super::OwnFiles::Open,
+            super::super::OwnFiles::Itself,
             &[],
             second_page.to_str().unwrap(),
             "page",
@@ -593,17 +623,17 @@ fn own_files_open_in_every_index_state_while_outside_files_report_why_they_wait(
         super::super::open_passive_media(svc, &tab, own_files, &[], path.to_str().unwrap())
             .map(drop)
     };
-    use super::super::OwnFiles::{Open, ReferencedOnly};
+    use super::super::OwnFiles::{Itself, ReferencedOnly};
     let assert_state = |expected: &str| {
         for path in [&pad_image, &work_image] {
-            open(Open, path).unwrap();
+            open(Itself, path).unwrap();
             assert_eq!(open(ReferencedOnly, path).unwrap_err(), expected);
         }
-        assert_eq!(open(Open, &outside).unwrap_err(), expected);
+        assert_eq!(open(Itself, &outside).unwrap_err(), expected);
     };
 
     for path in [&pad_image, &work_image] {
-        open(Open, path).unwrap();
+        open(Itself, path).unwrap();
     }
     assert!(reads.lock().is_empty(), "own files never touch the index");
     assert_state(INDEXING);
@@ -639,7 +669,7 @@ fn a_panicking_transcript_reader_fails_the_index_instead_of_leaving_it_running()
 
 #[test]
 fn an_unnamed_own_board_opens_without_vouching_for_outside_items() {
-    use super::super::OwnFiles::Open;
+    use super::super::OwnFiles::Itself;
     let (fixture, tab, _) = fixture();
     let svc = &fixture.service;
     append(&fixture.temp.path().join("own.jsonl"), "no references yet");
@@ -664,7 +694,7 @@ fn an_unnamed_own_board_opens_without_vouching_for_outside_items() {
         super::super::read_canvas_item(
             svc,
             &tab,
-            Open,
+            Itself,
             &[],
             board.to_str().unwrap(),
             path.to_str().unwrap(),
@@ -690,7 +720,7 @@ fn the_source_of_an_own_svg_opens_once_the_chat_names_it() {
         super::super::read(
             &fixture.service,
             &tab,
-            super::super::OwnFiles::Open,
+            super::super::OwnFiles::Itself,
             &[],
             icon.to_str().unwrap(),
             kind,

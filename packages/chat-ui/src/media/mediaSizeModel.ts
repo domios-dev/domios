@@ -1,5 +1,26 @@
 export interface MediaSize { width: number; height: number }
 
+export const DOCUMENT_PREVIEW_HEIGHT = 320;
+
+export class MediaReservations {
+  private readonly sizes = new Map<string, MediaSize | null>();
+
+  constructor(private readonly capacity = 2000) {}
+
+  reserve(key: string, initial: MediaSize | null): MediaSize | null {
+    if (this.sizes.has(key)) return this.sizes.get(key) ?? null;
+    const size = initial ? { ...initial } : null;
+    this.sizes.set(key, size);
+    if (this.sizes.size > this.capacity) {
+      const oldest = this.sizes.keys().next().value;
+      if (oldest !== undefined) this.sizes.delete(oldest);
+    }
+    return size;
+  }
+
+  clear(): void { this.sizes.clear(); }
+}
+
 /** One entry of the preview check's `media` list. */
 export interface ProbedMedia extends MediaSize {
   path: string;

@@ -1,3 +1,4 @@
+import { MessageMarkerReason } from "../MessageMarker";
 import React, { act, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
@@ -24,7 +25,7 @@ async function render(node: React.ReactElement) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  await act(async () => root.render(<ChatBlockHostProvider value={{ renderMenu: ({ items }) => <>{items.map(item =>
+  await act(async () => root.render(<ChatBlockHostProvider value={{ renderMenu: ({ items, marker }) => <><MessageMarkerReason marker={marker} />{items.map(item =>
     <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</> }}>{node}</ChatBlockHostProvider>));
   return { host, root };
 }
@@ -39,7 +40,7 @@ for (const outcome of [
   const status = closed.querySelector('[data-testid="toolcard-status"]');
   if (status?.getAttribute("aria-label") !== outcome.expected) throw new Error("settled row must retain its truthful accessible outcome");
   if (outcome.expected === "success" && status?.querySelector("svg")) throw new Error("ordinary success must have no mark");
-  if (closed.querySelector('[data-testid="toolcard-exit-code"]')) throw new Error("closed rows must keep exit codes inside details");
+  if (!closed.querySelector('[data-testid="toolcard-exit-code"]')?.textContent?.includes(String(outcome.exitCode))) throw new Error("marker details must retain the exact exit code");
 }
 for (const source of [{toolInput:{changes:{opaque:{value:17}}}}, {toolResult:"opaque raw patch"}]) {
   const message = {id:"unknown", type:"tool_call" as const, content:"", ...source};
@@ -49,7 +50,7 @@ for (const source of [{toolInput:{changes:{opaque:{value:17}}}}, {toolResult:"op
   await act(async () => button.click());
   if (!rawHost.textContent?.includes("opaque")) throw new Error("unknown edit payload must remain visible");
 }
-if (!host.textContent?.includes("command") || !host.textContent?.includes("echo preview")) throw new Error(`summary row regression: ${host.textContent}`);
+if (!host.querySelector('button[aria-label="Show full command"]') || !host.textContent?.includes("echo preview")) throw new Error(`summary row regression: ${host.textContent}`);
 if (!host.querySelector("svg")) throw new Error("glyph regression");
 if (host.querySelector('[data-testid="toolcard-command"]')) throw new Error("command should start hidden");
 if (host.querySelector('[data-testid="raw-command-disclosure"]')) throw new Error("collapsed card must hide its raw command disclosure");
@@ -61,7 +62,7 @@ const { host: errorHost } = await render(
     <span>details</span>
   </ToolCardFrame>,
 );
-if (!errorHost.querySelector('[data-testid="toolcard-status"] svg')) throw new Error("error status regression");
+if (errorHost.querySelector('[data-testid="toolcard-status"]')?.getAttribute("aria-label") !== "error") throw new Error("error status regression");
 const detailsToggle = errorHost.querySelector('button[aria-expanded="true"]');
 const detailsId = detailsToggle?.getAttribute("aria-controls");
 const detailsRegion = detailsId ? errorHost.querySelector<HTMLElement>(`#${detailsId}`) : null;
@@ -107,7 +108,7 @@ for (const kind of ["generic", "command"] as const) {
 
 
 const { host: communicationHost } = await render(
-  <ChatBlockHostProvider value={{ renderMenu: ({ items }) => <>{items.map(item =>
+  <ChatBlockHostProvider value={{ renderMenu: ({ items, marker }) => <><MessageMarkerReason marker={marker} />{items.map(item =>
     <button key={item.label} aria-pressed={item.checked} onClick={item.onSelect}>{item.label}</button>)}</> }}>
     <ToolCardFrame communication event={event({ kind: "generic", detail: "opaque diagnostics" })} expanded onToggle={() => {}}>
       <p>Visible message</p>
@@ -240,7 +241,7 @@ if (groupedFailure.host.querySelector('[role="timer"]')) {
 if (groupedFailure.host.querySelector('[data-testid="toolcard-background"]')) {
   throw new Error("failed command must not keep stale background chip");
 }
-if (groupedFailure.host.querySelectorAll('[data-testid="toolcard-outcome-facts"] > span').length !== 1) {
+if (groupedFailure.host.querySelectorAll('[role="region"] [data-testid="toolcard-outcome-facts"] > span').length !== 1) {
   throw new Error("grouped failure row should render one combined outcome fact");
 }
 
@@ -274,8 +275,8 @@ try {
   );
   compactRoot = compactFailure.root;
   const compactExit = compactFailure.host.querySelector('[data-testid="toolcard-exit-code"]');
-  if (compactExit) throw new Error("closed 390px failure must keep the exit code inside details");
-  if (!compactFailure.host.querySelector('[data-testid="toolcard-status"][aria-label="error"] svg')) {
+  if (!compactExit?.textContent?.includes("91")) throw new Error("390px marker details must retain the exact exit code");
+  if (!compactFailure.host.querySelector('[data-testid="toolcard-status"][aria-label="error"]')) {
     throw new Error("compact 390px failure must retain error status icon");
   }
   if (compactFailure.host.querySelector('[data-testid="toolcard-background"]')) {

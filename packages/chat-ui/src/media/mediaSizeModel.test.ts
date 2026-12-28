@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { dataImageSize } from "./dataImageSize";
-import { renderedBox, resultImageBox, rowImageBox, servedSize, singleImageBox, stageRatio, viewedImageBox, type MediaBox } from "./mediaSizeModel";
+import { MediaReservations, renderedBox, resultImageBox, rowImageBox, servedSize, singleImageBox, stageRatio, viewedImageBox, type MediaBox } from "./mediaSizeModel";
 
 const DESKTOP = 720;
 const PHONE = 358;
@@ -29,6 +29,23 @@ test("an unknown size takes exactly the box a 16:9 render will take", () => {
     assert.deepEqual(laid(rowImageBox(null), column), laid(rowImageBox(WIDE), column));
     assert.deepEqual(laid(resultImageBox(null), column), laid(resultImageBox(WIDE), column));
   }
+});
+
+test("first-paint reservations keep both axes through a late size, failure and remount", () => {
+  const reservations = new MediaReservations(2);
+  for (const known of [null, PHONE_SHOT]) {
+    const key = known ? "portrait" : "unknown";
+    const first = reservations.reserve(key, known);
+    for (const late of [WIDE, PHONE_SHOT, null]) {
+      const current = reservations.reserve(key, late);
+      for (const column of [390 - 24, 768]) {
+        assert.deepEqual(renderedBox(singleImageBox(current), column), renderedBox(singleImageBox(first), column));
+        assert.deepEqual(renderedBox(viewedImageBox(current), column), renderedBox(viewedImageBox(first), column));
+      }
+    }
+  }
+  reservations.reserve("third", WIDE);
+  assert.deepEqual(reservations.reserve("unknown", PHONE_SHOT), PHONE_SHOT, "old unmounted reservations have a bounded lifetime");
 });
 
 test("gallery tiles share one row height and result pictures have their own cap", () => {

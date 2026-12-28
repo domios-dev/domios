@@ -49,6 +49,7 @@ fn code(error: &str) -> &'static str {
         "private_path" => "preview_private",
         "resolve_failed" if os_error(error, &[2, 3]) => "preview_missing",
         "resolve_failed" => "preview_unreadable",
+        "secure_open_failed" if os_error(error, &[2, 3]) => "preview_missing",
         "secure_open_failed"
             if error.contains("Reparse points") || os_error(error, &[20, 40, 62]) =>
         {

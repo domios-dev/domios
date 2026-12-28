@@ -12,5 +12,5 @@ export function useCommunicationNeedsAnswer(message: NormalizedChatMessage, text
   const choice = useLiveBinding(hasChoice ? host.choice?.binding : undefined, message.id, null);
   const interactive = message.interactive?.some(question => host.activeQuestionIds === undefined
     || host.activeQuestionIds.has(question.toolUseId) || host.activeQuestionIds.has(message.toolId ?? message.id));
-  return { needsAnswer: Boolean(interactive || (hasChoice && !choice?.reply?.trim())), error: choice?.error };
+  return { needsAnswer: Boolean(interactive || (hasChoice && choice && !choice.reply?.trim())), error: choice?.error };
 }

@@ -133,6 +133,7 @@ type PendingFocus = { kind: "submenu" } | { kind: "parent"; key: string };
 interface DropdownMenuProps {
   placement?: AnchoredPopoverProps["placement"];
   maxWidth?: number;
+  margin?: AnchoredPopoverProps["margin"];
   items: DropdownMenuEntry[];
   trigger: ReactNode;
   /** Extra class on the trigger wrapper */
@@ -158,6 +159,7 @@ interface DropdownMenuProps {
 export function DropdownMenu({
   placement,
   maxWidth,
+  margin,
   items,
   trigger,
   className,
@@ -425,7 +427,7 @@ export function DropdownMenu({
         {triggerWithPopup}
       </div>
       {!open && <div id={menuId} role="menu" aria-label={menuLabel} hidden />}
-      <AnchoredPopover open={open} anchor={contextPoint ?? triggerRef} placement={placement} width={maxWidth} gap={contextPoint ? 0 : 2} shift portalContainer={triggerRef.current?.closest('[aria-modal="true"]')}>
+      <AnchoredPopover open={open} anchor={contextPoint ?? triggerRef} placement={placement} width={maxWidth} margin={margin} gap={contextPoint ? 0 : 2} shift portalContainer={triggerRef.current?.closest('[aria-modal="true"]')}>
           <div
             ref={menuRef}
             id={menuId}

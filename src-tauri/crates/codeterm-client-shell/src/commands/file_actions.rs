@@ -1,6 +1,21 @@
 use std::path::Path;
 use std::process::Command;
 
+fn reveal_disk_path(path: &str) -> String {
+    let clean = codeterm_paths::strip_verbatim_prefix(path);
+    let drive = clean.as_bytes().get(0..4).is_some_and(|part| {
+        part[0] == b'/'
+            && part[1].is_ascii_alphabetic()
+            && part[2] == b':'
+            && matches!(part[3], b'/' | b'\\')
+    });
+    if cfg!(windows) && drive {
+        clean[1..].to_owned()
+    } else {
+        clean
+    }
+}
+
 #[cfg_attr(any(target_os = "windows", target_os = "macos"), allow(dead_code))]
 pub(crate) fn linux_show_items_args(path: &Path) -> Option<Vec<String>> {
     let file_uri = url::Url::from_file_path(path).ok()?;
@@ -85,7 +100,7 @@ fn spawn_reveal_for_os(_clean_path: &str, path: &Path) -> Result<(), String> {
 #[tauri::command]
 pub async fn reveal_file(path: String) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
-        let clean = codeterm_paths::strip_verbatim_prefix(&path);
+        let clean = reveal_disk_path(&path);
         let target = Path::new(&clean);
         if !target.is_absolute() || !target.exists() {
             return Err("File is no longer available".into());

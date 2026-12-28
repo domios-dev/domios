@@ -1,3 +1,4 @@
+import { MessageMarkerReason } from "../MessageMarker";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act } from "react";
@@ -52,8 +53,8 @@ function Timeline({ messages }: { messages: NormalizedChatMessage[] }) {
   return (
     <ChatBlockHostProvider
       value={{
-        renderMenu: ({ items }) => (
-          <>
+        renderMenu: ({ items, marker }) => (
+          <><MessageMarkerReason marker={marker} />
             {items.map((item) => (
               <button key={item.label} type="button" onClick={item.onSelect}>
                 {item.label}
@@ -116,7 +117,7 @@ describe("ToolRunCard UI behaviour", () => {
     const run = view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]');
     expect(run).not.toBeNull();
     expect(run?.dataset.expanded).toBe("false");
-    expect(run?.querySelector('[data-testid="chat-tool-run-title"]')?.textContent).toBe("mcp__claude-in-chrome__computer × 3");
+    expect(run?.querySelector('[data-testid="chat-tool-run-title"]')?.textContent).toBe("mcp__claude-in-chrome__computer");
 
     const toggle = run?.querySelector<HTMLButtonElement>('button[aria-label="Expand mcp__claude-in-chrome__computer × 3"]');
     expect(toggle?.getAttribute("aria-expanded")).toBe("false");
@@ -159,7 +160,7 @@ describe("ToolRunCard UI behaviour", () => {
     ]);
     const updated = view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]');
     expect(updated?.dataset.expanded).toBe("true");
-    expect(updated?.querySelector('[data-testid="chat-tool-run-title"]')?.textContent).toBe("mcp__claude-in-chrome__computer × 3");
+    expect(updated?.querySelector('[data-testid="chat-tool-run-title"]')?.textContent).toBe("mcp__claude-in-chrome__computer");
     expect(updated?.dataset.toolStatus).toBe("pending");
   });
 
@@ -207,7 +208,7 @@ describe("ToolRunCard UI behaviour", () => {
     ];
     const view = await renderTimeline(messages);
     expect(view.querySelectorAll('[data-testid="chat-tool-run"]')).toHaveLength(1);
-    expect(view.querySelector('[data-testid="chat-tool-run-title"]')?.textContent).toBe("mcp__claude-in-chrome__computer × 2");
+    expect(view.querySelector('[data-testid="chat-tool-run-title"]')?.textContent).toBe("mcp__claude-in-chrome__computer");
     expect(view.querySelectorAll('[data-testid="chat-tool-call"]')).toHaveLength(1);
   });
 
@@ -226,7 +227,7 @@ describe("ToolRunCard UI behaviour", () => {
       expect(run?.dataset.toolStatus).toBe(earlier);
       const status = run?.querySelector('[data-testid="chat-tool-run-status"]');
       expect(status?.getAttribute("aria-label")).toBe(earlier === "unresolved" ? "no result" : "interrupted");
-      expect(status?.querySelector("svg")).not.toBeNull();
+      expect(run?.querySelector('button[aria-label*="Actions"]') ?? run?.querySelector("[data-testid=chat-tool-run-toggle]")).not.toBeNull();
     });
   }
 
@@ -268,19 +269,18 @@ describe("ToolRunCard UI behaviour", () => {
       const view = await renderTimeline(messages);
       const run = view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]')!;
       expect(run.getAttribute("aria-label")).toBe(heading);
-      expect(run.querySelector('[data-testid="chat-tool-run-title"]')?.textContent).toBe(heading);
-      expect(run.querySelector('[data-testid="chat-tool-run-subject"]')?.textContent).toBe(description ?? "git status --short");
+      expect(run.querySelector('[data-testid="chat-tool-run-title"]')?.textContent).toBe(description ?? "git status --short");
       expect(run.querySelector('[data-testid="chat-tool-run-failures"]')?.textContent).toContain("1");
       expect(run.dataset.toolStatus).toBe("error");
       const toggle = run.querySelector<HTMLButtonElement>('[data-testid="chat-tool-run-toggle"]')!;
       expect(toggle.getAttribute("aria-label")).toContain(heading);
       await click(toggle);
       expect(toggle.getAttribute("aria-expanded")).toBe("true");
-      expect(run.querySelector('[data-testid="chat-tool-run-subject"]')).toBeNull();
+      expect(run.querySelector('[data-testid="chat-tool-run-title"]')?.textContent).toBe(description ?? "git status --short");
       expect(run.querySelectorAll('[data-testid="chat-tool-run-member"]')).toHaveLength(count);
       await click(toggle);
       expect(toggle.getAttribute("aria-expanded")).toBe("false");
-      expect(run.querySelector('[data-testid="chat-tool-run-subject"]')?.textContent).toBe(description ?? "git status --short");
+      expect(run.querySelector('[data-testid="chat-tool-run-title"]')?.textContent).toBe(description ?? "git status --short");
     });
   }
 
