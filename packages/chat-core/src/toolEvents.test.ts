@@ -389,7 +389,17 @@ console.log("ok - tool event lifecycle");
   const allKnown = reduceToolEvents([{ ...older, fileDiffs: diffs }, snapshot]);
   assert(!allKnown.some(item => item.kind === "tool" && item.event.id === event.id), "fully known snapshot changes stay suppressed");
   const batch = reduceToolEvents([{ ...older, fileDiffs: diffs }]);
-  assert(batch.length === 1 && batch[0].kind === "tool" && batch[0].event.fileChangeSummary, "a multi-file call also owns one summary");
+  assert(batch.length === 1 && batch[0].kind === "tool" && !batch[0].event.fileChangeSummary && !batch[0].event.editRun,
+    "an ordinary multi-file call keeps its existing path");
+  let runningId: string | undefined;
+  for (const count of [0, 1, 2, 1, 0]) {
+    const running = reduceToolEvents([{ ...older, toolStatus: "running", fileDiffs: diffs.slice(0, count) }], undefined, true);
+    assert(running.length === 1 && running[0].kind === "tool", "running ordinary call has one projected item");
+    const event = running[0].event;
+    runningId ??= event.id;
+    assert(event.id === runningId && event.kind === "edit" && event.liveEditRun && !event.fileChangeSummary,
+      "ordinary 0/1/2-file updates keep the same edit-tree kind and identity");
+  }
 }
 
 console.log("ok - tool activity streams");

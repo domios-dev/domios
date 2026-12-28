@@ -386,7 +386,7 @@ function groupToolStreams(
       if (item.message.type !== "thinking") run++;
       return;
     }
-    if (isTurnDiff(item.event) || (item.event.fileDiffs?.length ?? 0) > 1) {
+    if (isTurnDiff(item.event)) {
       run++;
       return;
     }

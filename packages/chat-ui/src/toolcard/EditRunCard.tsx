@@ -77,7 +77,7 @@ function FileDetail({ file }: { file: RunFile }) {
 export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; expanded: boolean; onToggle: (next: boolean) => void }) {
   const members = event.editRun ?? [];
   const summary = event.fileChangeSummary === true;
-  const files = useMemo(() => runFiles(members), [members]);
+  const files = useMemo(() => runFiles(summary ? members.filter(member => member.fileDiffs?.length) : members), [members, summary]);
   const raw = useFileChangeRaw(members);
   const [openId, setOpenId] = usePersistedRowUiState<string | null>("editRun:openId", null);
   const host = useChatBlockHost();
@@ -88,7 +88,7 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
   const deletions = files.reduce((sum, file) => sum + file.deletions, 0);
   const distinctFileCount = new Set(files.map((file) => file.movePath ?? file.path)).size;
   const hasNonEdit = files.some((file) => file.kind === "add" || file.kind === "delete" || file.kind === "rename");
-  const title = summary ? tp("Changed {count} file", "Changed {count} files", distinctFileCount) : hasNonEdit ? t("File changes") : tp("Edited {count} file", "Edited {count} files", distinctFileCount);
+  const title = summary && !files.length ? t("File changes") : summary ? tp("Changed {count} file", "Changed {count} files", distinctFileCount) : hasNonEdit ? t("File changes") : tp("Edited {count} file", "Edited {count} files", distinctFileCount);
   const visible = expanded || files.length <= COMMAND_TREE_CAP + 1 ? files.length : COMMAND_TREE_CAP;
   const hidden = files.length - visible;
   const visibleFiles = hidden > 0 && event.liveEditRun
@@ -124,7 +124,7 @@ export function EditRunCard({ event, expanded, onToggle }: { event: ToolEvent; e
           <span role="status" aria-label={statusName(event.status)} className={event.status === "success" ? "sr-only" : "ct-tool-status-icon flex items-center justify-center"}>
             <StatusGlyph status={event.status} />
           </span>
-          <ChatCardMenu label={t("Actions for {title}", { title })} items={raw.item ? [copyPaths, raw.item] : [copyPaths]} joinRow />
+          <ChatCardMenu label={t("Actions for {title}", { title })} items={[...(files.length ? [copyPaths] : []), ...(raw.item ? [raw.item] : [])]} joinRow />
         </span>
         <CardChevron expanded={expanded} label={expanded ? t("Collapse edited files") : t("Expand edited files")} onToggle={() => onToggle(!expanded)} />
       </div>

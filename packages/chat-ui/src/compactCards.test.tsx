@@ -182,6 +182,24 @@ describe("grouped edit run cards", () => {
     expect(host.querySelectorAll('[data-testid="chat-edit-run-file"]')).toHaveLength(19);
   });
 
+  it.each([
+    ["rename", "diff --git a/old.ts b/new.ts\nsimilarity index 100%\nrename from old.ts\nrename to new.ts\n"],
+    ["mode", "diff --git a/file b/file\nold mode 100644\nnew mode 100755\n"],
+    ["binary", "diff --git a/image b/image\nBinary files a/image and b/image differ\n"],
+    ["cut-off", "--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n"],
+  ])("keeps an unparsed %s snapshot neutral with raw text reachable", async (_kind, patch) => {
+    const message: NormalizedChatMessage = { id: "unknown-snapshot", type: "tool_call", content: "", toolName: "turn_diff", toolKind: "edit", toolStatus: "completed", toolResult: patch };
+    const [item] = reduceToolEvents([message]);
+    if (item.kind !== "tool") throw new Error("missing snapshot");
+    await mount(false, <EditRunCard event={item.event} expanded={false} onToggle={() => {}} />);
+    expect(host.querySelector('[data-testid="chat-edit-run-title"]')?.textContent).toBe("File changes");
+    expect(host.querySelector('[data-testid="edit-run-counts"]')).toBeNull();
+    expect(host.querySelector('[data-testid="chat-edit-run"]')?.getAttribute("aria-label")).toBe("File changes");
+    await menu("Actions for File changes");
+    await choose("View raw");
+    expect(host.querySelector('[data-testid="message-raw-content"]')?.textContent).toContain(patch.trim());
+  });
+
   it("keeps distinct operations sharing a path while reporting the distinct file count in the heading", async () => {
     const shared = "src/module_shared.ts";
     const members: ToolEvent[] = [

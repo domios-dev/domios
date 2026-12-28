@@ -142,7 +142,7 @@ export function groupEditRuns(items: TimelineItem[], liveTools = false): Timelin
   };
   for (const item of items) {
     if (item.kind === "tool" && !item.event.editRun && !item.event.stream && !item.event.commandBatch && !item.event.agents
-      && (isTurnDiff(item.event) || (item.event.fileDiffs?.length ?? 0) > 1)) {
+      && isTurnDiff(item.event)) {
       flush();
       const { fileDiffs: _fileDiffs, edits: _edits, ...head } = item.event;
       result.push({ kind: "tool", event: { ...head, kind: "edit", fileChangeSummary: true, editRun: [item.event] } });
