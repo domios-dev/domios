@@ -162,7 +162,7 @@ afterEach(async () => {
 });
 
 describe("CollapsibleMessageBody synthetic stress suite", () => {
-  it("collapses a long streaming assistant message with live status, expands on Full view, and collapses with scroll stability", async () => {
+  it("collapses a long streaming assistant message without duplicate status, expands on Full view, and collapses with scroll stability", async () => {
     const fullText = buildLongProse(15_200, "Streaming analysis");
     const chunks = [
       { length: 420, height: 320 },
@@ -213,28 +213,31 @@ describe("CollapsibleMessageBody synthetic stress suite", () => {
       expect(cap).toBeLessThan(chunk.height);
       expect(clipped.style.overflowY).toBe("hidden");
 
-      const status = host.querySelector<HTMLElement>('[role="status"]');
-      expect(status?.textContent).toContain("Generating…");
-      expect(status?.textContent).toContain(`${(chunk.length / 1000).toFixed(1)}k chars`);
+      expect(host.querySelector('[role="status"]')).toBeNull();
+      expect(host.textContent).not.toContain("Generating…");
+      expect(host.textContent).not.toContain("k chars");
     }
 
     // Observer is mounted once for the message identity rather than torn down per streaming chunk.
     expect(ControlledResizeObserver.totalCreated).toBe(1);
     expect(ControlledResizeObserver.totalDisconnected).toBe(0);
 
-    // Expanding while still streaming keeps the generating status visible and lifts the cap.
+    // Explicit expansion keeps the reader available without duplicating the shared status strip.
     const fullViewButton = findButtonByText(host, "Full view")!;
     await act(async () => fullViewButton.click());
     const collapseButton = findButtonByText(host, "Collapse")!;
     expect(collapseButton).toBeTruthy();
     expect(collapseButton.getAttribute("aria-expanded")).toBe("true");
     const expandedRegion = host.querySelector<HTMLElement>(`#${CSS.escape(collapseButton.getAttribute("aria-controls")!)}`)!;
-    expect(host.querySelector('[role="status"]')?.textContent).toContain("Generating…");
+    expect(host.querySelector('[role="status"]')).toBeNull();
+    const retainedBar = collapseButton.parentElement;
 
-    // Finishing the stream clears the generating indicator while keeping Collapse available.
+    // Finishing the stream retains the control row and its existing button.
     await render(fullText, false);
     expect(host.querySelector('[role="status"]')).toBeNull();
     expect(findButtonByText(host, "Collapse")).toBeTruthy();
+    expect(findButtonByText(host, "Collapse")).toBe(collapseButton);
+    expect(collapseButton.parentElement).toBe(retainedBar);
 
     // Collapsing back from a scrolled position preserves scroll stability by shifting scrollTop.
     let currentScrollTop = 2_800;

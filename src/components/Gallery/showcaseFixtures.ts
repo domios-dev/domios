@@ -251,7 +251,7 @@ Key checks covered in this pass:
 
 export const ASSISTANT_LONG_CONTENT = `## Comprehensive v24 Chat Surface Architecture & Visual Walkthrough
 
-This intentionally long assistant message exceeds **1100px** of rendered height so you can visually verify the \`CollapsibleMessageBody\` auto-collapse gradient fade, the \`Full view\` / \`Collapse\` toggle, scroll-anchor stability on collapse, and the live **Simulate streaming** mode (which reveals the \`Generating…\` indicator and live character counter).
+This intentionally long assistant message exceeds **1100px** of rendered height so you can visually verify the \`CollapsibleMessageBody\` auto-collapse gradient fade, the \`Full view\` / \`Collapse\` toggle, scroll-anchor stability on collapse, and the reader control staying in place during **Simulate streaming**.
 
 ### 1. Transparent Fade Mask Over Wallpapers
 
@@ -261,13 +261,13 @@ When a chat wallpaper pattern (such as **Domios**, **Geometry**, or **Botanical*
 - Switching between **Dark** and **Light** themes updates all \`--ct-*\` tokens immediately, keeping contrast above WCAG AA across prose, chips, borders, and pill buttons.
 - Clicking **Full view** expands the full document in place; clicking **Collapse** restores the viewport anchor around the toggle button so the reader never loses their place in the transcript.
 
-### 2. Streaming Lifecycle & Live Character Counter
+### 2. Streaming Lifecycle & Reader Controls
 
-During an active assistant turn (\`streaming={true}\`), \`CollapsibleMessageBody\` keeps long outputs bounded to \`1100px\` while showing:
+During an active assistant turn, \`CollapsibleMessageBody\` keeps long outputs bounded to \`1100px\` while preserving:
 
-1. The three animated accent activity dots (\`.ct-collapsible-message__dots\`).
-2. The \`Generating…\` status label with \`role="status"\` and \`aria-live="polite"\`.
-3. A tabular-numeric character count that increments smoothly as new chunks arrive.
+1. The same reader control as content arrives.
+2. Explicit expansion and collapse with the current scroll anchor.
+3. Turn activity in the shared bottom strip, without another inline status.
 
 Try clicking **Simulate streaming** in the top bar right now to watch this exact message switch into live streaming mode and append incremental diagnostics in real time.
 
@@ -315,7 +315,7 @@ To guarantee this block comfortably exceeds \`1100px\` across all desktop font s
 > End of long assistant message — clicking **Collapse** returns cleanly to the \`1100px\` preview window.`;
 
 export const STREAMING_EXTRA_CHUNKS: readonly string[] = [
-  "\n\n### 8. Live Stream Append #1\n- Streaming chunk received: verifying `CollapsibleMessageBody` live char counter updates smoothly.",
+  "\n\n### 8. Live Stream Append #1\n- Streaming chunk received: verifying `CollapsibleMessageBody` retains its reader control.",
   "\n- Frame pacing steady at 60 FPS with zero forced synchronous layouts.",
   "\n- Transparent wallpaper mask remains aligned while content height grows.",
   "\n\n### 9. Live Stream Append #2\n- Finalizing streamed verification token… ready to toggle off streaming mode.",

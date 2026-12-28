@@ -4,7 +4,6 @@ import {
   collapseScrollTopAdjustment,
   collapsibleBarView,
   collapsibleBodyLayout,
-  formatStreamingLength,
   shouldCollapseMessage,
 } from "./collapsibleMessageModel";
 
@@ -39,62 +38,26 @@ describe("collapsibleMessageModel", () => {
     expect(preMeasureCap.overflowY).toBe("hidden");
   });
 
-  it("formats live streaming character counts compactly", () => {
-    expect(formatStreamingLength(undefined)).toBeNull();
-    expect(formatStreamingLength(0)).toBeNull();
-    expect(formatStreamingLength(-5)).toBeNull();
-    expect(formatStreamingLength(420)).toBe("420 chars");
-    expect(formatStreamingLength(15000)).toBe("15.0k chars");
-    expect(formatStreamingLength(15260)).toBe("15.3k chars");
-  });
-
-  it("derives bar visibility, toggle label, and streaming indicator from state", () => {
-    expect(collapsibleBarView({ overflowing: false, expanded: false, streaming: true, contentLength: 400 })).toEqual({
+  it("derives the retained reader control from overflow and explicit expansion", () => {
+    expect(collapsibleBarView({ overflowing: false, expanded: false })).toEqual({
       visible: false,
       isCollapsed: false,
       toggleLabel: "Full view",
-      showStreamingIndicator: false,
-      streamingDetail: null,
     });
-
-    expect(collapsibleBarView({ overflowing: false, expanded: false, streaming: false, contentLength: 400 })).toEqual({
-      visible: false,
-      isCollapsed: false,
-      toggleLabel: "Full view",
-      showStreamingIndicator: false,
-      streamingDetail: null,
-    });
-
-    expect(collapsibleBarView({ overflowing: true, expanded: false, streaming: true, contentLength: 15000 })).toEqual({
+    expect(collapsibleBarView({ overflowing: true, expanded: false })).toEqual({
       visible: true,
       isCollapsed: true,
       toggleLabel: "Full view",
-      showStreamingIndicator: true,
-      streamingDetail: "15.0k chars",
     });
-
-    expect(collapsibleBarView({ overflowing: true, expanded: true, streaming: true, contentLength: 15000 })).toEqual({
+    expect(collapsibleBarView({ overflowing: true, expanded: true })).toEqual({
       visible: true,
       isCollapsed: false,
       toggleLabel: "Collapse",
-      showStreamingIndicator: true,
-      streamingDetail: "15.0k chars",
     });
-
-    expect(collapsibleBarView({ overflowing: true, expanded: false, streaming: false, contentLength: 15000 })).toEqual({
-      visible: true,
-      isCollapsed: true,
-      toggleLabel: "Full view",
-      showStreamingIndicator: false,
-      streamingDetail: null,
-    });
-
-    expect(collapsibleBarView({ overflowing: true, expanded: true, streaming: false, contentLength: 15000 })).toEqual({
+    expect(collapsibleBarView({ overflowing: false, expanded: true })).toEqual({
       visible: true,
       isCollapsed: false,
       toggleLabel: "Collapse",
-      showStreamingIndicator: false,
-      streamingDetail: null,
     });
   });
 
