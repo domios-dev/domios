@@ -374,7 +374,7 @@ pub fn execute_step(
                     },
                 ))?;
             }
-            if let Some((outcome, reason)) = result.decision {
+            if let Some((outcome, reason)) = &result.decision {
                 required_journal(write_journal(
                     ctx.handle,
                     &ctx.lease.job,
@@ -382,10 +382,10 @@ pub fn execute_step(
                         run_id: ctx.run_id.into(),
                         marker,
                         step_name: step.name.clone(),
-                        outcome,
+                        outcome: outcome.clone(),
                         at_ms: now(ctx.handle),
                         result_summary: None,
-                        reason,
+                        reason: reason.clone(),
                     },
                 ))?;
             }
