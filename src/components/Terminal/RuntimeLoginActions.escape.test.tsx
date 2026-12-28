@@ -41,11 +41,18 @@ async function submitKey(host: HTMLElement, value: string) {
     .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
 }
 
+function endedReply(id: string) {
+  return { endedStartId: id, startId: null, login: null,
+    loginIdentity: { instance: "daemon-fixture", revision: 1, loginId: null } };
+}
+
 it.each(["browser", "apiKey"] as const)("cancels a held first %s request before a login event and permits a fresh sign-in", async method => {
   let finish: ((reply: unknown) => void) | undefined;
   bridge.invoke.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
-    .mockResolvedValueOnce({ login: { status: "canceled" } })
-    .mockResolvedValueOnce({ login: { status: "pending", loginId: "fresh", url: "https://example.test/fresh" } });
+    .mockImplementationOnce((_command, args) => Promise.resolve(endedReply(args.request.startId)))
+    .mockImplementationOnce((_command, args) => Promise.resolve({ startId: args.request.startId,
+      loginIdentity: { instance: "daemon-fixture", revision: 2, loginId: "fresh" },
+      login: { status: "pending", loginId: "fresh", url: "https://example.test/fresh" } }));
   const state: AgentRuntimeState = { state: "degraded", epoch: 1, auth: "signedOut", loginMethods: [method] };
   const host = document.createElement("div"), root = createRoot(host);
   try {
@@ -53,15 +60,19 @@ it.each(["browser", "apiKey"] as const)("cancels a held first %s request before 
     await click(host, "Sign in");
     if (method === "apiKey") await submitKey(host, "opaque-first-key");
     expect(bridge.invoke).toHaveBeenCalledTimes(1);
+    const firstId = bridge.invoke.mock.calls[0][1].request.startId;
+    expect(firstId).toMatch(/^[a-f0-9-]{36}$/);
     expect(button(host, "Start again").disabled).toBe(false);
     expect(button(host, "Cancel").disabled).toBe(false);
     await click(host, "Cancel");
-    expect(bridge.invoke).toHaveBeenNthCalledWith(2, "agent_runtime_login", { tabId: "owned", request: { action: "cancel" } });
+    expect(bridge.invoke).toHaveBeenNthCalledWith(2, "agent_runtime_login", { tabId: "owned", request: { action: "cancel", startId: firstId } });
     expect(button(host, "Sign in").disabled).toBe(false);
     await click(host, "Sign in");
     if (method === "apiKey") await submitKey(host, "opaque-fresh-key");
+    const nextId = bridge.invoke.mock.calls[2][1].request.startId;
+    expect(nextId).not.toBe(firstId);
     expect(bridge.invoke).toHaveBeenNthCalledWith(3, "agent_runtime_login", { tabId: "owned",
-      request: method === "apiKey" ? { method, apiKey: "opaque-fresh-key" } : { method } });
+      request: method === "apiKey" ? { method, apiKey: "opaque-fresh-key", startId: nextId } : { method, startId: nextId } });
     await act(async () => finish!({ login: { status: "pending", loginId: "old", url: "https://example.test/stale" } }));
     expect(host.querySelector('a[aria-label="Open sign-in page"]')?.getAttribute("href")).toBe("https://example.test/fresh");
     expect(bridge.invoke).toHaveBeenCalledTimes(3);
@@ -82,10 +93,11 @@ it.each(["continue", "cancel"] as const)("restarting a held API-key request wait
     await click(host, "Sign in");
     await submitKey(host, "opaque-key");
     await click(host, "Start again");
-    expect(bridge.invoke).toHaveBeenNthCalledWith(2, "agent_runtime_login", { tabId: "owned", request: { action: "cancel" } });
+    const firstId = bridge.invoke.mock.calls[0][1].request.startId;
+    expect(bridge.invoke).toHaveBeenNthCalledWith(2, "agent_runtime_login", { tabId: "owned", request: { action: "cancel", startId: firstId } });
     expect(host.querySelector('input[aria-label="API key"]')).toBeNull();
     if (choice === "cancel") await click(host, "Cancel");
-    await act(async () => finishCancel!({ login: { status: "canceled" } }));
+    await act(async () => finishCancel!(endedReply(firstId)));
     expect(host.querySelector<HTMLInputElement>('input[aria-label="API key"]')?.value).toBe(choice === "cancel" ? undefined : "");
     expect(bridge.invoke).toHaveBeenCalledTimes(2);
     await act(async () => finish!({ login: { status: "pending", url: "https://example.test/stale" } }));
@@ -97,16 +109,19 @@ it.each(["continue", "cancel"] as const)("restarting a held API-key request wait
 it("Cancel immediately interrupts a replacement rather than waiting for its deadline", async () => {
   let finish: ((reply: unknown) => void) | undefined;
   const state: AgentRuntimeState = { state: "loginPending", epoch: 1, auth: "signedOut", loginMethods: ["browser"],
+    startId: "e3ccf889-187e-4d24-9cb6-15e14d6ef845",
     login: { status: "pending", method: "browser", loginId: "active", url: "https://example.test/active" } };
   owner.read.mockResolvedValue({ state, login: state.login });
   bridge.invoke.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
-    .mockResolvedValueOnce({ login: { status: "canceled", loginId: "active" } });
+    .mockImplementationOnce((_command, args) => Promise.resolve(endedReply(args.request.startId)));
   const host = document.createElement("div"), root = createRoot(host);
   try {
     await act(async () => root.render(<RuntimeLoginActions tabId="owned" state={state} />));
     await click(host, "Start again");
     await click(host, "Cancel");
-    expect(bridge.invoke).toHaveBeenNthCalledWith(2, "agent_runtime_login", { tabId: "owned", request: { action: "cancel", loginId: "active" } });
+    const replacing = bridge.invoke.mock.calls[0][1].request;
+    expect(replacing.replacesStartId).toBe(state.startId);
+    expect(bridge.invoke).toHaveBeenNthCalledWith(2, "agent_runtime_login", { tabId: "owned", request: { action: "cancel", startId: replacing.startId, loginId: "active" } });
     await act(async () => finish!({ login: { status: "pending", loginId: "stale", url: "https://example.test/stale" } }));
     expect(button(host, "Sign in").disabled).toBe(false);
     expect(host.querySelector('a[aria-label="Open sign-in page"]')).toBeNull();
@@ -122,4 +137,39 @@ it("restoring an attempt has both recovery controls before its owner read resolv
     expect(button(host, "Start again").disabled).toBe(false);
     expect(button(host, "Cancel").disabled).toBe(false);
   } finally { await act(async () => finish?.({ login: null })); await act(async () => root.unmount()); }
+});
+
+it("opens an empty API-key field immediately when there is no attempt to cancel", async () => {
+  const state: AgentRuntimeState = { state: "degraded", epoch: 1, auth: "signedOut", loginMethods: ["apiKey"],
+    login: { status: "failed", method: "apiKey" } };
+  owner.read.mockResolvedValue({ state, login: state.login });
+  const host = document.createElement("div"), root = createRoot(host);
+  try {
+    await act(async () => root.render(<RuntimeLoginActions tabId="owned" state={state} />));
+    await click(host, "Start again");
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="API key"]')?.value).toBe("");
+    expect(bridge.invoke).not.toHaveBeenCalled();
+  } finally { await act(async () => root.unmount()); }
+});
+
+it.each([true, false])("only a matching ended-start receipt permits API-key recovery before registration (%s)", async matches => {
+  let finish: ((reply: unknown) => void) | undefined;
+  bridge.invoke.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockImplementationOnce((_command, args) => Promise.reject({ status: 409, body: JSON.stringify({
+      outcome: "refused", endedStartId: matches ? args.request.startId : crypto.randomUUID(),
+      error: { code: "login_start_unknown", message: "This sign-in has not started. Start again." },
+    }) }));
+  const host = document.createElement("div"), root = createRoot(host);
+  try {
+    await act(async () => root.render(<RuntimeLoginActions tabId="owned" state={{ state: "degraded", epoch: 1, auth: "signedOut", loginMethods: ["apiKey"] }} />));
+    await click(host, "Sign in");
+    await submitKey(host, "opaque-held-key");
+    await click(host, "Start again");
+    const first = bridge.invoke.mock.calls[0][1].request.startId;
+    expect(bridge.invoke.mock.calls[1][1].request).toEqual({ action: "cancel", startId: first });
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="API key"]')?.value).toBe(matches ? "" : undefined);
+    await act(async () => finish!({ login: { status: "pending", url: "https://example.test/ended" } }));
+    expect(host.querySelector('a[aria-label="Open sign-in page"]')).toBeNull();
+    expect(bridge.invoke).toHaveBeenCalledTimes(2);
+  } finally { await act(async () => { finish?.({}); root.unmount(); }); }
 });

@@ -206,6 +206,8 @@ pub(super) fn build_owner_browser_start_login_request(
         ));
     }
     Ok(LoginRequest {
+        start_id: None,
+        replaces_start_id: None,
         binding: None,
         login_id: None,
         action: Some("start".to_owned()),

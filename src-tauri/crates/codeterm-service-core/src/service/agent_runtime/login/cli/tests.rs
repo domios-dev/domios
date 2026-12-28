@@ -4,7 +4,8 @@ use crate::{
     service::test_fixture::ServiceFixture,
 };
 
-pub(super) fn pending() -> (ServiceFixture, String, watch::Receiver<bool>) {
+pub(in crate::service::agent_runtime::login) fn pending(
+) -> (ServiceFixture, String, watch::Receiver<bool>) {
     let (mut mux, tab) = MultiplexerState::new();
     let target = mux.get_tab_mut(&tab).unwrap();
     target.tab_type = TabType::Choice;
@@ -359,7 +360,9 @@ fn cli_follow_up_requires_the_current_challenge_id() {
     close(&tab);
 }
 
-pub(super) fn register_cli_login_provider(fixture: &ServiceFixture) {
+pub(in crate::service::agent_runtime::login) fn register_cli_login_provider(
+    fixture: &ServiceFixture,
+) {
     let manifest = json!({
         "id": "fixture",
         "version": "1.0.0",

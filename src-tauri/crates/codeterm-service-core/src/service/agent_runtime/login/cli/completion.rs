@@ -218,7 +218,12 @@ pub(super) async fn finish(
     }
 }
 
-pub(super) fn observe(svc: &ServiceContext, _tab: &str, id: &str, url: String) {
+pub(in crate::service::agent_runtime::login) fn observe(
+    svc: &ServiceContext,
+    _tab: &str,
+    id: &str,
+    url: String,
+) {
     shared::cleanup(svc);
     let Some(target) = shared::run_tab(svc, id) else {
         return;

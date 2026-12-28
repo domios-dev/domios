@@ -95,6 +95,8 @@ fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>
     assert!(items.is_empty());
     crate::async_runtime::block_on(async {
         let start = || login::LoginRequest {
+            start_id: None,
+            replaces_start_id: None,
             owner_confirmed: false,
             binding: None,
             login_id: None,
@@ -134,6 +136,8 @@ fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>
                 &fixture.service,
                 &id,
                 login::LoginRequest {
+                    start_id: None,
+                    replaces_start_id: None,
                     owner_confirmed: false,
                     binding: None,
                     login_id: None,
@@ -160,6 +164,8 @@ fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>
                 &fixture.service,
                 &id,
                 login::LoginRequest {
+                    start_id: None,
+                    replaces_start_id: None,
                     owner_confirmed: false,
                     binding: None,
                     login_id: None,
@@ -514,6 +520,8 @@ module.exports = {
         &fixture.service,
         &tab_id,
         login::LoginRequest {
+            start_id: None,
+            replaces_start_id: None,
             owner_confirmed: false,
             binding: None,
             login_id: None,
@@ -539,6 +547,8 @@ module.exports = {
         &fixture.service,
         &tab_id,
         login::LoginRequest {
+            start_id: None,
+            replaces_start_id: None,
             owner_confirmed: false,
             binding: None,
             login_id: None,

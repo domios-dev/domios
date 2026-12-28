@@ -71,7 +71,7 @@ pub(super) fn account_gate(
 ) -> Arc<Semaphore> {
     let key = (provider.into(), account.into());
     let mut gates = accounts(svc).gates.lock();
-    if replace {
+    if replace || gates.get(&key).is_some_and(|gate| gate.is_closed()) {
         gates.insert(key.clone(), Arc::new(Semaphore::new(1)));
     }
     gates
@@ -90,7 +90,7 @@ pub(super) fn gate_is_current(
         .gates
         .lock()
         .get(&(provider.into(), account.into()))
-        .is_some_and(|current| Arc::ptr_eq(current, gate))
+        .is_some_and(|current| !gate.is_closed() && Arc::ptr_eq(current, gate))
 }
 
 fn scope(svc: &ServiceContext, tab: &str) -> Option<Scope> {
@@ -143,7 +143,8 @@ pub(super) fn observe(svc: &ServiceContext, session: &Arc<Session>) {
 
 fn payload(svc: &ServiceContext, tab: &str, session: &Session) -> Option<Value> {
     let (provider, account) = scope(svc, tab)?;
-    if session.provider != provider || *session.account.lock() != account {
+    let live_account = session.account.lock().clone();
+    if session.provider != provider || live_account != account {
         return None;
     }
     let sources = accounts(svc).sources.lock();
@@ -161,11 +162,23 @@ fn payload(svc: &ServiceContext, tab: &str, session: &Session) -> Option<Value> 
     let binding = view_binding(svc, tab, session)?;
     let auth = session.auth.lock().clone();
     let state = session.login.lock();
-    let (login, submission) = (
+    let (mut login, submission) = (
         project_login(state.login.as_ref()),
         state.code_submission.clone(),
     );
-    let mut value = json!({"login":login,"codeSubmission":submission,"auth":auth});
+    if !super::starts::active(
+        svc,
+        &session.provider,
+        &live_account,
+        state.start_id.as_deref(),
+    ) {
+        if let Some(login) = login.as_mut() {
+            login.status = RuntimeLoginStatus::Canceled;
+        }
+        login = project_login(login.as_ref());
+    }
+    let mut value =
+        json!({"login":login,"codeSubmission":submission,"auth":auth,"startId":state.start_id});
     if value["login"].is_object() {
         if let Some(method) = state
             .selected_method
@@ -228,7 +241,13 @@ pub(super) fn project(svc: &ServiceContext, tab: &str, state: &mut Value) {
         .or_else(|| engine::for_tab(tab))
         .and_then(|session| payload(svc, tab, &session));
     let value = value.unwrap_or_else(|| empty(svc, tab));
-    for field in ["login", "loginBinding", "loginIdentity", "codeSubmission"] {
+    for field in [
+        "login",
+        "loginBinding",
+        "loginIdentity",
+        "codeSubmission",
+        "startId",
+    ] {
         state[field] = value[field].clone();
     }
     if source(svc, tab).is_some_and(|session| session.context.lock().tab_id == tab)
@@ -252,7 +271,13 @@ pub(super) fn show(svc: &ServiceContext, tab: &str) -> Option<Value> {
         .agent_runtime_state
         .clone()
         .unwrap_or_else(|| json!({"state":"unloaded","epoch":0}));
-    for field in ["login", "loginBinding", "loginIdentity", "codeSubmission"] {
+    for field in [
+        "login",
+        "loginBinding",
+        "loginIdentity",
+        "codeSubmission",
+        "startId",
+    ] {
         state[field] = value[field].clone();
     }
     if session
@@ -384,6 +409,60 @@ fn same_method(session: &Session, request: &LoginRequest) -> bool {
     request.method.as_ref().is_none_or(|method| {
         state.login.as_ref().and_then(|login| login.method.as_ref()) == Some(method)
     })
+}
+
+fn pending(svc: &ServiceContext, session: &Session) -> bool {
+    let id = session.login.lock().start_id.clone();
+    let account = session.account.lock().clone();
+    has_live_pending(session)
+        && super::starts::active(svc, &session.provider, &account, id.as_deref())
+}
+
+pub(super) fn start_login_id(svc: &ServiceContext, tab: &str, id: &str) -> Option<String> {
+    let session = source(svc, tab)?;
+    let state = session.login.lock();
+    (state.start_id.as_deref() == Some(id))
+        .then(|| {
+            state
+                .login
+                .as_ref()
+                .and_then(|login| login.login_id.clone())
+        })
+        .flatten()
+}
+
+pub(super) async fn cancel_start(
+    svc: &ServiceContext,
+    tab: &str,
+    id: &str,
+    login: Option<&str>,
+) -> Result<(), String> {
+    let Some(session) = source(svc, tab) else {
+        return Ok(());
+    };
+    {
+        let state = session.login.lock();
+        if state.start_id.as_deref() != Some(id) {
+            return Ok(());
+        }
+        if login.is_some_and(|id| {
+            state
+                .login
+                .as_ref()
+                .and_then(|login| login.login_id.as_deref())
+                .is_some_and(|current| current != id)
+        }) {
+            return Err("This sign-in has ended. Start again.".into());
+        }
+        if state
+            .login
+            .as_ref()
+            .is_none_or(|login| login.status != RuntimeLoginStatus::Pending)
+        {
+            return Ok(());
+        }
+    }
+    retire(svc, &session).await
 }
 
 fn prepare_retirement(svc: &ServiceContext, session: &Arc<Session>) -> Result<String, String> {
@@ -569,7 +648,7 @@ async fn operate(
     let replacing = request.action.as_deref() == Some("replace");
     let cancel = request.action.as_deref() == Some("cancel");
     if matches!(request.action.as_deref(), None | Some("start")) {
-        if let Some(owner) = source(svc, tab).filter(|owner| has_live_pending(owner)) {
+        if let Some(owner) = source(svc, tab).filter(|owner| pending(svc, owner)) {
             if !same_method(&owner, &request) {
                 return Err(
                     "Another sign-in method is open. Replace the open sign-in to use this method."
@@ -585,6 +664,7 @@ async fn operate(
         return Err("Confirm Start again to replace the sign-in.".into());
     }
     let gate = account_gate(svc, &key.0, &key.1, replacing || cancel);
+    super::starts::bind_gate(svc, &gate)?;
     let _permit = tokio::time::timeout(Duration::from_secs(2), gate.acquire())
         .await
         .map_err(|_| "Sign-in could not restart. Start again.")?
@@ -612,15 +692,13 @@ async fn operate(
             || (login
                 .as_ref()
                 .is_some_and(|login| login.status == RuntimeLoginStatus::Pending)
-                && !has_live_pending(owner))
+                && !pending(svc, owner))
         {
             retire(svc, owner).await?;
             if cancel {
                 return show(svc, tab).ok_or_else(|| "Sign-in ended. Start again.".into());
             }
-        } else if has_live_pending(owner)
-            && matches!(request.action.as_deref(), None | Some("start"))
-        {
+        } else if pending(svc, owner) && matches!(request.action.as_deref(), None | Some("start")) {
             if !same_method(owner, &request) {
                 return Err(
                     "Another sign-in method is open. Replace the open sign-in to use this method."
@@ -628,7 +706,7 @@ async fn operate(
                 );
             }
             return show(svc, tab).ok_or_else(|| "Sign-in changed. Start again.".into());
-        } else if has_live_pending(owner)
+        } else if pending(svc, owner)
             && matches!(request.action.as_deref(), Some("code" | "notify"))
         {
             let owner_tab = owner.context.lock().tab_id.clone();
@@ -718,8 +796,14 @@ async fn operate(
         },
     );
     let starting = matches!(request.action.as_deref(), None | Some("start"));
+    if let Some(id) = super::starts::current_id() {
+        super::starts::validate()?;
+        session.login.lock().start_id = Some(id);
+    }
     if starting {
+        super::starts::validate()?;
         let mut state = session.login.lock();
+        state.start_id = super::starts::current_id();
         state.selected_method = request.method_id.clone();
         state.login = Some(RuntimeLoginState {
             status: RuntimeLoginStatus::Pending,
