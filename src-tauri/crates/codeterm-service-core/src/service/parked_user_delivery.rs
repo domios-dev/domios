@@ -832,7 +832,7 @@ impl super::ServiceContext {
                             if let Some(at) = limit_until {
                                 tokio::select! {
                                     result = events.changed() => if result.is_err() { break; },
-                                    _ = tokio::time::sleep(std::time::Duration::from_millis(at.saturating_sub(crate::delayed_send::now_ms()))) => break,
+                                    _ = tokio::time::sleep(owner_wake::limit_deadline_recheck(at, crate::delayed_send::now_ms())) => break,
                                 }
                             } else if events.changed().await.is_err() {
                                 break;

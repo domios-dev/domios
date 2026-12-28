@@ -1,5 +1,9 @@
 use super::UserDrain;
 
+pub(super) fn limit_deadline_recheck(until: u64, now: u64) -> std::time::Duration {
+    std::time::Duration::from_millis(until.saturating_sub(now).min(60_000))
+}
+
 pub(super) enum OwnerWakeBoundary {
     Wake(u64),
     Dispatch(u64),

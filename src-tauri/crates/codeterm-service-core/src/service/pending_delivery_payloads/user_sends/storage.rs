@@ -78,6 +78,9 @@ impl UserSendStore {
             let sequence_base = index.next_sequence;
             tab.unsettled
                 .store(unsettled_count(&index), Ordering::Release);
+            if index.provider_limit.is_some() {
+                tab.provider_limit_revision.fetch_add(1, Ordering::AcqRel);
+            }
             *data = Some(LoadedIndex {
                 index,
                 sequence_base,
@@ -186,6 +189,7 @@ impl UserSendStore {
         self.persist(tab, &index)?;
         tab.unsettled
             .store(unsettled_count(&index), Ordering::Release);
+        tab.provider_limit_revision.fetch_add(1, Ordering::AcqRel);
         *data = Some(LoadedIndex {
             index,
             sequence_base: previous.sequence_base,

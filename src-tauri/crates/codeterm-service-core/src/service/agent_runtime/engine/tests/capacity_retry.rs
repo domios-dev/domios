@@ -209,6 +209,110 @@ fn stop_during_a_known_limit_keeps_the_unwritten_input_under_the_existing_stop_h
 }
 
 #[test]
+fn delayed_success_cannot_release_a_replaced_hold_launch_or_account() {
+    use std::sync::atomic::Ordering;
+    for replacement in ["deadline", "identical", "launch", "account"] {
+        let (fixture, tab, _peer, _cleanup) = runtime_fixture();
+        let svc = &fixture.service;
+        let session = for_tab(&tab).unwrap();
+        let owner = svc.pending_delivery_payloads.user_sends.tab(&tab);
+        owner.running.store(true, Ordering::Release);
+        let observed = session.context.lock().clone();
+        let account = session.account_id();
+        let until = crate::delayed_send::now_ms() + 90_000;
+        svc.arm_provider_limit(
+            &tab,
+            until,
+            Some((&observed.binding_nonce, &session.provider, &account)),
+        )
+        .unwrap();
+        let queued = svc
+            .start_human_chat_send(
+                &tab,
+                HumanInput::composer("opaque-held"),
+                None,
+                Some("held".into()),
+            )
+            .unwrap();
+        let revision = owner.provider_limit_revision.load(Ordering::Acquire);
+        let (release, parked) = std::sync::mpsc::channel();
+        let worker_svc = svc.clone();
+        let worker_session = session.clone();
+        let worker_observed = observed.clone();
+        let worker_account = account.clone();
+        let worker = std::thread::spawn(move || {
+            parked.recv_timeout(Duration::from_secs(5)).unwrap();
+            super::super::super::capacity_retry::complete_success(
+                &worker_svc,
+                &worker_session,
+                &worker_observed,
+                &worker_account,
+                revision,
+            )
+            .unwrap()
+        });
+        if replacement == "launch" {
+            let epoch = session.state.lock().begin();
+            {
+                let mut context = session.context.lock();
+                context.epoch = epoch;
+                context.binding_nonce = "replacement-nonce".into();
+            }
+            let mut mux = svc.mux.write();
+            let target = mux.get_tab_mut(&tab).unwrap();
+            target.session_binding_nonce = Some("replacement-nonce".into());
+            target.reported_session_binding_nonce = Some("replacement-nonce".into());
+        } else if replacement == "account" {
+            *session.account.lock() = "replacement-account".into();
+            svc.mux
+                .write()
+                .get_tab_mut(&tab)
+                .unwrap()
+                .restorable_launch
+                .account_id = Some("replacement-account".into());
+        }
+        let current = session.context.lock().clone();
+        let current_account = session.account_id();
+        let next_until = until + u64::from(replacement != "identical");
+        svc.arm_provider_limit(
+            &tab,
+            next_until,
+            Some((&current.binding_nonce, &session.provider, &current_account)),
+        )
+        .unwrap();
+        release.send(()).unwrap();
+        assert!(!worker.join().unwrap(), "{replacement}");
+        assert_eq!(svc.provider_limit_until(&tab).unwrap(), Some(next_until));
+        let records = svc
+            .pending_delivery_payloads
+            .user_sends
+            .records(&tab)
+            .unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].send_id, queued.send_id);
+        assert_eq!(
+            records[0].state,
+            crate::service::pending_delivery_payloads::user_sends::UserSendState::Queued
+        );
+        assert!(!svc
+            .chat_send_ledger
+            .user_payload_may_have_been_written(&queued.send_id));
+        if matches!(replacement, "deadline" | "identical") {
+            let current_revision = owner.provider_limit_revision.load(Ordering::Acquire);
+            assert!(super::super::super::capacity_retry::complete_success(
+                svc,
+                &session,
+                &current,
+                &current_account,
+                current_revision
+            )
+            .unwrap());
+            assert_eq!(svc.provider_limit_until(&tab).unwrap(), None);
+        }
+    }
+}
+
+#[test]
 fn capacity_retry_user_send_and_interrupt_cancel_pending_and_reset_count() {
     for interrupt in [false, true] {
         let (fixture, tab, _peer, _cleanup) = runtime_fixture();

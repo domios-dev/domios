@@ -212,7 +212,7 @@ fn stale_deadline_cannot_clear_a_newer_limit_and_expired_hold_releases_without_r
     let old = store.provider_limit(&tab).unwrap().unwrap();
     svc.arm_provider_limit(&tab, until + 90_000, None).unwrap();
     assert!(!store
-        .set_provider_limit(&tab, None, false, Some(&old))
+        .set_provider_limit(&tab, None, false, Some(&old), None)
         .unwrap());
     assert_eq!(
         svc.provider_limit_until(&tab).unwrap(),
@@ -230,7 +230,7 @@ fn stale_deadline_cannot_clear_a_newer_limit_and_expired_hold_releases_without_r
     let mut expired = store.provider_limit(&tab).unwrap().unwrap();
     expired.until = 1;
     store
-        .set_provider_limit(&tab, Some(expired), false, None)
+        .set_provider_limit(&tab, Some(expired), false, None, None)
         .unwrap();
     assert_eq!(svc.project_provider_limit(&tab).unwrap(), None);
     assert!(store.claim(&record, Some("thread")).unwrap());
@@ -299,4 +299,32 @@ fn closing_the_tab_wakes_its_parked_deadline_owner_and_revokes_the_payload() {
     assert!(events.has_changed().unwrap());
     assert!(owner.revoked.load(Ordering::Acquire));
     assert!(store.claim(&record, Some("thread")).is_err());
+}
+
+#[test]
+fn wall_clock_forward_or_resume_releases_but_backward_preserves_the_armed_deadline() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mux, tab) = MultiplexerState::new();
+    let fixture = fixture(mux, dir.path(), &tab);
+    let svc = &fixture.service;
+    let now = crate::delayed_send::now_ms();
+    let until = now + 90_000;
+    svc.arm_provider_limit(&tab, until, None).unwrap();
+    let record = admit(svc, &tab, false, 1);
+    let store = &svc.pending_delivery_payloads.user_sends;
+    let before = store.provider_limit(&tab).unwrap();
+    assert_eq!(
+        svc.provider_limit_until_at(&tab, now - 8 * 24 * 60 * 60 * 1000)
+            .unwrap(),
+        Some(until)
+    );
+    assert_eq!(store.provider_limit(&tab).unwrap(), before);
+    assert!(!store.claim(&record, Some("thread")).unwrap());
+    assert_eq!(
+        svc.provider_limit_until_at(&tab, until + 3_600_000)
+            .unwrap(),
+        None
+    );
+    assert!(store.claim(&record, Some("thread")).unwrap());
+    assert!(!store.claim(&record, Some("thread")).unwrap());
 }

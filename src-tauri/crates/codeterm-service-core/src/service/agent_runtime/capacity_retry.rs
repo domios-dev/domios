@@ -324,15 +324,32 @@ pub(super) async fn observe(
             let detail = *detail;
             let tab = context.tab_id.clone();
             let nonce = context.binding_nonce.clone();
+            let account = owned_session.account_id();
+            let limit_revision = svc
+                .pending_delivery_payloads
+                .user_sends
+                .tab(&tab)
+                .provider_limit_revision
+                .load(std::sync::atomic::Ordering::Acquire);
             let line = tokio::task::spawn_blocking(move || {
                 let mut retry = owned_session.capacity_retry.lock();
+                if detail.is_none()
+                    && !complete_success(
+                        &service,
+                        &owned_session,
+                        &context,
+                        &account,
+                        limit_revision,
+                    )?
+                {
+                    return Ok(None);
+                }
                 let decision = retry.finish(&turn, detail.as_ref(), at);
                 let unavailable = match &decision {
                     Decision::ModelUnavailable(refusal) => Some(refusal.clone()),
                     _ => None,
                 };
                 let authority_blocked = decision == Decision::AuthorityBlocked;
-                let account = owned_session.account_id();
                 let line = apply_decision(
                     &service,
                     &context.tab_id,
@@ -373,6 +390,34 @@ pub(super) async fn observe(
         _ => {}
     }
     Ok(())
+}
+
+pub(super) fn complete_success(
+    svc: &ServiceContext,
+    session: &std::sync::Arc<engine::Session>,
+    observed: &codeterm_plugin::agent_runtime::RuntimeContext,
+    account: &str,
+    revision: u64,
+) -> Result<bool, String> {
+    let active = engine::for_tab(&observed.tab_id);
+    let current = session.context.lock().clone();
+    let epoch = session.state.lock().epoch;
+    if !active
+        .as_ref()
+        .is_some_and(|active| std::sync::Arc::ptr_eq(active, session))
+        || (current.epoch, &current.binding_nonce, &current.thread_id)
+            != (observed.epoch, &observed.binding_nonce, &observed.thread_id)
+        || epoch != observed.epoch
+        || session.account_id() != account
+        || engine::validate_binding(svc, session).is_err()
+    {
+        return Ok(false);
+    }
+    svc.complete_provider_limit(
+        &observed.tab_id,
+        revision,
+        (&session.provider, account, observed.thread_id.as_deref()),
+    )
 }
 
 /// A chat line the retry owner publishes. A stopped recovery is typed so Chat offers a Retry action
@@ -436,9 +481,6 @@ fn apply_decision(
     match decision {
         Decision::Ignore => Ok(None),
         Decision::Reset => {
-            if structured {
-                svc.release_provider_limit(tab, false)?;
-            }
             notice::settled(svc, tab);
             remove_pending(svc, tab, retry)?;
             Ok(None)

@@ -20,11 +20,17 @@ impl UserSendStore {
         hold: Option<ProviderLimit>,
         stopped: bool,
         expected: Option<&ProviderLimit>,
+        expected_revision: Option<u64>,
     ) -> Result<bool, String> {
         let tab = self.tab(tab_id);
         let mut data = tab.data.lock();
         let loaded = self.load(&tab, &mut data)?;
         tab.check_available()?;
+        if expected_revision
+            .is_some_and(|revision| tab.provider_limit_revision.load(Ordering::Acquire) != revision)
+        {
+            return Ok(false);
+        }
         if expected.is_some_and(|expected| loaded.index.provider_limit.as_ref() != Some(expected)) {
             return Ok(false);
         }
@@ -37,12 +43,16 @@ impl UserSendStore {
             }
         }
         if next.provider_limit == hold && !stopped {
+            if hold.is_some() {
+                tab.provider_limit_revision.fetch_add(1, Ordering::AcqRel);
+            }
             return Ok(true);
         }
         next.provider_limit = hold;
         self.persist(&tab, &next)
             .map_err(|error| tab.fail_storage(error))?;
         loaded.index = next;
+        tab.provider_limit_revision.fetch_add(1, Ordering::AcqRel);
         drop(data);
         self.emit_queue_change(tab_id);
         Ok(true)
@@ -80,12 +90,22 @@ impl ServiceContext {
         }
         self.pending_delivery_payloads
             .user_sends
-            .set_provider_limit(tab, Some(ProviderLimit { until, identity }), false, None)?;
+            .set_provider_limit(
+                tab,
+                Some(ProviderLimit { until, identity }),
+                false,
+                None,
+                None,
+            )?;
         self.project_provider_limit(tab)?;
         Ok(())
     }
 
     pub(crate) fn provider_limit_until(&self, tab: &str) -> Result<Option<u64>, String> {
+        self.provider_limit_until_at(tab, crate::delayed_send::now_ms())
+    }
+
+    fn provider_limit_until_at(&self, tab: &str, now: u64) -> Result<Option<u64>, String> {
         let store = &self.pending_delivery_payloads.user_sends;
         let Some(hold) = store.provider_limit(tab)? else {
             return Ok(None);
@@ -105,11 +125,9 @@ impl ServiceContext {
                         target.agent_session_id.clone(),
                     )
         });
-        let now = crate::delayed_send::now_ms();
-        if changed || hold.until <= now || hold.until > now.saturating_add(7 * 24 * 60 * 60 * 1000)
-        {
-            if !store.set_provider_limit(tab, None, false, Some(&hold))? {
-                return self.provider_limit_until(tab);
+        if changed || hold.until <= now {
+            if !store.set_provider_limit(tab, None, false, Some(&hold), None)? {
+                return self.provider_limit_until_at(tab, now);
             }
             self.wake_user_owner(tab, UserWake::Readiness);
             return Ok(None);
@@ -159,9 +177,40 @@ impl ServiceContext {
         if store.provider_limit(tab)?.is_none() {
             return Ok(());
         }
-        store.set_provider_limit(tab, None, stopped, None)?;
+        store.set_provider_limit(tab, None, stopped, None, None)?;
         self.wake_user_owner(tab, UserWake::Readiness);
         Ok(())
+    }
+
+    pub(crate) fn complete_provider_limit(
+        &self,
+        tab: &str,
+        revision: u64,
+        source: (&str, &str, Option<&str>),
+    ) -> Result<bool, String> {
+        let store = &self.pending_delivery_payloads.user_sends;
+        if revision == 0 {
+            return Ok(store
+                .tab(tab)
+                .provider_limit_revision
+                .load(Ordering::Acquire)
+                == 0);
+        }
+        let hold = store.provider_limit(tab)?;
+        if hold.as_ref().is_some_and(|hold| {
+            (
+                hold.identity.0.as_str(),
+                hold.identity.1.as_str(),
+                hold.identity.2.as_deref(),
+            ) != source
+        }) {
+            return Ok(false);
+        }
+        let accepted = store.set_provider_limit(tab, None, false, hold.as_ref(), Some(revision))?;
+        if accepted && hold.is_some() {
+            self.wake_user_owner(tab, UserWake::Readiness);
+        }
+        Ok(accepted)
     }
 }
 

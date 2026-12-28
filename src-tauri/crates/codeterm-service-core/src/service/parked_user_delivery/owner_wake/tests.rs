@@ -1,6 +1,27 @@
 use super::*;
 
 #[test]
+fn provider_reset_wait_rechecks_wall_time_within_sixty_seconds() {
+    let until = 1_000_000;
+    assert_eq!(
+        limit_deadline_recheck(until, 100),
+        std::time::Duration::from_secs(60)
+    );
+    assert_eq!(
+        limit_deadline_recheck(until, until - 123),
+        std::time::Duration::from_millis(123)
+    );
+    assert_eq!(
+        limit_deadline_recheck(until, until + 1),
+        std::time::Duration::ZERO
+    );
+    assert_eq!(
+        limit_deadline_recheck(until, 0),
+        std::time::Duration::from_secs(60)
+    );
+}
+
+#[test]
 fn readiness_during_failed_drain_is_not_consumed() {
     let failed = Err("authority rebind failed".into());
     let boundary = OwnerWakeBoundary::after_drain(4, 2, &failed);
