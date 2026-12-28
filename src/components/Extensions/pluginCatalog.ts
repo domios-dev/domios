@@ -12,8 +12,12 @@ import { msg, t } from "../../i18n";
 
 const ACP_DESCRIPTION = msg("Agent Client Protocol v1 runtime with host-owned launch profiles. See domios docs ACP for profiles, setup, registry and authentication.");
 
+const AIDER_DESCRIPTION = msg("Interactive aider-chat 0.86.2 adapter. Worker dispatch is disabled because autonomous shell execution is unsupported.");
+const BITWARDEN_DESCRIPTION = msg("Use a Bitwarden vault as CodeTerm's secret store, via the `bw` CLI. Unlock from the plugin view, then `codeterm mem secret` reads/writes go to your vault.");
+
 function displayDescription(value: string | null | undefined): string | null {
-  return value === ACP_DESCRIPTION ? t(ACP_DESCRIPTION) : value ?? null;
+  const known = [ACP_DESCRIPTION, AIDER_DESCRIPTION, BITWARDEN_DESCRIPTION].find(description => description === value);
+  return known ? t(known) : value ?? null;
 }
 
 export type CatalogFilter = "all" | "installed" | "marketplace" | "updates" | "channels";
