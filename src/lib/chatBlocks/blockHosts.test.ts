@@ -279,7 +279,7 @@ test("choice_replies_and_single_claim", async () => {
 });
 
 test("incoming_choices_require_their_own_source_across_reload", async () => {
-  const writeQuote = async (request: { ref: string; label: string; excerpt: string }) => formatAttachmentMarker("/tmp/quote.md", "quote", request.label, request);
+  const writeQuote = async (request: { ref: string; label: string; excerpt: string }, answer: string) => `${formatAttachmentMarker("/tmp/quote.md", "quote", request.label, request)}\n${answer}`;
   const requests = ["A", "B"].map(id => ({ id, sourceMessageId: `source-${id}`, type: "user", inboundKind: "tab", content: `Opaque request ${id}` }));
   const unrelated = { id: "own", type: "user", content: "Unrelated message" };
   assert(choiceRepliesByMessage([...requests, unrelated]).size === 0, "neither incoming request consumes unrelated prose");

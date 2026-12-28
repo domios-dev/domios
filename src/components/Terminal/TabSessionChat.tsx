@@ -502,7 +502,7 @@ function TabSessionChatBody({
     showLatest();
     rawFollowSentMessage();
   }, [tabId]);
-  const { choiceHost, awaitingFirstRunChoice } = useTabChoiceHost(tabId, { messages: allMessages, addOptimistic, followSentMessage, observeChatSendStatus });
+  const { choiceHost, awaitingFirstRunChoice } = useTabChoiceHost(tabId, { messages: allMessages, addOptimistic, followSentMessage, observeChatSendStatus, replyCapabilities: tabProvider ? descriptor?.attachments : undefined });
   const appEmbedHost = useTabAppEmbedHost({ tabId, teamId: tab?.team_id ?? null, workspaceId, isActive, userScrolling: gestureOwned, readOnly, scrollRef, addOptimistic, followSentMessage, observeChatSendStatus });
   const willSendMessage = useLatestCallback(() => { composerErrorNotice.cancelTemporaryAccess(); followSentMessage(); }, [composerErrorNotice, followSentMessage]);
   const resendRecovery = useLatestCallback((text: string) => { if (!closedChatReadOnly) submitUserText(tabId, text, followSentMessage, addOptimistic, observeChatSendStatus, showComposerError); }, [tabId]);

@@ -3,6 +3,11 @@ import { getCurrentTabUiMode, setClientTabUiMode } from "../../lib/clientTabUiMo
 import { contextFileName } from "./composerInsertion";
 import { storeBlob } from "./voice/audio";
 import { t } from "../../i18n";
+import type { ProviderAttachmentCapabilities } from "../../lib/types";
+
+export function replyNeedsInline(capabilities: ProviderAttachmentCapabilities | undefined): boolean {
+  return Boolean(capabilities && !capabilities.filePaths && capabilities.inlineText);
+}
 
 /** A quote the composer will send as a reply; `content` is stored to a temp file the agent reads. */
 export interface ReplyRequest {
