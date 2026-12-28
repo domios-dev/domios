@@ -459,7 +459,7 @@ button.ct-card__head {
   border-width: 0;
 }
 
-.ct-card[data-compact="true"] > .ct-card__header {
+.ct-card[data-compact="true"]:not(.ct-command-inline) > .ct-card__header {
   min-height: 44px;
   padding: 0 12px;
   gap: 4px;

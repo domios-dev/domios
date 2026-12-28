@@ -301,8 +301,9 @@
 .ct-chat-shell { container: ct-chat / size; }
 .ct-chat-bottom-bar {
   position: relative;
-  margin: 0 max(var(--ct-chat-composer-inset, 20px), calc((100% - var(--ct-chat-readable-width)) / 2)) 0.5rem max(var(--ct-chat-content-inset, 20px), calc((100% - var(--ct-chat-readable-width)) / 2));
-  /* The same inset on all four sides of the card: top, bottom and the dock's sides all use the bubble inset. */
+  margin: 0 var(--ct-chat-column-end, max(var(--ct-chat-composer-inset, 20px), calc((100% - var(--ct-chat-readable-width)) / 2))) 0.5rem var(--ct-chat-column-start, max(var(--ct-chat-content-inset, 20px), calc((100% - var(--ct-chat-readable-width)) / 2)));
+  /* The shared column owns horizontal edges; the context frame adds vertical space only. */
+  --ct-composer-stack-gutter: 0px;
   padding-block: var(--ct-composer-bubble-inset);
   border-radius: var(--ct-composer-bubble-radius);
   background-color: var(--ct-bg);
@@ -314,7 +315,7 @@
   --ct-composer-control-size: 2.5rem;
   --ct-capsule-line-height: 22px;
 }
-.ct-chat-bottom-bar .ct-composer-dock { padding: 0 var(--ct-composer-bubble-inset) var(--ct-safe-bottom, 0px); border-top: 0; }
+.ct-chat-bottom-bar .ct-composer-dock { padding: 0 0 var(--ct-safe-bottom, 0px); border-top: 0; }
 /* The outer bubble only exists to hold the plan/task header with the input. With nothing to hold, only the card
    shows; when a header arrives the bubble fades in around it. Geometry never changes, so the card never moves. */
 .ct-chat-bottom-bar:not(:has(.ct-ctx-slot .ct-ctx__head)) {
@@ -355,8 +356,7 @@
     --ct-capsule-line-height: 20px;
     margin-bottom: 0.375rem;
   }
-  /* The header's icon lines up with the + glyph below it: bubble inset + card border + button margin + half the free button width. */
-  .ct-chat-bottom-bar .ct-ctx { padding-inline: var(--ct-composer-bubble-inset); }
+  /* The header's icon lines up with the + glyph inside the shared outer edge. */
   .ct-chat-bottom-bar .ct-ctx__head { min-height: 22px; padding-block: 3px 7px; padding-inline: 11px 6px; font-size: 12px; }
   .ct-chat-bottom-bar .ct-ctx__head .ct-ctx-kind { height: 24px; min-width: 24px; padding-inline: 6px; }
   .ct-chat-bottom-bar .ct-ctx__head .ct-ctx__kinds { margin-block: -3px; }

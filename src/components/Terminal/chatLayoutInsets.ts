@@ -2,6 +2,12 @@ export function chatFloatingBottomInset(bottomBarTop: number, floatingTops: read
   return Math.ceil(Math.max(0, ...floatingTops.map((top) => bottomBarTop - top)));
 }
 
+/** The shared column within the scrollport; the composer also reserves its scrollbar on the outside. */
+export function chatColumnInsets(outerWidth: number, viewportWidth: number, columnWidth: number, insets: { contentInset: number; composerInset: number }) {
+  const extra = Math.max(0, (viewportWidth - insets.contentInset - insets.composerInset - columnWidth) / 2);
+  return { start: insets.contentInset + extra, end: insets.composerInset + extra + Math.max(0, outerWidth - viewportWidth) };
+}
+
 const ELEMENT_NODE = 1;
 
 interface BarMutation {
