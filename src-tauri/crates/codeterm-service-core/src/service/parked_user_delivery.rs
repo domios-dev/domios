@@ -42,6 +42,7 @@ use std::sync::atomic::Ordering;
 
 pub enum UserDrain {
     Idle,
+    LimitHold(u64),
     ZeroWriteRefusal { dispatch_generation: u64 },
 }
 
@@ -783,6 +784,10 @@ impl super::ServiceContext {
                 }
                 let boundary =
                     OwnerWakeBoundary::after_drain(generation, dispatch_generation, &outcome);
+                let limit_until = match &outcome {
+                    Ok(UserDrain::LimitHold(at)) => Some(*at),
+                    _ => None,
+                };
                 let refusal_generation = boundary.refusal_generation();
                 #[cfg(any(test, feature = "test-support"))]
                 owner.drained_dispatch_generation.fetch_max(
@@ -824,7 +829,12 @@ impl super::ServiceContext {
                         while !wake_owner.revoked.load(Ordering::Acquire)
                             && wake_owner.dispatch_generation.load(Ordering::Acquire) == refused_at
                         {
-                            if events.changed().await.is_err() {
+                            if let Some(at) = limit_until {
+                                tokio::select! {
+                                    result = events.changed() => if result.is_err() { break; },
+                                    _ = tokio::time::sleep(std::time::Duration::from_millis(at.saturating_sub(crate::delayed_send::now_ms()))) => break,
+                                }
+                            } else if events.changed().await.is_err() {
                                 break;
                             }
                         }

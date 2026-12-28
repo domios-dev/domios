@@ -5,6 +5,22 @@ use crate::service::messenger::HumanInput;
 use serde_json::json;
 
 fn fail(svc: &ServiceContext, session: &Arc<Session>, turn: &str) {
+    fail_with_signal(
+        svc,
+        session,
+        turn,
+        json!({"retryableKind":"transient","retryable":false}),
+        123,
+    );
+}
+
+fn fail_with_signal(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    turn: &str,
+    signal: serde_json::Value,
+    at: u64,
+) {
     let epoch = session.context.lock().epoch;
     crate::async_runtime::block_on(super::super::super::subscriber::publish_events(
         svc,
@@ -19,7 +35,7 @@ fn fail(svc: &ServiceContext, session: &Arc<Session>, turn: &str) {
                     content: "opaque diagnostic".into(),
                     system_subtype: Some("api_error".into()),
                     tool_flow_id: Some(turn.into()),
-                    tool_input: Some(json!({"retryableKind":"transient","retryable":false})),
+                    tool_input: Some(signal),
                     ..Default::default()
                 },
             },
@@ -34,9 +50,162 @@ fn fail(svc: &ServiceContext, session: &Arc<Session>, turn: &str) {
                 parent_thread_id: None,
             },
         ],
-        123,
+        at,
     ))
     .unwrap();
+}
+
+#[test]
+fn known_limit_holds_old_and_new_inputs_and_suppresses_or_cancels_the_ordinary_continue() {
+    for already_queued in [false, true] {
+        let (fixture, tab, _peer, _cleanup) = runtime_fixture();
+        let svc = &fixture.service;
+        svc.pending_delivery_payloads
+            .user_sends
+            .tab(&tab)
+            .running
+            .store(true, std::sync::atomic::Ordering::Release);
+        let before = already_queued.then(|| {
+            svc.start_human_chat_send(
+                &tab,
+                HumanInput::composer("opaque-before"),
+                None,
+                Some("before".into()),
+            )
+            .unwrap()
+        });
+        let session = for_tab(&tab).unwrap();
+        let now = crate::delayed_send::now_ms();
+        let until = now + 90_000;
+        fail_with_signal(
+            svc,
+            &session,
+            "limited",
+            json!({"retryableKind":"rate_limited_until","retryAtMs":until,"retryable":false}),
+            now,
+        );
+        let delayed = svc.ext::<DelayedSendQueue>();
+        assert_eq!(delayed.list(Some(&tab)).len(), usize::from(!already_queued));
+        assert_eq!(svc.provider_limit_until(&tab).unwrap(), Some(until));
+        let selected = svc
+            .mux
+            .read()
+            .get_tab(&tab)
+            .unwrap()
+            .restorable_launch
+            .account_id
+            .clone();
+        svc.mux
+            .write()
+            .get_tab_mut(&tab)
+            .unwrap()
+            .restorable_launch
+            .account_id = Some("pending-selection".into());
+        assert_eq!(svc.provider_limit_until(&tab).unwrap(), Some(until));
+        svc.mux
+            .write()
+            .get_tab_mut(&tab)
+            .unwrap()
+            .restorable_launch
+            .account_id = selected;
+        let fresh = svc
+            .start_human_chat_send(
+                &tab,
+                HumanInput::composer("opaque-after"),
+                None,
+                Some("after".into()),
+            )
+            .unwrap();
+        for id in before
+            .as_ref()
+            .map(|status| &status.send_id)
+            .into_iter()
+            .chain(std::iter::once(&fresh.send_id))
+        {
+            let status = svc.chat_send_ledger.status(id).unwrap();
+            assert_eq!(
+                status.state,
+                crate::service::chat_send_transaction::ChatSendState::Pending
+            );
+            assert_eq!(
+                status.pending_reason,
+                Some(format!("provider_limit_until:{until}"))
+            );
+        }
+        assert!(delayed.claim_due(until).unwrap().is_empty());
+        assert!(svc
+            .pending_delivery_payloads
+            .user_sends
+            .records(&tab)
+            .unwrap()
+            .iter()
+            .all(|record| record.state
+                == crate::service::pending_delivery_payloads::user_sends::UserSendState::Queued));
+        let epoch = session.context.lock().epoch;
+        crate::async_runtime::block_on(super::super::super::subscriber::publish_events(
+            svc,
+            &session,
+            epoch,
+            vec![AgentRuntimeEvent::TurnState {
+                thread_id: "own-thread".into(),
+                turn_id: Some("recovered".into()),
+                state: RuntimeTurnState::Idle,
+                detail: None,
+                status_line: None,
+                started_at: None,
+                completed_at: None,
+                parent_thread_id: None,
+            }],
+            now + 1,
+        ))
+        .unwrap();
+        assert_eq!(svc.provider_limit_until(&tab).unwrap(), None);
+    }
+}
+
+#[test]
+fn stop_during_a_known_limit_keeps_the_unwritten_input_under_the_existing_stop_hold() {
+    let (fixture, tab, _peer, _cleanup) = runtime_fixture();
+    let svc = &fixture.service;
+    svc.pending_delivery_payloads
+        .user_sends
+        .tab(&tab)
+        .running
+        .store(true, std::sync::atomic::Ordering::Release);
+    svc.start_human_chat_send(
+        &tab,
+        HumanInput::composer("opaque-waiting"),
+        None,
+        Some("waiting".into()),
+    )
+    .unwrap();
+    let session = for_tab(&tab).unwrap();
+    let now = crate::delayed_send::now_ms();
+    fail_with_signal(
+        svc,
+        &session,
+        "limited",
+        json!({"retryableKind":"rate_limited_until","retryAtMs":now + 90_000,"retryable":false}),
+        now,
+    );
+    super::super::super::controls::interrupt(svc, &tab).unwrap();
+    assert_eq!(svc.provider_limit_until(&tab).unwrap(), None);
+    let records = svc
+        .pending_delivery_payloads
+        .user_sends
+        .records(&tab)
+        .unwrap();
+    assert_eq!(records.len(), 1);
+    assert!(records[0].held_after_stop);
+    assert_eq!(
+        records[0].state,
+        crate::service::pending_delivery_payloads::user_sends::UserSendState::Queued
+    );
+    assert!(svc
+        .ext::<DelayedSendQueue>()
+        .claim_due(now + 90_000)
+        .unwrap()
+        .is_empty());
 }
 
 #[test]

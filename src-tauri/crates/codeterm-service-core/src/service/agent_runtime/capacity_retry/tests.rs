@@ -46,6 +46,38 @@ fn rate_limit_uses_reset_time_on_every_attempt() {
 }
 
 #[test]
+fn only_a_known_reset_within_seven_days_can_arm_the_chat_hold() {
+    let now = 123;
+    let week = 7 * 24 * 60 * 60 * 1000;
+    for at in [
+        None,
+        Some(now),
+        Some(now + 1),
+        Some(now + week),
+        Some(now + week + 1),
+    ] {
+        let mut state = RetryState::default();
+        let decision = failure(
+            &mut state,
+            "turn",
+            json!({"retryableKind":"rate_limited_until","retryAtMs":at,"retryable":false}),
+            now,
+        );
+        assert_eq!(
+            state.limit_until,
+            at.filter(|at| *at > now && *at <= now + week)
+        );
+        if at.is_some_and(|at| at > now) {
+            assert!(
+                matches!(decision, Decision::Schedule { at: scheduled, .. } if Some(scheduled) == at)
+            );
+        } else {
+            assert_eq!(decision, Decision::Stopped);
+        }
+    }
+}
+
+#[test]
 fn repeat_failures_increment_and_success_resets() {
     let mut state = RetryState::default();
     failure(&mut state, "first", transient(), 1);

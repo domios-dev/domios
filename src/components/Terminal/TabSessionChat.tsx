@@ -978,7 +978,7 @@ function TabSessionChatBody({
   const composerUnavailableReason = remoteChat.sendUnavailableReason ?? ptyComposerPlaceholder ?? authBlockedSummary?.composerReason ?? (accessRecovery && composerError?.access?.kind === "signIn" ? "Sign in to send messages." : null);
   const recoveryActive = useContext(RecoveryContext)?.active ?? false;
   const composerDock = useMemo(() => closedChatReadOnly ? null : (
-      <ChatComposerSurface tab={tab} lock={tabLock} view={setupView} providerId={tabProvider ?? undefined} tabId={tabId} turnInProgress={turnInProgress} active={isActive}
+      <ChatComposerSurface tab={tab} lock={tabLock} view={setupView} providerId={tabProvider ?? undefined} tabId={tabId} turnInProgress={turnInProgress} active={isActive} limitUntil={queue.limitUntil} queueEditable={queueEditable}
         above={(isWatcherTab && watcherSpec) || showChatComposer || recoveryActive ? undefined : <div className="ct-composer-status w-full">{composerStatus}</div>}>
         {remoteChatReconnecting && !remoteChat.state && <span className="sr-only" role="status" aria-live="polite">Reconnecting</span>}
         {isWatcherTab && watcherSpec ? (
@@ -1010,7 +1010,7 @@ function TabSessionChatBody({
         )}
       </ChatComposerSurface>
   ), [tabId, tab, tabLock, setupView, tabProvider, turnInProgress, isWatcherTab, watcherSpec, showChatComposer, recoveryActive, closedChatReadOnly, composerStatus,
-    remoteChatReconnecting, remoteChat.state, watcherModelBubble, sendFeedback.items, queueEditable, queuePresentation.target, deliveryPlansSink, agentActivity,
+    remoteChatReconnecting, remoteChat.state, watcherModelBubble, sendFeedback.items, queue.limitUntil, queueEditable, queuePresentation.target, deliveryPlansSink, agentActivity,
     handleStopAgent, inputStatus, pendingThreadRevertTurn, runThreadHistory, conciergeHint, toolbarLabel, toolbarOnStop, questionOpen, queuedSendCount,
     ptyComposerPlaceholder, signInState, isActive, pendingPrompt, awaitingFirstRunChoice, dockPrompt, readOnly, answerDocked, attachments, addAttachments,
     removeAttachment, clearAttachments, pasteIntoComposer, inlineSinkRef, composerPluginError, sessionIntent, contextSlot, willSendMessage,

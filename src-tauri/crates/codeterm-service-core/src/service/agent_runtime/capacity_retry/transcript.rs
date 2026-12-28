@@ -174,9 +174,14 @@ fn observe_at(
             crate::service::provider_accounts::successful_turn(svc, tab, session, nonce);
             state.busy = false;
             let decision = state.retry.finish(id, None, now);
-            if let Err(error) =
-                apply_decision(svc, tab, Some(session.into()), &mut state.retry, decision)
-            {
+            if let Err(error) = apply_decision(
+                svc,
+                tab,
+                Some(session.into()),
+                &mut state.retry,
+                decision,
+                None,
+            ) {
                 log::warn!("[capacity-retry] {error}");
             }
             continue;
@@ -211,7 +216,14 @@ fn observe_at(
         let decision = state
             .retry
             .finish(id, Some(&RuntimeTurnDetail::Failed), now);
-        match apply_decision(svc, tab, Some(session.into()), &mut state.retry, decision) {
+        match apply_decision(
+            svc,
+            tab,
+            Some(session.into()),
+            &mut state.retry,
+            decision,
+            None,
+        ) {
             Ok(Some(line)) => lines.push((id.to_owned(), line)),
             Ok(None) => {}
             Err(error) => log::warn!("[capacity-retry] {error}"),

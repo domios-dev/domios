@@ -59,6 +59,10 @@ pub struct Session {
 }
 
 impl Session {
+    pub(crate) fn account_id(&self) -> String {
+        self.account.lock().clone()
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         tab: &str,

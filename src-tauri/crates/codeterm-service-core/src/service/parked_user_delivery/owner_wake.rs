@@ -13,6 +13,7 @@ impl OwnerWakeBoundary {
     ) -> Self {
         match outcome {
             Ok(UserDrain::Idle) => Self::Wake(wake_before_drain),
+            Ok(UserDrain::LimitHold(_)) => Self::Dispatch(dispatch_before_drain),
             Ok(UserDrain::ZeroWriteRefusal {
                 dispatch_generation,
             }) => Self::Dispatch(*dispatch_generation),

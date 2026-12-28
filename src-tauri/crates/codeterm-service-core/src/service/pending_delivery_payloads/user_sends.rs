@@ -13,6 +13,7 @@ mod admission_tokens;
 pub(crate) mod dismissal;
 mod source_claims;
 pub use dismissal::UserSendDismissal;
+pub(crate) mod provider_limit;
 mod runtime_capture;
 mod runtime_observers;
 pub use admission_evidence::UserAdmissionEvidence;
@@ -146,6 +147,8 @@ struct UserIndex {
     runtime_observers: runtime_observers::WriteObservers,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stop_continuation: Option<continuity::StopContinuation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider_limit: Option<provider_limit::ProviderLimit>,
 }
 
 impl Default for UserIndex {
@@ -160,6 +163,7 @@ impl Default for UserIndex {
             runtime_questions: Default::default(),
             runtime_observers: Default::default(),
             stop_continuation: None,
+            provider_limit: None,
         }
     }
 }
@@ -694,6 +698,14 @@ impl UserSendStore {
         let mut data = tab.data.lock();
         let loaded = self.load(&tab, &mut data)?;
         if !self.eligible(record) {
+            return Ok(false);
+        }
+        if loaded
+            .index
+            .provider_limit
+            .as_ref()
+            .is_some_and(|hold| hold.until > crate::delayed_send::now_ms())
+        {
             return Ok(false);
         }
         let Some(current) = loaded

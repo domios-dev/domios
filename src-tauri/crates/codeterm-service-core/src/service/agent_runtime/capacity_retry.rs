@@ -32,6 +32,7 @@ pub(super) fn turn_reply_failure_message(reason: &RuntimeFailure) -> String {
 pub(super) struct RetryState {
     attempts: u8,
     pending: Option<String>,
+    limit_until: Option<u64>,
     cancelled: std::collections::HashSet<String>,
     error: Option<(String, RuntimeErrorSignal)>,
     unavailable_turn: Option<(String, RuntimeFailure)>,
@@ -66,12 +67,14 @@ impl RetryState {
         self.stopped = false;
         self.error = None;
         self.unavailable_turn = None;
+        self.limit_until = None;
         self.authority_blocked_turn = None;
         self.cause = None;
         self.last_failure = None;
     }
 
     fn finish(&mut self, turn: &str, detail: Option<&RuntimeTurnDetail>, now: u64) -> Decision {
+        self.limit_until = None;
         if detail.is_none() {
             self.clear_cycle();
             return Decision::Reset;
@@ -123,6 +126,8 @@ impl RetryState {
             (Some(RuntimeRetryableErrorKind::RateLimitedUntil), Some(at))
                 if at > now && at <= 9_007_199_254_740_991 =>
             {
+                self.limit_until =
+                    (at <= now.saturating_add(7 * 24 * 60 * 60 * 1000)).then_some(at);
                 at
             }
             _ => {
@@ -327,12 +332,14 @@ pub(super) async fn observe(
                     _ => None,
                 };
                 let authority_blocked = decision == Decision::AuthorityBlocked;
+                let account = owned_session.account_id();
                 let line = apply_decision(
                     &service,
                     &context.tab_id,
                     context.thread_id.clone(),
                     &mut retry,
                     decision,
+                    Some((&context.binding_nonce, &owned_session.provider, &account)),
                 )?;
                 drop(retry);
                 if let Some(refusal) = unavailable {
@@ -418,10 +425,20 @@ fn apply_decision(
     session: Option<String>,
     retry: &mut RetryState,
     decision: Decision,
+    source: Option<(&str, &str, &str)>,
 ) -> Result<Option<RecoveryLine>, String> {
+    let structured = source.is_some();
+    if structured && matches!(decision, Decision::Schedule { .. } | Decision::Stopped) {
+        if let Some(until) = retry.limit_until {
+            svc.arm_provider_limit(tab, until, source)?;
+        }
+    }
     match decision {
         Decision::Ignore => Ok(None),
         Decision::Reset => {
+            if structured {
+                svc.release_provider_limit(tab, false)?;
+            }
             notice::settled(svc, tab);
             remove_pending(svc, tab, retry)?;
             Ok(None)
@@ -438,6 +455,16 @@ fn apply_decision(
         }
         Decision::Schedule { attempt, at } => {
             remove_pending(svc, tab, retry)?;
+            if structured && svc.provider_limit_until(tab)?.is_some() {
+                if !svc
+                    .pending_delivery_payloads
+                    .user_sends
+                    .queued(tab)?
+                    .is_empty()
+                {
+                    return Ok(None);
+                }
+            }
             let message = svc.ext::<DelayedSendQueue>().enqueue(
                 tab.into(),
                 None,

@@ -71,6 +71,11 @@ pub(super) fn send(
     )?;
     let record = store.admit_runtime_envelope(&reservation, input, observer, frame.provenance())?;
     let status = svc.chat_send_ledger.admit_user(&record);
+    svc.provider_limit_joined(tab)?;
+    let status = svc
+        .chat_send_ledger
+        .status(&record.send_id)
+        .unwrap_or(status);
     let status = svc
         .chat_send_ledger
         .attach_system_send(

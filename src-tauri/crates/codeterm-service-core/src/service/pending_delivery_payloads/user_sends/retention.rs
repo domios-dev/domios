@@ -69,6 +69,8 @@ impl UserSendStore {
         let tab = self.tab(tab_id);
         let mut data = tab.data.lock();
         tab.revoked.store(true, Ordering::Release);
+        let generation = tab.dispatch_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        tab.dispatch_events.send_replace(generation);
         tab.purged.store(true, Ordering::Release);
         *data = None;
         match fs::remove_dir_all(&tab.dir) {

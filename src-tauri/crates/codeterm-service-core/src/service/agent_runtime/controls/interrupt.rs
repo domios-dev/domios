@@ -367,6 +367,8 @@ fn interrupt_pressed(
         session.recovery.cancel_for_stop_session(&session)
             || (press.is_none() && !matches!(session.state.lock().phase, RuntimePhase::Ready))
     }) {
+        svc.release_provider_limit(tab, true)
+            .map_err(RuntimeFailure::Refused)?;
         return Ok(InterruptOutcome::NoTurn);
     }
     crate::async_runtime::block_on(async {
@@ -396,6 +398,8 @@ fn interrupt_pressed(
             log::info!("[tab-stop] interrupt dropped tab={tab} reason={reason:?}");
             return Ok(InterruptOutcome::Dropped(reason));
         }
+        svc.release_provider_limit(tab, true)
+            .map_err(RuntimeFailure::Refused)?;
         let mut target = InterruptTarget::capture(&context)?;
         let no_provider_turn =
             super::super::turn_requests::no_provider_turn(&session, context.epoch);

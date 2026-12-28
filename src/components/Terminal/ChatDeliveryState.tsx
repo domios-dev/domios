@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { describeError, isAuthoredCause, parseMissingFolderFailure } from "../../lib/describeError";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
+import { providerLimitLabel } from "./providerLimitLabel";
 import {
   ACTIVE_TURN_HOLD,
   NO_ADMISSION_FAILURE_REASON,
@@ -159,14 +160,16 @@ export function ChatDeliveryState({ state, error, pendingReason, systemSend = fa
   const resendHint = state === "failed" && resendWithCli;
   const failure = state === "failed" && !quietFailure
     ? sanitizeFailureReason(trimmedError, agentName) || t(UNAVAILABLE_SEND_FAILURE_REASON) : null;
-  const waitingLabel = state === "queued" && pendingReason === SENDING_AFTER_STOP
+  const limitLabel = state === "queued" && pendingReason?.startsWith("provider_limit_until:")
+    ? providerLimitLabel(Number(pendingReason.slice("provider_limit_until:".length))) : null;
+  const waitingLabel = limitLabel || (state === "queued" && pendingReason === SENDING_AFTER_STOP
     ? t(SENDING_AFTER_STOP_LABEL)
     : !systemSend && ((state === "queued" && pendingReason === ACTIVE_TURN_HOLD)
       || (state === "written" && pendingReason === QUEUED_IN_TURN)) && queuedBehindTurn
       ? t(QUEUED_BEHIND_TURN_STOP_SENDS)
       : state === "queued" && queuedBehindTurn
         ? t(QUEUED_BEHIND_TURN)
-        : null;
+        : null);
   const reason = refusal || failure || (unanswered && `${t(LABEL.uncertain)}. ${unanswered}`) || waitingLabel || t(LABEL[state]);
   const label = resendHint ? `${reason} ${t(RESEND_WITH_CLI)}` : reason;
   const actions = state === "failed" || state === "uncertain"
@@ -180,6 +183,7 @@ export function ChatDeliveryState({ state, error, pendingReason, systemSend = fa
         uncertain) the dot opens a small menu with the actions, inline in a notice header as well as under a bubble. */}
     {actions.length > 0 ? <DeliveryActions key={state} label={label} actions={actions} />
       : <span className="ct-delivery__dot" aria-hidden="true" />}
+    {limitLabel && <span>{limitLabel}</span>}
   </span>;
 }
 

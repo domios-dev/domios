@@ -14,6 +14,9 @@ impl super::super::ServiceContext {
         if crate::crash::is_shutting_down() {
             return Ok(UserDrain::Idle);
         }
+        if let Some(until) = self.project_provider_limit(tab_id)? {
+            return Ok(UserDrain::LimitHold(until));
+        }
         if super::super::agent_runtime::requested_for_tab(self, tab_id) {
             return super::super::agent_runtime::user_delivery::drain(self, tab_id);
         }

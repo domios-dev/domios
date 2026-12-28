@@ -37,6 +37,8 @@ pub struct QueuedSendItem {
 
 #[derive(Serialize)]
 pub struct ComposerSendQueue {
+    #[serde(rename = "limitUntil", skip_serializing_if = "Option::is_none")]
+    limit_until: Option<u64>,
     items: Vec<QueuedSendItem>,
     claimed: Vec<String>,
     edits: Vec<QueuedSendEdit>,
@@ -45,6 +47,9 @@ pub struct ComposerSendQueue {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum QueuedSendAction {
+    SendNow {
+        until: u64,
+    },
     Append {
         #[serde(flatten)]
         key: QueuedSendKey,
@@ -59,6 +64,7 @@ pub enum QueuedSendAction {
 #[derive(Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum QueuedSendOutcome {
+    Released,
     Appended { edit: QueuedSendEdit },
     Cancelled,
     Unavailable,
@@ -186,6 +192,18 @@ impl UserSendStore {
             edits.insert(edit.view.key.send_id.clone(), edit.view.clone());
         }
         Ok(ComposerSendQueue {
+            limit_until: loaded
+                .index
+                .provider_limit
+                .as_ref()
+                .filter(|_| {
+                    loaded
+                        .index
+                        .records
+                        .iter()
+                        .any(|record| record.state == UserSendState::Queued)
+                })
+                .map(|hold| hold.until),
             items,
             claimed,
             edits: edits.into_values().collect(),
@@ -377,6 +395,23 @@ impl crate::service::ServiceContext {
         self.bind_user_send_owner();
         let store = &self.pending_delivery_payloads.user_sends;
         match action {
+            QueuedSendAction::SendNow { until } => {
+                if !origin.is_owner() {
+                    return Err("Only the owner can release a provider limit hold.".into());
+                }
+                let Some(hold) = store
+                    .provider_limit(tab_id)?
+                    .filter(|hold| hold.until == until)
+                else {
+                    return Ok(QueuedSendOutcome::Unavailable);
+                };
+                crate::service::agent_runtime::capacity_retry::cancel(self, tab_id)?;
+                if !store.set_provider_limit(tab_id, None, false, Some(&hold))? {
+                    return Ok(QueuedSendOutcome::Unavailable);
+                }
+                self.wake_parked_user_send(tab_id);
+                Ok(QueuedSendOutcome::Released)
+            }
             QueuedSendAction::Cancel { key } => {
                 if !store.cancel_queued(tab_id, &key, origin)? {
                     return Ok(QueuedSendOutcome::Unavailable);
