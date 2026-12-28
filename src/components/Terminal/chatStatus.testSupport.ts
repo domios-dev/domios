@@ -1,4 +1,18 @@
 import { act } from "react";
+import { addChatSend, __setChatSendRepositoryForTest, ensureChatSendTabHydrated, observeDeliveryStatus } from "./chatSendStore";
+import type { ChatSendRepositoryPort } from "./chatSendRepository";
+
+export async function heldSendBeforeDegrade(tabId: string, repository: ChatSendRepositoryPort) {
+  __setChatSendRepositoryForTest(repository);
+  await ensureChatSendTabHydrated(tabId);
+  const held = { tab_id: tabId, send_id: "held-tx", correlationId: "held-send", state: "held" as const, sequence: 1,
+    ledger_id: "ledger", retained_from: 1, error: null, pending_reason: "held_active_turn" };
+  await act(async () => {
+    addChatSend(tabId, { id: "held-send", correlationId: "held-send", content: "йо", sentAtMs: Date.now() });
+    observeDeliveryStatus(held);
+  });
+  return held;
+}
 
 export function deliveryMarker(bubble: Element | null) {
   return (bubble?.closest('[data-chat-window-row]') ?? bubble)?.querySelector<HTMLButtonElement>('button[aria-label^="Message actions"]');
