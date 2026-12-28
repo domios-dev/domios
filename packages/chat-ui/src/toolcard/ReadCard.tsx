@@ -22,7 +22,7 @@ function readTargets(event: ToolEvent) {
 
 export function ReadCard({ event, expanded, onToggle }: { event: ToolEvent; expanded: boolean; onToggle: () => void }) {
   const targets = readTargets(event);
-  return <ToolCardFrame event={event} expanded={expanded} onToggle={onToggle} title={targets ? t("Read") : t("Reading file contents")} summary={targets}>
+  return <ToolCardFrame event={event} expanded={expanded} onToggle={onToggle} title={event.title || (targets ? t("Read") : t("Reading file contents"))} summary={targets}>
     <ReadDetail event={event} />
   </ToolCardFrame>;
 }

@@ -2,8 +2,8 @@
 schema_version: 2
 kind: watch
 name: '{{name}}'
-note: Watch one PR until all checks pass; notify on a failing check.
-intent: Watch one PR until all checks pass; notify on a failing check.
+note: Watch one PR until its terminal verdict, then notify once and stop.
+intent: Watch one PR until its terminal verdict, then notify once and stop.
 inputs:
   name:
     type: string
@@ -51,4 +51,6 @@ steps:
 - id: failed_1
   uses: notify
   routes:
-    done: '@stop'
+    done: finished
+- id: finished
+  uses: stop

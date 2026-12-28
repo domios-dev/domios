@@ -35,6 +35,7 @@ steps:
   routes:
     done: done_1
   model_classification: true
+  until: done
 - id: done_1
   uses: notify
   routes:

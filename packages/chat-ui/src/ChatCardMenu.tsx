@@ -7,8 +7,9 @@ import { useFullscreenViewer } from "./FullscreenOverlay";
 import { mergeMessageMenu, useRowMenu } from "./messageMenu";
 import { MessageMarkerGlyph, MessageMarkerReason, mergeMessageMarkers } from "./MessageMarker";
 
-function FallbackCardMenu({ label, items, marker }: ChatCardMenuSpec) {
+function FallbackCardMenu({ label, items, marker, messageItems }: ChatCardMenuSpec) {
   const [open, setOpen] = useState(false);
+  const shown = open && messageItems ? mergeMessageMenu(messageItems(), items) : items;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
   return (
@@ -50,7 +51,7 @@ function FallbackCardMenu({ label, items, marker }: ChatCardMenuSpec) {
           onClick={(event) => event.stopPropagation()}
         >
           <MessageMarkerReason marker={marker} />
-          {items.map((item: ChatCardMenuItem) => (
+          {shown.map((item: ChatCardMenuItem) => (
             <button
               key={item.testId ?? item.label}
               type="button"
@@ -91,12 +92,11 @@ export function ChatCardMenu({
   const inReader = Boolean(useFullscreenViewer());
   const row = useRowMenu(key, joinRow && !inReader);
   const combinedMarker = mergeMessageMarkers(row?.marker, marker);
-  const shown = row ? mergeMessageMenu(row.messageItems(), items) : items;
-  if (shown.length === 0 && !combinedMarker) return null;
+  if (items.length === 0 && !row && !combinedMarker) return null;
   if (!host.renderMenu) {
-    return fallback || combinedMarker ? <FallbackCardMenu label={label} items={shown} marker={combinedMarker} /> : null;
+    return fallback || combinedMarker ? <FallbackCardMenu label={label} items={items} marker={combinedMarker} messageItems={row?.messageItems} /> : null;
   }
-  return <>{host.renderMenu({ label, items: shown, marker: combinedMarker })}</>;
+  return <>{host.renderMenu({ label, items, marker: combinedMarker, messageItems: row?.messageItems })}</>;
 }
 
 export function copyPlainText(text: string): void {

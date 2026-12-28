@@ -182,7 +182,7 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
         <ToolHeadingTime event={summaryEvent} />
         <ToolHeadingCount label={countLabel}><span data-testid="chat-command-group-count">{count}</span></ToolHeadingCount>
         <span className="ct-tool-heading__menu"><ChatCardMenu joinRow fallback label={t("Actions for {title}", { title })}
-          marker={{ ...toolMessageMarker(summaryEvent, <><span data-testid="chat-command-group-status" role="status" aria-label={statusName(status)}>{statusName(status)}</span>{members ? <CommandBatchOutcomeFacts event={summaryEvent} members={members} /> : null}<div>{countLabel}</div>{!expanded && !fullscreen && <LiveLine event={summaryEvent} testId="chat-live-command-output" />}</>), state: failed ? "failed" : status === "success" ? undefined : status === "pending" ? "waiting" : "uncertain" }}
+          marker={{ ...toolMessageMarker(summaryEvent, <><span data-testid="chat-command-group-status" role="status" aria-label={statusName(status)}>{statusName(status)}</span>{members ? <CommandBatchOutcomeFacts event={summaryEvent} members={members} /> : null}<div>{countLabel}</div>{!expanded && !fullscreen && <LiveLine event={summaryEvent} testId="chat-live-command-output" />}</>, !expanded && !fullscreen), state: failed ? "failed" : status === "success" ? undefined : status === "pending" ? "waiting" : "uncertain" }}
           items={[...readerItems, { label: t("Details"), kind: "details", icon: <SquareTerminal size={14} aria-hidden />, checked: technicalOpen, onSelect: () => setTechnicalOpen(value => !value) }]} /></span>
       </div>
       {shellFileOperationPreview(summaryEvent)}

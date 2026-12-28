@@ -70,6 +70,8 @@ import { hasCanonicalMentions } from "./codeterm/canonicalMentions";
 import { LinkedText, PlanRefCards, type ResolvedChatPlanRef } from "./codeterm/LinkedText";
 import { hasPlanRefs } from "./codeterm/planRefs";
 import { hasEntityMarkers } from "./codeterm/entityMarkers";
+import { useCommunicationNeedsAnswer } from "./codeterm/useCommunicationNeedsAnswer";
+import { useMessageMarkerFacts } from "./MessageMarker";
 import { useDsSegments } from "./blocks/useDsSegments";
 import { DsRenderContext } from "./blocks/DsRenderContext";
 import { EmbedActionChip } from "./blocks/EmbedActionChip";
@@ -178,6 +180,8 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   const sourceIdentity = `${dsScope.authority}:${message.sourceSessionId ?? ""}:${message.sourceMessageId ?? message.id}:${message.contextEpoch ?? 0}`;
   const renderedText = message.content;
   const referenceSegments = useDsSegments(message.type === "assistant" ? renderedText : "", { id: `references:${sourceIdentity}`, trusted: dsScope.trusted && origin?.kind !== "neighbor" }, streaming ?? dsScope.streaming, dsScope.cancelled);
+  const answerState = useCommunicationNeedsAnswer(message, referenceSegments);
+  useMessageMarkerFacts(message.type === "assistant" ? answerState.marker : undefined);
   recordBubbleRender(message.id);
   const inboundServiceExpanded = origin?.kind === "pebble" || origin?.kind === "plugin" || message.inboundKind === "pebble" || message.inboundKind === "plugin";
   const persistKey = `tool:${toolPresentationKey(message, item)}`;

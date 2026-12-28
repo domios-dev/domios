@@ -31,11 +31,11 @@ const event: ToolEvent = {
 };
 const msg = { id: "search", type: "tool_call" as const, content: "", toolName: "Grep", toolInput: { pattern: "/model" } };
 
-function Harness({ children }: { children: ReactNode }) {
+function Harness({ children, recovery }: { children: ReactNode; recovery?: ChatCardMenuItem }) {
   const surfaceRef = useRef<HTMLDivElement>(null);
   const selection = useChatMessageSelection({ tabId: "menus", agent: "Fermi", surfaceRef, rows: [{ msg, item: { kind: "tool", event } }] as never });
   return <CompactToolRowsProvider surfaceRef={surfaceRef}><div ref={surfaceRef} role="log">
-    <ChatMessageRow msg={msg} ariaLabel="search" selected={false} joinNext={false} selecting={false} cursor handlers={selection.rowHandlers}>{children}</ChatMessageRow>
+    <ChatMessageRow msg={msg} ariaLabel="search" selected={false} joinNext={false} selecting={false} cursor handlers={selection.rowHandlers} marker={recovery ? { state: "failed", label: "Recovery needed" } : undefined} markerActions={recovery ? [recovery] : []}>{children}</ChatMessageRow>
   </div></CompactToolRowsProvider>;
 }
 
@@ -68,10 +68,33 @@ async function mount(phone: boolean) {
 }
 
 const labels = () => [...document.querySelectorAll('[role^="menuitem"]')].map((node) => node.getAttribute("aria-label") ?? node.textContent?.trim() ?? "");
-const cardKebab = () => document.querySelector<HTMLButtonElement>('button[aria-label="Actions for Search"]');
-const dot = () => document.querySelector<HTMLButtonElement>('button[aria-label="Message actions"]');
+const cardKebab = () => document.querySelector<HTMLButtonElement>('button[aria-label^="Actions for Search"]');
+const dot = () => document.querySelector<HTMLButtonElement>('button[aria-label^="Message actions"]');
 
 describe("one menu per tool row", () => {
+  it.each([false, true])("reaches recovery through arrow navigation with a card owner=%s", async cardOwner => {
+    host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+    const recover = vi.fn();
+    await act(async () => root!.render(<ChatBlockHostProvider value={{ renderMenu: renderChatCardMenu }}>
+      <Harness recovery={{ label: "Retry omitted attachments", ariaLabel: "Retry omitted attachments", onSelect: recover }}>
+        {cardOwner ? <SearchCard event={event} expanded={false} onToggle={() => {}} /> : <p>Opaque body</p>}
+      </Harness>
+    </ChatBlockHostProvider>));
+    const trigger = cardOwner ? cardKebab()! : dot()!;
+    await act(async () => trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true })));
+    const recovery = document.querySelector<HTMLButtonElement>('[role="menuitem"][aria-label="Retry omitted attachments"]')!;
+    expect(recovery).toBeTruthy();
+    const count = document.querySelectorAll('[role="menuitem"]').length;
+    for (let index = 0; index < count && document.activeElement !== recovery; index++) {
+      await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", bubbles: true, cancelable: true })));
+    }
+    expect(document.activeElement).toBe(recovery);
+    // Native buttons dispatch a detail-zero click for keyboard activation.
+    await act(async () => recovery.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 })));
+    expect(recover).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+  });
+
   it("desktop: the card marker is the only menu and carries the merged items", async () => {
     await mount(false);
     expect(dot()).toBeNull();

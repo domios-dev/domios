@@ -483,6 +483,7 @@ fn success(output: &ExecutionEnvelope, label: &str) -> crate::pipeline::StepResu
         reason: None,
         next_text: String::from_utf8(output.encode().unwrap_or_default()).unwrap_or_default(),
         decision: None,
+        source: None,
         uncertain: false,
     }
 }

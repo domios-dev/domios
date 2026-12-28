@@ -68,6 +68,10 @@ Ports use the restricted JSON Schema fields `type`, `properties`, `required`, `a
 
 ## Execution support
 
+Scheduled pipelines containing only sources with known final states and transforms bound to those readings deliver the final result once, then stop with `source_finished`; the recorded delivery prevents another result after restart, and unchanged intermediate failures stay silent. Any independent probe, unknown source, or unproven transform keeps the whole pipeline delivering on its schedule.
+
+A failed built-in source query records `source_query_failed` and its `last_probe_at` time without stopping the watcher or delivering a normal result; the next scheduled tick retries. The existing failure notice alerts the pipeline owner once during an ongoing outage and clears after a successful reading; terminal failure of the watched work still delivers its final result and ends a finite watcher.
+
 Admission lowers v2 documents or refuses unsupported nodes/contracts before effects. Code and calls share the typed runtime; data binds resolve retained outputs as data. Pipeline `other` handlers and the `domios-cli` capability remain unavailable.
 
 Supported pipeline nodes are `code`, fixed `run` commands and `uses: http`, `github`, `ask`, `filter`, `convert` and `agent`. Parameters are explicit value forms. `ask` declares its `buckets` on the node. HTTP outcomes are `up`, `down`, `failed`; GitHub outcomes depend on `resource`; filters may declare a bucket. Commands, conversion and agent tasks return `done` or `failed`. Unspecified failure routes stop; other unspecified outcomes continue. Inputs and outputs must agree with the supported media chain. `result.to` accepts `owner`, `team`, `notify` or `tab:<id>`; offline checking refuses any other target. With the default `owner: team`, `owner` and `team` deliver to the Team Orchestrator's inbox in the Blueprint's workspace; with `owner: tab`, `owner` delivers to the applying tab.
@@ -233,4 +237,4 @@ R10 and environment scrubbing prevent accidents, not hostile code. R10 joins spl
 
 `blueprint list` and `blueprint show` allow an Orchestrator or the owner’s General Agent to inspect scheduled Blueprints across Teams and workspaces. `blueprint list --all` requires that authority explicitly. Other readers retain their scope. This read access grants no permission to apply, edit, input, stop or delete a foreign Blueprint.
 
-<!-- revision: 84 -->
+<!-- revision: 87 -->
