@@ -75,9 +75,8 @@ fn exercise(native: bool, replacing: bool) {
     if !native {
         let observed = writes.clone();
         let process_released = Mutex::new(process_released);
-        assert!(fixture
-            .service
-            .set_ext(cli::StartPort(Arc::new(move |svc, tab, id| {
+        fixture.service.ext_or_init(|| {
+            cli::StartPort(Arc::new(move |svc, tab, id| {
                 observed.fetch_add(1, Ordering::SeqCst);
                 cli::observe_for_start_test(svc, tab, id, "https://example.test/fixture-B".into());
                 process_ready.send(()).unwrap();
@@ -86,8 +85,8 @@ fn exercise(native: bool, replacing: bool) {
                     .recv_timeout(Duration::from_secs(10))
                     .unwrap();
                 Err("Sign-in canceled".into())
-            })))
-            .is_ok());
+            }))
+        });
     }
     let unknown = uuid::Uuid::new_v4().to_string();
     let refused = call(
