@@ -306,6 +306,7 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
   const oversized = !filePath && normalizedText.length > HTML_PREVIEW_LENGTH_LIMIT;
   const [showCode, setShowCode] = useState(oversized);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const inReader = isFullscreen || Boolean(outerFullscreen);
   useEffect(() => { if (fullscreenRequest) setIsFullscreen(true); }, [fullscreenRequest]);
   const [copied, setCopied] = useState(false);
   const blockRef = useRef<HTMLDivElement>(null);
@@ -324,7 +325,7 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
   const sourceReady = !filePath || fileSource.status === "ready";
   const cacheable = useMemo(() => sourceReady && !/<(?:script|img|video|audio|canvas|iframe|object|embed)\b|@keyframes|(?:animation|transition)\s*:/i.test(previewSource), [sourceReady, previewSource]);
   const frame = usePreviewFrame({ identity: `${tabId ?? ""}\0html\0${filePath ?? token}\0${bare}`, html: true,
-    complete: false, contentKey: token, sourceKey: cacheable ? token : undefined, expanded: isFullscreen || Boolean(outerFullscreen) });
+    complete: false, contentKey: token, sourceKey: cacheable ? token : undefined, expanded: inReader });
   const bindFrame = useCallback((node: HTMLDivElement | null) => {
     blockRef.current = node; frame.frameRef.current = node;
   }, [frame.frameRef]);
@@ -477,17 +478,19 @@ export function HtmlPreviewBlock({ text = "", filePath, fullscreenRequest = 0, b
   };
 
   return (
-    <div ref={bindFrame} className="ct-preview-card ct-preview-frame" data-preview-kind="html" data-testid="chat-html-block">
+    <div ref={bindFrame} className={outerFullscreen ? "flex min-h-0 w-full flex-1 flex-col" : "ct-preview-card ct-preview-frame"}
+      style={outerFullscreen ? { height: "auto" } : undefined} data-preview-kind="html" data-testid="chat-html-block">
       {!bare && !outerFullscreen && <PreviewHeader name={filePath ? attachmentPathName(filePath) : "HTML"} path={filePath}
         openLabel={t("Fullscreen")} title={t("Open in fullscreen")} onOpen={openFullscreen} />}
-      <FullscreenOverlay panelRef={fullscreenRef} open={isFullscreen} header={isFullscreen ? toolbar() : undefined} label={t("Fullscreen HTML page")} onClose={dismissFullscreen} returnFocusRef={blockRef}>
+      <FullscreenOverlay panelRef={fullscreenRef} open={isFullscreen} header={inReader ? toolbar() : undefined} label={t("Fullscreen HTML page")} onClose={dismissFullscreen} returnFocusRef={blockRef}>
         <div
           role="region" aria-label={t("HTML preview")} tabIndex={0}
           ref={frame.bodyRef}
-          className={isFullscreen || outerFullscreen ? "flex min-h-0 flex-1 flex-col overflow-auto" : "ct-preview-viewport ct-preview-body"}
+          className={inReader ? "flex min-h-0 flex-1 flex-col overflow-auto" : "ct-preview-viewport ct-preview-body"}
           style={{ background: "var(--ct-bg)" }}
         >
-          <div ref={frame.contentRef} className="ct-preview-content">{body()}</div>
+          <div ref={frame.contentRef} className="ct-preview-content"
+            style={inReader ? { display: "flex", flexDirection: "column", flex: 1, minHeight: 0 } : undefined}>{body()}</div>
         </div>
       </FullscreenOverlay>
     </div>
