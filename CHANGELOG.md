@@ -7,6 +7,14 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.25.5]
+
+### Highlights
+
+- Claude Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2 are in the model list, and the model you pick is the one that runs. If Claude Code is too old for it, the list says that it needs an update.
+- Updating Claude Code or another agent works when it was installed with Volta. If an update does not take effect, Domios names the version that is still in use and does not try the same update again by itself.
+- Updates have an ordinary download icon next to the other icons at the top instead of a small dot.
+
 ## [1.25.4]
 
 ### Highlights
