@@ -11,8 +11,16 @@ type Spawn = (HashMap<String, String>, Vec<String>, String);
 static SPAWNED: LazyLock<Mutex<HashMap<String, Spawn>>> = LazyLock::new(Default::default);
 static CLEANUP: LazyLock<Mutex<HashMap<usize, tokio::sync::watch::Receiver<bool>>>> =
     LazyLock::new(Default::default);
+static END_ON_RECHECK: LazyLock<Mutex<HashMap<usize, tokio::sync::watch::Sender<bool>>>> =
+    LazyLock::new(Default::default);
 
-pub struct CleanupRegistration(usize);
+pub struct CleanupRegistration(usize, tokio::sync::watch::Sender<bool>);
+
+impl CleanupRegistration {
+    pub fn end_on_next_recheck(&self) {
+        END_ON_RECHECK.lock().insert(self.0, self.1.clone());
+    }
+}
 
 pub fn retain_child(
     process: &Arc<Process>,
@@ -20,7 +28,16 @@ pub fn retain_child(
     let key = Arc::as_ptr(process) as usize;
     let (ended, pending) = tokio::sync::watch::channel(false);
     assert!(CLEANUP.lock().insert(key, pending).is_none());
-    (CleanupRegistration(key), ended)
+    (CleanupRegistration(key, ended.clone()), ended)
+}
+
+pub(super) fn attempt_cleanup(process: &Process) {
+    if let Some(ended) = END_ON_RECHECK
+        .lock()
+        .remove(&(std::ptr::from_ref(process) as usize))
+    {
+        ended.send_replace(true);
+    }
 }
 
 pub(super) fn owned_cleanup(process: &Process) -> Option<tokio::sync::watch::Receiver<bool>> {
@@ -33,6 +50,7 @@ pub(super) fn owned_cleanup(process: &Process) -> Option<tokio::sync::watch::Rec
 impl Drop for CleanupRegistration {
     fn drop(&mut self) {
         CLEANUP.lock().remove(&self.0);
+        END_ON_RECHECK.lock().remove(&self.0);
     }
 }
 

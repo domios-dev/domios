@@ -248,8 +248,7 @@ async fn exercise(remote: bool, slow: bool, declared: bool) {
         "{replaced}; wire={:?}; runtime={:?}",
         wire.lock(),
         engine::for_tab(&tab).map(|session| (
-            session.context.lock().epoch,
-            session.state.lock().clone(),
+            session.state.lock().snapshot(),
             session.gate.is_closed(),
             session
                 .process

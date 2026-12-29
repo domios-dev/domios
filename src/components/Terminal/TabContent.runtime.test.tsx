@@ -39,7 +39,11 @@ it.each([true, false])("updates General's sign-in card and composer from the cur
   const sessionId = bound ? "general-session" : null;
   const nonce = bound ? "general-binding" : null;
   const ownerRead = vi.fn(() => new Promise<never>(() => {}));
-  const ownerTransport = vi.spyOn(daemonBootstrap, "daemonTransportForPeer").mockReturnValue({ json: ownerRead } as ReturnType<typeof daemonBootstrap.daemonTransportForPeer>);
+  const unexpectedRequest = async () => { throw new Error("Unexpected request outside the pending owner read"); };
+  const ownerTransport = vi.spyOn(daemonBootstrap, "daemonTransportForPeer").mockReturnValue({
+    json: ownerRead, localJson: unexpectedRequest, upload: unexpectedRequest,
+    subscribe: () => () => {}, currentToken: () => null, origin: () => "http://example.test",
+  });
   const tab: Tab = {
     id: "general-auth", title: "Main", tab_type: "Terminal", cwd: null, pty_id: null, agent_type: "fixture",
     role_profile: "general_agent", protected: true, agent_session_id: sessionId, session_binding_nonce: nonce,
