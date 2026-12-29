@@ -1147,25 +1147,6 @@ impl ServiceContext {
 
 /// A visible launch carries a minted marker so a hook-less provider still binds
 /// its own session.
-#[cfg(test)]
-fn visible_agent_launch_command(
-    tab_id: &str,
-    agent_cmd: &str,
-    params: &super::SpawnAgentParams,
-    task: Option<&str>,
-    injected_session_id: Option<&str>,
-    registry: &AgentRegistry,
-) -> String {
-    super::launch_session_detection::marked_agent_command(
-        tab_id,
-        agent_cmd,
-        params,
-        task,
-        injected_session_id,
-        registry,
-    )
-}
-
 fn visible_agent_launch_command_for_service(
     service: &ServiceContext,
     tab_id: &str,
