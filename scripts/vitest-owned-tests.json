@@ -402,6 +402,7 @@
   "src/lib/modelSwitchFailure.test.ts",
   "src/components/Terminal/RuntimeLoginActions.test.tsx",
   "src/components/Terminal/RuntimeLoginActions.escape.test.tsx",
+  "src/components/Terminal/RuntimeLoginActions.reconnect.test.tsx",
   "src/components/Terminal/chatTime.wiring.test.tsx",
   "src/components/Terminal/ChatSendDelete.test.tsx",
   "src/components/Terminal/TabTopBar.toast.test.tsx",
