@@ -15,6 +15,7 @@ use std::{
 use zeroize::{Zeroize, Zeroizing};
 mod account_context;
 mod account_pending;
+pub(super) use account_pending::retry_retirement;
 mod cli;
 mod credential_recovery;
 mod declared;
@@ -622,8 +623,7 @@ pub fn requires_local_credential_recovery(
     ) || cli::has_credential_recovery(svc, tab)
 }
 
-/// Runs `operate` pinned to an exact owner-authorized `(account, profile)` scope, verifying the
-/// bound tab before resolving its credential invocation and again inside `cli::operate_scoped`.
+/// Pins sign-in to the owner-authorized account and profile through credential resolution.
 pub async fn operate_for_exact_scope(
     svc: &ServiceContext,
     tab: &str,

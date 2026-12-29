@@ -137,6 +137,10 @@ impl RuntimeRestartExt for ServiceContext {
                 );
             }
         }
+        let login_cleanup = crate::async_runtime::block_on(
+            agent_runtime::engine::retry_login_retirement(self, tab_id),
+        )
+        .map_err(AgentRestartError::BadRequest)?;
         let tab = self
             .mux
             .read()
@@ -154,7 +158,8 @@ impl RuntimeRestartExt for ServiceContext {
         {
             return Err(AgentRestartError::BadRequest("Runtime backing changed".into()).into());
         }
-        let unbound_login = agent_runtime::engine::for_tab(tab_id).is_some_and(|session| {
+        let unbound_login = login_cleanup && tab.agent_session_id.as_deref().is_none_or(str::is_empty)
+            || agent_runtime::engine::for_tab(tab_id).is_some_and(|session| {
             agent_runtime::engine::validate_binding(self, &session).is_ok()
                 && matches!(session.state.lock().phase, agent_runtime::model::RuntimePhase::LoginPending)
                 && session.state.lock().thread_id.is_none()
@@ -253,16 +258,22 @@ impl RuntimeRestartExt for ServiceContext {
         if fresh {
             outcome.session_id = None;
         }
-        let attempt =
-            crate::async_runtime::block_on(agent_runtime::restart::restart_with_selection(
-                self,
-                tab_id,
-                &provider,
-                &nonce,
-                fresh.then_some((&snap, force)),
-                retry_refused_start,
-                selection,
-            ));
+        let restarting = agent_runtime::restart::restart_with_selection(
+            self,
+            tab_id,
+            &provider,
+            &nonce,
+            fresh.then_some((&snap, force)),
+            retry_refused_start,
+            selection,
+        );
+        let attempt = crate::async_runtime::block_on(async {
+            if login_cleanup && unbound_login {
+                agent_runtime::engine::with_login_initialization(tab_id, restarting).await
+            } else {
+                restarting.await
+            }
+        });
         outcome.source_account_restored = attempt.source_account_restored;
         outcome.account_target_refused = attempt.target_refusal.is_some();
         outcome.account_refusal_nonce = attempt.account_refusal_nonce;
