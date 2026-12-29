@@ -33,7 +33,7 @@ impl Initialization {
         if self.ready.load(Ordering::Acquire) {
             return Ok(());
         }
-        tokio::time::timeout(Duration::from_secs(30), initialize())
+        tokio::time::timeout(Duration::from_secs(30), Box::pin(initialize()))
             .await
             .map_err(|_| RuntimeFailure::Deadline)??;
         self.ready.store(true, Ordering::Release);

@@ -203,6 +203,7 @@ pub(super) async fn login(
     Path(tab): Path<String>,
     Json(request): Json<LoginRequest>,
 ) -> Result<(HeaderMap, Json<serde_json::Value>), (StatusCode, String)> {
+    codeterm_service_core::service::agent_runtime::engine::stack_budget::record(&tab, "login.http");
     if requires_local_credential_recovery(&state.svc, &tab, &request)
         && !matches!(
             crate::auth::authenticated_request(&state, &headers)?,
@@ -278,7 +279,7 @@ pub(super) async fn login(
             "API keys must be entered on the provider's own machine".into(),
         ));
     }
-    operate(&state.svc, &tab, request)
+    Box::pin(operate(&state.svc, &tab, request))
         .await
         .map(|mut value| {
             stamp_binding_installation_id(&mut value, &installation_id);
