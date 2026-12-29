@@ -1,5 +1,6 @@
 import type { ProviderCliStatus } from "./providerCli";
 import type { UpdateRow } from "./updatePanelModel";
+import { providerUpdateFailure } from "./providerUpdateFailure";
 
 type ProfileStatus = { id: string; installed: boolean | null; package_version?: string | null; latest_package_version?: string | null };
 export type ProviderUpdateTarget = { provider: string; profile: string | null };
@@ -113,7 +114,8 @@ export function providerUpdateRows(providerId: string, name: string, status: Pro
       canApply: false,
     }];
   }
-  if (job?.state === "failed" && hasNewerTarget) {
+  const refusal = status.update_refusal?.includes("managed by Volta") ? status.update_refusal : null;
+  if ((job?.state === "failed" || refusal) && hasNewerTarget) {
     return [{
       id, group: "Providers", name: rowName,
       currentVersion: current!,
@@ -123,7 +125,7 @@ export function providerUpdateRows(providerId: string, name: string, status: Pro
       kind: "provider",
       target,
       canApply: hasUpdater,
-      failureReason: job.summary?.trim() || "Update failed",
+      failureReason: providerUpdateFailure(refusal ?? job?.summary ?? "Update failed"),
     }];
   }
   if (hasNewerTarget) {

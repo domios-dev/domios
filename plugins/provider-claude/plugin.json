@@ -1,7 +1,7 @@
 {
   "id": "claude",
-  "version": "1.15.11",
-  "minCodeterm": "1.25.4",
+  "version": "1.15.12",
+  "minCodeterm": "1.25.5",
   "hostApi": 2,
   "accounts": {
     "credentialFiles": [
@@ -327,6 +327,7 @@
       "logout"
     ]
   },
+  "cliNpmPackage": "@anthropic-ai/claude-code",
   "installer": {
     "macos": "curl -fsSL https://claude.ai/install.sh | bash",
     "linux": "curl -fsSL https://claude.ai/install.sh | bash",

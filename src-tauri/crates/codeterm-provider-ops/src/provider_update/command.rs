@@ -30,6 +30,15 @@ pub(super) fn run_update_command(
     let policy = ResolutionPolicy::Production(extra_dirs.to_vec());
     let (executable, args) = update_argv_with_policy(command, &policy)
         .map_err(|error| UpdateCommandFailure::before_spawn(FailureStage::Resolve, error))?;
+    run_owned_update(executable, args, extra_dirs)
+}
+
+pub(super) fn run_owned_update(
+    executable: PathBuf,
+    args: Vec<OsString>,
+    extra_dirs: &[PathBuf],
+) -> Result<(), UpdateCommandFailure> {
+    let policy = ResolutionPolicy::Production(extra_dirs.to_vec());
     let search_path = child_search_path(&executable, &policy);
     run_invocation(Invocation {
         executable,
