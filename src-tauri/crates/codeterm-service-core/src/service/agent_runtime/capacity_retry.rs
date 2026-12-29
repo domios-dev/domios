@@ -9,6 +9,7 @@ mod access;
 pub(super) use access::invalidate_auth_check;
 pub(super) use access::recheck_after_failed_turn;
 pub(crate) use access::resume_after_owner_idle;
+pub(super) use access::{blocks_submits as authentication_check_blocks_submits, submit_refused};
 mod cause;
 pub(super) mod notice;
 pub(crate) mod transcript;

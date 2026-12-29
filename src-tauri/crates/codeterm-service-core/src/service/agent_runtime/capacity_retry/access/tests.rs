@@ -17,6 +17,8 @@ use std::{
 };
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 
+mod declared;
+
 const SOURCE: &str = r#"module.exports = {
   runtimePlan(ctx,op) {
     const method={initialize:'fixture/initialize',control:'fixture/control',resumeThread:'fixture/resume',readHistory:'fixture/history',submitTurn:'fixture/submit'}[op.kind];
