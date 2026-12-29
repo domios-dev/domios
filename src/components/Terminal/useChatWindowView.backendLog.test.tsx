@@ -1,4 +1,4 @@
-import { act, useRef, useState, Component, type ErrorInfo, type ReactNode, type MutableRefObject } from "react";
+import { act, useMemo, useRef, useState, Component, type ErrorInfo, type ReactNode, type MutableRefObject } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
 import { createTranscriptState, reduceTranscript, type NormalizedChatMessage } from "@codeterm/chat-core";
@@ -19,13 +19,16 @@ class CaptureListFailure extends Component<{ children: ReactNode }, { failed: bo
   render() { return this.state.failed ? <p>List failed</p> : this.props.children; }
 }
 
-function RealList({ view, stress, followTailRef }: { view: ReturnType<typeof useChatWindowView>; stress: boolean; followTailRef: MutableRefObject<boolean> }) {
+function RealList({ view, stress, echoPinned, followTailRef }: { view: ReturnType<typeof useChatWindowView>; stress: boolean; echoPinned: boolean; followTailRef: MutableRefObject<boolean> }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const scroll = useChatScroll({ scrollRef, sessionKey: "backend-log:s1", active: true, loading: false,
     messageCount: view.enrichedMessages.length, contentVersion: view.enrichedMessages, prependVersion: "fixed",
-    newerCount: stress ? 1 : 0, followTailRef, onModeChange: mode => view.setHistoryReading(mode === "detached") });
+    newerCount: stress || echoPinned ? 1 : 0, followTailRef, onModeChange: mode => view.setHistoryReading(mode === "detached") });
+  const echoEntries = useMemo(() => echoPinned ? view.enrichedMessages.map(entry => ({ ...entry,
+    msg: { ...entry.msg, attachments: [...(entry.msg.attachments ?? [])] } })) : view.enrichedMessages,
+  [echoPinned, view.enrichedMessages]);
   const entries = stress ? view.enrichedMessages.map(entry => entry.item.kind === "tool"
-    ? { ...entry, item: { ...entry.item } } : entry) : view.enrichedMessages;
+    ? { ...entry, item: { ...entry.item } } : entry) : echoEntries;
   const noop = () => {};
   const context: ChatTranscriptRowContext = {
     tabId: "backend-log", promptAnswers: true, answeredInteractiveIds: new Set(),
@@ -85,7 +88,9 @@ it("real tool bubbles converge when pinned with an unresolved hole and renewed i
   }
 });
 
-it("a failed send matched by an archived row does not republish forever from the real window layout effect", async () => {
+for (const pinned of [false, true]) it(pinned
+  ? "a failed send with pinned newer rows converges through real bubble layout effects"
+  : "a failed send matched by an archived row does not republish forever from the real window layout effect", async () => {
   __setChatSendRepositoryForTest(new MemoryChatSendRepository());
   try {
     await ensureChatSendTabHydrated("backend-log");
@@ -93,7 +98,7 @@ it("a failed send matched by an archived row does not republish forever from the
       matchedRow: { ordinal: 1, source: { source_session_id: "backend-log", record: { kind: "structured", thread_id: "backend-log", item_id: "archived-user" } } } });
     const { host } = await mountTab(gap(), rows(300, 400), byKey({ "backend:head": [
       { id: "archived-user", type: "user", sourceSessionId: "backend-log", content: "opaque failed" }, ...rows(250, 300),
-    ] }), "echo");
+    ] }), pinned ? "echo-pinned" : "echo");
     await act(async () => buttonByName(host, /Load previous/).click());
     const stored = readChatSends("backend-log");
     expect(stored.find(send => send.id === "failed-archive")?.requestFailed).toBe(true);
@@ -139,7 +144,7 @@ const hostGap = (beforeOffset: number): NormalizedChatMessage => ({
 type Loader = (key: string) => NormalizedChatMessage[];
 
 /** Live rows led by `leading`; `load` answers each gap by `host:<offset>` or `backend:<cursor|head>`. */
-async function mountTab(leading: NormalizedChatMessage, live: NormalizedChatMessage[], load: Loader, realList: false | "echo" | "pinned" = false) {
+async function mountTab(leading: NormalizedChatMessage, live: NormalizedChatMessage[], load: Loader, realList: false | "echo" | "echo-pinned" | "pinned" = false) {
   const requests: string[] = [];
   const host = document.createElement("main");
   document.body.append(host);
@@ -170,7 +175,7 @@ async function mountTab(leading: NormalizedChatMessage, live: NormalizedChatMess
       {realList && <button onClick={() => refresh(value => !value)}>Refresh list</button>}
       <button disabled={!view.canBackfillOlder && view.hiddenMessageCount === 0} onClick={() => void view.loadOlder()}>{view.olderMessageLabel}</button>
       <ol>{view.enrichedMessages.map(entry => <li role="listitem" key={entry.msg.id}>{entry.msg.id}</li>)}</ol>
-      {realList && <RealList view={view} stress={realList === "pinned"} followTailRef={followTailRef} />}
+      {realList && <RealList view={view} stress={realList === "pinned"} echoPinned={realList === "echo-pinned"} followTailRef={followTailRef} />}
     </>;
   }
   root = createRoot(host);
