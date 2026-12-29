@@ -11,7 +11,6 @@ pub(super) struct AuthenticationCheck {
     turn: String,
     binding: super::super::login::LoginBinding,
     ready: AtomicBool,
-    blocks_submits: bool,
 }
 
 pub(in crate::service::agent_runtime) fn submit_refused(
@@ -26,17 +25,7 @@ pub(in crate::service::agent_runtime) fn submit_refused(
             turn: turn.into(),
             binding,
             ready: AtomicBool::new(false),
-            blocks_submits: true,
         }));
-}
-
-pub(in crate::service::agent_runtime) fn blocks_submits(session: &engine::Session) -> bool {
-    session
-        .capacity_retry
-        .lock()
-        .authentication_failure_turn
-        .as_ref()
-        .is_some_and(|pending| pending.blocks_submits)
 }
 
 pub(in crate::service::agent_runtime) fn invalidate_auth_check(
@@ -127,7 +116,6 @@ pub(super) async fn observe(
                             turn: turn.clone(),
                             binding,
                             ready: AtomicBool::new(false),
-                            blocks_submits: false,
                         }));
                 }
                 let observation = SessionObservations {
@@ -281,7 +269,7 @@ async fn run_pending(
         .tab(&context.tab_id);
     let mut dispatch = owner.dispatch_events.subscribe();
     let mut control = session.control_changes.subscribe();
-    if !pending.blocks_submits && owner_work_waiting(svc, &context.tab_id).await {
+    if owner_work_waiting(svc, &context.tab_id).await {
         return false;
     }
     let permit = session.gate.acquire();
@@ -290,7 +278,7 @@ async fn run_pending(
         tokio::select! {
             biased;
             changed = dispatch.changed() => {
-                if changed.is_err() || !pending.blocks_submits && owner_work_waiting(svc, &context.tab_id).await { return false; }
+                if changed.is_err() || owner_work_waiting(svc, &context.tab_id).await { return false; }
             }
             changed = control.changed() => {
                 if changed.is_err() || !is_pending(session, pending) { return true; }
@@ -298,7 +286,7 @@ async fn run_pending(
             permit = &mut permit => match permit { Ok(permit) => break permit, Err(_) => return true },
         }
     };
-    if !pending.blocks_submits && owner_work_waiting(svc, &context.tab_id).await {
+    if owner_work_waiting(svc, &context.tab_id).await {
         return false;
     }
     if session.context.lock().active_turn_id.is_some() || !session.turn_requests.lock().is_empty() {
@@ -342,7 +330,7 @@ async fn run_pending(
         tokio::select! {
             biased;
             changed = dispatch.changed() => {
-                if changed.is_err() || !pending.blocks_submits && owner_work_waiting(svc, &context.tab_id).await { return false; }
+                if changed.is_err() || owner_work_waiting(svc, &context.tab_id).await { return false; }
             }
             changed = control.changed() => {
                 if changed.is_err() || guard().is_err() { return true; }

@@ -101,20 +101,6 @@ pub(crate) fn readiness_blocker(
     let Some(session) = engine::for_tab(&authority.tab_id) else {
         return Some("session_absent");
     };
-    if super::capacity_retry::authentication_check_blocks_submits(&session) {
-        return Some("awaiting_authentication_check");
-    }
-    if session
-        .maps
-        .lock()
-        .authentication
-        .as_ref()
-        .is_some_and(|auth| {
-            auth.state == codeterm_plugin::agent_runtime::RuntimeAuthenticationState::NeedsAuth
-        })
-    {
-        return Some("authentication_required");
-    }
     let context = session.context.lock().clone();
     let process = session.process.lock().clone();
     if authority.provider_id != session.provider {

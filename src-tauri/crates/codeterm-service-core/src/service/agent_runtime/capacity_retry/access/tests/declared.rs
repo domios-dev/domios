@@ -2,7 +2,7 @@ use super::*;
 
 const DECLARED: &str = r#"module.exports={
   runtimePlan(ctx,op){return {action:{kind:'request',call:{method:op.kind==='control'?'fixture/control':'fixture/submit',params:op,
-    ...(op.kind==='submitTurn'?{target:{threadId:op.threadId,turnId:'turn'}}:{})}},state:null};},
+    ...(op.kind==='submitTurn'?{target:{threadId:op.threadId,turnId:op.sendId}}:{})}},state:null};},
   runtimeResponse(ctx,op,state,reply){
     if(op.kind==='control')return {kind:'complete',result:{kind:'done'},events:[{kind:'authentication',authentication:{state:'needs_auth',methods:[{id:'opaque-method',name:'Method',available:true}]}}]};
     return {kind:'refused',reason:{code:reply.error.code===-32000?'authentication_required':'provider_refused',message:reply.error.message},beforeAcceptance:false};
@@ -11,9 +11,10 @@ const DECLARED: &str = r#"module.exports={
 
 #[test]
 fn a_typed_declared_submit_auth_refusal_rechecks_once_without_replaying() {
-    for (code, rpc_code) in [
-        ("authentication_required", -32000),
-        ("provider_refused", -32001),
+    for (code, rpc_code, queue_successor) in [
+        ("authentication_required", -32000, false),
+        ("authentication_required", -32000, true),
+        ("provider_refused", -32001, false),
     ] {
         let (fixture, tab, peer, _cleanup) =
             engine::test_support::runtime_fixture_turn_scoped(DECLARED);
@@ -47,7 +48,7 @@ fn a_typed_declared_submit_auth_refusal_rechecks_once_without_replaying() {
             let prompt = read(&mut peer).await;
             assert_eq!(prompt["method"], "fixture/submit");
             assert_eq!(prompt["params"]["sendId"], sent.send_id);
-            let queued = (code == "authentication_required").then(|| {
+            let queued = queue_successor.then(|| {
                 svc.start_human_chat_send(
                     &tab,
                     crate::service::messenger::HumanInput::composer("opaque queued successor"),
@@ -63,17 +64,28 @@ fn a_typed_declared_submit_auth_refusal_rechecks_once_without_replaying() {
                 .write_all(format!("{error}\n").as_bytes())
                 .await
                 .unwrap();
+            if let Some(queued) = queued.as_ref() {
+                let successor = read(&mut peer).await;
+                assert_eq!(
+                    successor["method"], "fixture/submit",
+                    "queued input goes before the optional check"
+                );
+                assert_eq!(successor["params"]["sendId"], queued.send_id);
+                assert_eq!(
+                    successor["params"]["input"]["text"],
+                    "opaque queued successor"
+                );
+                let error = json!({"jsonrpc":"2.0","id":successor["id"],"error":{"code":rpc_code,
+                    "message":"Authentication required"}});
+                peer.get_mut()
+                    .write_all(format!("{error}\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
             if code == "authentication_required" {
                 let check = read(&mut peer).await;
                 assert_eq!(check["method"], "fixture/control");
                 assert_eq!(check["params"]["action"], "auth");
-                assert_eq!(
-                    svc.chat_send_ledger
-                        .status(&queued.as_ref().unwrap().send_id)
-                        .unwrap()
-                        .state,
-                    ChatSendState::Pending
-                );
                 reply(&mut peer, &check, json!({})).await;
             }
             tokio::time::timeout(Duration::from_secs(2), async {
@@ -98,6 +110,12 @@ fn a_typed_declared_submit_auth_refusal_rechecks_once_without_replaying() {
                 svc.chat_send_ledger.status(&sent.send_id).unwrap().state,
                 ChatSendState::Unknown
             );
+            if let Some(queued) = queued.as_ref() {
+                assert_eq!(
+                    svc.chat_send_ledger.status(&queued.send_id).unwrap().state,
+                    ChatSendState::Unknown
+                );
+            }
             let shown = crate::service::agent_runtime::login::show(svc, &tab).unwrap();
             if code == "authentication_required" {
                 assert_eq!(*session.auth.lock(), RuntimeAuthState::SignedOut);
