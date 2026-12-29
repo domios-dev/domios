@@ -16,6 +16,22 @@ pub(super) struct OperationAuthority<'a> {
     pub(super) preserve_known_auth: bool,
 }
 
+#[inline(never)]
+pub(super) fn operation_future<'a>(
+    svc: &'a ServiceContext,
+    session: &'a Arc<Session>,
+    process: &'a Arc<Process>,
+    operation: &'a mut RuntimeOperation,
+    handed_off: &'a AtomicBool,
+    authority: OperationAuthority<'a>,
+    deadline: tokio::time::Instant,
+) -> OperationFuture<'a> {
+    super::super::stack_budget::record(&session.context.lock().tab_id, "operation.construct");
+    Box::pin(super::run_inner(
+        svc, session, process, operation, handed_off, authority, deadline,
+    ))
+}
+
 pub(in crate::service::agent_runtime) async fn run_auth_probe(
     svc: &ServiceContext,
     session: &Arc<Session>,

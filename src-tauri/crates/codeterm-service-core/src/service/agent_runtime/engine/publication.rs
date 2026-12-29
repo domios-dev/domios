@@ -78,7 +78,15 @@ struct CapturedSnapshot {
     value: Value,
 }
 
-fn capture_snapshot(svc: &ServiceContext, tab: &str, session: &Session) -> CapturedSnapshot {
+#[inline(never)]
+fn capture_snapshot(svc: &ServiceContext, tab: &str, session: &Session) -> Box<CapturedSnapshot> {
+    super::stack_budget::record(tab, "publication.capture.construct");
+    Box::new(capture_snapshot_inner(svc, tab, session))
+}
+
+#[inline(never)]
+fn capture_snapshot_inner(svc: &ServiceContext, tab: &str, session: &Session) -> CapturedSnapshot {
+    super::stack_budget::record(tab, "publication.capture");
     let switch_launch = crate::service::messenger::switch_handoff::launch_authority(svc, tab);
     let conversation_account = super::super::login::account::remembered(&session.login.lock());
     let context = session.context.lock().clone();
@@ -368,7 +376,8 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
             }
             target.agent_runtime_state = Some(captured.value.clone());
             if captured.conversation_account.is_some() {
-                target.restorable_launch.conversation_account = captured.conversation_account;
+                target.restorable_launch.conversation_account =
+                    captured.conversation_account.take();
             }
             if lifecycle {
                 target.agent_booting = captured.value["state"] == "loading";

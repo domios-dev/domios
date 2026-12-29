@@ -290,7 +290,30 @@ async fn ensure_account_inner(
     } else {
         crate::service::messenger::switch_handoff::launch_authority(svc, tab)
     };
-    crate::service::messenger::switch_handoff::scope_launch(authority.clone(), async {
+    let work = account_work(
+        svc,
+        tab,
+        fork,
+        expected_nonce,
+        acquisition,
+        mode,
+        authority.clone(),
+    );
+    crate::service::messenger::switch_handoff::scope_launch(authority, work).await
+}
+
+#[inline(never)]
+fn account_work<'a>(
+    svc: &'a ServiceContext,
+    tab: &'a str,
+    fork: Option<(String, String)>,
+    expected_nonce: Option<String>,
+    acquisition: Option<Arc<ExpectedAcquisition>>,
+    mode: EnsureMode,
+    authority: Option<Arc<crate::service::messenger::switch_handoff::SwitchLaunchAuthority>>,
+) -> EnsureFuture<'a> {
+    super::stack_budget::record(tab, "ensure.account.work.construct");
+    Box::pin(async move {
         let expected = match &authority {
             Some(authority) => {
                 authority
@@ -426,7 +449,6 @@ async fn ensure_account_inner(
         )
         .await
     })
-    .await
 }
 
 pub fn reserve_switch_launch(

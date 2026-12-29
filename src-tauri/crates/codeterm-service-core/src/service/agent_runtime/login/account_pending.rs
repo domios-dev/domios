@@ -747,6 +747,8 @@ async fn operate(
         return Err("Confirm Start again to replace the sign-in.".into());
     }
     let gate = account_gate(svc, &key.0, &key.1, replacing || cancel);
+    #[cfg(any(test, feature = "test-support"))]
+    engine::expected_launch_commit(svc, "login_account_gate");
     let _permit = tokio::time::timeout(Duration::from_secs(2), gate.acquire())
         .await
         .map_err(|_| "Sign-in could not restart. Start again.")?

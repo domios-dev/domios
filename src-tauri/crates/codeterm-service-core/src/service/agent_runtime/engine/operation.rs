@@ -130,7 +130,7 @@ async fn run_tracked(
     let mut guard = OperationZeroizeGuard(operation);
     let invocation = session.invocation.lock().clone();
     let result = codeterm_plugin::provider_account::scope(invocation, async {
-        let work: authority::OperationFuture<'_> = Box::pin(run_inner(
+        let work = authority::operation_future(
             svc,
             session,
             process,
@@ -138,7 +138,7 @@ async fn run_tracked(
             handed_off,
             authority,
             deadline,
-        ));
+        );
         tokio::time::timeout_at(deadline, work).await.map_err(|_| {
             if is_compact {
                 compact::transport_outcome(
