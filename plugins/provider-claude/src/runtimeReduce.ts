@@ -11,6 +11,7 @@ import type {
   TokenUsage,
 } from "@codeterm/plugin-sdk";
 import { accountAuthEvent } from "./runtimeAuth";
+import { modelRefusalMessage } from "./models";
 import { classifyAccessError, type AccessErrorClass } from "../../provider-shared/accessError";
 import { billingRefusal } from "./signals";
 import { isImageDisplayMetadata } from "./imageMetadata";
@@ -654,7 +655,8 @@ export function runtimeReduce(
           delete state.activeTurnId;
         }
         const status = asText(params.status);
-        const errorText = asText(params.error);
+        const rawErrorText = asText(params.error);
+        const errorText = rawErrorText && modelRefusalMessage(rawErrorText, ctx.settings.model, params.errorKind);
         const errorId = errorText && turnErrorId(state, turnId, errorText);
         if (errorText && errorId) {
           const row = stampSettled(state, {
@@ -1088,7 +1090,8 @@ export function runtimeReduce(
       }
       case "error": {
         delete state.lastSuccessfulTurnId;
-        const message = asText(params.message) ?? asText(asObject(params.error).message);
+        const rawMessage = asText(params.message) ?? asText(asObject(params.error).message);
+        const message = rawMessage && modelRefusalMessage(rawMessage, ctx.settings.model, params.errorKind);
         const errorId = message && (turnId ? turnErrorId(state, turnId, message) : "runtime:error");
         if (message && errorId) {
           const refusal = {error:params.errorKind, message:{content:[{type:"text", text:message}]}};

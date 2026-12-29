@@ -60,6 +60,18 @@ for (const [id, minimum] of [
   assert.equal(discover({ version: minimum }).find(model => model.id === id)?.available, true);
 }
 assert.equal(discover({ version: "2.1.300" }).find(model => model.id === "claude-opus-5-6")?.available, false);
+for (const suffix of ["-20261221", "[1m]", "-20261221[1m]"]) {
+  const id = "claude-opus-5-6" + suffix;
+  const data = [{ id }];
+  const old = discover({ version: "2.1.300", key: true, data }).find(model => model.id === id)!;
+  assert.equal(old.available, false, "dated and context variants inherit the exact pin's CLI gate");
+  assert.equal(old.badge, "Claude update required");
+  const unknown = discover({ key: true, data, probe: () => JSON.stringify({ status: "failed" }) })
+    .find(model => model.id === id)!;
+  assert.equal(unknown.availability, "unknown");
+  assert.ok(!("available" in unknown));
+  assert.ok(unknown.description?.includes("2.1.354") && unknown.description.includes("update Claude Code"));
+}
 
 for (const probe of [
   () => { throw new Error("not found"); },

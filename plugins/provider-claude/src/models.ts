@@ -3,6 +3,8 @@ import type { ModelInfo } from "@codeterm/plugin-sdk";
 import { manifest } from "./shared";
 import { modelWithCapabilities } from "./modelCapabilities";
 import { isModelAlias, modelDisplayName } from "../sdk-host/modelIdentity.mjs";
+import { classifyAccessError } from "../../provider-shared/accessError";
+import { billingRefusal } from "./signals";
 
 interface AnthropicModelsResponse { data?: AnthropicModel[] }
 interface AnthropicModel { id?: string; display_name?: string; displayName?: string }
@@ -98,14 +100,17 @@ function* probeInstalledCli(): HostIoSteps<CliProbe> {
 
 function applyInstalledCapabilities(models: ModelInfo[], probe: CliProbe, liveDiscovery = false): ModelInfo[] {
   return models.map((model) => {
-    const declaredMinimum = manifest()?.cliCompatibility?.modelMinimumCli?.[model.id];
+    const declaredMinimum = minimumModelCli(model.id);
     const minimum = declaredMinimum?.split(".").map(Number);
     if (!minimum) return { ...model };
     const verdict = decideAvailability(probe, minimum, liveDiscovery ? model.available : undefined);
     // An unknown verdict publishes no boolean at all: a boolean here is what
     // the cache would freeze and the picker would grey out.
     if (verdict === "unknown") {
-      const unknown: ModelInfo = { ...model, availability: "unknown" };
+      const unknown: ModelInfo = {
+        ...model, availability: "unknown",
+        description: `${model.description || model.displayName} Requires Claude Code ${declaredMinimum} or later; update Claude Code if this model is refused.`,
+      };
       delete unknown.available;
       return unknown;
     }
@@ -118,6 +123,21 @@ function applyInstalledCapabilities(models: ModelInfo[], probe: CliProbe, liveDi
       } : {}),
     };
   });
+}
+
+export function minimumModelCli(model: string | null | undefined): string | undefined {
+  if (!model) return undefined;
+  const minimums = manifest()?.cliCompatibility?.modelMinimumCli;
+  const pin = model.replace(/\[1m\]$/i, "").replace(/-\d{8}$/, "");
+  return minimums?.[model] ?? minimums?.[pin];
+}
+
+export function modelRefusalMessage(message: string, model: string | null | undefined, errorKind?: unknown): string {
+  const minimum = minimumModelCli(model);
+  if (!minimum) return message;
+  const refusal = { error: errorKind, message: { content: [{ type: "text", text: message }] } };
+  if (billingRefusal(refusal) || classifyAccessError(errorKind, refusal) !== "other") return message;
+  return `${message}\nThis model requires Claude Code ${minimum} or later. Update Claude Code if this version cannot use it.`;
 }
 
 function atLeast(version: number[], minimum: number[]): boolean {

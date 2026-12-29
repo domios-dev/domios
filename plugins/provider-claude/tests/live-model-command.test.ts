@@ -7,12 +7,16 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(fs.readFileSync(path.join(root, "plugin.json"), "utf8"));
 const commands = manifest.commands.modelSwitchCommands;
 const fixture = (name: string) => fs.readFileSync(path.join(root, "tests/fixtures/model-switch", name), "utf8");
+const capturedPickerNames: Record<string, string> = { opus: "Opus 5.5", sonnet: "Sonnet 5.5", haiku: "Haiku 5.5" };
 
 function pattern(template: string, model: string, effort = "", displayName?: string) {
+  const literal = (value: string) => value.replace(/[.*+?^{}$()|[\]\\]/g, "\\$&");
+  const name = displayName ?? (template === modelPicker.targetRegex ? capturedPickerNames[model] : undefined)
+    ?? manifest.models.find((entry: { id: string }) => entry.id === model)?.displayName ?? model;
   const flags = /^\(\?([im]+)\)/.exec(template)?.[1] ?? "";
   return new RegExp(template.replace(/^\(\?[im]+\)/, "")
-    .replaceAll("{model}", model).replaceAll("{display_name}", displayName ?? manifest.models.find((entry: { id: string }) => entry.id === model)?.displayName ?? model)
-    .replaceAll("{effort}", effort).replaceAll("(?P<", "(?<")
+    .replaceAll("{model}", literal(model)).replaceAll("{display_name}", literal(name))
+    .replaceAll("{effort}", literal(effort)).replaceAll("(?P<", "(?<")
     .replaceAll("\\A", "^").replaceAll("\\z", "$(?![\\s\\S])"), flags);
 }
 
@@ -119,6 +123,15 @@ for (const screen of [modelScreen.replaceAll("\r\n", "\n"), modelScreen.replaceA
   );
   assert.equal(pattern(modelPicker.targetRegex, "opus", "", "Custom label").exec(screen), null);
 }
+
+for (const suffix of [" (1M context)", "  (1M context)", "[1m]"]) {
+  const onlyLongContext = "2. Sonnet 5.5" + suffix;
+  assert.equal(pattern(modelPicker.targetRegex, "sonnet").exec(onlyLongContext), null);
+}
+assert.equal(pattern(modelPicker.targetRegex, "sonnet").exec("2. Opus 5.6"), null);
+assert.equal(pattern(modelPicker.targetRegex, "claude-sonnet-5-6").exec("2. Sonnet 5.5"), null);
+assert.equal(pattern(modelPicker.targetRegex, "claude-sonnet-5-6").exec("2. Sonnet 5.60"), null);
+assert.equal(pattern(modelPicker.targetRegex, "claude-sonnet-5-6").exec("2. Sonnet 5.6")?.groups?.position, "2");
 
 assert.equal(commands.effort.command.replace("{effort}", "high"), "/effort high");
 assert.equal(commands.effort.picker, undefined);

@@ -96,33 +96,32 @@ pub(crate) fn normalize_requested_model(provider_id: &str, requested: &str) -> S
 
 pub fn catalogue_lookup_model(requested: &str, catalogue: &[ModelInfo]) -> String {
     let requested = requested.trim();
+    if let Some(model) = catalogue
+        .iter()
+        .find(|model| model.id.eq_ignore_ascii_case(requested))
+    {
+        return model.id.clone();
+    }
     let without_context = requested
         .get(..requested.len().saturating_sub(4))
         .filter(|_| requested.to_ascii_lowercase().ends_with("[1m]"))
         .unwrap_or(requested);
-    let lowercase = without_context.to_ascii_lowercase();
-    let canonical = codeterm_types::agent::models::canonicalize_short(&lowercase);
-    if canonical != lowercase
-        && catalogue
-            .iter()
-            .any(|model| model.available != Some(false) && model.id.eq_ignore_ascii_case(canonical))
-    {
-        canonical.to_string()
-    } else {
-        lowercase
-    }
+    without_context.to_ascii_lowercase()
 }
 
-/// The selectable entry a requested id names: by id or display name, after short-id canonicalization.
 pub(crate) fn find_catalogue_model<'a>(
     requested: &str,
     catalogue: &'a [ModelInfo],
 ) -> Option<&'a ModelInfo> {
     let lookup = catalogue_lookup_model(requested, catalogue);
+    if let Some(model) = catalogue
+        .iter()
+        .find(|model| model.id.eq_ignore_ascii_case(&lookup))
+    {
+        return (model.available != Some(false)).then_some(model);
+    }
     catalogue.iter().find(|model| {
-        model.available != Some(false)
-            && (model.id.eq_ignore_ascii_case(&lookup)
-                || model.display_name.eq_ignore_ascii_case(&lookup))
+        model.available != Some(false) && model.display_name.eq_ignore_ascii_case(&lookup)
     })
 }
 
@@ -159,14 +158,33 @@ pub fn catalogue_models_match(
     let Some(catalogue) = launch_catalogue(registry, provider_id) else {
         return false;
     };
-    let left = catalogue_model_identity(left, &catalogue);
-    let right = catalogue_model_identity(right, &catalogue);
-    matches!((left, right), (Some(left), Some(right)) if left.eq_ignore_ascii_case(&right))
+    catalogue_model_names_match(left, right, &catalogue)
+}
+
+fn catalogue_model_names_match(requested: &str, actual: &str, catalogue: &[ModelInfo]) -> bool {
+    let requested = catalogue_model_identity(requested, catalogue)
+        .unwrap_or_else(|| requested.trim().to_owned());
+    let actual =
+        catalogue_model_identity(actual, catalogue).unwrap_or_else(|| actual.trim().to_owned());
+    if requested.eq_ignore_ascii_case(&actual) {
+        return true;
+    }
+    let requested = requested.to_ascii_lowercase();
+    let actual = actual.to_ascii_lowercase();
+    let requested_context = requested.ends_with("[1m]");
+    let actual_context = actual.ends_with("[1m]");
+    if requested_context != actual_context {
+        return false;
+    }
+    let requested = requested.strip_suffix("[1m]").unwrap_or(&requested);
+    let actual = actual.strip_suffix("[1m]").unwrap_or(&actual);
+    let alias = codeterm_types::agent::models::canonicalize_short(actual);
+    alias != actual && requested == alias
 }
 
 fn catalogue_model_identity(requested: &str, catalogue: &[ModelInfo]) -> Option<String> {
     if let Some(model) = find_catalogue_model(requested, catalogue) {
-        return Some(model.id.clone());
+        return Some(preserve_context_suffix(model.id.clone(), requested));
     }
     let lookup = catalogue_lookup_model(requested, catalogue);
     let requested_leaf = lookup.rsplit('/').next().unwrap_or(lookup.as_str());
@@ -181,11 +199,13 @@ fn catalogue_model_identity(requested: &str, catalogue: &[ModelInfo]) -> Option<
                 .is_some_and(|leaf| leaf.eq_ignore_ascii_case(requested_leaf))
         })
         .collect::<Vec<_>>();
-    (matches.len() == 1).then(|| matches[0].id.clone())
+    (matches.len() == 1).then(|| preserve_context_suffix(matches[0].id.clone(), requested))
 }
 
 pub(crate) fn preserve_context_suffix(resolved: String, requested: &str) -> String {
-    if requested.to_ascii_lowercase().ends_with("[1m]") {
+    if requested.to_ascii_lowercase().ends_with("[1m]")
+        && !resolved.to_ascii_lowercase().ends_with("[1m]")
+    {
         format!("{resolved}[1m]")
     } else {
         resolved
@@ -472,3 +492,6 @@ fn edit_distance(left: &str, right: &str) -> usize {
     }
     previous[right.len()]
 }
+
+#[cfg(test)]
+mod tests;

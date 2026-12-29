@@ -39,6 +39,32 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   };
 }
 
+{
+  const globals = globalThis as typeof globalThis & { host?: unknown };
+  const previous = globals.host;
+  globals.host = { manifestJson: () => fs.readFileSync(new URL("../plugin.json", import.meta.url), "utf8") };
+  try {
+    const ctx = makeCtx({ threadId: "sess-1", settings: { model: "claude-opus-5-6-20261221" } });
+    const step = runtimeResponse(ctx, {
+      kind: "submitTurn", threadId: "sess-1", sendId: "send-1",
+      input: { text: "opaque", attachments: [] }, settings: ctx.settings,
+    }, null, { kind: "error", error: { code: -32602, message: "fixture model refusal" } });
+    assert.equal(step.kind, "refused");
+    if (step.kind === "refused") {
+      assert.ok(step.reason.message.includes("fixture model refusal"));
+      assert.ok(step.reason.message.includes("Claude Code 2.1.354") && step.reason.message.includes("Update Claude Code"));
+      assert.equal(step.beforeAcceptance, true);
+    }
+    const reduced = runtimeReduce(ctx, null, [{
+      kind: "notification", method: "error", params: { sessionId: "sess-1", message: "fixture model refusal" },
+    }]);
+    assert.ok(reduced.events.some(event => event.kind === "chatItem" && event.item.content.includes("Update Claude Code")));
+  } finally {
+    if (previous === undefined) delete globals.host;
+    else globals.host = previous;
+  }
+}
+
 // 1. R1/R2a: runtimeAuth enforces independent CLI/SDK/entitlement states and fails closed on unverified subscriber.
 {
   const sub = extractAuthAuthority({
