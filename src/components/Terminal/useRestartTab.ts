@@ -2,8 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "../../lib/bridge";
 import { TransportError } from "../../lib/transportClient";
 import { restartCooldownSeconds } from "./recovery/restartRecovery";
+import { describeError, isRestartConversationMissing } from "../../lib/describeError";
 
 export function fullRestartError(error: unknown): string {
+  if (isRestartConversationMissing(error)) {
+    const description = describeError(error);
+    return JSON.stringify({ code: "restart_conversation_missing", message: description.title, cause: description.cause });
+  }
   if (error instanceof TransportError) return `${error.path} → HTTP ${error.status}: ${error.body}`;
   return error instanceof Error ? error.message : String(error);
 }

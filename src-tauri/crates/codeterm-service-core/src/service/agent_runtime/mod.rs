@@ -131,6 +131,9 @@ pub async fn retry(
         .map_err(|error| error.to_string())?
         .map_err(|error| match error {
             crate::service::agent_lifecycle::RestartAttemptError::Request(reason) => match reason {
+                error @ crate::service::agent_lifecycle::AgentRestartError::RuntimeThreadIdentityMissing => {
+                    error.command_error()
+                }
                 crate::service::agent_lifecycle::AgentRestartError::NotFound(message)
                 | crate::service::agent_lifecycle::AgentRestartError::BadRequest(message)
                 | crate::service::agent_lifecycle::AgentRestartError::Internal(message) => message,

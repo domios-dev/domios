@@ -306,16 +306,26 @@ fn bound_runtime_with_missing_tab_identity_keeps_normal_restart_refusal_without_
         .get_tab_mut(&fixture.tab)
         .unwrap()
         .agent_session_id = None;
+    let request_count = fixture.requests().len();
     for _ in 0..2 {
         let error = fixture
             .service
             .agent_restart(&fixture.tab, false, 0)
             .unwrap_err();
         assert!(
-            matches!(error, AgentRestartError::BadRequest(ref reason) if reason.contains("Runtime thread identity missing")),
+            matches!(error, AgentRestartError::RuntimeThreadIdentityMissing),
             "{error:?}"
         );
+        assert_eq!(
+            error.to_string(),
+            "Runtime thread identity missing; an explicit --fresh action is required"
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&error.command_error()).unwrap()["code"],
+            "restart_conversation_missing"
+        );
     }
+    assert_eq!(fixture.requests().len(), request_count);
     assert!(!fixture
         .service
         .ext::<crate::service::agent_restart::RestartTracker>()

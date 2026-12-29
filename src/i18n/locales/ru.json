@@ -1,5 +1,7 @@
 {
   "strings": {
+    "There is no conversation to restart yet.": "Пока нет разговора, который можно перезапустить.",
+    "Sign in, or start a new session.": "Войдите или начните новый сеанс.",
     "Copy code@@runtime-sign-in": "Копировать",
     "Sign-in code@@runtime-sign-in": "Код для входа",
     "Paste code@@runtime-sign-in": "Вставьте код",
