@@ -501,7 +501,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     if (effectiveOrigin?.kind === "mesh") {
       const peerName = resolvePeerName?.(effectiveOrigin.peerId) ?? effectiveOrigin.peerId;
       const label = effectiveOrigin.label?.trim();
-      const sender = label ? `${label} @ ${peerName}` : peerName;
+      const sender = formatCommunicationEndpoint(label ? `${label} @ ${peerName}` : peerName);
       return (
         <InboundMessageCard
           message={message}

@@ -48,8 +48,10 @@ export type PeerNameResolver = (peerRef: string) => string | undefined;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i;
 
 export function formatCommunicationEndpoint(label: string): string {
-  const parts = label.split("@").map((part) => part.trim()).filter(Boolean);
-  return parts.length > 1 ? `${parts.slice(0, -1).join(" @ ")} @ ${parts[parts.length - 1]}` : label.trim();
+  // A cross-machine label already ends with the machine that the frame names again.
+  const parts = label.split("@").map((part) => part.trim())
+    .filter((part, index, all) => part && part.toLowerCase() !== all[index - 1]?.toLowerCase());
+  return parts.length > 1 ? parts.join(" @ ") : parts[0] ?? label.trim();
 }
 
 function friendlyPeerName(peerRef: string, resolve?: PeerNameResolver): string {
