@@ -422,6 +422,7 @@ export function deliveryProjectionSends(
       return {
         ...send,
         hostSendId: send.status?.send_id,
+        placement: send.status?.system_send?.placement ?? send.placement,
         routed: send.status?.system_send != null,
         hostTimed: send.status?.system_send?.sent_at_ms != null,
         segments: send.status?.system_send?.segments?.length ? send.status.system_send.segments

@@ -1,6 +1,7 @@
 import { claimedRecordLoaded, sendRow, type ChatSend } from "./sendOrder";
 import { timestampMs } from "./time";
 import type { NormalizedChatMessage } from "./types";
+import { inputFlowPlacement } from "./inputFlowPlacement";
 
 function finiteTimeMs(value: number | undefined): number | null {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
@@ -32,7 +33,12 @@ function boundaryFloor(committed: readonly NormalizedChatMessage[], send: ChatSe
   return index >= 0 ? { floor: index + 1, anchored: true } : { floor: 0, anchored: false };
 }
 
-export function pendingSendPosition(committed: readonly NormalizedChatMessage[], send: ChatSend): number {
+export function pendingSendPosition(committed: readonly NormalizedChatMessage[], send: ChatSend, members?: readonly (readonly NormalizedChatMessage[])[]): number {
+  if (!send.held && !send.neverWritten && send.placement) {
+    const slots = new Map(committed.map((row, index) => [row.id, index]));
+    const position = inputFlowPlacement(committed, new Set(slots.keys()), slots, members)(sendRow(send));
+    if (position !== undefined) return position;
+  }
   const record = send.matchedRow && claimedRecordLoaded(committed, send.matchedRow) ? send.matchedRow.source.record : undefined;
   const flowAtMs = send.held ? undefined : send.flowAtMs;
   const boundary = send.afterTurn ? boundaryFloor(committed, send) : { floor: 0, anchored: false };
