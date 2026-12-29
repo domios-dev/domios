@@ -343,7 +343,7 @@ fn explicit_cli_signin_wakes_the_sleeping_runtime_before_starting_its_helper() {
     assert_eq!(empty["loginBinding"]["epoch"], 0);
     assert!(fixture.service.mux.read().get_tab(&tab).unwrap().frozen);
     let pending = crate::async_runtime::block_on(login::operate(&fixture.service, &tab,
-        serde_json::from_value(json!({"method":"browser","binding":empty["loginBinding"],"startId":uuid::Uuid::new_v4().to_string()})).unwrap()
+        serde_json::from_value(json!({"method":"browser","ownerConfirmed":true,"binding":empty["loginBinding"],"startId":uuid::Uuid::new_v4().to_string()})).unwrap()
     )).unwrap();
     let (target, id) = started.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(target, tab);

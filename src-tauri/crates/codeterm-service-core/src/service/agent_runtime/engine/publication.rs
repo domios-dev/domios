@@ -229,6 +229,7 @@ fn capture_snapshot(svc: &ServiceContext, tab: &str, session: &Session) -> Captu
 /// (rank 10) and any `session.*` lock taken during a final lifecycle refresh, dropped before
 /// `release_lost_turn`, and never held across `.await`.
 fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: bool) {
+    super::stack_budget::record(tab, "publication.enter");
     let mut seq = session
         .publication_seq
         .fetch_add(1, std::sync::atomic::Ordering::AcqRel)

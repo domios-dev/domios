@@ -633,6 +633,7 @@ pub(super) async fn ensure(
     mut check: Option<super::account_check::Entry>,
     start_gen: u64,
 ) -> Result<(), RuntimeFailure> {
+    super::stack_budget::record(tab, "ensure.recovery");
     if session.recovery.stop_superseded(start_gen) {
         return Err(RuntimeFailure::Superseded);
     }

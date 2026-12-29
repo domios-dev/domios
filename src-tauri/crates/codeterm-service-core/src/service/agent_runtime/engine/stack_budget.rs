@@ -4,6 +4,7 @@ pub struct Sample {
     pub used: usize,
     pub remaining: usize,
     pub capacity: usize,
+    pub thread: std::thread::ThreadId,
 }
 
 #[cfg(all(windows, any(debug_assertions, test, feature = "test-support")))]
@@ -20,6 +21,7 @@ fn sample(stage: &'static str) -> Option<Sample> {
         used: high - cursor,
         remaining: cursor - low,
         capacity: high - low,
+        thread: std::thread::current().id(),
     })
 }
 
@@ -35,6 +37,7 @@ pub fn record(_tab: &str, _stage: &'static str) {
         );
         #[cfg(any(test, feature = "test-support"))]
         if let Some(samples) = OBSERVERS.lock().get(_tab).cloned() {
+            eprintln!("runtime stack: {sample:?}");
             samples.lock().push(sample);
         }
     }

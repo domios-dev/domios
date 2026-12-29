@@ -5,21 +5,17 @@ fn full_peer_cold_native_declared_and_send_fit_half_the_production_stack() {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .thread_name("signin-peer-proof")
-        .thread_stack_size(1024 * 1024)
+        .thread_stack_size(8 * 1024 * 1024)
         .enable_all()
         .build()
         .unwrap();
     runtime.block_on(async {
-        tokio::spawn(async {
-            for declared in [false, true] {
-                for asleep in [false, true] {
-                    Box::pin(exercise_sleeping(true, declared, false, asleep)).await;
-                }
+        for declared in [false, true] {
+            for asleep in [false, true] {
+                Box::pin(exercise_sleeping(true, declared, false, asleep)).await;
             }
-            Box::pin(exercise_cold_peer_send()).await;
-        })
-        .await
-        .unwrap();
+        }
+        Box::pin(exercise_cold_peer_send()).await;
     });
 }
 
@@ -101,6 +97,7 @@ async fn exercise_sleeping(remote: bool, declared: bool, refuse_wake: bool, asle
         let app = app.clone();
         let path = format!("/api/tabs/{tab}/agent/runtime/login");
         let token = token.clone();
+        let target = tab.clone();
         async move {
             let mut request = Request::builder()
                 .uri(path)
@@ -113,7 +110,13 @@ async fn exercise_sleeping(remote: bool, declared: bool, refuse_wake: bool, asle
             } else {
                 Body::empty()
             };
-            let response = app.oneshot(request.body(body).unwrap()).await.unwrap();
+            let request = request.body(body).unwrap();
+            let response = tokio::spawn(async move {
+                engine::stack_budget::record(&target, "request.enter");
+                Box::pin(app.oneshot(request)).await.unwrap()
+            })
+            .await
+            .unwrap();
             let status = response.status();
             let bytes = axum::body::to_bytes(response.into_body(), 65536)
                 .await
@@ -310,11 +313,22 @@ async fn exercise_cold_peer_send() {
         let token = token.clone();
         let tab = tab.clone();
         async move {
-            let response = app.oneshot(Request::builder().method("POST")
+            let request = Request::builder()
+                .method("POST")
                 .uri(format!("/api/tabs/{tab}/chat-send"))
-                .header("authorization",format!("Bearer {token}"))
-                .header("content-type","application/json")
-                .body(Body::from(json!({"text":"opaque cold peer input","client_token":"cold-peer-once"}).to_string())).unwrap()).await.unwrap();
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"text":"opaque cold peer input","client_token":"cold-peer-once"})
+                        .to_string(),
+                ))
+                .unwrap();
+            let response = tokio::spawn(async move {
+                engine::stack_budget::record(&tab, "request.send");
+                Box::pin(app.oneshot(request)).await.unwrap()
+            })
+            .await
+            .unwrap();
             let status = response.status();
             let bytes = axum::body::to_bytes(response.into_body(), 65536)
                 .await

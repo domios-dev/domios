@@ -177,6 +177,7 @@ pub(super) async fn ensure(
     tab: &str,
     fork: Option<(String, String)>,
 ) -> Result<Arc<Session>, RuntimeFailure> {
+    super::stack_budget::record(tab, "ensure.enter");
     ensure_account(svc, tab, fork, None, None, EnsureMode::Standard).await
 }
 

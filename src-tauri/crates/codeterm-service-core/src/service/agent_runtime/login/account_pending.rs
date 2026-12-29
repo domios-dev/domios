@@ -685,6 +685,7 @@ pub(super) async fn operate_scoped(
     mut request: LoginRequest,
     expected_scope: Option<(&str, Option<&str>)>,
 ) -> Result<Value, String> {
+    engine::stack_budget::record(tab, "login.enter");
     if let Some((account, profile)) = expected_scope {
         if cli::tab_scope(svc, tab)? != (account.into(), profile.map(str::to_owned)) {
             return Err(
@@ -768,6 +769,15 @@ async fn operate(
     let current =
         source(svc, tab).filter(|session| !session.gate.is_closed() && pending(svc, session));
     if let Some(owner) = current.as_ref() {
+        if matches!(request.action.as_deref(), None | Some("start")) && request.code.is_none() {
+            if !same_method(owner, &request) {
+                return Err(
+                    "Another sign-in method is open. Replace the open sign-in to use this method."
+                        .into(),
+                );
+            }
+            return show(svc, tab).ok_or_else(|| "Sign-in changed. Start again.".into());
+        }
         let login = owner.login.lock().login.clone();
         if !replacing {
             if request.login_id.as_deref().is_some_and(|id| {
@@ -797,14 +807,6 @@ async fn operate(
             if cancel {
                 return show(svc, tab).ok_or_else(|| "Sign-in ended. Start again.".into());
             }
-        } else if pending(svc, owner) && matches!(request.action.as_deref(), None | Some("start")) {
-            if !same_method(owner, &request) {
-                return Err(
-                    "Another sign-in method is open. Replace the open sign-in to use this method."
-                        .into(),
-                );
-            }
-            return show(svc, tab).ok_or_else(|| "Sign-in changed. Start again.".into());
         } else if pending(svc, owner)
             && matches!(request.action.as_deref(), Some("code" | "notify"))
         {

@@ -176,6 +176,9 @@ async fn run_inner(
     }
     let tab_id = session.context.lock().tab_id.clone();
     super::stack_budget::record(&tab_id, "operation.enter");
+    if matches!(&*operation, RuntimeOperation::Initialize) {
+        super::stack_budget::record(&tab_id, "initialize.enter");
+    }
     let transcript_handoff = match &*operation {
         RuntimeOperation::SubmitTurn { send_id, .. } => {
             svc.require_transcript_handoff(&tab_id, send_id)?
