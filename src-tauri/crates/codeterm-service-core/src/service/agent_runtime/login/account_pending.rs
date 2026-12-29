@@ -970,16 +970,7 @@ async fn operate(
             error: None,
         });
     }
-    let checked = if starting {
-        super::required::check_before_start(svc, tab, &session, &request).await
-    } else {
-        Ok(false)
-    };
-    let result = match checked {
-        Ok(true) => return show(svc, tab).ok_or_else(|| "Sign-in runtime unavailable".into()),
-        Ok(false) => Box::pin(operate_native_local(svc, tab, request)).await,
-        Err(reason) => Err(reason),
-    };
+    let result = Box::pin(operate_native_local(svc, tab, request)).await;
     if let Err(reason) = result.as_ref() {
         let current = gate_is_current(svc, &key.0, &key.1, &gate);
         if starting && current && !session.gate.is_closed() {

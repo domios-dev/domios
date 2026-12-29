@@ -63,6 +63,8 @@ pub(in crate::service::agent_runtime) fn authenticated(
             .collect::<Vec<_>>();
         (namespace, tabs)
     };
+    #[cfg(any(test, feature = "test-support"))]
+    engine::expected_launch_commit(svc, "signin_requirement_sweep");
     let mut changed = false;
     for tab in tabs {
         let session = engine::for_tab(&tab).filter(|session| {
@@ -100,30 +102,26 @@ pub(in crate::service::agent_runtime) fn authenticated(
             }) else {
                 continue;
             };
-            let mut cleared = false;
-            if let Some(session) = session.as_ref() {
-                {
-                    let mut auth = session.auth.lock();
-                    if *auth == RuntimeAuthState::SignedOut {
-                        *auth = RuntimeAuthState::Unknown;
-                        cleared = true;
-                    }
-                }
-                {
-                    let mut maps = session.maps.lock();
-                    if let Some(authentication) = maps
+            // A newer own answer must publish after this retained-fact commit.
+            let auth = session.as_ref().map(|session| session.auth.lock());
+            if auth
+                .as_ref()
+                .is_some_and(|auth| **auth != RuntimeAuthState::Unknown)
+                || session.as_ref().is_some_and(|session| {
+                    session
+                        .maps
+                        .lock()
                         .authentication
-                        .as_mut()
-                        .filter(|auth| auth.state == RuntimeAuthenticationState::NeedsAuth)
-                    {
-                        authentication.state = RuntimeAuthenticationState::Unknown;
-                        cleared = true;
-                    }
-                }
+                        .as_ref()
+                        .is_some_and(|auth| auth.state == RuntimeAuthenticationState::NeedsAuth)
+                })
+            {
+                continue;
             }
-            if let Some(state) = target.agent_runtime_state.as_mut() {
-                cleared |= clear_negative(state);
-            }
+            let cleared = target
+                .agent_runtime_state
+                .as_mut()
+                .is_some_and(clear_negative);
             if !cleared {
                 continue;
             }
@@ -144,6 +142,7 @@ pub(in crate::service::agent_runtime) fn authenticated(
             if let (Some(session), Some(committed)) = (session.as_ref(), committed.as_mut()) {
                 committed.0 = session.publication_seq.fetch_add(1, Ordering::AcqRel) + 1;
             }
+            drop(auth);
             target
                 .agent_runtime_state
                 .clone()
@@ -161,67 +160,6 @@ pub(in crate::service::agent_runtime) fn authenticated(
         svc.schedule_session_persist_debounced();
         svc.emit_state_changed(MuxEmitCause::Prompt);
     }
-}
-
-pub(super) async fn check_before_start(
-    svc: &ServiceContext,
-    tab: &str,
-    session: &Arc<Session>,
-    request: &LoginRequest,
-) -> Result<bool, String> {
-    if request.api_key.is_some() || request.code.is_some() || request.method_id.is_none() {
-        return Ok(false);
-    }
-    let context = session.context.lock().clone();
-    let process = session
-        .process
-        .lock()
-        .clone()
-        .ok_or("Sign-in runtime unavailable")?;
-    let _permit = tokio::time::timeout(Duration::from_secs(30), session.gate.acquire())
-        .await
-        .map_err(|_| "Sign-in check deadline exceeded")?
-        .map_err(|_| "Sign-in runtime unavailable")?;
-    engine::validate_binding(svc, session).map_err(|error| error.to_string())?;
-    let checked = engine::run(
-        svc,
-        &session.provider,
-        session,
-        &process,
-        RuntimeOperation::Control {
-            thread_id: context.thread_id,
-            action: "auth".into(),
-            value: Value::Null,
-        },
-    )
-    .await;
-    super::starts::validate()?;
-    engine::validate_binding(svc, session).map_err(|error| error.to_string())?;
-    match checked {
-        Ok(_) | Err(RuntimeFailure::Refused(_) | RuntimeFailure::SignInRequired) => {}
-        Err(reason) => return Err(reason.to_string()),
-    }
-    if *session.auth.lock() != RuntimeAuthState::SignedIn {
-        return Ok(false);
-    }
-    {
-        let mut login = session.login.lock();
-        if login.start_id != super::starts::current_id() {
-            return Err("This sign-in has ended. Start again.".into());
-        }
-        login.login = None;
-        login.start_id = None;
-        login.selected_method = None;
-    }
-    {
-        let mut state = session.state.lock();
-        if matches!(state.phase, RuntimePhase::LoginPending) {
-            state.phase = RuntimePhase::Unloaded { reason: None };
-        }
-    }
-    forget(session);
-    engine::publish(svc, tab, session);
-    Ok(true)
 }
 
 #[cfg(test)]

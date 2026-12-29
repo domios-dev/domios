@@ -189,43 +189,65 @@ async fn a_known_account_answer_clears_cold_sleeping_and_unknown_sibling_require
 }
 
 #[tokio::test]
-async fn sign_in_rechecks_an_external_login_and_does_not_start_another_authentication() {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-    const SOURCE: &str = r#"module.exports={
-        runtimePlan(ctx,op){if(op.action!=='auth')throw new Error('Unexpected authentication start');return {action:{kind:'request',call:{method:'fixture/control',params:op}},state:null};},
-        runtimeResponse(ctx,op,state,reply){return {kind:'complete',result:{kind:'done'},events:[{kind:'authentication',authentication:{state:'authenticated',methods:[{id:'opaque-method',name:'Method',available:true}]}}]};},
-        runtimeReduce(){return {state:null,events:[]};}
-    };"#;
-    let (fixture, tab, peer, _cleanup) =
-        engine::test_support::runtime_fixture_for_login(SOURCE, false);
-    let session = engine::for_tab(&tab).unwrap();
-    session.maps.lock().authentication = Some(authentication("needs_auth"));
-    *session.auth.lock() = RuntimeAuthState::SignedOut;
-    engine::publish(&fixture.service, &tab, &session);
-    let server = tokio::spawn(async move {
-        let mut peer = BufReader::new(peer);
-        let mut line = String::new();
-        peer.read_line(&mut line).await.unwrap();
-        let request: Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(request["params"]["action"], "auth");
-        peer.get_mut()
-            .write_all(format!("{}\n", json!({"id":request["id"],"result":{}})).as_bytes())
-            .await
-            .unwrap();
-        peer
-    });
-    let owner = super::super::operate(
+async fn a_siblings_own_negative_committed_after_success_survives_the_sweep() {
+    let (fixture, a, _peer, _cleanup) = engine::test_support::runtime_fixture();
+    let source = engine::for_tab(&a).unwrap();
+    let b = kept_tab(
         &fixture.service,
-        &tab,
-        serde_json::from_value(
-            json!({"methodId":"opaque-method","startId":uuid::Uuid::new_v4().to_string()}),
-        )
-        .unwrap(),
+        &source.provider,
+        "default",
+        None,
+        true,
+        false,
+    );
+    let tab = fixture.service.mux.read().get_tab(&b).unwrap().clone();
+    let _runtime = engine::test_support::loaded_runtime(&tab, source.adapter.lock().clone());
+    let sibling = engine::for_tab(&b).unwrap();
+    *sibling.auth.lock() = RuntimeAuthState::Unknown;
+    let own = sibling.clone();
+    let target = b.clone();
+    let signed_in = source.clone();
+    assert!(fixture
+        .service
+        .set_ext(engine::ExpectedLaunchCommit {
+            stage: "signin_requirement_sweep",
+            callback: Mutex::new(Some(Box::new(move |svc| {
+                assert_eq!(*signed_in.auth.lock(), RuntimeAuthState::SignedIn);
+                own.maps.lock().authentication = Some(authentication("needs_auth"));
+                *own.auth.lock() = RuntimeAuthState::SignedOut;
+                engine::publish(svc, &target, &own);
+            }))),
+        })
+        .is_ok());
+    authenticated(&fixture.service, &source);
+    assert_eq!(*sibling.auth.lock(), RuntimeAuthState::SignedOut);
+    let shown = super::super::account_pending::show(&fixture.service, &b).unwrap();
+    assert_eq!(shown["state"]["authentication"]["state"], "needs_auth");
+    assert!(shown["state"].get("signInRequirement").is_some());
+    let snapshot = fixture.service.mux.read().to_session_snapshot();
+    let restored = MultiplexerState::from_session_snapshot(&snapshot);
+    assert_eq!(
+        restored
+            .get_tab(&b)
+            .unwrap()
+            .agent_runtime_state
+            .as_ref()
+            .unwrap()["authentication"]["state"],
+        "needs_auth"
+    );
+    let epoch = sibling.context.lock().epoch;
+    super::super::super::subscriber::publish_events(
+        &fixture.service,
+        &sibling,
+        epoch,
+        vec![AgentRuntimeEvent::Authentication {
+            authentication: authentication("authenticated"),
+        }],
+        now_ms(),
     )
     .await
     .unwrap();
-    assert!(owner["login"].is_null());
-    assert!(session.login.lock().login.is_none());
-    assert_eq!(owner["state"]["authentication"]["state"], "authenticated");
-    let _peer = server.await.unwrap();
+    let shown = super::super::account_pending::show(&fixture.service, &b).unwrap();
+    assert_eq!(shown["state"]["authentication"]["state"], "authenticated");
+    assert!(shown["state"].get("signInRequirement").is_none());
 }

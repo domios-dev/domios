@@ -497,9 +497,24 @@ async fn exercise_cold_peer_send() {
     };
     let (fixture, tab, _peer, _cleanup) =
         engine::test_support::runtime_fixture_for_login(RUNTIME_FIXTURE_SOURCE, false);
+    let snapshot = fixture.service.mux.read().to_session_snapshot();
+    // A daemon restart drops process ownership; Stop also revokes launch authority.
+    tokio::task::block_in_place(|| engine::test_support::stop_test(&tab));
+    *fixture.service.mux.write() =
+        codeterm_service_core::multiplexer::state::MultiplexerState::from_session_snapshot(
+            &snapshot,
+        );
     fixture.install_seeded_storage_desk();
-    engine::stop(&fixture.service, &tab).await.unwrap();
     assert!(engine::for_tab(&tab).is_none());
+    assert!(
+        fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&tab)
+            .unwrap()
+            .restored_from_snapshot
+    );
     assert!(!fixture.service.mux.read().get_tab(&tab).unwrap().frozen);
     let stack = engine::stack_budget::Observation::install(&tab);
     let writes = Arc::new(parking_lot::Mutex::new(Vec::new()));
@@ -575,16 +590,40 @@ async fn exercise_cold_peer_send() {
                 "{}",
                 String::from_utf8_lossy(&bytes)
             );
+            serde_json::from_slice::<Value>(&bytes).unwrap()
         }
     };
-    send().await;
+    let accepted = send().await;
     // The existing idle boundary waits for ledger publication after the single runtime write.
     tokio::task::block_in_place(|| await_owner_idle(&fixture, &tab));
-    assert_eq!(writes.lock().len(), 1);
+    assert_eq!(
+        writes.lock().len(),
+        1,
+        "accepted={accepted:?}; settled={:?}; runtime={:?}",
+        fixture
+            .service
+            .chat_send_ledger
+            .status(accepted["send_id"].as_str().unwrap()),
+        fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&tab)
+            .unwrap()
+            .agent_runtime_state
+    );
     assert_eq!(writes.lock()[0].1, "opaque cold peer input");
-    send().await;
+    let repeated = send().await;
     tokio::task::block_in_place(|| await_owner_idle(&fixture, &tab));
-    assert_eq!(writes.lock().len(), 1);
+    assert_eq!(
+        writes.lock().len(),
+        1,
+        "repeated={repeated:?}; settled={:?}",
+        fixture
+            .service
+            .chat_send_ledger
+            .status(repeated["send_id"].as_str().unwrap())
+    );
     let samples = stack.samples();
     eprintln!("cold peer send stack: {samples:?}");
     #[cfg(any(windows, target_os = "linux"))]
