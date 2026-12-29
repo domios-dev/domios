@@ -1,8 +1,8 @@
-import { act, useMemo, useRef, useState, Component, type ErrorInfo, type ReactNode, type MutableRefObject } from "react";
+import { act, useRef, useState, Component, type ErrorInfo, type ReactNode, type MutableRefObject } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
 import { createTranscriptState, reduceTranscript, type NormalizedChatMessage } from "@codeterm/chat-core";
-import { clearTranscriptWindows, useTranscriptWindow, setTranscriptAnchor } from "./transcriptStore";
+import { clearTranscriptWindows, useTranscriptWindow, readTranscriptWindow } from "./transcriptStore";
 import { useChatWindowView, useOlderRowsReveal } from "./useChatWindowView";
 import { __resetWebEventsForTest } from "../../lib/webEvents";
 import { addChatSend, readChatSends, ensureChatSendTabHydrated, __setChatSendRepositoryForTest, forgetChatSendsInMemory } from "./chatSendStore";
@@ -12,6 +12,9 @@ import type { ChatTranscriptRowContext } from "./ChatTranscriptRow";
 import { useChatScroll } from "./useChatScroll";
 
 const renderFailures: string[] = [];
+let bubbleLayouts = 0;
+let previousFailedMessage: NormalizedChatMessage | undefined;
+const failedDependencyChanges = new Set<string>();
 class CaptureListFailure extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
@@ -24,17 +27,21 @@ function RealList({ view, stress, echoPinned, followTailRef }: { view: ReturnTyp
   const scroll = useChatScroll({ scrollRef, sessionKey: "backend-log:s1", active: true, loading: false,
     messageCount: view.enrichedMessages.length, contentVersion: view.enrichedMessages, prependVersion: "fixed",
     newerCount: stress || echoPinned ? 1 : 0, followTailRef, onModeChange: mode => view.setHistoryReading(mode === "detached") });
-  const echoEntries = useMemo(() => echoPinned ? view.enrichedMessages.map(entry => ({ ...entry,
-    msg: { ...entry.msg, attachments: [...(entry.msg.attachments ?? [])] } })) : view.enrichedMessages,
-  [echoPinned, view.enrichedMessages]);
   const entries = stress ? view.enrichedMessages.map(entry => entry.item.kind === "tool"
-    ? { ...entry, item: { ...entry.item } } : entry) : echoEntries;
+    ? { ...entry, item: { ...entry.item } } : entry) : view.enrichedMessages;
+  const failedMessage = entries.find(entry => entry.msg.id === "failed-archive")?.msg;
+  if (failedMessage && previousFailedMessage) {
+    if (failedMessage !== previousFailedMessage) failedDependencyChanges.add("message");
+    for (const key of ["attachments", "segments", "toolInput", "toolResult", "content", "parsePending"] as const)
+      if (failedMessage[key] !== previousFailedMessage[key]) failedDependencyChanges.add(key);
+  }
+  if (failedMessage) previousFailedMessage = failedMessage;
   const noop = () => {};
   const context: ChatTranscriptRowContext = {
     tabId: "backend-log", promptAnswers: true, answeredInteractiveIds: new Set(),
     handlers: { clipFor: () => null, partsFor: () => [], selectedFor: () => false, cursorFor: () => false,
       joinNextFor: () => false, select: noop, rowMouseDown: noop, toggle: noop, range: noop, endRange: noop, quote: noop, ask: noop },
-    onContentLayout: scroll.handleContentLayout, resolveTabName: () => undefined, resolvePeerName: () => undefined,
+    onContentLayout: () => { bubbleLayouts++; scroll.handleContentLayout(); }, resolveTabName: () => undefined, resolvePeerName: () => undefined,
     onOpenPlan: noop, resolvePlanRef: () => null, onRerunShellCommand: noop, onStopReminder: noop, onOpenJobs: noop,
     onFocusTab: noop, onJumpToMessage: noop, onAnswerAsk: noop, deleteSend: noop, retrySend: noop, forkFrom: noop, revertTo: noop,
   };
@@ -56,19 +63,19 @@ function RealList({ view, stress, echoPinned, followTailRef }: { view: ReturnTyp
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const authority = { sourceSessionId: "backend-log", sessionBindingNonce: "nonce" };
-let activeView: ReturnType<typeof useChatWindowView>;
 
 it("a real detached-to-pinned transition reveals withheld rows with a null stored anchor", async () => {
   const { host } = await mountTab(gap(), rows(0, 400), () => [], "echo");
   await act(async () => buttonByName(host, /Detach chat/).click());
-  await act(async () => { await activeView.prepareMessage("m-100"); });
-  await act(async () => setTranscriptAnchor("backend-log:s1", null));
-  expect(host.querySelector('[data-message-id="m-399"]')).toBeNull();
+  await act(async () => buttonByName(host, /Refresh list/).click());
+  await act(async () => buttonByName(host, /Append newer rows/).click());
+  expect(readTranscriptWindow("backend-log:s1").anchorKey).toBeNull();
+  expect(host.querySelector('[data-message-id="m-599"]')).toBeNull();
   await act(async () => buttonByName(host, /Pin chat/).click());
   expect(renderFailures).toEqual([]);
-  expect(host.querySelectorAll('[data-message-id="m-399"]')).toHaveLength(1);
+  expect(host.querySelectorAll('[data-message-id="m-599"]')).toHaveLength(1);
   await act(async () => buttonByName(host, /Reconcile layout/).click());
-  expect(host.querySelectorAll('[data-message-id="m-399"]')).toHaveLength(1);
+  expect(host.querySelectorAll('[data-message-id="m-599"]')).toHaveLength(1);
 });
 
 it("real tool bubbles converge when pinned with an unresolved hole and renewed item identity", async () => {
@@ -79,8 +86,10 @@ it("real tool bubbles converge when pinned with an unresolved hole and renewed i
     history.push({ id: "renewed-tool", type: "tool_call", content: "", toolName: "exec", toolKind: "command", toolInput: { cmd: "opaque-command" }, toolResult: "opaque-result", toolStatus: "completed", sourceSessionId: "backend-log" });
     const { host } = await mountTab(gap(), history, () => [], "pinned");
     expect(host.querySelector('[data-testid="chat-tool-call"]')).not.toBeNull();
-    await act(async () => buttonByName(host, /Reconcile layout/).click());
+    const before = bubbleLayouts;
+    await act(async () => buttonByName(host, /Refresh list/).click());
     expect(renderFailures).toEqual([]);
+    expect(bubbleLayouts).toBeGreaterThan(before);
     expect(host.querySelector('[data-message-id="renewed-tool"]')).not.toBeNull();
   } finally {
     await act(async () => root?.unmount()); root = undefined;
@@ -103,6 +112,7 @@ for (const pinned of [false, true]) it(pinned
     const stored = readChatSends("backend-log");
     expect(stored.find(send => send.id === "failed-archive")?.requestFailed).toBe(true);
     expect(stored.find(send => send.id === "failed-archive")?.echo).toBeUndefined();
+    console.info("failed-send bubble dependency changes", [...failedDependencyChanges]);
     expect(renderFailures).toEqual([]);
   } finally {
     await act(async () => root?.unmount()); root = undefined;
@@ -124,6 +134,9 @@ afterEach(async () => {
   __resetWebEventsForTest();
   document.body.replaceChildren();
   renderFailures.length = 0;
+  bubbleLayouts = 0;
+  previousFailedMessage = undefined;
+  failedDependencyChanges.clear();
 });
 
 function buttonByName(host: HTMLElement, name: RegExp): HTMLButtonElement {
@@ -150,12 +163,15 @@ async function mountTab(leading: NormalizedChatMessage, live: NormalizedChatMess
   document.body.append(host);
   function Harness() {
     const [, refresh] = useState(false);
-    const [transcript] = useState(() => {
+    const [transcript, setTranscript] = useState(() => {
       const state = reduceTranscript(createTranscriptState(), {
       kind: "snapshot", authority, range: { start: 0, end: live.length + 1, unit: "items" }, rows: [leading, ...live],
       }).state;
-      return realList === "pinned" ? { ...state, segments: [...state.segments,
-        { kind: "backfill" as const, range: { start: live.length + 1, end: live.length + 2, unit: "items" as const }, rows: [], shed: true }] } : state;
+      return realList === "pinned" ? { ...state, segments: [
+        { ...state.segments[0], rows: live.slice(0, 130), range: { start: 0, end: 130, unit: "items" as const } },
+        { kind: "backfill" as const, range: { start: 130, end: 260, unit: "items" as const }, rows: [], shed: true },
+        { ...state.segments[0], rows: live.slice(260), range: { start: 260, end: live.length + 1, unit: "items" as const } },
+      ] } : state;
     });
     const followTailRef = useRef(true);
     const { anchorKey } = useTranscriptWindow("backend-log:s1");
@@ -169,10 +185,12 @@ async function mountTab(leading: NormalizedChatMessage, live: NormalizedChatMess
       },
       loadOlderPage: async () => { throw new Error("gap paging never reads host byte ranges"); },
     });
-    activeView = view;
     useOlderRowsReveal(view, false);
     return <>
       {realList && <button onClick={() => refresh(value => !value)}>Refresh list</button>}
+      {realList && <button onClick={() => setTranscript(previous => reduceTranscript(previous, {
+        kind: "delta", authority, range: { start: live.length + 1, end: live.length + 201, unit: "items" }, rows: rows(400, 600),
+      }).state)}>Append newer rows</button>}
       <button disabled={!view.canBackfillOlder && view.hiddenMessageCount === 0} onClick={() => void view.loadOlder()}>{view.olderMessageLabel}</button>
       <ol>{view.enrichedMessages.map(entry => <li role="listitem" key={entry.msg.id}>{entry.msg.id}</li>)}</ol>
       {realList && <RealList view={view} stress={realList === "pinned"} echoPinned={realList === "echo-pinned"} followTailRef={followTailRef} />}
