@@ -7,17 +7,17 @@ import ru from "../../i18n/locales/ru.json";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-it("keeps five disjoint stages, including zeros, and counts paused once in the total", async () => {
+it("shows only stages that hold tasks and keeps the whole pipeline in the summary", async () => {
   const host = document.createElement("div");
   const root = createRoot(host);
   const counts = { todo: 1, in_progress: 6, review: 2, blocked: 3, paused: 4, done: 0 };
   await act(async () => root.render(<TeamStatusTally counts={counts} />));
-  expect([...host.querySelectorAll("button[data-status]")].map(item => item.getAttribute("aria-label"))).toEqual(["To do · 1 task", "In progress · 6 tasks", "Blocked · 3 tasks", "In review · 2 tasks", "Done · 0 tasks"]);
+  expect([...host.querySelectorAll("button[data-status]")].map(item => item.getAttribute("aria-label"))).toEqual(["To do · 1 task", "In progress · 6 tasks", "Blocked · 3 tasks", "In review · 2 tasks"]);
   expect(host.querySelector('[data-status="paused"]')).toBeNull();
   expect(teamStageSummary(counts)).toBe("Total · 16 tasks\nTo do · 1 task\nIn progress · 6 tasks\nBlocked · 3 tasks\nIn review · 2 tasks\nDone · 0 tasks\nPaused · 4 tasks");
   expect(host.querySelector('[data-testid="plan-status-separator"]')).toBeNull();
   await act(async () => root.render(<TeamStatusTally counts={{ todo: 0, review: 0, blocked: 0, paused: 0, done: 0 }} />));
-  expect(host.textContent).toBe("00000");
+  expect(host.textContent).toBe("No tasks yet");
   await act(async () => root.unmount());
 });
 

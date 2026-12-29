@@ -32,27 +32,19 @@ export function TeamStatusTooltip({ label, children, className, focusable = true
     {children}</FloatingTooltip>;
 }
 
-function StageGlyph({ stage, empty }: { stage: Stage; empty: boolean }) {
-  return <svg aria-hidden width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1">
-    {stage === "todo" || stage === "done" ? <circle cx="5" cy="5" r="3" fill={stage === "done" && !empty ? "currentColor" : "none"} />
-      : stage === "in_progress" ? <><circle cx="5" cy="5" r="3" />{!empty && <path d="M5 2a3 3 0 0 0 0 6Z" fill="currentColor" stroke="none" />}</>
-        : stage === "blocked" ? <><path d="m5 1 4 4-4 4-4-4Z" />{!empty && <path d="M5 3v2.5m0 1v.5" />}</>
-          : <><rect x="1.5" y="1.5" width="7" height="7" />{!empty && <path d="M3 4h4M3 6h4" />}</>}
-  </svg>;
-}
-
 const COLORS: Record<Stage, string> = { todo: "var(--ct-muted-fg)", in_progress: "var(--ct-accent)", blocked: "var(--ct-red)", review: "var(--ct-yellow)", done: "var(--ct-green)" };
 
 export function TeamStatusTally({ counts, itemTestIdPrefix, className = "", dotsOnly: _dotsOnly, tone: _tone, ...props }: PlanStatusBreakdownProps & { "data-status-state"?: string }) {
-  if (props["data-status-state"] === "absent") return <span {...props} className={className}>{t("No tasks yet")}</span>;
+  const stages = TEAM_STAGES.filter(stage => (counts[stage] ?? 0) > 0);
+  if (props["data-status-state"] === "absent" || (stages.length === 0 && counts.paused === 0)) return <span {...props} className={className}>{t("No tasks yet")}</span>;
   return <span {...props} className={`sidebar-team-status-fit ct-team-stages ${className}`}>
-    {TEAM_STAGES.map(stage => {
+    {stages.map(stage => {
       const count = counts[stage] ?? 0;
       const label = `${props["data-status-state"] === "stale" ? `${t("Last known")} · ` : ""}${teamStagePhrase(stage, count)}`;
       return <TeamStatusTooltip key={stage} label={label} className="ct-team-stage-target" focusable={false}>
         <button type="button" data-status={stage} data-testid={itemTestIdPrefix ? `${itemTestIdPrefix}-${stage}` : undefined} aria-label={label}
-          className="ct-team-stage" data-empty={count === 0 || undefined} style={{ "--ct-team-stage-color": COLORS[stage] } as CSSProperties}>
-          <StageGlyph stage={stage} empty={count === 0} /><span className="ct-plan-status-breakdown-count">{count}</span>
+          className="ct-team-stage" style={{ "--ct-team-stage-color": COLORS[stage] } as CSSProperties}>
+          <span aria-hidden className="ct-team-stage-dot" /><span className="ct-plan-status-breakdown-count">{count}</span>
         </button>
       </TeamStatusTooltip>;
     })}

@@ -259,7 +259,7 @@ test("team header renders the live compact status tally", async () => {
   ));
   await rerender([updatedPlan]);
   assert(
-    Array.from(host.querySelector('[data-testid="team-status-tally"]')?.querySelectorAll("[data-status]") ?? []).map(item => item.getAttribute("aria-label")).join(";") === "To do · 2 tasks;In progress · 1 task;Blocked · 0 tasks;In review · 1 task;Done · 4 tasks",
+    Array.from(host.querySelector('[data-testid="team-status-tally"]')?.querySelectorAll("[data-status]") ?? []).map(item => item.getAttribute("aria-label")).join(";") === "To do · 2 tasks;In progress · 1 task;In review · 1 task;Done · 4 tasks",
     "live plan updates replace the tally counts",
   );
   await act(async () => root.unmount());
