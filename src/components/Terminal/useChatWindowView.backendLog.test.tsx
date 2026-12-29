@@ -1,4 +1,4 @@
-import { act, useRef, useState } from "react";
+import { act, useRef, useState, Component, type ErrorInfo, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
 import { createTranscriptState, reduceTranscript, type NormalizedChatMessage } from "@codeterm/chat-core";
@@ -7,9 +7,64 @@ import { useChatWindowView, useOlderRowsReveal } from "./useChatWindowView";
 import { __resetWebEventsForTest } from "../../lib/webEvents";
 import { addChatSend, readChatSends, ensureChatSendTabHydrated, __setChatSendRepositoryForTest, forgetChatSendsInMemory } from "./chatSendStore";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
+import { MountedChatRows } from "./MountedChatRows";
+import type { ChatTranscriptRowContext } from "./ChatTranscriptRow";
+import { useChatScroll } from "./useChatScroll";
+
+const renderFailures: string[] = [];
+class CaptureListFailure extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(error: Error, info: ErrorInfo) { renderFailures.push(`${error.message}\n${info.componentStack}`); }
+  render() { return this.state.failed ? <p>List failed</p> : this.props.children; }
+}
+
+function RealList({ view, stress }: { view: ReturnType<typeof useChatWindowView>; stress: boolean }) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const scroll = useChatScroll({ scrollRef, sessionKey: "backend-log:s1", active: true, loading: false,
+    messageCount: view.enrichedMessages.length, contentVersion: view.enrichedMessages, prependVersion: "fixed",
+    newerCount: stress ? 1 : 0, onModeChange: mode => view.setHistoryReading(mode === "detached") });
+  const noop = () => {};
+  const context: ChatTranscriptRowContext = {
+    tabId: "backend-log", promptAnswers: true, answeredInteractiveIds: new Set(),
+    handlers: { clipFor: () => null, partsFor: () => [], selectedFor: () => false, cursorFor: () => false,
+      joinNextFor: () => false, select: noop, rowMouseDown: noop, toggle: noop, range: noop, endRange: noop, quote: noop, ask: noop },
+    onContentLayout: scroll.handleContentLayout, resolveTabName: () => undefined, resolvePeerName: () => undefined,
+    onOpenPlan: noop, resolvePlanRef: () => null, onRerunShellCommand: noop, onStopReminder: noop, onOpenJobs: noop,
+    onFocusTab: noop, onJumpToMessage: noop, onAnswerAsk: noop, deleteSend: noop, retrySend: noop, forkFrom: noop, revertTo: noop,
+  };
+  return <div ref={element => {
+    scrollRef.current = element;
+    if (element && !Object.hasOwn(element, "clientHeight")) Object.defineProperties(element, {
+      clientHeight: { value: 500 }, scrollHeight: { value: 5000 },
+    });
+  }}><MountedChatRows visible rows={view.enrichedMessages} start={0} end={view.enrichedMessages.length}
+    identities={view.enrichedMessages.map((entry, ordinal) => ({ id: entry.msg.id, key: entry.msg.sourceMessageId ?? entry.msg.id, ordinal }))} liveToolId={null} daySeparators={new Map()} originPropsById={new Map()}
+    reportRowsByRow={new Map()} reportAfterIndex={new Map()} outboundReports={[]} askAfterIndex={new Map()} asks={[]}
+    deliverySends={readChatSends("backend-log")} claimedSendIds={[]} agentActivityKind="idle" agentActive={false}
+    selected={new Set()} selecting={false} cursor={null} streamingId={null} latestFailedToolCallId={null}
+    latestStopNoticeId={null} readOnly={false} forkableMessages={new Set()} canRevertTurns={false} rowContext={context} /></div>;
+}
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const authority = { sourceSessionId: "backend-log", sessionBindingNonce: "nonce" };
+
+it("real bubbles converge when pinned with an unresolved hole and renewed progress content", async () => {
+  __setChatSendRepositoryForTest(new MemoryChatSendRepository());
+  try {
+    await ensureChatSendTabHydrated("backend-log");
+    addChatSend("backend-log", { id: "voice-progress", correlationId: "voice-token", content: "opaque progress", sentAtMs: Date.now(),
+      draft: { text: "opaque progress", attachments: [], recordedVoiceAttachments: [], voiceTranscribing: true, capsules: {}, reply: null } });
+    const history = rows(0, 400).map((row, index) => ({ ...row, sourceSessionId: index < 130 || index >= 260 ? "backend-log" : "other-session" }));
+    const { host } = await mountTab(gap(), history, () => [], "pinned");
+    await act(async () => buttonByName(host, /Refresh list/).click());
+    expect(renderFailures).toEqual([]);
+    expect(host.querySelector('[data-message-id="voice-progress"]')).not.toBeNull();
+  } finally {
+    await act(async () => root?.unmount()); root = undefined;
+    forgetChatSendsInMemory(); __setChatSendRepositoryForTest(null);
+  }
+});
 
 it("a failed send matched by an archived row does not republish forever from the real window layout effect", async () => {
   __setChatSendRepositoryForTest(new MemoryChatSendRepository());
@@ -19,11 +74,12 @@ it("a failed send matched by an archived row does not republish forever from the
       matchedRow: { ordinal: 1, source: { source_session_id: "backend-log", record: { kind: "structured", thread_id: "backend-log", item_id: "archived-user" } } } });
     const { host } = await mountTab(gap(), rows(300, 400), byKey({ "backend:head": [
       { id: "archived-user", type: "user", sourceSessionId: "backend-log", content: "opaque failed" }, ...rows(250, 300),
-    ] }));
+    ] }), "echo");
     await act(async () => buttonByName(host, /Load previous/).click());
     const stored = readChatSends("backend-log");
     expect(stored.find(send => send.id === "failed-archive")?.requestFailed).toBe(true);
     expect(stored.find(send => send.id === "failed-archive")?.echo).toBeUndefined();
+    expect(renderFailures).toEqual([]);
   } finally {
     await act(async () => root?.unmount()); root = undefined;
     forgetChatSendsInMemory(); __setChatSendRepositoryForTest(null);
@@ -43,6 +99,7 @@ afterEach(async () => {
   clearTranscriptWindows();
   __resetWebEventsForTest();
   document.body.replaceChildren();
+  renderFailures.length = 0;
 });
 
 function buttonByName(host: HTMLElement, name: RegExp): HTMLButtonElement {
@@ -63,14 +120,19 @@ const hostGap = (beforeOffset: number): NormalizedChatMessage => ({
 type Loader = (key: string) => NormalizedChatMessage[];
 
 /** Live rows led by `leading`; `load` answers each gap by `host:<offset>` or `backend:<cursor|head>`. */
-async function mountTab(leading: NormalizedChatMessage, live: NormalizedChatMessage[], load: Loader) {
+async function mountTab(leading: NormalizedChatMessage, live: NormalizedChatMessage[], load: Loader, realList: false | "echo" | "pinned" = false) {
   const requests: string[] = [];
   const host = document.createElement("main");
   document.body.append(host);
   function Harness() {
-    const [transcript] = useState(() => reduceTranscript(createTranscriptState(), {
+    const [, refresh] = useState(false);
+    const [transcript] = useState(() => {
+      const state = reduceTranscript(createTranscriptState(), {
       kind: "snapshot", authority, range: { start: 0, end: live.length + 1, unit: "items" }, rows: [leading, ...live],
-    }).state);
+      }).state;
+      return realList === "pinned" ? { ...state, segments: [...state.segments,
+        { kind: "backfill" as const, range: { start: live.length + 1, end: live.length + 2, unit: "items" as const }, rows: [], shed: true }] } : state;
+    });
     const followTailRef = useRef(true);
     const { anchorKey } = useTranscriptWindow("backend-log:s1");
     const view = useChatWindowView({ tabId: "backend-log", windowKey: "backend-log:s1", transcript, anchorKey, followTailRef,
@@ -85,12 +147,14 @@ async function mountTab(leading: NormalizedChatMessage, live: NormalizedChatMess
     });
     useOlderRowsReveal(view, false);
     return <>
+      {realList && <button onClick={() => refresh(value => !value)}>Refresh list</button>}
       <button disabled={!view.canBackfillOlder && view.hiddenMessageCount === 0} onClick={() => void view.loadOlder()}>{view.olderMessageLabel}</button>
       <ol>{view.enrichedMessages.map(entry => <li role="listitem" key={entry.msg.id}>{entry.msg.id}</li>)}</ol>
+      {realList && <RealList view={view} stress={realList === "pinned"} />}
     </>;
   }
   root = createRoot(host);
-  await act(async () => root!.render(<Harness />));
+  await act(async () => root!.render(<CaptureListFailure><Harness /></CaptureListFailure>));
   return { host, requests };
 }
 
