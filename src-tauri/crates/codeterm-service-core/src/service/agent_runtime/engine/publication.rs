@@ -289,6 +289,14 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
             {
                 return;
             }
+            crate::multiplexer::types::retain_runtime_signin_requirement(
+                target.agent_runtime_state.as_ref(),
+                &mut captured.value,
+                &session.provider,
+                &captured.account,
+                target.restorable_launch.account_namespace.as_deref(),
+                true,
+            );
             super::super::login::merge_public_login(target, &mut captured.value);
             if ["active_turn_started_at_ms", "last_turn_duration_ms"]
                 .iter()

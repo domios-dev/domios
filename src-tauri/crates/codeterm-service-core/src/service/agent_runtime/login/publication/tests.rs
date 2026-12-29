@@ -1,5 +1,47 @@
 use super::*;
 
+#[test]
+fn a_declared_signin_requirement_survives_unknown_publication_and_owner_read_then_clears() {
+    let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
+    let session = engine::for_tab(&tab).unwrap();
+    let authentication = |state: &str| {
+        serde_json::from_value(json!({"state":state,
+        "methods":[{"id":"opaque-method","name":"Method","available":true}]}))
+        .unwrap()
+    };
+    session.maps.lock().authentication = Some(authentication("needs_auth"));
+    *session.auth.lock() = RuntimeAuthState::SignedOut;
+    engine::publish(&fixture.service, &tab, &session);
+    session.maps.lock().authentication = Some(authentication("unknown"));
+    *session.auth.lock() = RuntimeAuthState::Unknown;
+    let epoch = session.state.lock().epoch;
+    session.state.lock().degrade(
+        epoch,
+        &RuntimeFailure::Refused("opaque binary startup failure".into()),
+    );
+    engine::publish(&fixture.service, &tab, &session);
+    let owner = account_pending::show(&fixture.service, &tab).unwrap();
+    assert_eq!(owner["authentication"]["state"], "needs_auth");
+    assert_eq!(owner["state"]["authentication"]["state"], "needs_auth");
+    assert_eq!(owner["state"]["state"], "degraded");
+    assert!(owner["state"]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("opaque binary startup failure"));
+    assert!(owner["login"].is_null());
+    assert_eq!(*session.auth.lock(), RuntimeAuthState::Unknown);
+    assert_eq!(
+        session.maps.lock().authentication.as_ref().unwrap().state,
+        codeterm_plugin::agent_runtime::RuntimeAuthenticationState::Unknown
+    );
+    session.maps.lock().authentication = Some(authentication("authenticated"));
+    *session.auth.lock() = RuntimeAuthState::SignedIn;
+    engine::publish(&fixture.service, &tab, &session);
+    let owner = account_pending::show(&fixture.service, &tab).unwrap();
+    assert_eq!(owner["authentication"]["state"], "authenticated");
+    assert!(owner["state"].get("signInRequirement").is_none());
+}
+
 fn challenge(svc: &ServiceContext, tab: &str) -> (String, Value) {
     let session = engine::for_tab(tab).unwrap();
     *session.auth.lock() = RuntimeAuthState::SignedOut;

@@ -788,9 +788,9 @@ fn install_leaf(
             agent_planned_model: agent_planned_model.clone(),
             agent_requested_model: agent_requested_model.clone(),
 
-            agent_runtime_state: agent_identity
-                .as_ref()
-                .and_then(runtime_state::restored_runtime_state),
+            agent_runtime_state: agent_identity.as_ref().and_then(|identity| {
+                runtime_state::restored_runtime_state(identity, agent_type.as_deref())
+            }),
             agent_runtime_config: agent_identity
                 .as_ref()
                 .and_then(|identity| identity.agent_runtime_config.clone()),

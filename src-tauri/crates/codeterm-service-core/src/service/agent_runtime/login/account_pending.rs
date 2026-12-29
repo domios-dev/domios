@@ -254,20 +254,25 @@ pub(super) fn project(svc: &ServiceContext, tab: &str, state: &mut Value) {
 }
 
 pub(super) fn show(svc: &ServiceContext, tab: &str) -> Option<Value> {
-    scope(svc, tab)?;
+    let (provider, account) = scope(svc, tab)?;
     super::failure::observe(svc, tab);
     let session = source(svc, tab).or_else(|| engine::for_tab(tab));
     let mut value = session
         .as_ref()
         .and_then(|session| payload(svc, tab, session))
         .unwrap_or_else(|| empty(svc, tab));
-    let mut state = svc
-        .mux
-        .read()
-        .get_tab(tab)?
-        .agent_runtime_state
-        .clone()
-        .unwrap_or_else(|| json!({"state":"unloaded","epoch":0}));
+    let (mut state, namespace) = {
+        let mux = svc.mux.read();
+        let target = mux.get_tab(tab)?;
+        (
+            target
+                .agent_runtime_state
+                .clone()
+                .unwrap_or_else(|| json!({"state":"unloaded","epoch":0})),
+            target.restorable_launch.account_namespace.clone(),
+        )
+    };
+    let previous = state.clone();
     for field in [
         "login",
         "loginBinding",
@@ -286,19 +291,35 @@ pub(super) fn show(svc: &ServiceContext, tab: &str) -> Option<Value> {
     if value["login"]["status"] == "pending" {
         state["state"] = json!("loginPending");
     }
-    value["state"] = state;
     value["failure"] = if value["login"].is_null() {
         super::failure::view(svc, tab)
     } else {
         Value::Null
     };
-    if let Some(session) = engine::for_tab(tab) {
-        value["authentication"] = json!(session.maps.lock().authentication);
+    let mut observed = false;
+    if let Some(session) = engine::for_tab(tab).filter(|session| {
+        let same_account = *session.account.lock() == account;
+        session.provider == provider
+            && same_account
+            && engine::validate_binding(svc, session).is_ok()
+    }) {
+        state["authentication"] = json!(session.maps.lock().authentication);
+        observed = true;
         value["apiKeyMethods"] =
             json!(super::super::auth_env::selected_profile(svc, tab, &session)
                 .map(|profile| super::super::auth_env::api_key_methods(&profile))
                 .unwrap_or_default());
     }
+    crate::multiplexer::types::retain_runtime_signin_requirement(
+        Some(&previous),
+        &mut state,
+        &provider,
+        &account,
+        namespace.as_deref(),
+        observed,
+    );
+    value["authentication"] = state["authentication"].clone();
+    value["state"] = state;
     Some(value)
 }
 
