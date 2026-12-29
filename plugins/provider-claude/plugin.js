@@ -1695,6 +1695,7 @@ function permissionHookCapability() {
 // plugins/provider-claude/src/shared.ts
 function manifest() {
   try {
+    if (typeof host.manifest === "function") return host.manifest();
     return JSON.parse(host.manifestJson() || "null");
   } catch (e) {
     return null;
