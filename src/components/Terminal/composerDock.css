@@ -110,6 +110,8 @@
 .ct-runtime-sign-in output { width: 100%; border: 1px solid var(--ct-border); background: var(--ct-bg); color: var(--ct-fg); }
 .ct-runtime-sign-in input::placeholder { font-size: 12px; color: var(--ct-muted-fg); }
 .ct-runtime-sign-in output { display: flex; align-items: center; overflow: hidden; white-space: nowrap; font-family: var(--ct-font-mono, monospace); }
+.ct-runtime-sign-in__code-row > output { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.ct-runtime-sign-in__code-row > output::-webkit-scrollbar { display: none; }
 .ct-runtime-sign-in__hint { margin: 0; color: var(--ct-muted-fg); font-size: 12px; line-height: 16px; }
 .ct-runtime-sign-in__footer { display: grid; grid-template-columns: 112px 80px; gap: 8px; height: 40px; }
 .ct-runtime-sign-in__footer > button,
