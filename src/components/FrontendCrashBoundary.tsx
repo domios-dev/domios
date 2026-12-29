@@ -7,6 +7,7 @@ import { nativeBridge } from "../lib/nativeBridge";
 import { clearStateSnapshot } from "../lib/stateCache";
 import { clearRelayTarget } from "../lib/webApi";
 import { t, msg } from "../i18n";
+import { recordRenderCrash } from "../lib/renderCrashJournal";
 
 export const SAFE_START_KEY = "codeterm:crash-safe-start";
 
@@ -40,6 +41,7 @@ function hardNavigate(url: string): void {
 type Props = {
   children: ReactNode;
   scope?: "chat";
+  tabId?: string;
   /** Injected by tests; production performs a real document navigation. */
   navigate?: (url: string) => void;
 };
@@ -81,6 +83,7 @@ function CrashWindowChrome() {
 }
 
 export class FrontendCrashBoundary extends Component<Props, State> {
+  private reportedCrash = false;
   state: State = { error: null, safeStart: this.props.scope !== "chat" && consumeSafeStart() };
 
   static getDerivedStateFromError(error: Error): Pick<State, "error"> {
@@ -88,7 +91,10 @@ export class FrontendCrashBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
-    console.error("[frontend-crash] React render failed", error, info.componentStack);
+    if (!this.reportedCrash) {
+      this.reportedCrash = true;
+      recordRenderCrash(this.props.scope ?? "root", this.props.tabId, error, info.componentStack ?? "");
+    }
     // React's own stack names only its internals; the component stack names the component that failed.
     if (info.componentStack) this.setState({ componentStack: info.componentStack.trim() });
     releaseBootCover();
@@ -126,7 +132,7 @@ export class FrontendCrashBoundary extends Component<Props, State> {
 
     if (this.props.scope === "chat") return <section role="alert" className="h-full">
       <PaneState error={{ code: "chat_crash", raw: this.state.error.message }}
-        actions={[{ label: t("Reload chat"), onClick: () => this.setState({ error: null, componentStack: undefined }) }]} />
+        actions={[{ label: t("Reload chat"), onClick: () => { this.reportedCrash = false; this.setState({ error: null, componentStack: undefined }); } }]} />
     </section>;
 
     const details = crashDetails(this.state.error);

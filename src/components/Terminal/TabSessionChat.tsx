@@ -172,7 +172,7 @@ const DISABLED_PLAN_API: ApiConfig = { mesh_tailnet_host: null, cors_allow_origi
 
 const CHAT_TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 export const TabSessionChat = memo(function TabSessionChat(props: Props) {
-  return <FrontendCrashBoundary key={props.tabId} scope="chat">{parseCompositeTabId(props.tabId)
+  return <FrontendCrashBoundary key={props.tabId} scope="chat" tabId={props.tabId}>{parseCompositeTabId(props.tabId)
     ? <RemoteTabSessionChat {...props} />
     : <RecoveryScope key={props.tabId}><TabSessionChatBody {...props} /></RecoveryScope>}</FrontendCrashBoundary>;
 });
