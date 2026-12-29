@@ -570,6 +570,51 @@ async fn retire(svc: &ServiceContext, session: &Arc<Session>) -> Result<(), Stri
     .map_err(|_| "The previous sign-in is still closing. Try again.".to_owned())?
 }
 
+pub(in crate::service::agent_runtime) async fn retry_retirement(
+    svc: &ServiceContext,
+    tab: &str,
+) -> Result<bool, String> {
+    let Some(session) = engine::for_tab(tab) else {
+        return Ok(false);
+    };
+    let Some(mut pending) = accounts(svc)
+        .retirements
+        .lock()
+        .get(&(Arc::as_ptr(&session) as usize))
+        .cloned()
+    else {
+        return Ok(false);
+    };
+    if !session.gate.is_closed() || !current_runtime(svc, &session) {
+        return Err("The agent changed. Try Restart again.".into());
+    }
+    let process = session
+        .process
+        .lock()
+        .clone()
+        .ok_or("The previous agent exit is unconfirmed. Try Restart again.")?;
+    process.recheck_owned_cleanup().await.map_err(|_| {
+        "The previous agent still has a process running. Restart this tab, then sign in again."
+            .to_owned()
+    })?;
+    tokio::time::timeout(super::super::process::STOP_TIMEOUT, async {
+        loop {
+            if pending
+                .borrow_and_update()
+                .as_ref()
+                .is_some_and(|result| result.is_ok())
+            {
+                return Ok(true);
+            }
+            pending.changed().await.map_err(|_| {
+                "The previous agent exit is unconfirmed. Try Restart again.".to_owned()
+            })?;
+        }
+    })
+    .await
+    .map_err(|_| "The previous sign-in is still closing. Try again.".to_owned())?
+}
+
 pub(super) fn tab_closed(svc: &ServiceContext, closed: &str) {
     super::failure::forget(svc, closed);
     let ended = {

@@ -25,6 +25,7 @@ use std::{
 mod account_check;
 mod login_start;
 pub(super) use login_start::ensure_for_login;
+pub use login_start::{retry_login_retirement, with_login_initialization};
 #[cfg(any(test, feature = "test-support"))]
 pub use recovery::ensure_locked;
 mod accounts;

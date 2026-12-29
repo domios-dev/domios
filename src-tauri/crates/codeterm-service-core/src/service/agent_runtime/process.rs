@@ -257,6 +257,8 @@ impl Process {
 
     pub(super) async fn recheck_owned_cleanup(&self) -> Result<(), RuntimeFailure> {
         #[cfg(any(test, feature = "test-support"))]
+        test_ports::attempt_cleanup(self);
+        #[cfg(any(test, feature = "test-support"))]
         if test_ports::owned_cleanup(self).is_some_and(|ended| !*ended.borrow()) {
             return Err(RuntimeFailure::OwnedCleanupPending(
                 "retained child has not exited".into(),
