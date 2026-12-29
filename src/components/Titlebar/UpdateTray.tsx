@@ -106,12 +106,13 @@ export function UpdateTray() {
     ? knownDownloadPercent(app.downloadedBytes, app.downloadTotalBytes) : null;
   const activityDescription = !failed && !update.checking && appPhase
     ? `${appPhase}${downloadPercent === null ? "" : ` ${downloadPercent}% downloaded.`}` : providerOffers.length ? providerOffers.map(offer => offer.model.message).join(" ") : indicator.description;
-  const triggerTone = failed ? "text-[var(--ct-red)]" : offers || active || open ? "text-[var(--ct-accent)]" : "";
+  // Inline, because the tray button's own muted text class would win over a second text class.
+  const triggerColor = failed ? "var(--ct-red)" : offers || active || open ? "var(--ct-accent)" : undefined;
   return <>
     <button ref={trigger} type="button" data-testid="settings-update-action" aria-label="Update" aria-description={activityDescription}
       aria-haspopup="dialog" aria-expanded={open} aria-busy={active} data-activity-state={activityState}
       disabled={app.blocking} onClick={() => setOpen(!open)} title={offers ? t("Updates available") : t("Update history")}
-      className={`${UI_TRAY_BTN} ${triggerTone}`}>
+      className={UI_TRAY_BTN} style={{ color: triggerColor }}>
       {downloadPercent !== null ? <DownloadProgress value={downloadPercent} />
         : failed ? <CircleAlert size={15} aria-hidden="true" />
           : active ? <MotionSpinner size={15} />
