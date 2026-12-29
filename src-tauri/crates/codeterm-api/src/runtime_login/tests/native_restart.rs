@@ -81,8 +81,15 @@ async fn reloaded_unbound_native_signin_replacement_survives_slow_exit_locally_a
 }
 
 async fn exercise(remote: bool, slow: bool, declared: bool) {
+    let source = if declared {
+        PROVIDER
+            .replace("events:[{kind:'auth',state:'signedOut'},", "events:[")
+            .replace("events:[{kind:'auth',state:'signedOut'}]", "events:[]")
+    } else {
+        PROVIDER.to_owned()
+    };
     let (fixture, tab, _original_peer, _cleanup) =
-        engine::test_support::runtime_fixture_for_login(PROVIDER, false);
+        engine::test_support::runtime_fixture_for_login(&source, false);
     let original = engine::for_tab(&tab).unwrap();
     *original.auth.lock() = codeterm_plugin::agent_runtime::RuntimeAuthState::SignedOut;
     original.context.lock().thread_id = None;
@@ -199,6 +206,13 @@ async fn exercise(remote: bool, slow: bool, declared: bool) {
     assert_eq!(reloaded["login"]["loginId"], pending["login"]["loginId"]);
     assert_eq!(reloaded["startId"], first);
     assert_eq!(reloaded["loginBinding"], pending["loginBinding"]);
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .restored_from_snapshot = true;
     let second = uuid::Uuid::new_v4().to_string();
     let replacing = tokio::spawn(request(Some(start_fields(
         json!({"action":"replace","ownerConfirmed":true,"startId":second,

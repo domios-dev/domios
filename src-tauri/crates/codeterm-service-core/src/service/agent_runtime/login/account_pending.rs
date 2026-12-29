@@ -779,7 +779,7 @@ async fn operate(
         Some(session) if !session.gate.is_closed() => session,
         _ => {
             super::view::admit_start(svc, tab, &key.0, &key.1, &mut request)?;
-            let result = engine::ensure(svc, tab).await;
+            let result = engine::ensure_for_login(svc, tab).await;
             match engine::for_tab(tab) {
                 Some(session) if !session.gate.is_closed() => session,
                 _ => {
