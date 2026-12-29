@@ -52,7 +52,7 @@ export function ChatStatusStrip({ tabId }: { tabId?: string }) {
     close();
     triggerRef.current?.focus({ preventScroll: true });
   }, [close, triggerRef]);
-  const entries = [...(scope?.entries.values() ?? [])];
+  const entries = [...(scope?.entries.values() ?? [])].filter(entry => !entry.signInCard);
   const attention = entries.some(entry => entry.attention);
   const queued = Math.max(0, ...entries.map(entry => entry.queued ?? 0));
   const limit = entries.some(entry => entry.limit);

@@ -57,6 +57,8 @@ it.each(["browser", "apiKey"] as const)("cancels a held first %s request before 
   const host = document.createElement("div"), root = createRoot(host);
   try {
     await act(async () => root.render(<RuntimeLoginActions tabId="owned" state={state} />));
+    expect([...host.querySelectorAll("button")].some(button => button.textContent === "Start again")).toBe(false);
+    expect(host.querySelector('input[aria-label="Sign-in code"]')).toBeNull();
     await click(host, "Sign in");
     if (method === "apiKey") await submitKey(host, "opaque-first-key");
     expect(bridge.invoke).toHaveBeenCalledTimes(1);

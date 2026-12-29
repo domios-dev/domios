@@ -8,6 +8,7 @@ interface StatusMeta {
   queued?: number;
   limit?: boolean;
   signIn?: boolean;
+  signInCard?: boolean;
 }
 
 interface StatusScope {
@@ -53,14 +54,14 @@ export function useChatStatusHosted(): boolean {
   return useChatStatusScope()?.hosted ?? false;
 }
 
-function useChatStatusContent({ attention, label, queued, limit, signIn }: StatusMeta) {
+function useChatStatusContent({ attention, label, queued, limit, signIn, signInCard }: StatusMeta) {
   const scope = useChatStatusScope();
   const id = useId();
   const publish = scope?.publish;
   useLayoutEffect(() => {
-    publish?.(id, { attention, label, queued, limit, signIn });
+    publish?.(id, { attention, label, queued, limit, signIn, signInCard });
     return () => publish?.(id, null);
-  }, [publish, id, attention, label, queued, limit, signIn]);
+  }, [publish, id, attention, label, queued, limit, signIn, signInCard]);
   return scope?.hosted ? signIn ? scope.signInContent : scope.content : null;
 }
 

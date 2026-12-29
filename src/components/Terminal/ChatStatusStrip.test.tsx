@@ -61,16 +61,47 @@ test("sign-in appears directly over the mounted editor independently of other re
     const code = host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')!;
     expect(code).not.toBeNull();
     expect(draft.parentElement?.hasAttribute("inert")).toBe(true);
+    expect(draft.parentElement?.style.visibility).toBe("hidden");
+    expect(draft.parentElement?.getAttribute("aria-hidden")).toBe("true");
     expect(host.querySelector('button[aria-expanded="true"]')).toBeNull();
     code.value = "Partial code";
     await act(async () => render(true));
     expect(host.querySelector('input[aria-label="Sign-in code"]')).toBe(code);
     expect(code.value).toBe("Partial code");
+    code.focus();
     await act(async () => render(false));
     expect(host.querySelector('input[aria-label="Sign-in code"]')).toBeNull();
     expect(host.querySelector('textarea[aria-label="Message draft"]')).toBe(draft);
     expect(draft.value).toBe("Keep this draft");
     expect(draft.parentElement?.hasAttribute("inert")).toBe(false);
+    expect(draft.parentElement?.style.visibility).toBe("");
+    expect(document.activeElement).not.toBe(draft);
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+test("the sign-in card owns its auth reason while unrelated billing errors retain the strip marker", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const render = (billing: boolean) => root.render(<ChatStatusScope>
+    <ChatComposerSurface view={{ kind: "none" }}><textarea aria-label="Saved draft" /></ChatComposerSurface>
+    <ChatStatusContent signIn signInCard attention label="Sign in to continue"><section aria-label="Auth card"><input aria-label="Auth code" /></section></ChatStatusContent>
+    {billing && <ChatStatusContent attention label="Billing decision"><p>Choose the account billing mode.</p></ChatStatusContent>}
+  </ChatStatusScope>);
+  try {
+    await act(async () => render(false));
+    const trigger = host.querySelector<HTMLButtonElement>('[aria-label="Chat status"]')!;
+    expect(trigger.getAttribute("aria-disabled")).toBe("true");
+    expect(trigger.tabIndex).toBe(-1);
+    const code = host.querySelector<HTMLInputElement>('[aria-label="Auth code"]')!;
+    expect(code).not.toBeNull();
+    await act(async () => render(true));
+    expect(host.querySelector('[aria-label="Auth code"]')).toBe(code);
+    expect(trigger.getAttribute("aria-label")).toContain("Billing decision");
+    expect(trigger.getAttribute("aria-label")).not.toContain("Sign in to continue");
+    await act(async () => trigger.click());
+    const panel = document.querySelector('[role="dialog"][aria-label="Chat status"]')!;
+    expect(panel.textContent).toContain("Choose the account billing mode.");
+    expect(panel.textContent).not.toContain("Sign in to continue");
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
