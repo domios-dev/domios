@@ -1,6 +1,6 @@
 {
   "strings": {
-    "CLI still uses {path} (version {version}). The update went to another copy.": "Используется {path}, версия {version}. Обновилась другая копия CLI.",
+    "{provider} is still {version}. The update to {target} did not take effect.\nIn use: {path}": "{provider} всё ещё версии {version}. Обновление до {target} не применилось.\nИспользуется: {path}",
     "This copy is managed by Volta. Run {command}; the provider has not declared its package.": "Этой копией управляет Volta. Команда: {command}. Провайдер не указал имя пакета.",
     "This copy is managed by Volta. Run {command}; Volta was not found next to the CLI.": "Этой копией управляет Volta. Команда: {command}. Volta не найдена рядом с CLI.",
     "There is no conversation to restart yet.": "Пока нет разговора, который можно перезапустить.",

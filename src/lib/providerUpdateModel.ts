@@ -97,7 +97,7 @@ export function providerUpdateModel(provider: string, status: ProviderCliStatus 
       return {
         key: `${job.tab_id}:failed`,
         state: "failed",
-        message: !job.tab_id || job.summary.includes("CLI still uses ")
+        message: !job.tab_id || job.summary.includes("did not take effect.")
           ? providerUpdateFailure(job.summary)
           : t("Full output is in the update tab."),
         canUpdate: !!status.updater && status.update_action_supported !== false && (newerAvailable || status.update_action_supported === true),

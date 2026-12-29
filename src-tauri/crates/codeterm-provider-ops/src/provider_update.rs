@@ -469,7 +469,12 @@ fn install(
                 }
                 match observed.version.as_deref() {
                     Some(version) if version == update.version.current_version => Err(
-                        codeterm_plugin::provider_self_update::unchanged_copy_reason(path, version),
+                        codeterm_plugin::provider_self_update::unchanged_copy_reason(
+                            update.provider.display_name(),
+                            path,
+                            version,
+                            &update.version.latest_version,
+                        ),
                     ),
                     Some(version) => Err(format!(
                         "CLI at {} is version {version}; target {} was not installed.",
@@ -560,17 +565,15 @@ pub fn record_failed_attempt(
     reason: &str,
 ) -> bool {
     match storage::transact(|state| {
-        if state.begin(provider, &version.current_version, &version.latest_version)
-            == Admission::Started
-        {
+        let started = state.begin(provider, &version.current_version, &version.latest_version)
+            == Admission::Started;
+        if started {
             state.finish(
                 &format!("{provider}:{}", version.latest_version),
                 Err(reason.into()),
             );
-            true
-        } else {
-            false
         }
+        started
     }) {
         Ok(recorded) => recorded,
         Err(error) => {

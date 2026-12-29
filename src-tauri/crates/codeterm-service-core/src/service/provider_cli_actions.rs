@@ -343,15 +343,20 @@ pub fn launch_with_dispatch(
                 update::UpdateOutcome::Failed
             };
             let success = outcome.is_success();
-            let unchanged_copy = is_update && !success && exit_code == Some(0)
-                && new_version.is_some() && new_version == old_version;
+            let unchanged_reason = target.as_ref()
+                .filter(|_| is_update && !success && exit_code == Some(0)
+                    && new_version.is_some() && new_version == old_version)
+                .and_then(|target| verified_path.as_deref().zip(new_version.as_deref())
+                    .map(|(path, version)| codeterm_plugin::provider_self_update::unchanged_copy_reason(
+                        status.as_ref().and_then(|s| s.display_name.as_deref()).unwrap_or(&provider),
+                        path, version, &target.latest_version,
+                    )));
+            let unchanged_copy = unchanged_reason.is_some();
             if explicit_update && success {
                 update::prune_releases(&service, &provider, verified_path.as_deref());
             }
-            let summary = if unchanged_copy {
-                codeterm_plugin::provider_self_update::unchanged_copy_reason(
-                    verified_path.as_deref().expect("observed version has a path"), new_version.as_deref().unwrap_or_default(),
-                )
+            let summary = if let Some(reason) = unchanged_reason {
+                reason
             } else if is_update && outcome == update::UpdateOutcome::SucceededWithWarning {
                 match new_version.as_deref() {
                     Some(version) => format!(
@@ -508,7 +513,7 @@ pub fn launch_with_dispatch(
             if let Some(caller) = caller.filter(|_| !explicit_update) {
                 report_completion(&service, &caller, &monitor_tab, &report_summary);
             }
-            if outcome == update::UpdateOutcome::Succeeded || unchanged_copy {
+            if outcome == update::UpdateOutcome::Succeeded {
                 let _ = service.close_tab(&monitor_tab);
             }
         }).await;
