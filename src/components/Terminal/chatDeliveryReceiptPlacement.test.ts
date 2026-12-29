@@ -46,6 +46,15 @@ test("a later receipt without placement keeps the known one, and one that brings
   assert.deepEqual(learned.status?.system_send?.placement, placement);
 });
 
+test("a receipt sent again in a new session follows its new placement, not the record it once matched", () => {
+  const send = receipt(2);
+  const old = { source: { source_session_id: "old-session",
+    record: { kind: "structured" as const, thread_id: "old-session", item_id: send.id } }, ordinal: 1 };
+  const again: DeliverySend = { ...send, matchedRow: old, status: { ...send.status!, state: "written", matched_row: undefined } };
+  const result = projectTranscript(state(rows), deliveryProjectionSends([again]));
+  assert.deepEqual(result.rows.map(row => row.id), ["tool-1", "answer-1", send.id, "tool-2", "answer-2", "tool-3", "answer-3"]);
+});
+
 test("held receipts ignore stale placement and wait after the loaded transcript", () => {
   const send = receipt(1);
   send.status = { ...send.status!, state: "held" };

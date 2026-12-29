@@ -36,7 +36,8 @@ function boundaryFloor(committed: readonly NormalizedChatMessage[], send: ChatSe
 export function pendingSendPosition(committed: readonly NormalizedChatMessage[], send: ChatSend, members?: readonly (readonly NormalizedChatMessage[])[]): number {
   if (!send.held && !send.neverWritten && send.placement) {
     const slots = new Map(committed.map((row, index) => [row.id, index]));
-    const position = inputFlowPlacement(committed, new Set(slots.keys()), slots, members)(sendRow(send));
+    const position = inputFlowPlacement(committed, new Set(slots.keys()), slots, members)(
+      { ...sendRow(send), sourceSessionId: send.placement.sourceSessionId });
     if (position !== undefined) return position;
   }
   const record = send.matchedRow && claimedRecordLoaded(committed, send.matchedRow) ? send.matchedRow.source.record : undefined;
