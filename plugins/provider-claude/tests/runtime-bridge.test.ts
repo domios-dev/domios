@@ -6,7 +6,7 @@ import { PINNED_SDK_VERSION } from "../sdk-host/environment.mjs";
 import { RPC_ERROR } from "../sdk-host/protocol.mjs";
 import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
 import { proveTranscriptAbsent } from "../sdk-host/transcriptStore.mjs";
-import type { AgentEvent, RuntimeContext } from "@codeterm/plugin-sdk";
+import type { AgentEvent, Operation, RuntimeContext } from "@codeterm/plugin-sdk";
 import { accountAuthEvent, extractAuthAuthority } from "../src/runtimeAuth";
 import {
   claudeStoredHistoryAvailable,
@@ -45,15 +45,22 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   globals.host = { manifestJson: () => fs.readFileSync(new URL("../plugin.json", import.meta.url), "utf8") };
   try {
     const ctx = makeCtx({ threadId: "sess-1", settings: { model: "claude-opus-5-6-20261221" } });
-    const step = runtimeResponse(ctx, {
+    const operations: Operation[] = [{
       kind: "submitTurn", threadId: "sess-1", sendId: "send-1",
       input: { text: "opaque", attachments: [] }, settings: ctx.settings,
-    }, null, { kind: "error", error: { code: -32602, message: "fixture model refusal" } });
-    assert.equal(step.kind, "refused");
-    if (step.kind === "refused") {
-      assert.ok(step.reason.message.includes("fixture model refusal"));
-      assert.ok(step.reason.message.includes("Claude Code 2.1.354") && step.reason.message.includes("Update Claude Code"));
-      assert.equal(step.beforeAcceptance, true);
+    }, {
+      kind: "control", threadId: "sess-1", action: "model", value: ctx.settings.model!,
+    }, {
+      kind: "control", threadId: "sess-1", action: "settings", value: { model: ctx.settings.model! },
+    }];
+    for (const op of operations) {
+      const step = runtimeResponse(ctx, op, null, { kind: "error", error: { code: -32602, message: "fixture model refusal" } });
+      assert.equal(step.kind, "refused");
+      if (step.kind === "refused") {
+        assert.ok(step.reason.message.includes("fixture model refusal"));
+        assert.ok(step.reason.message.includes("Claude Code 2.1.354") && step.reason.message.includes("Update Claude Code"));
+        assert.equal(step.beforeAcceptance, op.kind === "submitTurn");
+      }
     }
     const reduced = runtimeReduce(ctx, null, [{
       kind: "notification", method: "error", params: { sessionId: "sess-1", message: "fixture model refusal" },

@@ -660,7 +660,10 @@ export function runtimeResponse(
     const rawMessage = isEntitlementBlocked
       ? "Account access is blocked pending verified billing or entitlement authority"
       : reply.error.message;
-    const model = "settings" in op ? op.settings.model : undefined;
+    const model = "settings" in op ? op.settings.model
+      : op.kind === "control" && op.action === "model" ? asText(op.value)
+      : op.kind === "control" && op.action === "settings" ? asText(asObject(op.value).model)
+      : undefined;
     const message = code === "provider_refused" && !isEntitlementBlocked && model
       ? modelRefusalMessage(rawMessage, model, reply.error.data)
       : rawMessage;
