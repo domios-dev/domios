@@ -117,7 +117,8 @@ pub(crate) fn find_catalogue_model<'a>(
     requested: &str,
     catalogue: &'a [ModelInfo],
 ) -> Option<&'a ModelInfo> {
-    find_catalogue_entry(requested, catalogue).filter(|model| unavailable_model_reason(model).is_none())
+    find_catalogue_entry(requested, catalogue)
+        .filter(|model| unavailable_model_reason(model).is_none())
 }
 
 fn find_catalogue_entry<'a>(requested: &str, catalogue: &'a [ModelInfo]) -> Option<&'a ModelInfo> {
@@ -128,9 +129,9 @@ fn find_catalogue_entry<'a>(requested: &str, catalogue: &'a [ModelInfo]) -> Opti
     {
         return Some(model);
     }
-    catalogue.iter().find(|model| {
-        model.display_name.eq_ignore_ascii_case(&lookup)
-    })
+    catalogue
+        .iter()
+        .find(|model| model.display_name.eq_ignore_ascii_case(&lookup))
 }
 
 /// The live snapshot, else the static list unless the provider requires live discovery.
@@ -167,10 +168,17 @@ pub fn catalogue_models_match(
         return false;
     };
     let capability = model_catalogue_capability(registry, provider_id);
-    let requested = capability.identity_families.iter().flatten()
+    let requested = capability
+        .identity_families
+        .iter()
+        .flatten()
         .find_map(|family| family.request_model_id(left, &catalogue))
         .unwrap_or_else(|| left.into());
-    capability.identity_families.iter().flatten().any(|family| family.observed_matches(&requested, right))
+    capability
+        .identity_families
+        .iter()
+        .flatten()
+        .any(|family| family.observed_matches(&requested, right))
         || catalogue_model_names_match(&requested, right, &catalogue)
 }
 
@@ -386,11 +394,15 @@ fn provider_declares_model(registry: &AgentRegistry, provider_id: &str, model_id
     registry
         .with_provider(provider_id, |provider| {
             let models = provider.available_models();
-            provider.model_catalogue_capability().identity_families.iter().flatten()
+            provider
+                .model_catalogue_capability()
+                .identity_families
+                .iter()
+                .flatten()
                 .any(|family| family.request_model_id(model_id, &models).is_some())
-            || models.iter().any(|model| {
-                model.available != Some(false) && model.id.eq_ignore_ascii_case(model_id)
-            })
+                || models.iter().any(|model| {
+                    model.available != Some(false) && model.id.eq_ignore_ascii_case(model_id)
+                })
         })
         .unwrap_or(false)
 }
@@ -434,11 +446,19 @@ fn validate_provider_model(
     let capability = model_catalogue_capability(registry, provider_id);
     let catalogue = enforced_catalogue(registry, provider_id);
     let enforced = catalogue.is_some();
-    let models = catalogue.unwrap_or_else(|| crate::agent::model_catalog::resolve_models(provider_id));
-    let resolved = capability.identity_families.iter().flatten()
+    let models =
+        catalogue.unwrap_or_else(|| crate::agent::model_catalog::resolve_models(provider_id));
+    let resolved = capability
+        .identity_families
+        .iter()
+        .flatten()
         .find_map(|family| family.resolve_model_request(&requested, &models));
-    let resolved_id = resolved.as_ref().map_or(requested.as_str(), |request| request.id.as_str());
-    let reason = resolved.as_ref().and_then(|request| request.unavailable_reason.clone())
+    let resolved_id = resolved
+        .as_ref()
+        .map_or(requested.as_str(), |request| request.id.as_str());
+    let reason = resolved
+        .as_ref()
+        .and_then(|request| request.unavailable_reason.clone())
         .or_else(|| find_catalogue_entry(resolved_id, &models).and_then(unavailable_model_reason));
     if let Some(reason) = reason {
         let valid_model_ids = close_catalogue_ids(resolved_id, &models);

@@ -255,7 +255,10 @@ pub fn resolve_fresh_agent_model_with_notice(
     }
     let capability = model_catalogue_capability(registry, provider_id);
     let requested = requested.or_else(|| {
-        capability.identity_families.as_ref().is_some_and(|families| !families.is_empty())
+        capability
+            .identity_families
+            .as_ref()
+            .is_some_and(|families| !families.is_empty())
             .then(|| configured_default_model(config, provider_id))
             .flatten()
     });
@@ -282,9 +285,14 @@ pub fn resolve_fresh_agent_model_with_notice(
     }
     if let Some(requested_value) = requested.as_deref() {
         let normalized = normalize_requested_model(provider_id, requested_value);
-        let catalogue = catalogue_models_for_resolution(provider_id, &capability).unwrap_or_default();
-        if let Some(request) = capability.identity_families.iter().flatten()
-            .find_map(|family| family.resolve_model_request(&normalized, &catalogue)) {
+        let catalogue =
+            catalogue_models_for_resolution(provider_id, &capability).unwrap_or_default();
+        if let Some(request) = capability
+            .identity_families
+            .iter()
+            .flatten()
+            .find_map(|family| family.resolve_model_request(&normalized, &catalogue))
+        {
             return FreshAgentModelResolution {
                 model: Some(request.id.clone()),
                 provider_resolved_model: request.unavailable_reason.is_none().then_some(request.id),

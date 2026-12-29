@@ -243,8 +243,12 @@ impl ServiceContext {
                 params.planned_model.as_deref(),
             );
             params.model = model_resolution.model.clone();
-            crate::service::spawn::validate_agent_model(&self.agent_registry, &agent_cmd, params.model.as_deref())
-                .map_err(|error| error.to_string())?;
+            crate::service::spawn::validate_agent_model(
+                &self.agent_registry,
+                &agent_cmd,
+                params.model.as_deref(),
+            )
+            .map_err(|error| error.to_string())?;
             crate::service::spawn::validate_agent_reasoning_effort(
                 &self.agent_registry,
                 &agent_cmd,

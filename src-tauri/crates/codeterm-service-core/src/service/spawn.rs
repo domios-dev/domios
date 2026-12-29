@@ -796,8 +796,12 @@ impl ServiceContext {
         );
         attach_planned_model(&mut model_resolution, agent.planned_model.as_deref());
         let launch_model = model_resolution.model.clone();
-        validate_agent_model(&self.agent_registry, &agent.provider, launch_model.as_deref())
-            .map_err(|error| error.to_string())?;
+        validate_agent_model(
+            &self.agent_registry,
+            &agent.provider,
+            launch_model.as_deref(),
+        )
+        .map_err(|error| error.to_string())?;
         let provider_key_env = self
             .model_provider_launch_env_for_model(&agent.provider, launch_model.as_deref())
             .map_err(|e| e.to_string())?;

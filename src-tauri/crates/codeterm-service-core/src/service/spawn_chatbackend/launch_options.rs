@@ -19,8 +19,12 @@ pub(super) fn apply_model(
         requested,
         resume,
     );
-    crate::service::spawn::validate_agent_model(&svc.agent_registry, provider, resolution.model.as_deref())
-        .map_err(|error| error.to_string())?;
+    crate::service::spawn::validate_agent_model(
+        &svc.agent_registry,
+        provider,
+        resolution.model.as_deref(),
+    )
+    .map_err(|error| error.to_string())?;
     if let Some(model) = resolution.model {
         config
             .as_object_mut()

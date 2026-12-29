@@ -14,10 +14,7 @@ fn exact_model_id_outranks_a_display_name_and_cannot_fall_back_when_disabled() {
             ..Default::default()
         },
     ];
-    assert_eq!(
-        find_model(&models, "model-v5-6").unwrap().id,
-        "model-v5-6"
-    );
+    assert_eq!(find_model(&models, "model-v5-6").unwrap().id, "model-v5-6");
     models[1].available = Some(false);
     assert!(find_model(&models, "model-v5-6").is_none());
 }

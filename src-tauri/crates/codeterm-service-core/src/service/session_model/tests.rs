@@ -1072,7 +1072,10 @@ mod model_refresh_tests {
         let mux = fixture.service.mux.read();
         let tab = mux.get_tab(&tab_id).unwrap();
         assert_eq!(tab.agent_session_model.as_deref(), Some(OBSERVED_OPUS));
-        assert_eq!(tab.agent_provider_resolved_model.as_deref(), Some(OBSERVED_OPUS));
+        assert_eq!(
+            tab.agent_provider_resolved_model.as_deref(),
+            Some(OBSERVED_OPUS)
+        );
         let mismatch = tab
             .model_identity_mismatch
             .as_ref()
@@ -1162,7 +1165,10 @@ mod model_refresh_tests {
         let mux = fixture.service.mux.read();
         let tab = mux.get_tab(&tab_id).unwrap();
         assert_eq!(tab.agent_requested_model.as_deref(), Some("sonnet"));
-        assert_eq!(tab.agent_provider_resolved_model.as_deref(), Some(OBSERVED_OPUS));
+        assert_eq!(
+            tab.agent_provider_resolved_model.as_deref(),
+            Some(OBSERVED_OPUS)
+        );
         assert_eq!(tab.agent_session_model.as_deref(), Some(OBSERVED_OPUS));
     }
 }

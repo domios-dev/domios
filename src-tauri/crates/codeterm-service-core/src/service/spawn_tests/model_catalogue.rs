@@ -443,14 +443,12 @@ fn validate_agent_model_accepts_claude_alias() {
 #[test]
 fn pinned_models_survive_selection_fresh_and_resumed_launch_with_an_alias_present() {
     let provider_id = "exact-pins-with-alias-fixture";
-    let pins = [
-        "model-v5-6",
-        "model-v5-6-20261221",
-        "model-v5-6[1m]",
-    ];
+    let pins = ["model-v5-6", "model-v5-6-20261221", "model-v5-6[1m]"];
     let registry = registry_with(
         ModelProvider::new(provider_id, &["family-alias", pins[0], pins[1], pins[2]])
-            .with_model_catalogue(crate::agent::provider::ModelCatalogueCapability::authoritative()),
+            .with_model_catalogue(
+                crate::agent::provider::ModelCatalogueCapability::authoritative(),
+            ),
     );
     for requested in pins {
         let selected = resolve_agent_model_selection(
@@ -462,7 +460,9 @@ fn pinned_models_survive_selection_fresh_and_resumed_launch_with_an_alias_presen
         .unwrap();
         assert_eq!(selected.model.as_deref(), Some(requested));
         let args = registry
-            .with_provider(provider_id, |provider| provider.model_launch_args(requested))
+            .with_provider(provider_id, |provider| {
+                provider.model_launch_args(requested)
+            })
             .unwrap();
         assert_eq!(args, vec!["--model".to_string(), requested.to_string()]);
         for resumed in [None, Some("existing-session")] {
@@ -474,7 +474,10 @@ fn pinned_models_survive_selection_fresh_and_resumed_launch_with_an_alias_presen
                 resumed,
             );
             assert_eq!(resolution.model.as_deref(), Some(requested));
-            assert_eq!(resolution.provider_resolved_model.as_deref(), Some(requested));
+            assert_eq!(
+                resolution.provider_resolved_model.as_deref(),
+                Some(requested)
+            );
             assert!(!crate::service::session_model::session_model_matches(
                 &registry,
                 provider_id,

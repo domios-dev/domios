@@ -31,7 +31,10 @@ fn exact_ids_win_over_family_aliases_and_display_collisions() {
         "claude-opus-5-6[1m]",
     ] {
         assert_eq!(catalogue_lookup_model(requested, &models), requested);
-        assert_eq!(find_catalogue_model(requested, &models).unwrap().id, requested);
+        assert_eq!(
+            find_catalogue_model(requested, &models).unwrap().id,
+            requested
+        );
         assert_eq!(
             preserve_context_suffix(requested.into(), requested),
             requested

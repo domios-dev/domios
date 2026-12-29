@@ -27,14 +27,23 @@ fn saved_model_and_dated_release_declarations_have_native_js_parity() {
     assert_eq!(native, js);
     let families = native.identity_families.as_ref().unwrap();
     assert_eq!(families.len(), 4);
-    let family = families.iter().find(|family| family.alias == "opus").unwrap();
-    assert_eq!(family.request_model_id("claude-opus-5", &[]).as_deref(), Some("claude-opus-5"));
+    let family = families
+        .iter()
+        .find(|family| family.alias == "opus")
+        .unwrap();
+    assert_eq!(
+        family.request_model_id("claude-opus-5", &[]).as_deref(),
+        Some("claude-opus-5")
+    );
     assert!(family.observed_matches("claude-opus-5-6", "claude-opus-5-6-20261221"));
     assert!(!family.observed_matches("claude-opus-5-6-20261221", "claude-opus-5-6"));
     for family in families {
         for version in ["5", "5.5"] {
             let label = format!("Claude {} {version}", family.display_name);
-            assert_eq!(family.resolve_model_request(&label, &[]).unwrap().id, family.alias);
+            assert_eq!(
+                family.resolve_model_request(&label, &[]).unwrap().id,
+                family.alias
+            );
         }
     }
 }
