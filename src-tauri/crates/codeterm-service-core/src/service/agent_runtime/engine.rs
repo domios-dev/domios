@@ -1160,11 +1160,11 @@ async fn start_locked(
 mod operation;
 pub(super) use operation::plan;
 pub use operation::run;
-pub(super) use operation::run_auth_probe;
 #[cfg(test)]
 pub(crate) use operation::run_submit;
 pub(super) use operation::run_submit_with_guard;
 pub(crate) use operation::run_submit_with_origin;
+pub(super) use operation::{run_auth_probe, run_auth_probe_guarded};
 
 pub(crate) fn record_completed_turn(session: &Session, thread: &str, turn: Option<&str>) {
     if let Some(turn) = turn {
