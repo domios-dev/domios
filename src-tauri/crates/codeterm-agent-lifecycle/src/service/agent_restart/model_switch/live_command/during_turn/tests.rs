@@ -9,6 +9,10 @@ fn declarations() -> (CommandPicker, CommandPrompt) {
 }
 
 fn declarations_with_label(display_name: &str) -> (CommandPicker, CommandPrompt) {
+    declarations_for_model("sonnet", display_name)
+}
+
+fn declarations_for_model(model: &str, display_name: &str) -> (CommandPicker, CommandPrompt) {
     let manifest: serde_json::Value = serde_json::from_str(&fixture("plugin.json")).unwrap();
     let mut commands: crate::agent::provider::ModelSwitchCommands =
         serde_json::from_value(manifest["commands"]["modelSwitchCommands"].clone()).unwrap();
@@ -25,7 +29,7 @@ fn declarations_with_label(display_name: &str) -> (CommandPicker, CommandPrompt)
         session_id: "session".into(),
         binding_nonce: "nonce".into(),
         cwd: None,
-        model: "sonnet".into(),
+        model: model.into(),
         display_name: display_name.into(),
         readiness: None,
     };
@@ -38,7 +42,7 @@ fn declarations_with_label(display_name: &str) -> (CommandPicker, CommandPrompt)
         CommandPicker::new(commands.model.picker.as_ref().unwrap(), &target, None).unwrap(),
         CommandPrompt::new(commands.model.prompt.as_ref().unwrap(), &target, None)
             .unwrap()
-            .with_structural_confirmation(target.readiness.clone(), "sonnet"),
+            .with_structural_confirmation(target.readiness.clone(), model),
     )
 }
 
@@ -55,8 +59,9 @@ fn picker_checks_current_confirmation_before_waiting_for_another_frame() {
     let terminal_label =
         crate::agent::provider::AgentProvider::model_switch_terminal_label(&provider, "sonnet")
             .unwrap();
-    let (mut picker, mut prompt) = declarations_with_label(&terminal_label);
-    let (_, catalogue_prompt) = declarations_with_label(&format!("Catalogue {terminal_label}"));
+    assert_eq!(terminal_label, "Sonnet (CLI alias)");
+    let (mut picker, mut prompt) = declarations();
+    let (_, foreign_prompt) = declarations_for_model("opus", "Opus 5.5");
     let picker_screen = fixture("tests/fixtures/model-switch/live-2.1.327-picker.txt");
     let selected = picker_screen
         .replace("❯ 5.", "  5.")
@@ -85,8 +90,8 @@ fn picker_checks_current_confirmation_before_waiting_for_another_frame() {
         |prompt| {
             let screen = screens.get_screen_text(pty).unwrap();
             assert!(screen.contains("❯ 1. Yes, switch to Sonnet 5.5"));
-            assert!(!catalogue_prompt.present(&plain));
-            assert!(!catalogue_prompt.present(&screen));
+            assert!(!foreign_prompt.present(&plain));
+            assert!(!foreign_prompt.present(&screen));
             assert!(prompt.present(&plain));
             assert_eq!(wait_generation.get(), Some(signal.generation()));
             prompt.respond(&screen, |key| {

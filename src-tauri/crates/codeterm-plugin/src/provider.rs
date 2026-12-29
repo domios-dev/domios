@@ -245,7 +245,7 @@ mod worker_lane_setting;
 pub use agent_provider::*;
 pub use availability::*;
 pub use capabilities::*;
-pub use model_identity::ModelIdentityFamily;
+pub use model_identity::{unavailable_model_reason, ModelIdentityFamily, ModelRequestResolution};
 pub use execution_sandbox::*;
 pub use launch_permissions::*;
 pub use launch_session::*;

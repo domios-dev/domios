@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::agent::provider::{ModelCatalogueAuthority, ModelInfo};
+use crate::agent::provider::{unavailable_model_reason, ModelCatalogueAuthority, ModelInfo};
 use crate::agent::registry::AgentRegistry;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -10,6 +10,7 @@ pub struct InvalidModelError {
     pub valid_model_ids: Vec<String>,
     pub provider_mismatch: Option<String>,
     pub ambiguous_providers: Vec<String>,
+    pub unavailable_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +48,9 @@ impl InvalidModelError {
 
 impl fmt::Display for InvalidModelError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(reason) = self.unavailable_reason.as_deref() {
+            return formatter.write_str(reason);
+        }
         if !self.ambiguous_providers.is_empty() {
             return write!(
                 formatter,
@@ -113,15 +117,19 @@ pub(crate) fn find_catalogue_model<'a>(
     requested: &str,
     catalogue: &'a [ModelInfo],
 ) -> Option<&'a ModelInfo> {
+    find_catalogue_entry(requested, catalogue).filter(|model| unavailable_model_reason(model).is_none())
+}
+
+fn find_catalogue_entry<'a>(requested: &str, catalogue: &'a [ModelInfo]) -> Option<&'a ModelInfo> {
     let lookup = catalogue_lookup_model(requested, catalogue);
     if let Some(model) = catalogue
         .iter()
         .find(|model| model.id.eq_ignore_ascii_case(&lookup))
     {
-        return (model.available != Some(false)).then_some(model);
+        return Some(model);
     }
     catalogue.iter().find(|model| {
-        model.available != Some(false) && model.display_name.eq_ignore_ascii_case(&lookup)
+        model.display_name.eq_ignore_ascii_case(&lookup)
     })
 }
 
@@ -160,7 +168,7 @@ pub fn catalogue_models_match(
     };
     let capability = model_catalogue_capability(registry, provider_id);
     let requested = capability.identity_families.iter().flatten()
-        .find_map(|family| family.saved_model(left, &catalogue))
+        .find_map(|family| family.request_model_id(left, &catalogue))
         .unwrap_or_else(|| left.into());
     capability.identity_families.iter().flatten().any(|family| family.observed_matches(&requested, right))
         || catalogue_model_names_match(&requested, right, &catalogue)
@@ -292,6 +300,7 @@ pub fn resolve_agent_model_selection(
                         valid_model_ids: Vec::new(),
                         provider_mismatch: None,
                         ambiguous_providers: owners,
+                        unavailable_reason: None,
                     })
                 }
             }
@@ -348,6 +357,7 @@ fn provider_mismatch_error(
         valid_model_ids: Vec::new(),
         provider_mismatch: Some(owner.to_string()),
         ambiguous_providers: Vec::new(),
+        unavailable_reason: None,
     }
 }
 
@@ -377,7 +387,7 @@ fn provider_declares_model(registry: &AgentRegistry, provider_id: &str, model_id
         .with_provider(provider_id, |provider| {
             let models = provider.available_models();
             provider.model_catalogue_capability().identity_families.iter().flatten()
-                .any(|family| family.saved_model(model_id, &models).is_some())
+                .any(|family| family.request_model_id(model_id, &models).is_some())
             || models.iter().any(|model| {
                 model.available != Some(false) && model.id.eq_ignore_ascii_case(model_id)
             })
@@ -418,23 +428,41 @@ fn validate_provider_model(
                 requested_model: requested,
                 provider_mismatch: None,
                 ambiguous_providers: Vec::new(),
+                unavailable_reason: None,
             });
     }
     let capability = model_catalogue_capability(registry, provider_id);
+    let catalogue = enforced_catalogue(registry, provider_id);
+    let enforced = catalogue.is_some();
+    let models = catalogue.unwrap_or_else(|| crate::agent::model_catalog::resolve_models(provider_id));
+    let resolved = capability.identity_families.iter().flatten()
+        .find_map(|family| family.resolve_model_request(&requested, &models));
+    let resolved_id = resolved.as_ref().map_or(requested.as_str(), |request| request.id.as_str());
+    let reason = resolved.as_ref().and_then(|request| request.unavailable_reason.clone())
+        .or_else(|| find_catalogue_entry(resolved_id, &models).and_then(unavailable_model_reason));
+    if let Some(reason) = reason {
+        let valid_model_ids = close_catalogue_ids(resolved_id, &models);
+        return Err(InvalidModelError {
+            provider_id: provider_id.into(),
+            requested_model: requested,
+            valid_model_ids,
+            provider_mismatch: None,
+            ambiguous_providers: Vec::new(),
+            unavailable_reason: Some(reason),
+        });
+    }
+    if resolved.is_some() {
+        return Ok(());
+    }
     if capability.authority == ModelCatalogueAuthority::FreeForm
         && provider_declares_model(registry, provider_id, &requested)
     {
         return Ok(());
     }
-    let Some(models) = enforced_catalogue(registry, provider_id) else {
-        return Ok(());
-    };
-    if find_catalogue_model(&requested, &models).is_some() {
+    if !enforced {
         return Ok(());
     }
-    let listed = models.iter().any(|model| model.id.eq_ignore_ascii_case(&requested));
-    if !listed && capability.identity_families.iter().flatten()
-        .any(|family| family.saved_model(&requested, &models).is_some()) {
+    if find_catalogue_model(&requested, &models).is_some() {
         return Ok(());
     }
     Err(InvalidModelError {
@@ -443,6 +471,7 @@ fn validate_provider_model(
         requested_model: requested,
         provider_mismatch: None,
         ambiguous_providers: Vec::new(),
+        unavailable_reason: None,
     })
 }
 

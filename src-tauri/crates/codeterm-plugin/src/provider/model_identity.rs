@@ -9,6 +9,9 @@ pub struct ModelIdentityFamily {
     pub display_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub legacy_display_names: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub undated_accepts_dated: Option<bool>,
 }
 
@@ -17,6 +20,12 @@ struct Identity {
     version: String,
     date: Option<String>,
     context: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelRequestResolution {
+    pub id: String,
+    pub unavailable_reason: Option<String>,
 }
 
 fn context(value: &str) -> (&str, bool) {
@@ -50,7 +59,7 @@ impl ModelIdentityFamily {
         version(number, '-').then(|| Identity { version: number.into(), date, context })
     }
 
-    pub fn saved_model(&self, value: &str, models: &[ModelInfo]) -> Option<String> {
+    pub fn request_model_id(&self, value: &str, models: &[ModelInfo]) -> Option<String> {
         let value = value.trim();
         if !self.valid() || value.len() > 256 { return None; }
         if self.identity(value).is_some() {
@@ -69,9 +78,13 @@ impl ModelIdentityFamily {
             return Some(models.iter().find(|model| model.id.eq_ignore_ascii_case(&lowered))
                 .map_or_else(|| lowered.clone(), |model| model.id.clone()));
         }
-        let display = self.display_name.to_ascii_lowercase();
-        let number = base.strip_prefix(display.as_str())?.strip_prefix(' ')?.trim();
-        if !version(number, '.') { return None; }
+        let number = std::iter::once(&self.display_name)
+            .chain(self.legacy_display_names.iter().flatten())
+            .find_map(|display| {
+                let display = display.to_ascii_lowercase();
+                base.strip_prefix(display.as_str())?.strip_prefix(' ').map(str::trim).map(str::to_owned)
+            })?;
+        if !version(&number, '.') { return None; }
         let suffix = if long_context { "[1m]" } else { "" };
         let id = format!("{}{}{suffix}", self.id_prefix, number.replace('.', "-"));
         if let Some(model) = models.iter().find(|model| model.id.eq_ignore_ascii_case(&id)) {
@@ -79,6 +92,16 @@ impl ModelIdentityFamily {
         } else {
             Some(format!("{}{suffix}", self.alias))
         }
+    }
+
+    pub fn resolve_model_request(&self, value: &str, models: &[ModelInfo]) -> Option<ModelRequestResolution> {
+        let id = self.request_model_id(value, models)?;
+        let unavailable_reason = models.iter().find(|model| model.id.eq_ignore_ascii_case(&id))
+            .and_then(unavailable_model_reason);
+        Some(ModelRequestResolution {
+            id,
+            unavailable_reason,
+        })
     }
 
     pub fn observed_matches(&self, requested: &str, actual: &str) -> bool {
@@ -93,6 +116,16 @@ impl ModelIdentityFamily {
         requested.version == actual.version && requested.context == actual.context
             && (requested.date == actual.date || (self.undated_accepts_dated.unwrap_or(false) && requested.date.is_none() && actual.date.is_some()))
     }
+}
+
+pub fn unavailable_model_reason(model: &ModelInfo) -> Option<String> {
+    if model.available != Some(false) && model.availability != Some(super::ModelAvailability::Unavailable) {
+        return None;
+    }
+    let detail = model.description.as_deref().filter(|detail| !detail.trim().is_empty())
+        .or(model.badge.as_deref()).unwrap_or_default();
+    let name = if model.display_name.is_empty() { &model.id } else { &model.display_name };
+    Some(format!("Model '{name}' is not available. {detail}").trim_end().to_owned())
 }
 
 #[cfg(test)]

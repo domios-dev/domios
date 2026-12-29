@@ -248,31 +248,31 @@
     },
     {
       "id": "best",
-      "displayName": "Claude Best",
+      "displayName": "Claude Best (CLI alias)",
       "description": "Claude Code's dynamic best-model alias.",
       "group": "Additional models"
     },
     {
       "id": "sonnet[1m]",
-      "displayName": "Claude Sonnet (1M context)",
+      "displayName": "Sonnet (1M context) (CLI alias)",
       "description": "Claude Code's Sonnet long-context alias.",
       "group": "Additional models"
     },
     {
       "id": "opus[1m]",
-      "displayName": "Claude Opus (1M context)",
+      "displayName": "Opus (1M context) (CLI alias)",
       "description": "Claude Code's Opus long-context alias.",
       "group": "Additional models"
     },
     {
       "id": "fable[1m]",
-      "displayName": "Claude Fable (1M context)",
+      "displayName": "Fable (1M context) (CLI alias)",
       "description": "Claude Code's Fable long-context alias.",
       "group": "Additional models"
     },
     {
       "id": "opusplan",
-      "displayName": "Claude Opus Plan",
+      "displayName": "Opus Plan (CLI alias)",
       "description": "Claude Code's Opus planning alias.",
       "group": "Additional models"
     }
@@ -282,10 +282,10 @@
     "authority": "authoritative",
     "harnessDefault": true,
     "identityFamilies": [
-      { "alias": "opus", "idPrefix": "claude-opus-", "displayName": "Opus", "undatedAcceptsDated": true },
-      { "alias": "sonnet", "idPrefix": "claude-sonnet-", "displayName": "Sonnet", "undatedAcceptsDated": true },
-      { "alias": "haiku", "idPrefix": "claude-haiku-", "displayName": "Haiku", "undatedAcceptsDated": true },
-      { "alias": "fable", "idPrefix": "claude-fable-", "displayName": "Fable", "undatedAcceptsDated": true }
+      { "alias": "opus", "idPrefix": "claude-opus-", "displayName": "Opus", "legacyDisplayNames": ["Claude Opus"], "undatedAcceptsDated": true },
+      { "alias": "sonnet", "idPrefix": "claude-sonnet-", "displayName": "Sonnet", "legacyDisplayNames": ["Claude Sonnet"], "undatedAcceptsDated": true },
+      { "alias": "haiku", "idPrefix": "claude-haiku-", "displayName": "Haiku", "legacyDisplayNames": ["Claude Haiku"], "undatedAcceptsDated": true },
+      { "alias": "fable", "idPrefix": "claude-fable-", "displayName": "Fable", "legacyDisplayNames": ["Claude Fable"], "undatedAcceptsDated": true }
     ]
   },
   "reasoningEfforts": [

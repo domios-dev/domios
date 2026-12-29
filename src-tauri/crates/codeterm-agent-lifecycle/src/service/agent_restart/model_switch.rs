@@ -107,6 +107,8 @@ impl ModelSwitchLaunch {
                 snap.provider
             ))
         })?;
+        crate::service::spawn::validate_agent_model(registry, &snap.provider, Some(&model))
+            .map_err(ModelSwitchError::InvalidModel)?;
         let mut launch = {
             let mux = svc.mux.read();
             let tab = mux.get_tab(&snap.tab_id).ok_or_else(|| {
