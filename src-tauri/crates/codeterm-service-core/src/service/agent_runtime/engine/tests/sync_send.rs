@@ -3,6 +3,119 @@ use super::super::*;
 use crate::service::chat_send_transaction::ChatSendState;
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+#[test]
+fn async_worker_drains_one_queued_runtime_send_and_settles_its_claim() {
+    use crate::service::pending_delivery_payloads::user_sends::UserSendState;
+    use std::sync::atomic::Ordering;
+
+    for current_thread_blocking in [false, true] {
+        let (fixture, tab, peer, _cleanup) = runtime_fixture();
+        let service = fixture.service.clone();
+        let store = &service.pending_delivery_payloads.user_sends;
+        store.tab(&tab).running.store(true, Ordering::Release);
+        let reservation = service
+            .reserve_user_send_with_replay_only(&tab, Some("async-drain-token".into()), false)
+            .unwrap();
+        service
+            .prepare_and_admit_user_send(
+                reservation,
+                crate::service::messenger::HumanInput::composer("opaque queued input"),
+                false,
+            )
+            .unwrap();
+        let queued = store.queued(&tab).unwrap();
+        assert_eq!(queued.len(), 1);
+        let send_id = queued[0].send_id.clone();
+        let expected = send_id.clone();
+        let peer = crate::async_runtime::spawn(async move {
+            let mut peer = BufReader::new(peer);
+            let mut line = String::new();
+            tokio::time::timeout(Duration::from_secs(2), peer.read_line(&mut line))
+                .await
+                .unwrap()
+                .unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["method"], "fixture/submit");
+            assert_eq!(request["params"]["sendId"], expected);
+            assert_eq!(request["params"]["input"]["text"], "opaque queued input");
+            peer.get_mut()
+                .write_all(
+                    format!(
+                        "{}\n",
+                        json!({"id":request["id"],"result":{"turnId":"accepted-turn"}})
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            peer
+        });
+        let (owner, target) = (service.clone(), tab.clone());
+        let drain = move || {
+            assert_eq!(
+                tokio::runtime::Handle::current().runtime_flavor(),
+                if current_thread_blocking {
+                    tokio::runtime::RuntimeFlavor::CurrentThread
+                } else {
+                    tokio::runtime::RuntimeFlavor::MultiThread
+                }
+            );
+            let gate = tokio::sync::Semaphore::new(1);
+            drop(
+                super::super::super::blocking::deadline(Duration::from_secs(1), gate.acquire())
+                    .unwrap()
+                    .unwrap(),
+            );
+            owner.drain_user_owner(&target)
+        };
+        if current_thread_blocking {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime
+                .block_on(async { tokio::task::spawn_blocking(drain).await })
+                .unwrap()
+                .unwrap();
+        } else {
+            crate::async_runtime::block_on(crate::async_runtime::spawn(async move { drain() }))
+                .unwrap()
+                .unwrap();
+        }
+        let mut peer = crate::async_runtime::block_on(peer).unwrap();
+        assert_eq!(
+            service.chat_send_ledger.status(&send_id).unwrap().state,
+            ChatSendState::Written
+        );
+        assert!(store
+            .records(&tab)
+            .unwrap()
+            .iter()
+            .all(|record| record.state != UserSendState::Claimed));
+        let nonce = for_tab(&tab).unwrap().context.lock().binding_nonce.clone();
+        assert!(service
+            .chat_send_ledger
+            .confirm_rpc_send(&tab, "own-thread", &nonce, &send_id, Some("own-item"))
+            .is_some());
+        assert_eq!(
+            service.chat_send_ledger.status(&send_id).unwrap().state,
+            ChatSendState::Sent
+        );
+        assert!(store.queued(&tab).unwrap().is_empty());
+        service.drain_user_owner(&tab).unwrap();
+        use std::{
+            pin::Pin,
+            task::{Context, Poll, Waker},
+        };
+        use tokio::io::AsyncBufRead;
+        assert!(matches!(
+            Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
+            Poll::Pending
+        ));
+    }
+}
+
 #[test]
 fn restored_and_slept_user_sends_hold_then_flush_once_in_order() {
     use std::sync::atomic::Ordering;
