@@ -5,6 +5,63 @@
 
 use super::*;
 
+mod restricted_runtime_errors {
+    use crate::js_runtime::vm::{call_runtime_hook, PluginVm};
+    use serde_json::{json, Value};
+    use std::time::{Duration, Instant};
+
+    fn claude_bundle_vm() -> PluginVm {
+        PluginVm::from_source_with(
+            "claude",
+            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../plugins/provider-claude/plugin.js")).into(),
+            Some(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../plugins/provider-claude/plugin.json")).into()),
+        ).unwrap()
+    }
+
+    #[test]
+    fn claude_bundle_refused_submit_preserves_prewrite_proof_in_restricted_host() {
+        for model in ["claude-opus-5-6", "unlisted-model"] {
+            let vm = claude_bundle_vm();
+            let step = call_runtime_hook::<Value>(&vm, "runtimeResponse", &[
+                json!({"tabId":"tab","threadId":"thread","settings":{"model":model}}),
+                json!({"kind":"submitTurn","threadId":"thread","activeTurnId":"turn","sendId":"send",
+                    "input":{"text":"opaque","attachments":[]},"settings":{"model":model}}),
+                Value::Null,
+                json!({"kind":"error","error":{"code":-32096,"message":"opaque refusal"}}),
+            ], Instant::now() + Duration::from_secs(60)).unwrap();
+            assert_eq!(step["kind"], "refused");
+            assert_eq!(step["reason"]["code"], "provider_refused");
+            assert_eq!(step["beforeAcceptance"], true);
+            let message = step["reason"]["message"].as_str().unwrap();
+            if model == "unlisted-model" {
+                assert_eq!(message, "opaque refusal");
+            } else {
+                assert!(message.starts_with("opaque refusal\n"));
+                assert!(message.contains("2.1.354"));
+            }
+        }
+    }
+
+    #[test]
+    fn claude_bundle_error_frames_remain_visible_in_restricted_host() {
+        for model in ["claude-opus-5-6", "unlisted-model"] {
+            for method in ["turn/completed", "error"] {
+                let vm = claude_bundle_vm();
+                let reduction = call_runtime_hook::<Value>(&vm, "runtimeReduce", &[
+                    json!({"tabId":"tab","threadId":"thread","settings":{"model":model}}),
+                    Value::Null,
+                    json!([{"kind":"notification","method":method,"params":{
+                        "threadId":"thread","turnId":"turn","status":"failed",
+                        "error":"opaque refusal","message":"opaque refusal"}}]),
+                ], Instant::now() + Duration::from_secs(60)).unwrap();
+                let events = reduction["events"].as_array().unwrap();
+                assert!(events.iter().any(|event| event["kind"] == "chatItem"
+                    && event["item"]["content"].as_str().is_some_and(|text| text.starts_with("opaque refusal"))));
+            }
+        }
+    }
+}
+
 fn manifest_expectation() -> (Vec<ModelInfo>, Option<String>) {
     let manifest_path = workspace_plugins_root()
         .join("provider-claude")

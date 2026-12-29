@@ -13,5 +13,8 @@ export interface Manifest {
 }
 
 export function manifest(): Manifest | null {
-  try { return JSON.parse(host.manifestJson() || "null") as Manifest; } catch (e) { return null; }
+  try {
+    if (typeof host.manifest === "function") return host.manifest() as Manifest | null;
+    return JSON.parse(host.manifestJson() || "null") as Manifest;
+  } catch (e) { return null; }
 }
