@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createTranscriptState, projectTranscript, reduceTranscript, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { createTranscriptState, projectTranscript, reduceTranscript, type NormalizedChatMessage, type ToolEvent } from "@codeterm/chat-core";
 import { deliveryProjectionSends, type DeliverySend } from "./chatDeliveryModel";
 import { decodeChatSend, encodeChatSend } from "./chatSendDurableModel";
 import { createDeliveryProjectionMemory, stableDeliveryEntries } from "./chatDeliveryProjection";
@@ -34,6 +34,27 @@ test("receipt-only relays use host placement before untimed stored replies and k
     assert.deepEqual(projection.rows.map(row => row.id), expected);
     assert.equal(new Set(projection.rows.map(row => row.id)).size, expected.length);
   }
+});
+
+test("held receipts ignore stale placement and wait after the loaded transcript", () => {
+  const send = receipt(1);
+  send.status = { ...send.status!, state: "held" };
+  const result = projectTranscript(state(rows), deliveryProjectionSends([send]));
+  assert.deepEqual(result.rows.map(row => row.id), [...rows.map(row => row.id), send.id]);
+});
+
+test("a remembered joined receipt finds its predecessor inside a folded tool row", () => {
+  const sends = deliveryProjectionSends([receipt(1, true)]);
+  const memory = createDeliveryProjectionMemory("receipt-tab");
+  const seed = projectTranscript(state([]), sends);
+  stableDeliveryEntries(conversationEntries(seed.rows), sends, seed.echoes, memory);
+  const member: ToolEvent = { id: "tool-1", phase: "call", status: "success", kind: "command", summary: "tool",
+    message: { ...rows[0], sourceSessionId: authority.sourceSessionId } };
+  const wrapper = { ...member.message, id: "folded", toolFlowId: undefined };
+  const entries = conversationEntries(projectTranscript(state(rows.slice(1))).rows);
+  const result = stableDeliveryEntries([{ msg: wrapper, origin: undefined,
+    item: { kind: "tool", event: { ...member, id: "folded", message: wrapper, commandBatch: [member] } } }, ...entries], sends, new Map(), memory);
+  assert.deepEqual(result.map(entry => entry.msg.id), ["folded", "joined", ...rows.slice(1).map(row => row.id)]);
 });
 
 test("remembered receipt bubbles keep placement through missing projection rows and their eventual real rows", () => {

@@ -2,7 +2,39 @@ use super::*;
 
 pub use codeterm_types::agent::chat_types::SystemSend;
 
+#[cfg(test)]
+mod placement_tests;
+
 impl ChatSendLedger {
+    pub(crate) fn attach_input_placement(
+        &self,
+        tab: &str,
+        session: &str,
+        send: &str,
+        row: &codeterm_types::agent::chat_types::ChatMsg,
+    ) {
+        let (Some(flow), Some(joined)) = (row.tool_flow_id.as_ref(), row.input_mid_turn) else {
+            return;
+        };
+        let mut state = self.state.lock();
+        let Some(status) = state
+            .by_id
+            .get_mut(send)
+            .filter(|status| status.tab_id == tab)
+        else {
+            return;
+        };
+        let Some(system) = status.system_send.as_mut() else {
+            return;
+        };
+        system.placement = Some(codeterm_types::agent::chat_types::InputPlacement {
+            source_session_id: session.to_owned(),
+            tool_flow_id: flow.clone(),
+            input_mid_turn: joined,
+            input_after_id: row.input_after_id.clone(),
+        });
+    }
+
     pub(crate) fn attach_system_send(
         &self,
         send_id: &str,

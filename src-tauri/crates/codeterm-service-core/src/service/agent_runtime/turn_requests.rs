@@ -334,6 +334,12 @@ pub(super) async fn publish_written_inputs(
                     },
                 );
                 validate(svc, session, &pending.context)?;
+                svc.chat_send_ledger.attach_input_placement(
+                    &pending.context.tab_id,
+                    thread,
+                    &pending.send_id,
+                    &item,
+                );
                 crate::service::tab_chat::structured_sink::emit_chat_msgs(
                     svc.ui.as_ref(),
                     &pending.context.tab_id,

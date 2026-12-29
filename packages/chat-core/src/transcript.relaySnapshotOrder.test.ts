@@ -61,6 +61,10 @@ for (const liveReplies of [true, false]) {
       assert.deepEqual(ids(state), expected);
       state = apply(state, "delta", [{ id: "later", type: "assistant", content: "more text" }]);
       assert.deepEqual(ids(state), [...expected, "later"]);
+      state = apply(state, "snapshot", [...stored, { id: "later", type: "assistant", content: "more text" }], 300);
+      assert.deepEqual(ids(state), [...expected, "later"]);
+      state = apply(state, "delta", [route(4, false)]);
+      assert.deepEqual(ids(state), [...expected, "later", "send-4"]);
     });
   }
 }

@@ -36,6 +36,7 @@ type AfterTurnPlacement = boolean | "before_interrupt" | "between_interrupts";
 
 /** A send the host accepted; `sentAtMs` bounds matching to its source echo. */
 export interface ChatSend {
+  placement?: import("./inputFlowPlacement").InputPlacement;
   id: string;
   content: string;
   sentAtMs: number;
@@ -305,6 +306,7 @@ export function sendRow(send: ChatSend): NormalizedChatMessage {
     type: "user",
     content: send.content,
     segments: send.segments,
+    ...send.placement,
     timestamp: String(send.flowAtMs ?? send.sentAtMs),
     correlationId: send.correlationId,
     ...(send.matchedRow ? { sourceSessionId: send.matchedRow.source.source_session_id,
