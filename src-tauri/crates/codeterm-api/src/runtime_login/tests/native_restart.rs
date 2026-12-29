@@ -32,6 +32,15 @@ fn serve(
     calls: Arc<AtomicUsize>,
     wire: Arc<parking_lot::Mutex<Vec<String>>>,
 ) -> tokio::task::JoinHandle<()> {
+    serve_with_login_gate(peer, calls, wire, None)
+}
+
+fn serve_with_login_gate(
+    peer: tokio::io::DuplexStream,
+    calls: Arc<AtomicUsize>,
+    wire: Arc<parking_lot::Mutex<Vec<String>>>,
+    mut first_login: Option<(Arc<tokio::sync::Semaphore>, Arc<tokio::sync::Notify>)>,
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut peer = BufReader::new(peer);
         loop {
@@ -49,6 +58,10 @@ fn serve(
                 && request["params"]["value"]["action"] == "start"
             {
                 calls.fetch_add(1, Ordering::SeqCst);
+                if let Some((gate, started)) = first_login.take() {
+                    started.notify_one();
+                    let _permit = gate.acquire().await.unwrap();
+                }
             }
             let reply =
                 json!({"id":request["id"],"result":{"loginId":uuid::Uuid::new_v4().to_string()}});

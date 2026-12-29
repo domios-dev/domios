@@ -375,7 +375,15 @@ async fn ensure_account(
             invocation,
             codeterm_plugin::provider_account::scope_store_environment(
                 store_env,
-                ensure_scoped(svc, tab, fork, expected_nonce, original, acquisition, mode),
+                Box::pin(ensure_scoped(
+                    svc,
+                    tab,
+                    fork,
+                    expected_nonce,
+                    original,
+                    acquisition,
+                    mode,
+                )),
             ),
         )
         .await

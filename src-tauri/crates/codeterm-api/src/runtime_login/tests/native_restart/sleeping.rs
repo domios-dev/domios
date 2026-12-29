@@ -1,5 +1,12 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+enum Escape {
+    Cancel,
+    Replace,
+    Deadline,
+}
+
 #[test]
 fn full_peer_cold_native_declared_and_send_fit_half_the_production_stack() {
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -12,7 +19,7 @@ fn full_peer_cold_native_declared_and_send_fit_half_the_production_stack() {
     runtime.block_on(async {
         for declared in [false, true] {
             for asleep in [false, true] {
-                Box::pin(exercise_sleeping(true, declared, false, asleep)).await;
+                Box::pin(exercise_sleeping(true, declared, false, asleep, None)).await;
             }
         }
         Box::pin(exercise_cold_peer_send()).await;
@@ -23,17 +30,30 @@ fn full_peer_cold_native_declared_and_send_fit_half_the_production_stack() {
 async fn sleeping_native_and_declared_signin_wakes_once_for_local_and_full_peer_requests() {
     for remote in [false, true] {
         for declared in [false, true] {
-            exercise_sleeping(remote, declared, false, true).await;
+            for escape in [
+                None,
+                Some(Escape::Cancel),
+                Some(Escape::Replace),
+                Some(Escape::Deadline),
+            ] {
+                exercise_sleeping(remote, declared, false, true, escape).await;
+            }
         }
     }
 }
 
 #[tokio::test]
 async fn a_refused_signin_wake_is_visible_and_start_again_uses_the_same_tab() {
-    exercise_sleeping(true, true, true, true).await;
+    exercise_sleeping(true, true, true, true, None).await;
 }
 
-async fn exercise_sleeping(remote: bool, declared: bool, refuse_wake: bool, asleep: bool) {
+async fn exercise_sleeping(
+    remote: bool,
+    declared: bool,
+    refuse_wake: bool,
+    asleep: bool,
+    escape: Option<Escape>,
+) {
     let source = if declared {
         PROVIDER
             .replace("events:[{kind:'auth',state:'signedOut'},", "events:[")
@@ -81,15 +101,22 @@ async fn exercise_sleeping(remote: bool, declared: bool, refuse_wake: bool, asle
     let wire = Arc::new(parking_lot::Mutex::new(Vec::new()));
     let servers = Arc::new(parking_lot::Mutex::new(Vec::new()));
     let restarted = servers.clone();
+    let login_gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let login_started = Arc::new(tokio::sync::Notify::new());
+    let held_login = login_gate.clone();
+    let first_login_started = login_started.clone();
     let observed = calls.clone();
     let spawned = spawns.clone();
     let captured = wire.clone();
     let _ports = test_ports::register(&tab, move || {
-        spawned.fetch_add(1, Ordering::SeqCst);
+        let first = spawned.fetch_add(1, Ordering::SeqCst) == 0;
         let (process, peer) = test_ports::connected();
-        restarted
-            .lock()
-            .push(serve(peer, observed.clone(), captured.clone()));
+        restarted.lock().push(serve_with_login_gate(
+            peer,
+            observed.clone(),
+            captured.clone(),
+            (first && escape.is_some()).then(|| (held_login.clone(), first_login_started.clone())),
+        ));
         process
     });
     let (app, token) = owner_app(&fixture, remote);
@@ -165,6 +192,111 @@ async fn exercise_sleeping(remote: bool, declared: bool, refuse_wake: bool, asle
         body["replacesStartId"] = json!(first);
     }
     let another = uuid::Uuid::new_v4().to_string();
+    if let Some(escape) = escape {
+        use futures_util::FutureExt;
+        let replacing = matches!(escape, Escape::Replace);
+        let deadline = matches!(escape, Escape::Deadline);
+        let first_start = tokio::spawn(request(Some(body)));
+        tokio::time::timeout(std::time::Duration::from_secs(2), login_started.notified())
+            .await
+            .unwrap();
+        let (_, starting) = request(None).await;
+        assert_eq!(starting["startId"], second);
+        assert_eq!(starting["login"]["status"], "pending");
+        assert!(starting["login"]["loginId"].is_null());
+        let waiting_request = Request::builder()
+            .method("POST")
+            .uri(format!("/api/tabs/{tab}/agent/runtime/login"))
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                start(&another, &starting["loginBinding"]).to_string(),
+            ))
+            .unwrap();
+        let mut waiting = Box::pin(app.clone().oneshot(waiting_request));
+        if deadline {
+            tokio::time::pause();
+        }
+        assert!(waiting.as_mut().now_or_never().is_none());
+        if deadline {
+            tokio::time::advance(std::time::Duration::from_secs(3)).await;
+            let response = waiting.as_mut().await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 65536)
+                .await
+                .unwrap();
+            tokio::time::resume();
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert!(String::from_utf8_lossy(&bytes).contains("Start again"));
+            let (_, visible) = request(None).await;
+            assert_eq!(visible["login"]["status"], "pending");
+            assert_eq!(visible["startId"], second);
+        }
+        let third = uuid::Uuid::new_v4().to_string();
+        let mut fresh = start(&third, &starting["loginBinding"]);
+        if replacing {
+            fresh["action"] = json!("replace");
+            fresh["ownerConfirmed"] = json!(true);
+            fresh["replacesStartId"] = json!(second);
+        } else {
+            let (status, canceled) =
+                request(Some(json!({"action":"cancel","startId":second}))).await;
+            assert_eq!(status, StatusCode::OK, "{canceled}");
+            assert!(canceled["login"].is_null());
+            if !deadline {
+                let response =
+                    tokio::time::timeout(std::time::Duration::from_secs(2), &mut waiting)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                assert_eq!(response.status(), StatusCode::CONFLICT);
+                let bytes = axum::body::to_bytes(response.into_body(), 65536)
+                    .await
+                    .unwrap();
+                let reason = String::from_utf8_lossy(&bytes);
+                assert!(
+                    reason.contains("ended") || reason.contains("unavailable"),
+                    "{reason}"
+                );
+            }
+        }
+        let (status, pending) = request(Some(fresh)).await;
+        assert_eq!(status, StatusCode::OK, "{pending}");
+        assert_eq!(pending["startId"], third);
+        assert!(pending["login"]["loginId"].is_string());
+        if replacing {
+            let response = tokio::time::timeout(std::time::Duration::from_secs(2), &mut waiting)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::CONFLICT);
+            let bytes = axum::body::to_bytes(response.into_body(), 65536)
+                .await
+                .unwrap();
+            assert!(!bytes.is_empty());
+        }
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(2), first_start)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(ended.0, StatusCode::CONFLICT);
+        assert_eq!(spawns.load(Ordering::SeqCst), 2);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        login_gate.add_permits(1);
+        let (_, current) = request(None).await;
+        assert_eq!(current["startId"], third);
+        assert_eq!(current["login"]["loginId"], pending["login"]["loginId"]);
+        let (status, canceled) = request(Some(
+            json!({"action":"cancel","startId":third,"loginId":pending["login"]["loginId"]}),
+        ))
+        .await;
+        assert_eq!(status, StatusCode::OK, "{canceled}");
+        assert!(canceled["login"].is_null());
+        for server in servers.lock().drain(..) {
+            server.abort();
+        }
+        return;
+    }
     let (left, right) = if refuse_wake {
         let retried = request(Some(body)).await;
         (retried.clone(), retried)
