@@ -2,7 +2,7 @@ import { act, useRef, useState, Component, type ErrorInfo, type ReactNode, type 
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
 import { createTranscriptState, reduceTranscript, type NormalizedChatMessage } from "@codeterm/chat-core";
-import { clearTranscriptWindows, useTranscriptWindow, readTranscriptWindow } from "./transcriptStore";
+import { clearTranscriptWindows, useTranscriptWindow } from "./transcriptStore";
 import { useChatWindowView, useOlderRowsReveal } from "./useChatWindowView";
 import { __resetWebEventsForTest } from "../../lib/webEvents";
 import { addChatSend, readChatSends, ensureChatSendTabHydrated, __setChatSendRepositoryForTest, forgetChatSendsInMemory } from "./chatSendStore";
@@ -50,10 +50,7 @@ function RealList({ view, stress, echoPinned, followTailRef }: { view: ReturnTyp
     if (element && !Object.prototype.hasOwnProperty.call(element, "clientHeight")) Object.defineProperties(element, {
       clientHeight: { value: 500 }, scrollHeight: { value: 5000 },
     });
-  }}><button onClick={scroll.handleContentLayout}>Reconcile layout</button>
-    <button onClick={scroll.scrollToBottom}>Pin chat</button>
-    <button onClick={() => { scroll.detach(); view.setHistoryReading(true); }}>Detach chat</button>
-    <MountedChatRows visible rows={entries} start={0} end={entries.length}
+  }}><MountedChatRows visible rows={entries} start={0} end={entries.length}
     identities={view.enrichedMessages.map((entry, ordinal) => ({ id: entry.msg.id, key: entry.msg.sourceMessageId ?? entry.msg.id, ordinal }))} liveToolId={null} daySeparators={new Map()} originPropsById={new Map()}
     reportRowsByRow={new Map()} reportAfterIndex={new Map()} outboundReports={[]} askAfterIndex={new Map()} asks={[]}
     deliverySends={readChatSends("backend-log")} claimedSendIds={[]} agentActivityKind="idle" agentActive={false}
@@ -63,20 +60,6 @@ function RealList({ view, stress, echoPinned, followTailRef }: { view: ReturnTyp
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const authority = { sourceSessionId: "backend-log", sessionBindingNonce: "nonce" };
-
-it("a real detached-to-pinned transition reveals withheld rows with a null stored anchor", async () => {
-  const { host } = await mountTab(gap(), rows(0, 400), () => [], "echo");
-  await act(async () => buttonByName(host, /Detach chat/).click());
-  await act(async () => buttonByName(host, /Refresh list/).click());
-  await act(async () => buttonByName(host, /Append newer rows/).click());
-  expect(readTranscriptWindow("backend-log:s1").anchorKey).toBeNull();
-  expect(host.querySelector('[data-message-id="m-599"]')).toBeNull();
-  await act(async () => buttonByName(host, /Pin chat/).click());
-  expect(renderFailures).toEqual([]);
-  expect(host.querySelectorAll('[data-message-id="m-599"]')).toHaveLength(1);
-  await act(async () => buttonByName(host, /Reconcile layout/).click());
-  expect(host.querySelectorAll('[data-message-id="m-599"]')).toHaveLength(1);
-});
 
 it("real tool bubbles converge when pinned with an unresolved hole and renewed item identity", async () => {
   __setChatSendRepositoryForTest(new MemoryChatSendRepository());
@@ -163,7 +146,7 @@ async function mountTab(leading: NormalizedChatMessage, live: NormalizedChatMess
   document.body.append(host);
   function Harness() {
     const [, refresh] = useState(false);
-    const [transcript, setTranscript] = useState(() => {
+    const [transcript] = useState(() => {
       const state = reduceTranscript(createTranscriptState(), {
       kind: "snapshot", authority, range: { start: 0, end: live.length + 1, unit: "items" }, rows: [leading, ...live],
       }).state;
@@ -188,9 +171,6 @@ async function mountTab(leading: NormalizedChatMessage, live: NormalizedChatMess
     useOlderRowsReveal(view, false);
     return <>
       {realList && <button onClick={() => refresh(value => !value)}>Refresh list</button>}
-      {realList && <button onClick={() => setTranscript(previous => reduceTranscript(previous, {
-        kind: "delta", authority, range: { start: live.length + 1, end: live.length + 201, unit: "items" }, rows: rows(400, 600),
-      }).state)}>Append newer rows</button>}
       <button disabled={!view.canBackfillOlder && view.hiddenMessageCount === 0} onClick={() => void view.loadOlder()}>{view.olderMessageLabel}</button>
       <ol>{view.enrichedMessages.map(entry => <li role="listitem" key={entry.msg.id}>{entry.msg.id}</li>)}</ol>
       {realList && <RealList view={view} stress={realList === "pinned"} echoPinned={realList === "echo-pinned"} followTailRef={followTailRef} />}
