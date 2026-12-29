@@ -7,6 +7,8 @@ use crate::service::ServiceContext;
 use codeterm_plugin::agent_runtime::*;
 use std::sync::Arc;
 
+#[path = "apply/auth.rs"]
+mod auth;
 #[path = "apply/origin.rs"]
 mod origin;
 #[path = "apply/withdrawal.rs"]
@@ -522,13 +524,7 @@ fn apply(
     let mut mux_changed = false;
     match event {
         RuntimeEvent::AuthenticationDeclared { authentication } => {
-            use codeterm_plugin::agent_runtime::RuntimeAuthenticationState;
-            *session.auth.lock() = match authentication.state {
-                RuntimeAuthenticationState::Authenticated => RuntimeAuthState::SignedIn,
-                RuntimeAuthenticationState::NeedsAuth => RuntimeAuthState::SignedOut,
-                _ => RuntimeAuthState::Unknown,
-            };
-            engine::publish(svc, &context.tab_id, session);
+            auth::declared(svc, session, &context, &authentication);
             mux_changed = true;
         }
         RuntimeEvent::Notice { thread_id, message } if owned(&thread_id) => {
@@ -547,73 +543,7 @@ fn apply(
             detail,
             ..
         } => {
-            super::super::projections::billing(svc, session, billing_mode.unwrap_or_default(), at);
-            let authority = super::super::login::parse_runtime_auth_authority(
-                svc,
-                session,
-                &state,
-                billing_mode,
-                detail.as_deref(),
-            );
-            let authority_changed = {
-                let mut login = session.login.lock();
-                let changed = login.auth_authority != authority;
-                if let Some(authority) = authority.as_ref() {
-                    super::super::login::account::observe(&mut login, authority);
-                    login.auth_authority_seq = login.auth_authority_seq.saturating_add(1);
-                }
-                if authority.is_some() {
-                    if let Some(check) = super::super::login::shareable_check(detail.as_deref()) {
-                        login.shared_check = Some(check);
-                    }
-                }
-                login.auth_authority = authority;
-                changed
-            };
-            let previous = std::mem::replace(&mut *session.auth.lock(), state.clone());
-            let loaded = session
-                .thread_loaded
-                .load(std::sync::atomic::Ordering::Acquire);
-            if super::super::provider_commands::models_may_differ(
-                &previous,
-                &state,
-                authority_changed,
-                loaded,
-            ) {
-                super::super::provider_commands::refresh_models(svc, session);
-            }
-            if matches!(state, RuntimeAuthState::SignedIn)
-                && matches!(previous, RuntimeAuthState::SignedOut)
-            {
-                if session
-                    .thread_loaded
-                    .load(std::sync::atomic::Ordering::Acquire)
-                {
-                    if let Some(thread) = &context.thread_id {
-                        session.state.lock().load(epoch, thread);
-                    }
-                } else {
-                    session.state.lock().phase = RuntimePhase::Loading;
-                }
-                engine::publish(svc, &context.tab_id, session);
-                mux_changed = true;
-            } else if authority_changed && !matches!(state, RuntimeAuthState::SignedOut) {
-                engine::publish(svc, &context.tab_id, session);
-                mux_changed = true;
-            }
-            if matches!(state, RuntimeAuthState::SignedOut) {
-                log::debug!(
-                    "[runtime-auth] tab={} sign-in pending (authority_present={})",
-                    context.tab_id,
-                    session.login.lock().auth_authority.is_some()
-                );
-                session
-                    .state
-                    .lock()
-                    .degrade(epoch, &RuntimeFailure::SignInRequired);
-                engine::publish(svc, &context.tab_id, session);
-                mux_changed = true;
-            }
+            mux_changed |= auth::native(svc, session, &context, at, state, billing_mode, detail);
         }
         RuntimeEvent::ItemUpdated {
             thread_id,

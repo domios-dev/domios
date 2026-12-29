@@ -115,7 +115,17 @@ fn source(svc: &ServiceContext, tab: &str) -> Option<Arc<Session>> {
         .lock()
         .get(&key)
         .and_then(Source::upgrade);
-    saved.filter(|session| current_runtime(svc, session))
+    saved.filter(|session| current_runtime(svc, session) && same_namespace(svc, tab, session))
+}
+
+fn same_namespace(svc: &ServiceContext, tab: &str, session: &Session) -> bool {
+    let owner = session.context.lock().tab_id.clone();
+    let mux = svc.mux.read();
+    mux.get_tab(tab)
+        .zip(mux.get_tab(&owner))
+        .is_some_and(|(viewer, source)| {
+            viewer.restorable_launch.account_namespace == source.restorable_launch.account_namespace
+        })
 }
 
 fn current_runtime(svc: &ServiceContext, session: &Arc<Session>) -> bool {
@@ -145,7 +155,8 @@ pub(super) fn observe(svc: &ServiceContext, session: &Arc<Session>) {
 fn payload(svc: &ServiceContext, tab: &str, session: &Session) -> Option<Value> {
     let (provider, account) = scope(svc, tab)?;
     let live_account = session.account.lock().clone();
-    if session.provider != provider || live_account != account {
+    if session.provider != provider || live_account != account || !same_namespace(svc, tab, session)
+    {
         return None;
     }
     let sources = accounts(svc).sources.lock();
@@ -161,7 +172,12 @@ fn payload(svc: &ServiceContext, tab: &str, session: &Session) -> Option<Value> 
         return None;
     }
     let binding = view_binding(svc, tab, session)?;
-    let auth = session.auth.lock().clone();
+    let own = session.context.lock().tab_id == tab;
+    let auth = if own {
+        session.auth.lock().clone()
+    } else {
+        RuntimeAuthState::Unknown
+    };
     let ended = process_ended(session);
     let state = session.login.lock();
     let (mut login, mut submission) = (
@@ -342,9 +358,10 @@ pub(in crate::service::agent_runtime) fn publish_views(svc: &ServiceContext, own
     let Some(session) = engine::for_tab(owner) else {
         return;
     };
+    let known_positive = *session.auth.lock() == RuntimeAuthState::SignedIn;
     let mut signature = {
         let state = session.login.lock();
-        if state.login.is_none() {
+        if state.login.is_none() && !known_positive {
             return;
         }
         json!({"login":super::project(state.login.as_ref(), now_ms()),"codeSubmission":state.code_submission})
@@ -376,9 +393,14 @@ pub(in crate::service::agent_runtime) fn publish_views(svc: &ServiceContext, own
     }
     let tabs = {
         let mux = svc.mux.read();
+        let Some(owner_tab) = mux.get_tab(owner) else {
+            return;
+        };
+        let namespace = &owner_tab.restorable_launch.account_namespace;
         mux.all_tabs()
             .filter(|target| {
                 target.id != owner
+                    && &target.restorable_launch.account_namespace == namespace
                     && target.agent_type.as_deref() == Some(key.0.as_str())
                     && target
                         .restorable_launch
@@ -948,7 +970,16 @@ async fn operate(
             error: None,
         });
     }
-    let result = Box::pin(operate_native_local(svc, tab, request)).await;
+    let checked = if starting {
+        super::required::check_before_start(svc, tab, &session, &request).await
+    } else {
+        Ok(false)
+    };
+    let result = match checked {
+        Ok(true) => return show(svc, tab).ok_or_else(|| "Sign-in runtime unavailable".into()),
+        Ok(false) => Box::pin(operate_native_local(svc, tab, request)).await,
+        Err(reason) => Err(reason),
+    };
     if let Err(reason) = result.as_ref() {
         let current = gate_is_current(svc, &key.0, &key.1, &gate);
         if starting && current && !session.gate.is_closed() {

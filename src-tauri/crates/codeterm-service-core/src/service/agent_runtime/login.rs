@@ -24,6 +24,7 @@ pub(super) use failure::record_exit as record_login_exit;
 mod identity;
 mod publication;
 mod relay;
+pub(in crate::service::agent_runtime) mod required;
 mod starts;
 mod view;
 pub(crate) use account_context::OpenedContext;

@@ -211,7 +211,14 @@ async fn exercise_sleeping(
         let (_, starting) = request(None).await;
         assert_eq!(starting["startId"], second);
         assert_eq!(starting["login"]["status"], "pending");
-        assert!(starting["login"]["loginId"].is_null());
+        if declared {
+            assert!(starting["login"]["loginId"].is_string());
+            assert!(starting["login"]["codeInput"].is_null());
+            let id = format!(":{}", starting["login"]["loginId"]);
+            assert!(wire.lock().iter().any(|call| call.ends_with(&id)));
+        } else {
+            assert!(starting["login"]["loginId"].is_null());
+        }
         if matches!(escape, Escape::Disconnect | Escape::Revoke) {
             if matches!(escape, Escape::Disconnect) {
                 first_start.abort();
@@ -492,13 +499,8 @@ async fn exercise_cold_peer_send() {
         engine::test_support::runtime_fixture_for_login(RUNTIME_FIXTURE_SOURCE, false);
     fixture.install_seeded_storage_desk();
     engine::stop(&fixture.service, &tab).await.unwrap();
-    fixture
-        .service
-        .mux
-        .write()
-        .get_tab_mut(&tab)
-        .unwrap()
-        .frozen = true;
+    assert!(engine::for_tab(&tab).is_none());
+    assert!(!fixture.service.mux.read().get_tab(&tab).unwrap().frozen);
     let stack = engine::stack_budget::Observation::install(&tab);
     let writes = Arc::new(parking_lot::Mutex::new(Vec::new()));
     let captured = writes.clone();
@@ -521,7 +523,14 @@ async fn exercise_cold_peer_send() {
                         request["params"]["input"]["text"].clone(),
                     ));
                 }
-                let reply = json!({"id":request["id"],"result":{"turnId":"cold-peer-turn"}});
+                let result = match request["method"].as_str().unwrap() {
+                    "fixture/initialize" => json!({}),
+                    "fixture/resume" => json!({"threadId":request["params"]["threadId"]}),
+                    "fixture/history" => json!({"items":[],"openItems":[]}),
+                    "fixture/submit" => json!({"turnId":"cold-peer-turn"}),
+                    method => panic!("Unexpected cold-send request: {method}"),
+                };
+                let reply = json!({"id":request["id"],"result":result});
                 if peer
                     .get_mut()
                     .write_all(format!("{reply}\n").as_bytes())
