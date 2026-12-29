@@ -14,7 +14,7 @@ interface SettingsMenuProps {
   onToggleAnalytics?: () => void;
   overflowActions?: DropdownMenuEntry[];
   triggerRef?: Ref<HTMLButtonElement>;
-  /** Sits between the gear and the update control, e.g. the account circle. */
+  /** Sits after the gear, e.g. the account circle. */
   afterGear?: ReactNode;
 }
 
@@ -104,8 +104,8 @@ export function SettingsMenu({ onOpenSection, onOpenStore, onToggleAnalytics, af
   );
 
   return <div className="flex items-center gap-1">
+    {onOpenSection && <UpdateTray />}
     {gear(`${UI_TRAY_BTN} ${open ? "bg-[var(--ct-hover)] text-[var(--ct-fg)]" : ""}`)}
     {afterGear}
-    {onOpenSection && <UpdateTray />}
   </div>;
 }
