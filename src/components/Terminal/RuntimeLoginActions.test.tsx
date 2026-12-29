@@ -759,17 +759,18 @@ it("keeps restart and cancel reachable through checking and failure without dupl
     expect(host.textContent).not.toContain("opaque failure");
     for (const [index, phase] of (["loaded", "unloaded"] as const).entries()) {
       const idle: AgentRuntimeState = { ...pending, state: phase, login: null, codeSubmission: null,
-        loginCodeInput: false, loginTerminal: true,
+        loginCodeInput: false, loginTerminal: true, loginMethods: ["browser"],
         loginIdentity: { ...pending.loginIdentity!, revision: 4 + index, loginId: null } };
       daemon.read.mockResolvedValue(signinReply(idle));
       bridge.invoke.mockReset().mockResolvedValue(signinReply(idle));
       await act(async () => root.render(<RuntimeLoginActions key={phase} tabId="mesh:peer/owned" state={idle} />));
-      const restart = Array.from(host.querySelectorAll("button")).filter(button => button.textContent === "Start again");
-      expect(restart).toHaveLength(1);
-      expect(restart[0].disabled).toBe(false);
-      await act(async () => restart[0].click());
+      expect(Array.from(host.querySelectorAll("button")).filter(button => button.textContent === "Start again")).toHaveLength(0);
+      const signIn = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "Sign in")!;
+      expect(signIn.disabled).toBe(false);
+      await act(async () => signIn.click());
       expect(bridge.invoke).toHaveBeenCalledTimes(1);
-      expect(bridge.invoke.mock.calls[0][1].request).toEqual(expect.objectContaining({ action: "replace", ownerConfirmed: true }));
+      expect(bridge.invoke.mock.calls[0][1].request).toEqual(expect.objectContaining({ method: "browser" }));
+      expect(bridge.invoke.mock.calls[0][1].request.action).toBeUndefined();
     }
   } finally { await act(async () => root.unmount()); }
 });

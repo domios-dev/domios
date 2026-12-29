@@ -47,7 +47,8 @@ export function RecoveryNotice(props: RecoveryNoticeProps) {
   const signIn = hosted && cause === "auth";
   if (dock && (signIn ? dock.authId !== id : dock.shownId !== id)) return null;
   const indicator = props.presentation === "card" ? props.body : <RecoveryIndicator {...props} bodyOpen={signIn || props.bodyOpen} />;
-  if (hosted) return <ChatStatusContent signIn={signIn} label={props.title} attention={props.needsAttention}>{indicator}</ChatStatusContent>;
+  if (hosted) return <ChatStatusContent signIn={signIn} signInCard={signIn && props.presentation === "card"}
+    label={props.title} attention={props.needsAttention}>{indicator}</ChatStatusContent>;
   return dock?.slot ? createPortal(indicator, dock.slot) : indicator;
 }
 

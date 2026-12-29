@@ -6,7 +6,7 @@ import { runtimeAccountChange, runtimeAccountMode, runtimeAuthBlockedAfterSignIn
 import { spawnAiHelper, withAiHelperContext } from "../../lib/aiHelperSpawn";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { useAiHelperLaunch } from "../../lib/useAiHelperLaunch";
-import { CredentialOwnerRecovery } from "./CredentialOwnerRecovery";
+import { credentialOwnerFailure, CredentialOwnerRecovery } from "./CredentialOwnerRecovery";
 import { openNeighborPage } from "../Neighbors/neighborFocus";
 import { RecoveryNotice, type RecoveryAction } from "./recovery/RecoveryNotice";
 import { t } from "../../i18n";
@@ -302,6 +302,7 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
   const checking = activeCodeStatus === "submitted" || activeCodeStatus === "accepted" || activeCodeStatus === "completed";
   const codeAvailable = Boolean(checked && pending && (login.codeInput || state.loginCodeInput));
   const codeSupported = Boolean(login?.codeInput || state.loginCodeInput);
+  const activeFooter = attemptCouldExist || hasPendingAttempt || keyEntry || failed && Boolean(login?.loginId || loginFailure?.startId);
   const description = expired || loginFailure?.kind === "expired" ? t("This sign-in expired. Start again.")
     : failed && loginFailure?.kind === "closing" ? t("The previous sign-in is still closing. Try again.")
     : failed && loginFailure?.kind === "cleanup" ? t("The previous agent still has a process running. Restart this tab, then sign in again.")
@@ -328,9 +329,13 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
       }
     })();
   };
+  const hasDetails = Boolean(failure && !/https?:\/\//i.test(failure) || login?.instructions || state.requiredSecrets?.length
+    || !credentialRecovery && login?.loginId && credentialOwnerFailure(login.error));
+  const hasAlternatives = hasDetails || Boolean(!failed && (customActions || !pending && !credentialRecovery
+    || pending && (login.url || state.loginChoices?.some(choice => choice.id !== login.choice))) || !activeFooter && onCancel);
   const alternatives = <>
-    {customActions}
-    {!pending && !credentialRecovery && <>
+    {!failed && customActions}
+    {!failed && !pending && !credentialRecovery && <>
       {state.authentication?.methods.map(entry => {
         const needsKey = entry.input === "apiKey" || Boolean(state.apiKeyMethods?.includes(entry.id));
         const takesKey = !remote && needsKey;
@@ -355,11 +360,12 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
     {pending && login.url && <button className={quiet} type="button" disabled={busy || sentLogin === login.loginId}
       onClick={() => { void operate({ action: "notify" }).then(sent => { if (sent) setSentLogin(login.loginId); }); }}>
       {sentLogin === login.loginId ? t("Notification requested") : t("Send to my phone")}</button>}
-    {!pending && !credentialRecovery && <>
+    {!failed && !pending && !credentialRecovery && <>
       {onCheck && <button className={quiet} type="button" disabled={busy}
         onClick={state.loginChoices?.length ? () => { void operate({ action: "check" }); } : onCheck}>{t("Already signed in?")}</button>}
       <button className={quiet} type="button" disabled={helper.launching} onClick={askGeneral}>{helper.launching ? t("Opening…") : t("Ask the General agent")}</button>
     </>}
+    {!activeFooter && onCancel && <button className={quiet} type="button" onClick={cancel}>{t("Cancel")}</button>}
     {!credentialRecovery && <CredentialOwnerRecovery key={login?.loginId} tabId={tabId} providerId={providerId} loginId={login?.loginId}
       error={login?.error} busy={busy} onRecover={async () => {
         if (!await operate({ action: "backupCredentials", ownerConfirmed: true })) throw new Error("The saved sign-in could not be backed up. Check the sign-in error and try again.");
@@ -380,9 +386,10 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
     <input type="password" aria-label={t("API key")} autoComplete="off" spellCheck={false} placeholder={t("Paste your API key")}
       value={apiKey} onChange={event => setApiKey(event.target.value)} />
     <button className="ct-runtime-sign-in__primary" type="submit" disabled={busy || !apiKey.trim()}>{t("Sign in")}</button>
-  </form> : pending && login.userCode ? <div className="ct-runtime-sign-in__code-row">
+  </form> : pending && (login.userCode || login.method === "device") ? <div className="ct-runtime-sign-in__code-row">
     <output aria-label={t("Device code")} className="select-all font-mono">{login.userCode}</output>
-    <button type="button" aria-label={t("Copy device code")} onClick={() => {
+    <button type="button" aria-label={t("Copy device code")} disabled={!checked || !login.userCode} onClick={() => {
+      if (!checked || !login.userCode) return;
       const copyingFor = identity;
       void navigator.clipboard.writeText(login.userCode!).then(() => {
         if (copyingFor === currentIdentity()) { setCopied(true); setCodeCopyFailed(false); }
@@ -407,11 +414,10 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
     <button type="submit" className="ct-runtime-sign-in__primary" aria-label={t("Submit code")}
       disabled={!codeAvailable || busy || codeLocked || !code.trim()}>{checking ? t("Checking…", undefined, "runtime-sign-in") : t("Check code")}</button>
   </form>;
-  const mainAction = failed ? <button className="ct-runtime-sign-in__primary" type="button" onClick={restart}>{t("Start again")}</button>
+  const mainAction = keyEntry ? null : failed ? <button className="ct-runtime-sign-in__primary" type="button" onClick={restart}>{t("Start again")}</button>
     : pending || restoring ? login?.url ? <a href={login.url} target="_blank" rel="noopener noreferrer" aria-label={t("Open sign-in page")}
       className="ct-runtime-sign-in__primary" onClick={event => { event.preventDefault(); void nativeBridge.openUrl(login.url!); }}>{t("Open sign-in page")}</a>
       : <button className="ct-runtime-sign-in__primary" type="button" disabled>{t("Waiting for sign-in")}</button>
-    : keyEntry ? <span />
     : customActions ? undefined : <button className="ct-runtime-sign-in__primary" type="button"
       disabled={busy || !(start || !remote && (state.loginTerminal || methods.includes("apiKey") || keyStart))}
       onClick={() => {
@@ -423,21 +429,21 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
       }}>{t("Sign in")}</button>;
 
   if (runtimeSignedIn(state)) return null;
-  const card = <RuntimeSignInCard title={title} description={description} open={Boolean((pending || restoring) && !failed || keyEntry)}
+  const card = <RuntimeSignInCard title={title} description={description} open={Boolean(keyEntry || (pending || restoring) && !failed && (codeSupported || login?.userCode || login?.method === "device"))}
     testId="chat-sign-in" mainAction={mainAction}
     copyAction={(pending || restoring) && !failed ? login?.url
-      ? <button type="button" onClick={copyLink}>{linkCopied ? t("Copied") : t("Copy link")}</button> : <span aria-hidden="true" /> : undefined}
+      ? <button type="button" onClick={copyLink}>{linkCopied ? t("Copied") : t("Copy link")}</button> : undefined : undefined}
     codeLabel={keyEntry ? t("API key") : login?.userCode ? t("Enter this code on the sign-in page")
       : codeSupported ? t("Code from the sign-in page") : t("Sign-in code", undefined, "runtime-sign-in")}
-    codeRow={codeRow} hint={pending || restoring ? t("You can leave this screen, the sign-in stays open.") : undefined}
-    footer={<>
-      {!failed && (!keyEntry || attemptCouldExist) ? <button type="button" onClick={restart}>{t("Start again")}</button> : <span aria-hidden="true" />}
-      {attemptCouldExist || failed || keyEntry || onCancel ? <button type="button" onClick={() => {
+    codeRow={codeRow} hint={!failed && (pending || restoring) ? t("You can leave this screen, the sign-in stays open.") : undefined}
+    footer={activeFooter ? <>
+      {!failed && (attemptCouldExist || hasPendingAttempt) ? <button type="button" onClick={restart}>{t("Start again")}</button> : <span aria-hidden="true" />}
+      <button type="button" onClick={() => {
         if (keyEntry && !attemptCouldExist) { setApiKey(""); setKeyEntry(false); setKeyMethod(undefined); }
         else cancel();
-      }}>{t("Cancel")}</button> : <span aria-hidden="true" />}
-    </>}
-    alternatives={alternatives}
+      }}>{t("Cancel")}</button>
+    </> : undefined}
+    alternatives={hasAlternatives ? alternatives : undefined} alternativesLabel={failed ? t("Details") : undefined}
     question={pending && replacement ? {
       description: t("Replace the open sign-in?"),
       primary: <button type="button" className="ct-runtime-sign-in__primary" disabled={busy} onClick={() => {

@@ -4,7 +4,7 @@ import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { useRuntimeStatusPopover } from "./useRuntimeStatusPopover";
 
 export function RuntimeSignInCard({ title, description, open, mainAction, copyAction, codeLabel, codeRow, hint, footer,
-  alternatives, question, testId }: {
+  alternatives, alternativesLabel = t("Other ways"), question, testId }: {
   title: string;
   description: string;
   open: boolean;
@@ -15,6 +15,7 @@ export function RuntimeSignInCard({ title, description, open, mainAction, copyAc
   hint?: string;
   footer: ReactNode;
   alternatives?: ReactNode;
+  alternativesLabel?: string;
   question?: { description: string; primary: ReactNode; secondary: ReactNode };
   testId?: string;
 }) {
@@ -30,21 +31,21 @@ export function RuntimeSignInCard({ title, description, open, mainAction, copyAc
   return <section role="group" aria-label={title} className="ct-runtime-sign-in" data-open={open || undefined} data-testid={testId}>
       <h3 className="ct-runtime-sign-in__title" title={title}>{title}</h3>
       <p className="ct-runtime-sign-in__description" role="status" aria-live="polite">{question?.description ?? description}</p>
-      <div ref={mainRef} className="ct-runtime-sign-in__main" data-copy={Boolean(copyAction || question) || undefined}
+      {(mainAction !== null || question) && <div ref={mainRef} className="ct-runtime-sign-in__main" data-copy={Boolean(copyAction || question) || undefined}
         role={answering ? "group" : undefined} aria-label={question?.description}>
         {question ? <>{question.primary}{question.secondary}</> : <>{mainAction ?? <button type="button" className="ct-runtime-sign-in__primary"
           aria-haspopup="dialog" aria-expanded={otherWays} onClick={toggle}>{t("Sign in")}</button>}{copyAction}</>}
-      </div>
+      </div>}
       {open && <div className="ct-runtime-sign-in__code" inert={answering || undefined} aria-hidden={answering || undefined}>
         <span className="ct-runtime-sign-in__code-label">{codeLabel}</span>
         {codeRow}
       </div>}
       {alternatives && <button type="button" className="ct-runtime-sign-in__other-trigger" ref={triggerRef}
-        disabled={answering} aria-haspopup="dialog" aria-expanded={otherWays} onClick={toggle}>{t("Other ways")}</button>}
-      <p className="ct-runtime-sign-in__hint">{hint}</p>
-      <div className="ct-runtime-sign-in__footer">{footer}</div>
+        disabled={answering} aria-haspopup="dialog" aria-expanded={otherWays} onClick={toggle}>{alternativesLabel}</button>}
+      {hint && <p className="ct-runtime-sign-in__hint">{hint}</p>}
+      {footer && <div className="ct-runtime-sign-in__footer">{footer}</div>}
     <AnchoredPopover open={otherWays} anchor={triggerRef} placement="top-start" margin={12} width={280} onClose={close}>
-      <div ref={popoverRef} role="dialog" aria-label={t("Other ways")} tabIndex={-1}
+      <div ref={popoverRef} role="dialog" aria-label={alternativesLabel} tabIndex={-1}
         className="ct-menu ct-runtime-sign-in__alternatives" onClick={event => {
           if (event.target instanceof Element && event.target.closest("button:not(:disabled)")) close();
         }}>{alternatives}</div>
