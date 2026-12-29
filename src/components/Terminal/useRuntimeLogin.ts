@@ -12,6 +12,8 @@ export type CodeSubmissionUiState = {
   reason?: string;
 };
 
+export type RuntimeLoginOperationGuard = <T>(apply: () => T | Promise<T>, discard: (unavailable: boolean) => T | Promise<T>) => Promise<T>;
+
 export type RuntimeLoginReply = {
   failure?: {loginId?:string|null;startId?:string|null;reason:string;error?:string;kind?:"closing"|"cleanup"|"expired"|null}|null;
   startId?: string | null;
@@ -85,6 +87,7 @@ export function useRuntimeLogin(
   tabId:string, providerId?:string, state?:AgentRuntimeState,
   onResult?:(reply:RuntimeLoginReply)=>void, currentIdentity?:()=>string,
   failedAttempt?:RuntimeLoginReply["failure"],
+  beginOperation?:()=>RuntimeLoginOperationGuard,
 ) {
   const identity = loginIdentityKey(state);
   const attempt = loginAttemptKey(state);
@@ -126,6 +129,7 @@ export function useRuntimeLogin(
   },[attempt,startKey,controlKey,state?.startId]);
   useEffect(()=>{setError(null);},[state?.login?.loginId]);
   async function operate(request:{action?:string;method?:string;methodId?:string;apiKey?:string;account?:string;code?:string;ownerConfirmed?:boolean}, typedFor?:string) {
+    const finish: RuntimeLoginOperationGuard = beginOperation?.() ?? (async apply => apply());
     const control=request.action==="cancel" || request.action==="replace";
     const isCode=request.action==="code";
     const isConfirmBilling=request.action==="confirm_billing";
@@ -160,6 +164,14 @@ export function useRuntimeLogin(
           && (!localStart.current || localStart.current.id===targetStart)
           && (activeIdentity()===identity || !latest.current.loginId || latest.current.startId===targetStart || latest.current.loginId===loginId)
         : activeIdentity()===identity);
+    const discard = (unavailable: boolean) => {
+      if (current.current && gates.current.get(key)?.token === token) {
+        gates.current.delete(key);
+        if (localStart.current?.id === startId) localStart.current = null;
+        if (unavailable) setError(runtimeLoginErrorMessage(undefined));
+      }
+      return false;
+    };
     setWorking({attempt,key,token});setError(null);
     if(isCode && loginId){submitted.current.add(attempt);setCodeState({loginId,status:"submitted"});}
     try{
@@ -168,43 +180,47 @@ export function useRuntimeLogin(
         ...(startId?{startId}:{}),...(request.action==="replace" && targetStart?{replacesStartId:targetStart}:{}),
         ...(binding?{binding}:{}),...(request.action && loginId?{loginId}:{})}});
       const result=await (control ? replacementDeadline(call) : call);
-      if(owns() && isCode && loginId){
-        const secret=request.code;
-        const sanitize=(text?:string)=>text && secret?text.replaceAll(secret,"<redacted>"):text;
-        if(result.outcome==="uncertain")setCodeState({loginId,status:"uncertain",reason:sanitize(result.reason) ?? UNCERTAIN_CODE_REASON});
-        else if(result.outcome==="completed" || result.login?.status==="completed")setCodeState({loginId,status:"completed"});
-        else if(result.outcome==="refused"){
-          const reason=sanitize(result.reason) ?? "Sign-in code refused.";
-          submitted.current.delete(attempt);setCodeState({loginId,status:"refused",reason});setError(reason);onResult?.(result);return false;
-        }else setCodeState({loginId,status:"accepted"});
-      }
-      const accepted=owns();
-      if(accepted && request.action==="cancel" && localStart.current?.id===targetStart)localStart.current=null;
-      if(accepted && starting) {
-        const canonical=result.startId ?? result.state?.startId;
-        const pending=result.login?.status==="pending" || result.state?.login?.status==="pending";
-        localStart.current=pending?{id:canonical ?? startId!,scope,previous:state?.startId,previousLoginId:loginId}:null;
-      }
-      if(accepted)onResult?.(result);
-      if(accepted && !request.action && (request.method==="browser" || request.methodId) && result.login?.url && !tabId.startsWith("mesh:"))await nativeBridge.openUrl(result.login.url);
-      return accepted;
-    }catch(failure){
-      if(owns()){
-        if(request.action==="cancel" && endedBeforeRegistration(failure,targetStart)) {
-          if(localStart.current?.id===targetStart)localStart.current=null;
-          setError(null);
-          return true;
+      return await finish(async () => {
+        if(owns() && isCode && loginId){
+          const secret=request.code;
+          const sanitize=(text?:string)=>text && secret?text.replaceAll(secret,"<redacted>"):text;
+          if(result.outcome==="uncertain")setCodeState({loginId,status:"uncertain",reason:sanitize(result.reason) ?? UNCERTAIN_CODE_REASON});
+          else if(result.outcome==="completed" || result.login?.status==="completed")setCodeState({loginId,status:"completed"});
+          else if(result.outcome==="refused"){
+            const reason=sanitize(result.reason) ?? "Sign-in code refused.";
+            submitted.current.delete(attempt);setCodeState({loginId,status:"refused",reason});setError(reason);onResult?.(result);return false;
+          }else setCodeState({loginId,status:"accepted"});
         }
-        const secret=request.apiKey ?? request.code;
-        const message=runtimeLoginErrorMessage(failure,request.action);
-        const safe=secret?message.replaceAll(secret,"<redacted>"):message;
-        if(isCode && loginId){
-          if(isProvenPreWriteRefusal(failure)){
-            submitted.current.delete(attempt);setCodeState({loginId,status:"refused",reason:safe});setError(safe);
-          }else setCodeState({loginId,status:"uncertain",reason:UNCERTAIN_CODE_REASON});
-        }else setError(safe);
-      }
-      return false;
+        const accepted=owns();
+        if(accepted && request.action==="cancel" && localStart.current?.id===targetStart)localStart.current=null;
+        if(accepted && starting) {
+          const canonical=result.startId ?? result.state?.startId;
+          const pending=result.login?.status==="pending" || result.state?.login?.status==="pending";
+          localStart.current=pending?{id:canonical ?? startId!,scope,previous:state?.startId,previousLoginId:loginId}:null;
+        }
+        if(accepted)onResult?.(result);
+        if(accepted && !request.action && (request.method==="browser" || request.methodId) && result.login?.url && !tabId.startsWith("mesh:"))await nativeBridge.openUrl(result.login.url);
+        return accepted;
+      }, discard);
+    }catch(failure){
+      return await finish(() => {
+        if(owns()){
+          if(request.action==="cancel" && endedBeforeRegistration(failure,targetStart)) {
+            if(localStart.current?.id===targetStart)localStart.current=null;
+            setError(null);
+            return true;
+          }
+          const secret=request.apiKey ?? request.code;
+          const message=runtimeLoginErrorMessage(failure,request.action);
+          const safe=secret?message.replaceAll(secret,"<redacted>"):message;
+          if(isCode && loginId){
+            if(isProvenPreWriteRefusal(failure)){
+              submitted.current.delete(attempt);setCodeState({loginId,status:"refused",reason:safe});setError(safe);
+            }else setCodeState({loginId,status:"uncertain",reason:UNCERTAIN_CODE_REASON});
+          }else setError(safe);
+        }
+        return false;
+      }, discard);
     }finally{
       if(gates.current.get(key)?.token===token)gates.current.delete(key);
       if(current.current)setWorking(previous=>previous?.token===token?null:previous);

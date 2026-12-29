@@ -47,8 +47,9 @@ const reply = (value: AgentRuntimeState): RuntimeLoginReply => ({ state: value, 
   loginIdentity: value.loginIdentity, loginBinding: value.loginBinding, startId: value.startId });
 function deferred() {
   let resolve!: (value: RuntimeLoginReply) => void;
-  const promise = new Promise<RuntimeLoginReply>(finish => { resolve = finish; });
-  return { promise, resolve };
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<RuntimeLoginReply>((finish, fail) => { resolve = finish; reject = fail; });
+  return { promise, resolve, reject };
 }
 function button(host: HTMLElement, label: string) {
   const control = Array.from(host.querySelectorAll("button")).find(item => item.textContent === label);
@@ -147,4 +148,63 @@ it.each(["owned", "mesh:peer/owned"])("same-daemon reconnect preserves the %s at
     expect(owner.read).toHaveBeenCalledTimes(3);
     expect(input.value).toBe("");
   } finally { await act(async () => root.unmount()); }
+});
+
+const delayedReadCases = ["owned", "mesh:peer/owned"].flatMap(tabId =>
+  (["new", "same", "failed"] as const).flatMap(outcome =>
+    (["reply", "error"] as const).map(result => ({tabId, outcome, result}))));
+
+it.each(delayedReadCases)("holds $tabId operation $result until the delayed owner read is $outcome", async ({tabId, outcome, result}) => {
+  const initial = state("old-daemon");
+  const post = deferred(), read = deferred();
+  owner.read.mockResolvedValueOnce(reply(initial)).mockReturnValueOnce(read.promise);
+  bridge.invoke.mockReturnValueOnce(post.promise);
+  if (outcome === "same" && !tabId.startsWith("mesh:")) bridge.openUrl.mockRejectedValueOnce(new Error("Popup blocked"));
+  const host = document.createElement("div"), root = createRoot(host);
+  try {
+    await act(async () => root.render(<RuntimeLoginActions tabId={tabId} state={initial} />));
+    await act(async () => button(host, "Sign in").click());
+    const startId = bridge.invoke.mock.calls[0][1].request.startId;
+    await reconnect(tabId);
+    expect(owner.read).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      if (result === "reply") post.resolve({ ...reply(state("old-daemon", true, 2)), startId });
+      else post.reject(new Error("opaque-old-error"));
+    });
+    expect(host.querySelector('a[aria-label="Open sign-in page"]')).toBeNull();
+    expect(host.textContent).not.toContain("opaque-old-error");
+    expect(host.querySelector('[role="status"]')?.textContent).not.toContain("We couldn't sign you in.");
+    expect(bridge.openUrl).not.toHaveBeenCalled();
+    expect(button(host, "Sign in").disabled).toBe(true);
+    expect(bridge.invoke).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      if (outcome === "failed") read.reject(new Error("owner read unavailable"));
+      else read.resolve(reply(outcome === "new" ? state("new-daemon") : initial));
+    });
+    if (outcome === "same" && result === "reply") {
+      const link = host.querySelector<HTMLAnchorElement>('a[aria-label="Open sign-in page"]');
+      expect(link?.getAttribute("href")).toBe("https://example.test/old-daemon");
+      expect(link?.textContent).toBe("Open sign-in page");
+      expect(host.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')?.disabled).toBe(false);
+      if (!tabId.startsWith("mesh:")) expect(bridge.openUrl).toHaveBeenCalledWith("https://example.test/old-daemon");
+      else expect(bridge.openUrl).not.toHaveBeenCalled();
+    } else {
+      expect(host.querySelector('a[aria-label="Open sign-in page"]')).toBeNull();
+      expect(bridge.openUrl).not.toHaveBeenCalled();
+      const retry = button(host, outcome === "new" ? "Sign in" : "Start again");
+      expect(retry.disabled).toBe(false);
+      if (outcome !== "new") {
+        expect(host.querySelector('[role="status"]')?.textContent).toBe("We couldn't sign you in. Start again.");
+        await act(async () => button(host, "Other ways").click());
+        const details = document.querySelector('[role="dialog"][aria-label="Other ways"]')!;
+        expect(details.textContent).toContain(outcome === "failed" ? "Sign-in failed. Try again." : "opaque-old-error");
+        if (outcome === "failed") expect(details.textContent).not.toContain("opaque-old-error");
+      }
+      bridge.invoke.mockResolvedValueOnce({ ...reply(state(outcome === "new" ? "new-daemon" : "old-daemon", true, 3)) });
+      await act(async () => retry.click());
+      expect(bridge.invoke).toHaveBeenCalledTimes(2);
+      expect(host.querySelector('a[aria-label="Open sign-in page"]')).not.toBeNull();
+    }
+    expect(owner.read).toHaveBeenCalledTimes(2);
+  } finally { await act(async () => { post.resolve({}); read.resolve({}); root.unmount(); }); }
 });

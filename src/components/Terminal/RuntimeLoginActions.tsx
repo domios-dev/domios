@@ -210,7 +210,7 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isActive 
 }
 
 function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck, providerId, variant = "inline", title: customTitle, hint: customHint,actions:customActions,onCancel,onLoginReply,credentialRecovery }: RuntimeLoginActionsProps) {
-  const {state, checked, failure: loginFailure, receive, currentIdentity} = usePendingLoginProjection(tabId, incoming, isActive, onLoginReply);
+  const {state, checked, failure: loginFailure, receive, beginOperation, currentIdentity} = usePendingLoginProjection(tabId, incoming, isActive, onLoginReply);
   const identity = loginIdentityKey(state);
   const attempt = loginAttemptKey(state);
   const [keyEntry, setKeyEntry] = useState(false);
@@ -227,7 +227,7 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
   const [sentLogin, setSentLogin] = useState<string | undefined>();
   const [replacement, setReplacement] = useState<string | null>(null);
   const recoveryIntent = useRef(0);
-  const { busy, error, codeState, operate, hasPendingAttempt } = useRuntimeLogin(tabId, providerId, state, receive, currentIdentity, loginFailure);
+  const { busy, error, codeState, operate, hasPendingAttempt } = useRuntimeLogin(tabId, providerId, state, receive, currentIdentity, loginFailure, beginOperation);
   const helper = useAiHelperLaunch("sign-in-help-failure");
   const remote = tabId.startsWith("mesh:");
   const expired = state.login?.status === "pending" && state.login.expiresAtMs != null && state.login.expiresAtMs <= Date.now();
