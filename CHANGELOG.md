@@ -18,7 +18,8 @@ lives in `git log` with no aggregated narrative.
 
 ### Fixed
 
-- Messages from other agents stand where the agent received them, right above its answer. They could gather in one block at the end of the chat.
+- On the phone, sending a message while the agent works no longer stops the agent.
+- Messages from other agents keep their place above the answer when a chat loads its history again.
 - A chat that keeps refreshing itself no longer takes the whole window down. If a chat cannot be shown, only its own tab says so and offers to reload it, and your unsent text stays.
 
 ## [1.25.4]
