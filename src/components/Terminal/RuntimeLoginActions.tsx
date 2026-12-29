@@ -437,7 +437,7 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
       : codeSupported ? t("Code from the sign-in page") : t("Sign-in code", undefined, "runtime-sign-in")}
     codeRow={codeRow} hint={!failed && (pending || restoring) ? t("You can leave this screen, the sign-in stays open.") : undefined}
     footer={activeFooter ? <>
-      {!failed && (attemptCouldExist || hasPendingAttempt) ? <button type="button" onClick={restart}>{t("Start again")}</button> : <span aria-hidden="true" />}
+      {!failed && (attemptCouldExist || hasPendingAttempt) && <button type="button" onClick={restart}>{t("Start again")}</button>}
       <button type="button" onClick={() => {
         if (keyEntry && !attemptCouldExist) { setApiKey(""); setKeyEntry(false); setKeyMethod(undefined); }
         else cancel();
