@@ -512,6 +512,8 @@ fn wake_on_permit(
 }
 
 pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String> {
+    super::blocking::require_supported_context()
+        .map_err(|reason| transport::before_write(tab, reason).ledger_message())?;
     let store = &svc.pending_delivery_payloads.user_sends;
     let owner = store.tab(tab);
     let _drain = match owner.runtime_drain.try_acquire() {
@@ -584,7 +586,7 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             }
             return Ok(UserDrain::Idle);
         }
-        None => match crate::async_runtime::block_on(engine::ensure_if_not_stopped(svc, tab)) {
+        None => match super::blocking::ensure_if_not_stopped(svc, tab) {
             Ok(session) => (session, "ensured"),
             Err(reason) => {
                 #[cfg(debug_assertions)]

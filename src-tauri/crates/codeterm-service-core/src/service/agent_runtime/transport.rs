@@ -102,6 +102,7 @@ fn send_inner(
     send_id: Option<&str>,
     selected: Option<(&Arc<Session>, &RuntimeContext)>,
 ) -> Result<(), DeliveryError> {
+    super::blocking::require_supported_context().map_err(|error| before_write(tab, error))?;
     svc.require_admitted_input_allowed(tab, send_id)
         .map_err(|detail| DeliveryError::TabBusyRefused {
             tab: tab.into(),
@@ -138,7 +139,9 @@ fn send_inner(
     } else if let Some(session) = super::user_delivery::ready_session(svc, tab) {
         session
     } else {
-        crate::async_runtime::block_on(engine::ensure(svc, tab))
+        let (owner, target) = (svc.clone(), tab.to_owned());
+        super::blocking::task(async move { engine::ensure(&owner, &target).await })
+            .map_err(|reason| before_write(tab, RuntimeFailure::HookFailed(reason)))?
             .map_err(|error| before_write(tab, error))?
     };
     #[cfg(debug_assertions)]
@@ -196,13 +199,17 @@ fn send_inner(
             )
             .map_err(|reason| before_write(tab, RuntimeFailure::Refused(reason)))?,
     };
-    crate::async_runtime::block_on(svc.gateway.submit_runtime_loaded_turn(
-        svc,
-        &session,
-        &process,
-        &pending.send_id,
-        input.clone(),
-    ))
+    let (svc, input, send_id) = (svc.clone(), input.clone(), pending.send_id);
+    let runtime = session.clone();
+    super::blocking::task(async move {
+        svc.gateway
+            .submit_runtime_loaded_turn(&svc, &runtime, &process, &send_id, input)
+            .await
+    })
+    .map_err(|detail| DeliveryError::SubmitUnconfirmed {
+        tab: tab.into(),
+        detail,
+    })?
 }
 
 fn turn_input(text: &str) -> TurnInput {
