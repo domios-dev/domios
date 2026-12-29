@@ -4,7 +4,7 @@ import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { useRuntimeStatusPopover } from "./useRuntimeStatusPopover";
 
 export function RuntimeSignInCard({ title, description, open, mainAction, copyAction, codeLabel, codeRow, hint, footer,
-  alternatives, alternativesLabel = t("Other ways"), question, testId }: {
+  alternatives, question, testId }: {
   title: string;
   description: string;
   open: boolean;
@@ -15,7 +15,6 @@ export function RuntimeSignInCard({ title, description, open, mainAction, copyAc
   hint?: string;
   footer: ReactNode;
   alternatives?: ReactNode;
-  alternativesLabel?: string;
   question?: { description: string; primary: ReactNode; secondary: ReactNode };
   testId?: string;
 }) {
@@ -41,11 +40,11 @@ export function RuntimeSignInCard({ title, description, open, mainAction, copyAc
         {codeRow}
       </div>}
       {alternatives && <button type="button" className="ct-runtime-sign-in__other-trigger" ref={triggerRef}
-        disabled={answering} aria-haspopup="dialog" aria-expanded={otherWays} onClick={toggle}>{alternativesLabel}</button>}
+        disabled={answering} aria-haspopup="dialog" aria-expanded={otherWays} onClick={toggle}>{t("Other ways")}</button>}
       {hint && <p className="ct-runtime-sign-in__hint">{hint}</p>}
       {footer && <div className="ct-runtime-sign-in__footer">{footer}</div>}
     <AnchoredPopover open={otherWays} anchor={triggerRef} placement="top-start" margin={12} width={280} onClose={close}>
-      <div ref={popoverRef} role="dialog" aria-label={alternativesLabel} tabIndex={-1}
+      <div ref={popoverRef} role="dialog" aria-label={t("Other ways")} tabIndex={-1}
         className="ct-menu ct-runtime-sign-in__alternatives" onClick={event => {
           if (event.target instanceof Element && event.target.closest("button:not(:disabled)")) close();
         }}>{alternatives}</div>

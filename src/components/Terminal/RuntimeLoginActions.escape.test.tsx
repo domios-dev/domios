@@ -252,3 +252,30 @@ it.each(["restart", "cancel"])("recovers an owner-only late failure after reload
     expect(host.textContent).not.toContain("We couldn't sign you in. Start again.");
   } finally { await act(async () => root.unmount()); }
 });
+
+it.each(["owned", "mesh:peer/owned"].flatMap(tabId => ["failed", "expired"].map(phase => ({ tabId, phase }))))(
+  "offers another method after a $phase browser sign-in on $tabId", async ({ tabId, phase }) => {
+    const state: AgentRuntimeState = { state: "degraded", epoch: 1, auth: "signedOut", loginMethods: ["browser", "device"],
+      login: { status: phase === "failed" ? "failed" : "pending", method: "browser", loginId: "old",
+        ...(phase === "expired" ? { expiresAtMs: 0 } : { error: "opaque failure" }) } };
+    owner.read.mockResolvedValue({ state, login: state.login });
+    bridge.invoke.mockImplementationOnce((_command, args) => Promise.resolve({ startId: args.request.startId,
+      login: { status: "pending", loginId: "device-attempt", method: "device", userCode: "NEW-CODE" } }));
+    const host = document.createElement("div"), root = createRoot(host);
+    document.body.append(host);
+    try {
+      await act(async () => root.render(<RuntimeLoginActions tabId={tabId} state={state} />));
+      expect(button(host, "Start again").disabled).toBe(false);
+      expect(bridge.invoke).not.toHaveBeenCalled();
+      await click(host, "Other ways");
+      const methods = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Other ways"]')!;
+      expect(button(methods, "Use a code").disabled).toBe(false);
+      await click(methods, "Use a code");
+      expect(bridge.invoke).toHaveBeenCalledTimes(1);
+      expect(bridge.invoke.mock.calls[0][1].tabId).toBe(tabId);
+      expect(bridge.invoke.mock.calls[0][1].request).toEqual(expect.objectContaining({ method: "device", startId: expect.any(String) }));
+      expect(host.querySelector('output[aria-label="Device code"]')?.textContent).toBe("NEW-CODE");
+      expect(button(host, "Cancel").disabled).toBe(false);
+    } finally { await act(async () => root.unmount()); host.remove(); }
+  },
+);

@@ -23,6 +23,7 @@ import type { ChatStartResult } from "./chatSessionAuthority";
 import { reconnectTabSession } from "./tabSessionActions";
 import { openChatStatus } from "./chatStatus.testSupport";
 import * as daemonBootstrap from "../../lib/daemonBootstrap";
+import { editFrontendDraft } from "../../lib/frontendUpdate/appState";
 
 vi.mock("../../hooks/useAgentProviders", () => ({ useAgentProviders: () => ({ providers: [], loading: false, error: null }) }));
 vi.mock("./TerminalTab", async () => {
@@ -72,6 +73,7 @@ it.each([true, false])("updates General's sign-in card and composer from the cur
   document.body.append(host);
   const root = createRoot(host);
   const actions = new Proxy({}, { get: () => () => {} }) as MultiplexerActionsContextType;
+  editFrontendDraft(`tab-session-chat:${tab.id}`, "saved General draft");
   try {
     await act(async () => root.render(<MuxStateStoreContext.Provider value={createMuxStateStore(() => state)}>
       <MultiplexerActionsContext.Provider value={actions}>
@@ -83,11 +85,13 @@ it.each([true, false])("updates General's sign-in card and composer from the cur
     const signInCard = () => chat.querySelector('[data-testid="chat-sign-in"]');
     const waiting = [...signInCard()!.querySelectorAll("button")].find(button => button.textContent === "Waiting for sign-in");
     expect(waiting?.disabled).toBe(true);
-    expect(signInCard()!.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')?.disabled).toBe(true);
+    expect(signInCard()!.querySelector('input[aria-label="Sign-in code"]')).toBeNull();
     const editor = chat.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message composer"]');
     expect(editor).not.toBeNull();
     expect(editor!.placeholder).toBe("Sign in to start");
     expect(editor!.closest("[inert]")).not.toBeNull();
+    expect(editor!.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(editor!.value).toBe("saved General draft");
     await act(async () => publish({ payload: {
       tab_id: tab.id, session_binding_nonce: nonce,
       state: { state: bound ? "loaded" : "loading", epoch: 1, auth: "signedIn", loginProviderName: "Fixture", loginMethods: ["browser"],
@@ -97,6 +101,15 @@ it.each([true, false])("updates General's sign-in card and composer from the cur
     expect(chat.querySelector('textarea[aria-label="Message composer"]')).toBe(editor);
     expect(editor!.placeholder).not.toBe("Sign in to start");
     expect(editor!.closest("[inert]")).toBeNull();
+    expect(editor!.closest('[aria-hidden="true"]')).toBeNull();
+    expect(editor!.value).toBe("saved General draft");
+    expect(editor!.disabled).toBe(false);
+    expect(editor!.readOnly).toBe(false);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor, "editable General draft");
+      editor!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(editor!.value).toBe("editable General draft");
     expect(calls.filter(command => ["agent_runtime_login", "agent_runtime_retry", "chat_send_text", "write_pty_string", "wake_tab"].includes(command))).toEqual([]);
     await act(async () => publish({ payload: {
       tab_id: tab.id, session_binding_nonce: nonce,
@@ -104,12 +117,16 @@ it.each([true, false])("updates General's sign-in card and composer from the cur
     } }));
     expect(signInCard()).not.toBeNull();
     expect(editor!.placeholder).toBe("Sign in to start");
+    expect(chat.querySelector('textarea[aria-label="Message composer"]')).toBe(editor);
+    expect(editor!.value).toBe("editable General draft");
+    expect(editor!.closest("[inert]")).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();
     __setInvokeForTest(null);
     __setListenForTest(null);
     ownerTransport.mockRestore();
+    editFrontendDraft(`tab-session-chat:${tab.id}`, "");
   }
 });
 
