@@ -71,6 +71,10 @@ for (const willRetry of [true, false]) {
   assert.equal((event.item.toolInput as Record<string, unknown>).retryable, willRetry);
   assert.equal(event.item.systemSubtype, willRetry ? "provider_retry" : "api_error");
 }
+for (const [info, expected] of [["unauthorized","authentication"],["auth_expired","auth_expiry"],["rateLimitExceeded",undefined],["serverOverloaded",undefined],["other",undefined]] as const) {
+  const result = signal(info,limits,"authentication_error quoted in an explanation") as RuntimeErrorSignal & {apiError?:string};
+  assert.equal(result.apiError,expected);
+}
 const noMessage = runtime.runtimeReduce(context, null, [{ kind: "notification", method: "turn/completed", params: { threadId: "own", turn: { id: "turn", status: "failed", error: { codexErrorInfo: "serverOverloaded" } } } }]);
 assert.equal(noMessage.events[0]?.kind, "chatItem");
 const foreign = runtime.runtimeReduce(context, null, [{ kind: "notification", method: "turn/completed", params: { threadId: "foreign", turn: { id: "turn", status: "failed", error: { message: "opaque", codexErrorInfo: "serverOverloaded" } } } }]);

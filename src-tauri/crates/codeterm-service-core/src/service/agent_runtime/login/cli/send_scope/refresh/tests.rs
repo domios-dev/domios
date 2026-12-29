@@ -848,3 +848,145 @@ async fn recheck_returns_temporary_while_hanging_check_holds_gate_on_same_bindin
     assert_eq!(stale["access"], "stopped");
     drop(permit);
 }
+
+#[tokio::test]
+async fn typed_authentication_failure_rechecks_once_after_its_turn_without_replaying_the_message() {
+    use codeterm_plugin::agent_runtime::{RuntimeTurnDetail, RuntimeTurnState};
+    use codeterm_types::agent::chat_types::ChatMsg;
+    for (kind, answer) in [
+        ("authentication", "signedOut"),
+        ("auth_expiry", "signedOut"),
+        ("authentication", "signedIn"),
+        ("authentication", "missing"),
+        ("authentication", "unknown"),
+        ("authentication", "error"),
+        ("rate_limit", "none"),
+        ("billing", "none"),
+        ("server_overloaded", "none"),
+    ] {
+        let (fixture, tab, peer, _cleanup) =
+            engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
+        let mut peer = BufReader::new(peer);
+        let session = engine::for_tab(&tab).unwrap();
+        prepare(&fixture, &session).await;
+        let known_authority = session.login.lock().auth_authority.clone();
+        let epoch = session.context.lock().epoch;
+        let turn = |state, detail| AgentRuntimeEvent::TurnState {
+            thread_id: "own-thread".into(),
+            turn_id: Some("failed-turn".into()),
+            state,
+            detail,
+            status_line: None,
+            started_at: None,
+            completed_at: None,
+            parent_thread_id: None,
+        };
+        let failure = || {
+            vec![
+                AgentRuntimeEvent::ChatItem {
+                    thread_id: "own-thread".into(),
+                    item: ChatMsg {
+                        id: "typed-error".into(),
+                        kind: "system".into(),
+                        content: "opaque provider diagnostic".into(),
+                        system_subtype: Some("api_error".into()),
+                        tool_flow_id: Some("failed-turn".into()),
+                        tool_input: Some(json!({"apiError":kind,"class":kind})),
+                        ..Default::default()
+                    },
+                },
+                turn(RuntimeTurnState::Idle, Some(RuntimeTurnDetail::Failed)),
+            ]
+        };
+        subscriber::publish_events(
+            &fixture.service,
+            &session,
+            epoch,
+            vec![turn(RuntimeTurnState::Working, None)],
+            1_700_000_000_010,
+        )
+        .await
+        .unwrap();
+        subscriber::publish_events(
+            &fixture.service,
+            &session,
+            epoch,
+            failure(),
+            1_700_000_000_020,
+        )
+        .await
+        .unwrap();
+        let stopped = session
+            .cache
+            .lock()
+            .snapshot()
+            .into_iter()
+            .find(|row| row.system_subtype.as_deref() == Some("recovery_stopped"))
+            .unwrap();
+        assert_eq!(
+            stopped.tool_input.as_ref().unwrap()["continuation"],
+            "retry"
+        );
+        if answer != "none" {
+            let request = read(&mut peer).await;
+            assert_eq!(request["method"], "fixture/control");
+            assert_eq!(request["params"]["action"], "auth");
+            assert_eq!(request["params"]["threadId"], "own-thread");
+            assert!(request["params"].get("input").is_none());
+            if answer == "error" {
+                let frame = json!({"jsonrpc":"2.0","id":request["id"],"error":{"code":-32603,"message":"opaque failed check"}});
+                peer.get_mut()
+                    .write_all(format!("{frame}\n").as_bytes())
+                    .await
+                    .unwrap();
+            } else {
+                let events = if answer == "missing" {
+                    vec![]
+                } else {
+                    vec![json!({"kind":"auth","state":answer,
+                    "billingMode":"subscription","detail":if answer == "signedIn" {auth_detail(OWNER)} else {
+                        json!({"kind":"auth_authority","version":1,"targetAccount":"default","billingMode":"subscription",
+                            "cliAuth":"signed_out","sdkAuth":"missing","allowedForInference":false}).to_string()
+                    }})]
+                };
+                reply(&mut peer, &request, json!({"events":events})).await;
+            }
+            let _finished =
+                tokio::time::timeout(std::time::Duration::from_secs(2), session.gate.acquire())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(
+                *session.auth.lock(),
+                if answer == "signedOut" {
+                    RuntimeAuthState::SignedOut
+                } else {
+                    RuntimeAuthState::SignedIn
+                }
+            );
+            if matches!(answer, "missing" | "unknown" | "error") {
+                assert_eq!(session.login.lock().auth_authority, known_authority);
+            }
+        }
+        subscriber::publish_events(
+            &fixture.service,
+            &session,
+            epoch,
+            failure(),
+            1_700_000_000_030,
+        )
+        .await
+        .unwrap();
+        assert_no_write(&mut peer);
+        assert_eq!(
+            session
+                .cache
+                .lock()
+                .snapshot()
+                .into_iter()
+                .find(|row| row.id == stopped.id)
+                .unwrap(),
+            stopped
+        );
+    }
+}
