@@ -90,6 +90,7 @@ async fn exercise(remote: bool, slow: bool, declared: bool) {
     };
     let (fixture, tab, _original_peer, _cleanup) =
         engine::test_support::runtime_fixture_for_login(&source, false);
+    fixture.install_seeded_storage_desk();
     let original = engine::for_tab(&tab).unwrap();
     *original.auth.lock() = codeterm_plugin::agent_runtime::RuntimeAuthState::SignedOut;
     original.context.lock().thread_id = None;

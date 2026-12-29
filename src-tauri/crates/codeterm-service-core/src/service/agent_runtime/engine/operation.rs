@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod authority;
 mod compact;
-pub(in crate::service::agent_runtime) use authority::run_auth_probe;
 use authority::OperationAuthority;
+pub(in crate::service::agent_runtime) use authority::{run_auth_probe, run_auth_probe_guarded};
 #[cfg(any(debug_assertions, test))]
 mod policy;
 #[cfg(any(debug_assertions, test))]
@@ -97,6 +97,7 @@ pub(in crate::service::agent_runtime) async fn run_submit_with_guard(
         OperationAuthority {
             origin,
             guard,
+            apply_guard: None,
             auth_reply: None,
             preserve_known_auth: false,
         },
@@ -1064,13 +1065,24 @@ async fn run_inner(
                                 && model::accepts_response_event(&context, &current, event)
                         })
                         .collect();
+                    if let Some(guard) = &authority.apply_guard {
+                        guard()?;
+                    }
                     if let Some(reply) = authority.auth_reply.as_deref_mut().filter(|_| {
                         !refused && matches!(&next.action, RuntimeAction::Request { .. })
                     }) {
                         *reply = super::super::login::probe_reply_authority(svc, session, &events);
                     }
                     let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
-                    subscriber::publish_events(svc, session, context.epoch, events, at).await?;
+                    subscriber::publish_guarded_events(
+                        svc,
+                        session,
+                        context.epoch,
+                        events,
+                        at,
+                        authority.apply_guard.as_ref(),
+                    )
+                    .await?;
                 }
                 if let RuntimeResult::HistoryPage {
                     ref thread_id,

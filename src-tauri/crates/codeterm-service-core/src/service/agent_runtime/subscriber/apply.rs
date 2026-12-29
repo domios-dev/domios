@@ -13,7 +13,8 @@ mod origin;
 mod withdrawal;
 use origin::{project_reply_item, PublishOrigin};
 pub(in crate::service::agent_runtime) use origin::{
-    publish_events, publish_host_rows, publish_live_events, publish_turn_reply,
+    publish_events, publish_guarded_events, publish_host_rows, publish_live_events,
+    publish_turn_reply,
 };
 use withdrawal::settle_withdrawn;
 
@@ -31,6 +32,7 @@ async fn publish_with_origin(
         return Err(RuntimeFailure::Superseded);
     }
     engine::validate_binding(svc, session)?;
+    origin.check()?;
     // Reported after the loop: one unsaved event must not drop the turn end behind it.
     let mut incomplete =
         super::super::turn_requests::publish_written_inputs(svc, session, epoch).await;
@@ -58,6 +60,7 @@ async fn publish_with_origin(
             return Err(RuntimeFailure::Superseded);
         }
         engine::validate_binding(svc, session)?;
+        origin.check()?;
         if let AgentRuntimeEvent::SendWithdrawn {
             thread_id,
             send_id,
@@ -509,7 +512,10 @@ fn apply(
 ) {
     let live = matches!(origin, PublishOrigin::RuntimeNotification);
     let context = session.context.lock().clone();
-    if context.epoch != epoch || engine::validate_binding(svc, session).is_err() {
+    if context.epoch != epoch
+        || engine::validate_binding(svc, session).is_err()
+        || origin.check().is_err()
+    {
         return;
     }
     let owned = |thread: &str| context.thread_id.as_deref() == Some(thread);

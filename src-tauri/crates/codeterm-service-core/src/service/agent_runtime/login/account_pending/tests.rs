@@ -297,6 +297,7 @@ async fn retained_login_exit(retained_child: bool) {
     };"#;
     let (fixture, tab, _peer, _cleanup) =
         engine::test_support::runtime_fixture_for_login(SOURCE, false);
+    fixture.install_seeded_storage_desk();
     let session = engine::for_tab(&tab).unwrap();
     pending(&session, "old-provider-attempt");
     if !retained_child {

@@ -102,7 +102,7 @@ pub(super) async fn observe(
     .await
 }
 
-pub(super) fn recheck_after_failed_turn(
+pub(in crate::service::agent_runtime) fn recheck_after_failed_turn(
     svc: &ServiceContext,
     session: &std::sync::Arc<engine::Session>,
     turn: Option<&str>,
@@ -126,28 +126,78 @@ pub(super) fn recheck_after_failed_turn(
     let svc = svc.clone();
     let session = session.clone();
     drop(crate::async_runtime::spawn(async move {
-        let Ok(Ok(_permit)) =
-            tokio::time::timeout(super::super::process::STOP_TIMEOUT, session.gate.acquire()).await
-        else {
+        let owner = svc
+            .pending_delivery_payloads
+            .user_sends
+            .tab(&context.tab_id);
+        let mut dispatch = owner.dispatch_events.subscribe();
+        if owner_work_waiting(&svc, &context.tab_id).await {
+            return;
+        }
+        let Ok(_permit) = session.gate.try_acquire() else {
             return;
         };
-        if !engine::for_tab(&context.tab_id)
-            .is_some_and(|current| std::sync::Arc::ptr_eq(&current, &session))
-            || engine::validate_binding(&svc, &session).is_err()
-            || super::super::login::session_login_binding(&svc, &context.tab_id, &session)
-                != binding
-            || session.context.lock().active_turn_id.is_some()
-            || !session.turn_requests.lock().is_empty()
-        {
-            return;
-        }
         let process = session.process.lock().clone();
         if let Some(process) = process {
-            let _ =
-                engine::run_auth_probe(&svc, &session, &process, context.thread_id, false, true)
-                    .await;
+            let target_svc = svc.clone();
+            let runtime = session.clone();
+            let target = context.tab_id.clone();
+            let expected_process = process.clone();
+            let guard: super::super::rpc::PrewriteGuard = std::sync::Arc::new(move || {
+                if runtime.gate.is_closed()
+                    || !engine::for_tab(&target)
+                        .is_some_and(|current| std::sync::Arc::ptr_eq(&current, &runtime))
+                    || engine::validate_binding(&target_svc, &runtime).is_err()
+                    || super::super::login::session_login_binding(&target_svc, &target, &runtime)
+                        != binding
+                    || runtime.context.lock().active_turn_id.is_some()
+                    || !runtime.turn_requests.lock().is_empty()
+                    || !runtime
+                        .process
+                        .lock()
+                        .as_ref()
+                        .is_some_and(|current| std::sync::Arc::ptr_eq(current, &expected_process))
+                {
+                    return Err(RuntimeFailure::Superseded);
+                }
+                Ok(())
+            });
+            if guard().is_err() {
+                return;
+            }
+            let probe = engine::run_auth_probe_guarded(
+                &svc,
+                &session,
+                &process,
+                context.thread_id.clone(),
+                guard,
+            );
+            tokio::pin!(probe);
+            // Unregister the canceled RPC before releasing the turn gate to the next input.
+            loop {
+                tokio::select! {
+                    biased;
+                    changed = dispatch.changed() => {
+                        if changed.is_err() || owner_work_waiting(&svc, &context.tab_id).await {
+                            return;
+                        }
+                    }
+                    _ = &mut probe => return,
+                }
+            }
         }
     }));
+}
+
+#[cfg(test)]
+mod tests;
+
+async fn owner_work_waiting(svc: &ServiceContext, tab: &str) -> bool {
+    let store = svc.pending_delivery_payloads.user_sends.clone();
+    let tab = tab.to_owned();
+    tokio::task::spawn_blocking(move || store.has_waiting_owner_work(&tab))
+        .await
+        .unwrap_or(true)
 }
 
 async fn blocking(
