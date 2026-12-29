@@ -1,12 +1,16 @@
 use super::*;
 
 #[test]
-fn real_claude_byte_window_keeps_starter_and_queued_inputs_without_synthetic_flows() {
-    let plugin =
-        crate::test_support::fixture_manifest_dir().join("../../../plugins/provider-claude");
+fn a_stored_byte_window_keeps_starter_and_queued_inputs_without_flows() {
+    let fixture = "tests/fixtures/queued-mid-turn.jsonl";
+    let plugins = crate::test_support::fixture_manifest_dir().join("../../../plugins");
+    let plugin = std::fs::read_dir(plugins)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|plugin| plugin.join(fixture).is_file())
+        .unwrap();
     let provider = codeterm_plugin::js_runtime::load_one(&plugin.join("plugin.json")).unwrap();
-    let source =
-        std::fs::read_to_string(plugin.join("tests/fixtures/queued-mid-turn.jsonl")).unwrap();
+    let source = std::fs::read_to_string(plugin.join(fixture)).unwrap();
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), source).unwrap();
     let window = read_stored_tail_at_path(
