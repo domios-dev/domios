@@ -173,6 +173,7 @@ export class ClaudeSdkSessionManager {
       sessionId: this.session.sessionId, ...settings,
       ...(mode ? { mode } : {}), permissionMode: this.session.permissionMode,
       ...(this.cachedCommands.length > 0 ? { commands: this.cachedCommands } : {}),
+      ...(this.liveModels ? { models: this.liveModels } : {}),
       ...(extra?.chosenModel ? { chosenModel: true } : {}),
       ...(extra?.chosenEffort ? { chosenEffort: true } : {}),
     }));
@@ -286,7 +287,11 @@ export class ClaudeSdkSessionManager {
       emptyPromptStream,
       hasCachedCommands: () => this.cachedCommands.length > 0,
       setCommands: (cmds) => { if (isCurrent()) this.cachedCommands = cmds; },
-      setModels: (raw) => { if (isCurrent()) this.liveModels = readLiveModels(raw) ?? this.liveModels; },
+      setModels: (raw) => {
+        if (!isCurrent()) return;
+        const models = readLiveModels(raw);
+        if (models) { this.liveModels = models; this.#emitSessionUpdated(); }
+      },
     });
   }
 
@@ -738,7 +743,11 @@ export class ClaudeSdkSessionManager {
           interruptActive: () => this.interruptTurn(), stopHost: (a) => this.#stopHost(a),
         }),
         suggestionTimeoutMs: this.suggestionTailTimeoutMs, idleTtlMs: this.idleQueryTtlMs,
-        onModels: (raw) => { this.liveModels = readLiveModels(raw) ?? this.liveModels; },
+        onModels: (raw) => {
+          if (this.closed || this.session !== ownerSession || this.sessionGeneration !== handleGeneration) return;
+          const models = readLiveModels(raw);
+          if (models) { this.liveModels = models; this.#emitSessionUpdated(); }
+        },
         onContextUsage: (raw) => { applyContextUsageSnapshot(ownerSession, raw, this.emit); },
         onDead: () => {
           invalidateSessionBackgroundTasks(ownerSession, this.emit, ownerSession?.sessionId, "process_exited");

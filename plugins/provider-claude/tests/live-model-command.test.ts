@@ -75,7 +75,11 @@ assert.deepEqual(commands.model.prompt.responseKeys, ["\r"]);
 const namedAccountScreen = fixture("eight-rc-5060e6f-confirmation.txt");
 assert.ok(pattern(commands.model.prompt.screenRegex, "sonnet").test(namedAccountScreen));
 assert.equal(pattern(commands.model.prompt.screenRegex, "sonnet", "", "Claude Sonnet 5.5")
-  .test(namedAccountScreen), false);
+  .test(namedAccountScreen), true, "a saved alias follows Claude's version without relying on the picker label");
+assert.equal(pattern(commands.model.prompt.screenRegex, "claude-sonnet-5-6")
+  .test(namedAccountScreen), false, "an exact pin never confirms another version");
+assert.ok(pattern(commands.model.prompt.screenRegex, "claude-sonnet-5-6")
+  .test(namedAccountScreen.replaceAll("Sonnet 5.5", "Sonnet 5.6")));
 for (const file of ["busy-sonnet-confirmation.txt"]) {
   const screen = fixture(file);
   assert.ok(pattern(commands.model.prompt.screenRegex, "sonnet").test(screen));
@@ -93,7 +97,8 @@ for (const file of [
   assert.ok(confirmation.test(screen.replace(/\r?\n/g, "\r\n")));
   assert.equal(pattern(commands.model.prompt.screenRegex, "haiku").test(screen), false);
   assert.equal(confirmation.test(screen.replace("❯ 1.", "  1.").replace("  2.", "❯ 2.")), false);
-  assert.equal(confirmation.test(screen.replace(/Sonnet 5\.5(\r?\n)/, "Sonnet 5.50$1")), false);
+  assert.equal(pattern(commands.model.prompt.screenRegex, "claude-sonnet-5-5", "", "Sonnet 5.5")
+    .test(screen.replace(/Sonnet 5\.5(\r?\n)/, "Sonnet 5.50$1")), false);
   assert.equal(confirmation.test(screen.replace("Enter to confirm · Esc to cancel", "Enter to select")), false);
   assert.equal(confirmation.test(screen.replace("This conversation is cached for the current model.", "Other context.")), false);
   assert.equal(confirmation.test(screen.replace("2. No, go back", "2. Skip")), false);
