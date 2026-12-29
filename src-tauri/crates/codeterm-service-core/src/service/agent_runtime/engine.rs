@@ -23,6 +23,8 @@ use std::{
 };
 
 mod account_check;
+mod login_start;
+pub(super) use login_start::ensure_for_login;
 #[cfg(any(test, feature = "test-support"))]
 pub use recovery::ensure_locked;
 mod accounts;
@@ -871,6 +873,9 @@ async fn start_locked(
         crate::startup::boot_timing::mark(tab, None, "runtime_initialized");
         let initialized_ms = started.elapsed().as_millis();
         super::login::account::settle_lost(&mut session.login.lock());
+        if login_start::initializing(tab) {
+            return Err(RuntimeFailure::SignInRequired);
+        }
         if matches!(*session.auth.lock(), RuntimeAuthState::SignedOut) {
             let thread_id = session.context.lock().thread_id.clone();
             run(
