@@ -4165,6 +4165,8 @@
     "Reload Domios to activate this plugin.": "Перезагрузите Domios, чтобы активировать плагин.",
     "Reload MCP servers from settings": "Перезагрузить MCP-серверы из настроек",
     "Reload app": "Перезагрузить приложение",
+    "Reload chat": "Перезагрузить чат",
+    "This chat could not render.": "Не удалось отобразить этот чат.",
     "Reload failed": "Не удалось перезагрузить",
     "Reload interface": "Перезагрузить",
     "Reload {label}": "Перезагрузить {label}",

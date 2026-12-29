@@ -32,6 +32,10 @@ function useChatStatusState(): StatusScope {
   const [entries, setEntries] = useState<ReadonlyMap<string, StatusMeta>>(new Map());
   const publish = useCallback((id: string, meta: StatusMeta | null) => {
     setEntries(previous => {
+      const prior = previous.get(id);
+      if (meta == null ? !previous.has(id) : prior != null
+        && prior.attention === meta.attention && prior.label === meta.label && prior.queued === meta.queued
+        && prior.limit === meta.limit && prior.signIn === meta.signIn && prior.signInCard === meta.signInCard) return previous;
       const next = new Map(previous);
       if (meta) next.set(id, meta);
       else next.delete(id);

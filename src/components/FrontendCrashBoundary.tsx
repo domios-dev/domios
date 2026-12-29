@@ -39,6 +39,7 @@ function hardNavigate(url: string): void {
 
 type Props = {
   children: ReactNode;
+  scope?: "chat";
   /** Injected by tests; production performs a real document navigation. */
   navigate?: (url: string) => void;
 };
@@ -80,7 +81,7 @@ function CrashWindowChrome() {
 }
 
 export class FrontendCrashBoundary extends Component<Props, State> {
-  state: State = { error: null, safeStart: consumeSafeStart() };
+  state: State = { error: null, safeStart: this.props.scope !== "chat" && consumeSafeStart() };
 
   static getDerivedStateFromError(error: Error): Pick<State, "error"> {
     return { error };
@@ -122,6 +123,11 @@ export class FrontendCrashBoundary extends Component<Props, State> {
     }
 
     if (!this.state.error) return this.props.children;
+
+    if (this.props.scope === "chat") return <section aria-label={t("This chat could not render.")}>
+      <PaneState error={{ code: "frontend_crash", raw: this.state.error.message }}
+        actions={[{ label: t("Reload chat"), onClick: () => this.setState({ error: null, componentStack: undefined }) }]} />
+    </section>;
 
     const details = crashDetails(this.state.error);
 
