@@ -93,15 +93,16 @@ async fn answer_probe(peer: &mut BufReader<DuplexStream>, label: Option<&str>) {
     reply(peer, &probe, json!({"events":events})).await;
 }
 
+#[track_caller]
 fn assert_no_write(peer: &mut BufReader<DuplexStream>) {
-    let mut bytes = [0; 1];
-    assert!(matches!(
-        Pin::new(peer).poll_read(
-            &mut Context::from_waker(Waker::noop()),
-            &mut ReadBuf::new(&mut bytes)
-        ),
-        Poll::Pending
-    ));
+    let mut bytes = [0; 4096];
+    let mut buffer = ReadBuf::new(&mut bytes);
+    let outcome = Pin::new(peer).poll_read(&mut Context::from_waker(Waker::noop()), &mut buffer);
+    assert!(
+        matches!(outcome, Poll::Pending),
+        "expected no runtime frame; read={outcome:?}, bytes={:?}",
+        String::from_utf8_lossy(buffer.filled())
+    );
 }
 
 #[tokio::test]

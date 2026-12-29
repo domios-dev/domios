@@ -67,6 +67,8 @@ pub(super) async fn prepare(
     tab: &str,
     session: &Arc<engine::Session>,
 ) -> Result<(), RuntimeFailure> {
+    #[cfg(any(test, feature = "test-support"))]
+    engine::expected_launch_commit(svc, "runtime_before_adapter");
     let running = session
         .process
         .lock()

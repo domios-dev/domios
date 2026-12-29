@@ -9,6 +9,28 @@ const DECLARED: &str = r#"module.exports={
   },runtimeReduce(){return {state:null,events:[]};}
 };"#;
 
+async fn declared_frame(
+    peer: &mut BufReader<DuplexStream>,
+    session: &Arc<engine::Session>,
+    case: (&str, bool),
+    stage: &str,
+) -> Value {
+    let mut line = String::new();
+    let outcome = tokio::time::timeout(Duration::from_secs(2), peer.read_line(&mut line)).await;
+    assert!(
+        matches!(outcome, Ok(Ok(bytes)) if bytes > 0),
+        "case={case:?} frame={stage} read={outcome:?} partial={line:?} active={:?} turns={:?} check={:?}",
+        session.context.lock().active_turn_id,
+        session.turn_requests.lock().keys().cloned().collect::<Vec<_>>(),
+        {
+            let retry = session.capacity_retry.lock();
+            (retry.authentication_check_running, retry.authentication_check_requested,
+                retry.authentication_failure_turn.as_ref().map(|pending| pending.ready.load(Ordering::Acquire)))
+        }
+    );
+    serde_json::from_str(&line).unwrap()
+}
+
 #[test]
 fn a_typed_declared_submit_auth_refusal_rechecks_once_without_replaying() {
     for (code, rpc_code, queue_successor) in [
@@ -45,7 +67,8 @@ fn a_typed_declared_submit_auth_refusal_rechecks_once_without_replaying() {
             .unwrap();
         let mut peer = BufReader::new(peer);
         crate::async_runtime::block_on(async {
-            let prompt = read(&mut peer).await;
+            let case = (code, queue_successor);
+            let prompt = declared_frame(&mut peer, &session, case, "original submit").await;
             assert_eq!(prompt["method"], "fixture/submit");
             assert_eq!(prompt["params"]["sendId"], sent.send_id);
             let queued = queue_successor.then(|| {
@@ -65,7 +88,7 @@ fn a_typed_declared_submit_auth_refusal_rechecks_once_without_replaying() {
                 .await
                 .unwrap();
             if let Some(queued) = queued.as_ref() {
-                let successor = read(&mut peer).await;
+                let successor = declared_frame(&mut peer, &session, case, "queued submit").await;
                 assert_eq!(
                     successor["method"], "fixture/submit",
                     "queued input goes before the optional check"
@@ -83,7 +106,7 @@ fn a_typed_declared_submit_auth_refusal_rechecks_once_without_replaying() {
                     .unwrap();
             }
             if code == "authentication_required" {
-                let check = read(&mut peer).await;
+                let check = declared_frame(&mut peer, &session, case, "optional auth check").await;
                 assert_eq!(check["method"], "fixture/control");
                 assert_eq!(check["params"]["action"], "auth");
                 reply(&mut peer, &check, json!({})).await;
@@ -136,7 +159,7 @@ fn a_typed_declared_submit_auth_refusal_rechecks_once_without_replaying() {
             };
             let (answered, ()) =
                 tokio::join!(process.client.request_guarded(&barrier, None), async {
-                    let next = read(&mut peer).await;
+                    let next = declared_frame(&mut peer, &session, case, "barrier").await;
                     assert_eq!(
                         next["method"], "fixture/barrier",
                         "no second check or prompt replay"
