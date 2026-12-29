@@ -304,7 +304,7 @@ pub(super) async fn ensure_fork(
     .await
 }
 
-async fn ensure_scoped(
+async fn ensure_scoped_inner(
     svc: &ServiceContext,
     tab: &str,
     fork: Option<(String, String)>,

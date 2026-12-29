@@ -3,6 +3,10 @@ use crate::service::messenger::WorkOrigin;
 use serde_json::Value;
 use std::sync::{atomic::AtomicBool, Arc};
 
+pub(super) type OperationFuture<'a> = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<super::RuntimeResult, RuntimeFailure>> + Send + 'a>,
+>;
+
 #[derive(Default)]
 pub(super) struct OperationAuthority<'a> {
     pub(super) origin: WorkOrigin,

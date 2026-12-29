@@ -2,6 +2,30 @@ use super::*;
 use crate::multiplexer::types::Tab;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+type EnsureFuture<'a> = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Arc<Session>, RuntimeFailure>> + Send + 'a>,
+>;
+
+fn ensure_scoped<'a>(
+    svc: &'a ServiceContext,
+    tab: &'a str,
+    fork: Option<(String, String)>,
+    expected_nonce: Option<String>,
+    original: Option<Tab>,
+    acquisition: Option<Arc<ExpectedAcquisition>>,
+    mode: EnsureMode,
+) -> EnsureFuture<'a> {
+    Box::pin(super::ensure_scoped_inner(
+        svc,
+        tab,
+        fork,
+        expected_nonce,
+        original,
+        acquisition,
+        mode,
+    ))
+}
+
 pub(crate) struct ExpectedEnsureOutcome {
     result: Result<Arc<Session>, RuntimeFailure>,
     observation: Option<Arc<ExpectedAcquisition>>,
@@ -375,15 +399,7 @@ async fn ensure_account(
             invocation,
             codeterm_plugin::provider_account::scope_store_environment(
                 store_env,
-                Box::pin(ensure_scoped(
-                    svc,
-                    tab,
-                    fork,
-                    expected_nonce,
-                    original,
-                    acquisition,
-                    mode,
-                )),
+                ensure_scoped(svc, tab, fork, expected_nonce, original, acquisition, mode),
             ),
         )
         .await
