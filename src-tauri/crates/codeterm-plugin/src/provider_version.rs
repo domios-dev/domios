@@ -95,6 +95,7 @@ impl BinaryIdentity {
 struct CacheEntry {
     observation: VersionObservation,
     settled: Instant,
+    generation: u64,
 }
 
 impl CacheEntry {
@@ -110,6 +111,7 @@ impl CacheEntry {
 struct VersionCache {
     entries: HashMap<BinaryIdentity, CacheEntry>,
     installations: HashMap<PathBuf, Option<BinaryIdentity>>,
+    next_generation: u64,
 }
 
 impl VersionCache {
@@ -132,14 +134,23 @@ impl VersionCache {
         (pending, true)
     }
 
-    fn settle(&mut self, identity: BinaryIdentity, observation: VersionObservation, now: Instant) {
+    fn settle(
+        &mut self,
+        identity: BinaryIdentity,
+        observation: VersionObservation,
+        now: Instant,
+    ) -> u64 {
+        self.next_generation = self.next_generation.wrapping_add(1);
+        let generation = self.next_generation;
         self.entries.insert(
             identity,
             CacheEntry {
                 observation,
                 settled: now,
+                generation,
             },
         );
+        generation
     }
 }
 
@@ -169,14 +180,14 @@ pub fn observe_installation(path: &Path, metadata: &Path) {
 
 struct PendingSettlement {
     identity: Option<BinaryIdentity>,
-    reserved_at: Instant,
+    generation: u64,
 }
 
 impl PendingSettlement {
-    fn new(identity: BinaryIdentity, reserved_at: Instant) -> Self {
+    fn new(identity: BinaryIdentity, generation: u64) -> Self {
         Self {
             identity: Some(identity),
-            reserved_at,
+            generation,
         }
     }
 
@@ -187,7 +198,7 @@ impl PendingSettlement {
         let unchanged = BinaryIdentity::read(&identity.path).as_ref() == Some(&identity);
         let mut cache = CACHE.lock();
         if !cache.entries.get(&identity).is_some_and(|entry| {
-            entry.settled == self.reserved_at && entry.observation.status == ProbeStatus::Pending
+            entry.generation == self.generation && entry.observation.status == ProbeStatus::Pending
         }) {
             return;
         }
@@ -207,7 +218,7 @@ impl Drop for PendingSettlement {
         };
         let mut cache = CACHE.lock();
         if cache.entries.get(&identity).is_some_and(|entry| {
-            entry.observation.status == ProbeStatus::Pending && entry.settled == self.reserved_at
+            entry.observation.status == ProbeStatus::Pending && entry.generation == self.generation
         }) {
             cache.settle(
                 identity,
@@ -247,10 +258,17 @@ pub fn observe_candidates_in(binaries: &[&str], extra_dirs: &[PathBuf]) -> Versi
     let Some(identity) = BinaryIdentity::read(&path) else {
         return VersionObservation::unknown(ProbeStatus::Unreadable);
     };
-    let reserved_at = Instant::now();
-    let (observation, start) = CACHE.lock().reserve(&identity, reserved_at);
+    let (observation, start, generation) = {
+        let mut cache = CACHE.lock();
+        let (observation, start) = cache.reserve(&identity, Instant::now());
+        let generation = cache
+            .entries
+            .get(&identity)
+            .map_or(0, |entry| entry.generation);
+        (observation, start, generation)
+    };
     if start {
-        let settlement = PendingSettlement::new(identity, reserved_at);
+        let settlement = PendingSettlement::new(identity, generation);
         let spawned = std::thread::Builder::new()
             .name("provider-version".into())
             .spawn(move || {
@@ -271,24 +289,36 @@ pub fn observe_candidates_in(binaries: &[&str], extra_dirs: &[PathBuf]) -> Versi
 }
 
 pub fn refresh(path: &Path) -> VersionObservation {
-    let identity = BinaryIdentity::read(path);
-    if let Some(identity) = &identity {
-        CACHE
-            .lock()
-            .entries
-            .retain(|key, _| key.path != identity.path);
-        REVISION.fetch_add(1, Ordering::Release);
-    }
-    let observed = probe(path);
-    if let Some(identity) =
-        identity.filter(|identity| BinaryIdentity::read(path).as_ref() == Some(identity))
-    {
+    refresh_with(path, probe)
+}
+
+fn refresh_with(path: &Path, read: impl FnOnce(&Path) -> VersionObservation) -> VersionObservation {
+    let Some(identity) = BinaryIdentity::read(path) else {
+        return read(path);
+    };
+    let generation = {
         let mut cache = CACHE.lock();
         cache.entries.retain(|key, _| key.path != identity.path);
-        cache.settle(identity, observed.clone(), Instant::now());
-        REVISION.fetch_add(1, Ordering::Release);
-    }
-    observed
+        if cache.entries.len() >= MAX_CACHE_ENTRIES {
+            return VersionObservation::unknown(ProbeStatus::Saturated);
+        }
+        cache.settle(
+            identity.clone(),
+            VersionObservation::unknown(ProbeStatus::Pending),
+            Instant::now(),
+        )
+    };
+    REVISION.fetch_add(1, Ordering::Release);
+    let settlement = PendingSettlement::new(identity.clone(), generation);
+    settlement.settle(read(path));
+    CACHE
+        .lock()
+        .entries
+        .iter()
+        .filter(|(key, _)| key.path == identity.path)
+        .max_by_key(|(_, entry)| entry.generation)
+        .map(|(_, entry)| entry.observation.clone())
+        .unwrap_or_else(|| VersionObservation::unknown(ProbeStatus::Pending))
 }
 
 fn probe(path: &Path) -> VersionObservation {

@@ -4,9 +4,9 @@ mod macos_app;
 mod prune;
 pub mod volta;
 
-pub fn unchanged_copy_reason(path: &Path, version: &str) -> String {
+pub fn unchanged_copy_reason(provider: &str, path: &Path, version: &str, target: &str) -> String {
     format!(
-        "CLI still uses {} (version {version}). The update went to another copy.",
+        "{provider} is still {version}. The update to {target} did not take effect.\nIn use: {}",
         path.display()
     )
 }

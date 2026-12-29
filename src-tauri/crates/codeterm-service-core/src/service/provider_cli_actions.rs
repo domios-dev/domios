@@ -209,6 +209,14 @@ pub fn launch_with_dispatch(
         CliOperation::Update => &status.updater_prerequisites,
     };
     let prerequisite_hint = codeterm_plugin::provider_cli::missing_prerequisite_hint(prerequisites);
+    if is_update {
+        if let Some(previous) = update::failed_tab(provider) {
+            let exists = svc.mux.read().get_tab(&previous).is_some();
+            if exists {
+                svc.close_tab(&previous)?;
+            }
+        }
+    }
     let general_workspace = crate::service::general_agent::general_workspace_id(&svc.mux.read());
     let handle = svc.spawn_tab(SpawnTabSpec {
         workspace_id: general_workspace,
@@ -343,15 +351,20 @@ pub fn launch_with_dispatch(
                 update::UpdateOutcome::Failed
             };
             let success = outcome.is_success();
-            let unchanged_copy = is_update && !success && exit_code == Some(0)
-                && new_version.is_some() && new_version == old_version;
+            let unchanged_reason = target.as_ref()
+                .filter(|_| is_update && !success && exit_code == Some(0)
+                    && new_version.is_some() && new_version == old_version)
+                .and_then(|target| verified_path.as_deref().zip(new_version.as_deref())
+                    .map(|(path, version)| codeterm_plugin::provider_self_update::unchanged_copy_reason(
+                        status.as_ref().and_then(|s| s.display_name.as_deref()).unwrap_or(&provider),
+                        path, version, &target.latest_version,
+                    )));
+            let unchanged_copy = unchanged_reason.is_some();
             if explicit_update && success {
                 update::prune_releases(&service, &provider, verified_path.as_deref());
             }
-            let summary = if unchanged_copy {
-                codeterm_plugin::provider_self_update::unchanged_copy_reason(
-                    verified_path.as_deref().expect("observed version has a path"), new_version.as_deref().unwrap_or_default(),
-                )
+            let summary = if let Some(reason) = unchanged_reason {
+                reason
             } else if is_update && outcome == update::UpdateOutcome::SucceededWithWarning {
                 match new_version.as_deref() {
                     Some(version) => format!(
@@ -434,7 +447,11 @@ pub fn launch_with_dispatch(
             };
             if is_update {
                 if unchanged_copy {
-                    if let Some(target) = &target { super::provider_update::record_failed_attempt(&provider, target, &summary); }
+                    if let Some(target) = &target { super::provider_update::record_failed_attempt(&provider, target, &summary, Some(&monitor_tab)); }
+                } else if !success {
+                    if let Err(error) = super::provider_update::record_failed_update_tab(&provider, &monitor_tab) {
+                        log::warn!("[provider-cli] failed update tab persistence failed: {error}");
+                    }
                 }
                 let terminal_job = codeterm_plugin::provider_cli::ProviderCliUpdateJob {
                     tab_id: monitor_tab.clone(),
@@ -508,7 +525,7 @@ pub fn launch_with_dispatch(
             if let Some(caller) = caller.filter(|_| !explicit_update) {
                 report_completion(&service, &caller, &monitor_tab, &report_summary);
             }
-            if outcome == update::UpdateOutcome::Succeeded || unchanged_copy {
+            if outcome == update::UpdateOutcome::Succeeded {
                 let _ = service.close_tab(&monitor_tab);
             }
         }).await;

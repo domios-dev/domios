@@ -6,6 +6,8 @@ pub(super) struct Coordinator {
     pub runs: BTreeMap<String, UpdateRun>,
     #[serde(default)]
     pub checked: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub failed_tabs: BTreeMap<String, String>,
 }
 
 pub(super) const CHECK_INTERVAL_MS: u64 = 24 * 60 * 60 * 1000;
