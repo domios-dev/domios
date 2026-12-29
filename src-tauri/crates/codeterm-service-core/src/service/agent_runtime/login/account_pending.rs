@@ -685,6 +685,7 @@ pub(super) async fn operate_scoped(
     mut request: LoginRequest,
     expected_scope: Option<(&str, Option<&str>)>,
 ) -> Result<Value, String> {
+    engine::stack_budget::record(tab, "login.enter");
     if let Some((account, profile)) = expected_scope {
         if cli::tab_scope(svc, tab)? != (account.into(), profile.map(str::to_owned)) {
             return Err(
@@ -740,9 +741,28 @@ async fn operate(
     request.account = None;
     let replacing = request.action.as_deref() == Some("replace");
     let cancel = request.action.as_deref() == Some("cancel");
-    if matches!(request.action.as_deref(), None | Some("start")) {
-        if let Some(owner) = source(svc, tab).filter(|owner| pending(svc, owner)) {
-            if !same_method(&owner, &request) {
+    if replacing
+        && (!request.owner_confirmed || request.api_key.is_some() || request.code.is_some())
+    {
+        return Err("Confirm Start again to replace the sign-in.".into());
+    }
+    let gate = account_gate(svc, &key.0, &key.1, replacing || cancel);
+    let _permit = tokio::time::timeout(Duration::from_secs(2), gate.acquire())
+        .await
+        .map_err(|_| "Sign-in could not restart. Start again.")?
+        .map_err(|_| "Sign-in unavailable")?;
+    super::starts::validate()?;
+    if !gate_is_current(svc, &key.0, &key.1, &gate) {
+        return Err("This sign-in has ended. Start again.".into());
+    }
+    if scope(svc, tab).as_ref() != Some(&key) {
+        return Err("This tab's sign-in account changed. Start again.".into());
+    }
+    let current =
+        source(svc, tab).filter(|session| !session.gate.is_closed() && pending(svc, session));
+    if let Some(owner) = current.as_ref() {
+        if matches!(request.action.as_deref(), None | Some("start")) && request.code.is_none() {
+            if !same_method(owner, &request) {
                 return Err(
                     "Another sign-in method is open. Replace the open sign-in to use this method."
                         .into(),
@@ -750,24 +770,6 @@ async fn operate(
             }
             return show(svc, tab).ok_or_else(|| "Sign-in changed. Start again.".into());
         }
-    }
-    if replacing
-        && (!request.owner_confirmed || request.api_key.is_some() || request.code.is_some())
-    {
-        return Err("Confirm Start again to replace the sign-in.".into());
-    }
-    let gate = account_gate(svc, &key.0, &key.1, replacing || cancel);
-    super::starts::bind_gate(svc, &gate)?;
-    let _permit = tokio::time::timeout(Duration::from_secs(2), gate.acquire())
-        .await
-        .map_err(|_| "Sign-in could not restart. Start again.")?
-        .map_err(|_| "Sign-in unavailable")?;
-    if scope(svc, tab).as_ref() != Some(&key) {
-        return Err("This tab's sign-in account changed. Start again.".into());
-    }
-    let current =
-        source(svc, tab).filter(|session| !session.gate.is_closed() && pending(svc, session));
-    if let Some(owner) = current.as_ref() {
         let login = owner.login.lock().login.clone();
         if !replacing {
             if request.login_id.as_deref().is_some_and(|id| {
@@ -797,14 +799,6 @@ async fn operate(
             if cancel {
                 return show(svc, tab).ok_or_else(|| "Sign-in ended. Start again.".into());
             }
-        } else if pending(svc, owner) && matches!(request.action.as_deref(), None | Some("start")) {
-            if !same_method(owner, &request) {
-                return Err(
-                    "Another sign-in method is open. Replace the open sign-in to use this method."
-                        .into(),
-                );
-            }
-            return show(svc, tab).ok_or_else(|| "Sign-in changed. Start again.".into());
         } else if pending(svc, owner)
             && matches!(request.action.as_deref(), Some("code" | "notify"))
         {
@@ -825,6 +819,7 @@ async fn operate(
     } else if request.code.is_some() || cancel {
         return Err("This sign-in has ended. Start again.".into());
     }
+    super::starts::bind_gate(svc, &gate)?;
     if replacing {
         request.action = request.method_id.is_none().then(|| "start".into());
         if request.method_id.is_some() {

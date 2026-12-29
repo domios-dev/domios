@@ -6,7 +6,9 @@ use codeterm_plugin::agent_runtime::{
 };
 
 mod access;
+pub(super) use access::invalidate_auth_check;
 pub(super) use access::recheck_after_failed_turn;
+pub(crate) use access::resume_after_owner_idle;
 mod cause;
 pub(super) mod notice;
 pub(crate) mod transcript;
@@ -43,7 +45,9 @@ pub(super) struct RetryState {
     cause: Option<StopCause>,
     last_failure: Option<String>,
     refused_turn: Option<String>,
-    authentication_failure_turn: Option<(String, super::login::LoginBinding)>,
+    authentication_failure_turn: Option<std::sync::Arc<access::AuthenticationCheck>>,
+    authentication_check_running: bool,
+    authentication_check_requested: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]

@@ -514,7 +514,7 @@ fn apply(
     let context = session.context.lock().clone();
     if context.epoch != epoch
         || engine::validate_binding(svc, session).is_err()
-        || origin.check().is_err()
+        || origin.check_event(session, &event).is_err()
     {
         return;
     }
