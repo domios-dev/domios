@@ -16,6 +16,11 @@ lives in `git log` with no aggregated narrative.
 - Updates have an ordinary download icon next to the other icons at the top instead of a small dot.
 - The plan counts in the sidebar sit under the plan's title again, as coloured dots, and leave out empty stages. Point at the ring to see every stage.
 
+### Fixed
+
+- Messages from other agents stand where the agent received them, right above its answer. They could gather in one block at the end of the chat.
+- A chat that keeps refreshing itself no longer takes the whole window down. If a chat cannot be shown, only its own tab says so and offers to reload it, and your unsent text stays.
+
 ## [1.25.4]
 
 ### Highlights
