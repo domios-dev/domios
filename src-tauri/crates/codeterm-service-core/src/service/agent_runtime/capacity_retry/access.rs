@@ -37,6 +37,17 @@ pub(super) async fn observe(
                 else {
                     return Ok(());
                 };
+                if context.active_turn_id.as_deref() == Some(turn.as_str())
+                    && matches!(
+                        refusal.api_error,
+                        ApiErrorKind::Authentication | ApiErrorKind::AuthExpiry
+                    )
+                {
+                    let binding =
+                        super::super::login::session_login_binding(svc, &context.tab_id, session);
+                    session.capacity_retry.lock().authentication_failure_turn =
+                        Some((turn.clone(), binding));
+                }
                 let observation = SessionObservations {
                     api_error: Some(refusal.api_error),
                     action_url: refusal.action_url,
@@ -89,6 +100,54 @@ pub(super) async fn observe(
         );
     })
     .await
+}
+
+pub(super) fn recheck_after_failed_turn(
+    svc: &ServiceContext,
+    session: &std::sync::Arc<engine::Session>,
+    turn: Option<&str>,
+    detail: Option<codeterm_plugin::agent_runtime::RuntimeTurnDetail>,
+) {
+    let Some(turn) = turn else {
+        return;
+    };
+    let observed = session
+        .capacity_retry
+        .lock()
+        .authentication_failure_turn
+        .take_if(|(pending, _)| pending == turn);
+    let Some((_, binding)) = observed else {
+        return;
+    };
+    if detail != Some(codeterm_plugin::agent_runtime::RuntimeTurnDetail::Failed) {
+        return;
+    }
+    let context = session.context.lock().clone();
+    let svc = svc.clone();
+    let session = session.clone();
+    drop(crate::async_runtime::spawn(async move {
+        let Ok(Ok(_permit)) =
+            tokio::time::timeout(super::super::process::STOP_TIMEOUT, session.gate.acquire()).await
+        else {
+            return;
+        };
+        if !engine::for_tab(&context.tab_id)
+            .is_some_and(|current| std::sync::Arc::ptr_eq(&current, &session))
+            || engine::validate_binding(&svc, &session).is_err()
+            || super::super::login::session_login_binding(&svc, &context.tab_id, &session)
+                != binding
+            || session.context.lock().active_turn_id.is_some()
+            || !session.turn_requests.lock().is_empty()
+        {
+            return;
+        }
+        let process = session.process.lock().clone();
+        if let Some(process) = process {
+            let _ =
+                engine::run_auth_probe(&svc, &session, &process, context.thread_id, false, true)
+                    .await;
+        }
+    }));
 }
 
 async fn blocking(

@@ -6,6 +6,7 @@ use codeterm_plugin::agent_runtime::{
 };
 
 mod access;
+pub(super) use access::recheck_after_failed_turn;
 mod cause;
 pub(super) mod notice;
 pub(crate) mod transcript;
@@ -42,6 +43,7 @@ pub(super) struct RetryState {
     cause: Option<StopCause>,
     last_failure: Option<String>,
     refused_turn: Option<String>,
+    authentication_failure_turn: Option<(String, super::login::LoginBinding)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]

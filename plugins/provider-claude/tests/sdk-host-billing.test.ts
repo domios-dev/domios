@@ -11,7 +11,7 @@ const text: string = refusal.message.content[0].text;
 async function failedTurn(kind: string, message: string, parent: string | null = null) {
   const t = await liveTurn();
   await t.acceptUser();
-  t.live.emit({ type: "assistant", error: kind, parent_tool_use_id: parent, message: { id: "m1", content: [{ type: "text", text: message }] } });
+  t.live.emit({ type: "assistant", isApiErrorMessage:true, error: kind, parent_tool_use_id: parent, message: { id: "m1", model:"<synthetic>", content: [{ type: "text", text: message }] } });
   t.live.emit({ type: "result", subtype: "success", is_error: true, result: message });
   await t.turn.catch(() => undefined);
   const params = t.events.find((event) => event.method === "error")!.params as Record<string, unknown>;
@@ -39,7 +39,14 @@ try {
   const unlinked = (await failedTurn("billing_error", "opaque")).row.toolInput;
   assert.equal(unlinked.actionUrl, undefined);
   assert.equal(parseProviderErrorRemediation(unlinked)!.link, undefined);
-  assert.deepEqual((await failedTurn(refusal.error, "Your organization has disabled access")).row.toolInput, { class: "authentication" });
+  assert.deepEqual((await failedTurn(refusal.error, "Your organization has disabled access")).row.toolInput, { class: "authentication",apiError:"authentication" });
+  for (const [kind, classification] of [["authentication_failed","authentication"],["auth_expired","auth_expiry"]]) {
+    const failed = await failedTurn(kind,"opaque credential refusal");
+    assert.equal(failed.params.errorKind,kind);
+    assert.deepEqual(failed.row.toolInput,{class:classification,apiError:classification});
+    assert.equal(failed.assistantEchoes.length,0);
+  }
+  assert.deepEqual((await failedTurn("provider_error","authentication_failed quoted in an explanation")).row.toolInput,{class:"other"});
   assert.deepEqual((await failedTurn("rate_limit", "opaque")).row.toolInput, { class: "rate_limit" });
   assert.equal((await failedTurn("billing_error", "opaque", "call-agent")).params.errorKind, undefined);
 

@@ -966,7 +966,7 @@ fn apply(
                 .flatten();
             session.context.lock().active_turn_id = match state {
                 RuntimeTurnState::Idle => None,
-                _ => turn_id.or(context.active_turn_id.clone()),
+                _ => turn_id.clone().or(context.active_turn_id.clone()),
             };
             match state {
                 RuntimeTurnState::Working => {
@@ -993,6 +993,12 @@ fn apply(
             engine::publish(svc, &context.tab_id, session);
             mux_changed = true;
             if matches!(state, RuntimeTurnState::Idle) {
+                super::super::capacity_retry::recheck_after_failed_turn(
+                    svc,
+                    session,
+                    turn_id.as_deref().or(context.active_turn_id.as_deref()),
+                    detail,
+                );
                 if let Some(process) = session.process.lock().clone() {
                     process.note_turn_idle();
                 }

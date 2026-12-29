@@ -8,6 +8,7 @@ pub(super) struct OperationAuthority<'a> {
     pub(super) origin: WorkOrigin,
     pub(super) guard: Option<rpc::PrewriteGuard>,
     pub(super) auth_reply: Option<&'a mut Option<Value>>,
+    pub(super) preserve_known_auth: bool,
 }
 
 pub(in crate::service::agent_runtime) async fn run_auth_probe(
@@ -16,6 +17,7 @@ pub(in crate::service::agent_runtime) async fn run_auth_probe(
     process: &Arc<Process>,
     thread_id: Option<String>,
     shared: bool,
+    preserve_known_auth: bool,
 ) -> Result<Option<Value>, RuntimeFailure> {
     use super::super::account_check::{begin, enter};
     let entry = if shared {
@@ -37,6 +39,7 @@ pub(in crate::service::agent_runtime) async fn run_auth_probe(
         &AtomicBool::new(false),
         OperationAuthority {
             auth_reply: Some(&mut reply),
+            preserve_known_auth,
             ..Default::default()
         },
     )

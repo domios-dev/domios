@@ -241,8 +241,15 @@ async fn prepare_send_authority(
     if !owner_work && idle && current.as_ref().is_some_and(unread) {
         verify_probe_target(svc, session, process, context, finishing_login)?;
         // Without an answer the refusal below says that the account could not be checked.
-        let _ =
-            engine::run_auth_probe(svc, session, process, context.thread_id.clone(), true).await;
+        let _ = engine::run_auth_probe(
+            svc,
+            session,
+            process,
+            context.thread_id.clone(),
+            true,
+            false,
+        )
+        .await;
         verify_probe_target(svc, session, process, context, finishing_login)?;
     }
     if !refresh || !owner_work {
@@ -292,8 +299,15 @@ async fn prepare_send_authority(
         return Err(temporary(session, &scope));
     }
     let shared = matches!(check, Check::Send { .. } | Check::Retry);
-    let reply =
-        engine::run_auth_probe(svc, session, process, context.thread_id.clone(), shared).await;
+    let reply = engine::run_auth_probe(
+        svc,
+        session,
+        process,
+        context.thread_id.clone(),
+        shared,
+        false,
+    )
+    .await;
     let after = match observed.as_ref() {
         Some(observed) => Some(observe(observed.clone()).await?),
         None => None,

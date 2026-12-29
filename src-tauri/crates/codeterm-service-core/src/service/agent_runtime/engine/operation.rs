@@ -98,6 +98,7 @@ pub(in crate::service::agent_runtime) async fn run_submit_with_guard(
             origin,
             guard,
             auth_reply: None,
+            preserve_known_auth: false,
         },
     )
     .await;
@@ -1027,6 +1028,22 @@ async fn run_inner(
                     let events: Vec<_> = events
                         .into_iter()
                         .filter(|event| {
+                            if authority.preserve_known_auth
+                                && matches!(
+                                    event,
+                                    AgentRuntimeEvent::Auth {
+                                        state: RuntimeAuthState::Unknown,
+                                        ..
+                                    } | AgentRuntimeEvent::Authentication {
+                                        authentication: RuntimeAuthentication {
+                                            state: RuntimeAuthenticationState::Unknown,
+                                            ..
+                                        }
+                                    }
+                                )
+                            {
+                                return false;
+                            }
                             if let (
                                 RuntimeOperation::OpenThread { .. }
                                 | RuntimeOperation::ResumeThread { .. },
