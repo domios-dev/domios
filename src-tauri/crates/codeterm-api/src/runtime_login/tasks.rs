@@ -80,7 +80,7 @@ pub(crate) async fn run<T: Send + 'static>(
                 match result {
                     Ok(Ok(result)) => result.map_err(|reason| (StatusCode::CONFLICT, reason)),
                     Ok(Err(_)) => Err(failed()),
-                    Err(_) => Err((StatusCode::CONFLICT, "Sign-in could not start. Start again.".into())),
+                    Err(_) => Err(failed()),
                 }
             },
         }

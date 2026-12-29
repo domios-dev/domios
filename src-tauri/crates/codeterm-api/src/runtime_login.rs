@@ -300,7 +300,7 @@ pub(super) async fn login(
         login_response(value)
     })
     .map_err(|(status, reason)| {
-        if is_code_request {
+        if is_code_request && status == StatusCode::CONFLICT {
             (status, typed_login_refusal("login_refused", &reason))
         } else {
             (status, reason)
