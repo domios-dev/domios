@@ -48,16 +48,12 @@ fn failed_target_is_not_repeated_after_daemon_restart_but_a_new_target_can_run()
     let mut state = Coordinator::default();
     assert_eq!(state.begin("fixture", "1.0.0", "1.1.0"), Admission::Started);
     state.finish("fixture:1.1.0", Err("unchanged installed copy".into()));
-    state
-        .failed_tabs
-        .insert("fixture".into(), "failed-output-tab".into());
     let mut restored: Coordinator =
         serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
     assert_eq!(
         restored.begin("fixture", "1.0.0", "1.1.0"),
         Admission::Duplicate
     );
-    assert_eq!(restored.failed_tabs["fixture"], "failed-output-tab");
     assert_eq!(
         restored.runs["fixture:1.1.0"].outcome,
         RunOutcome::Failed("unchanged installed copy".into())

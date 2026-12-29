@@ -320,7 +320,7 @@ fn start_update(service: &impl ProviderUpdateHost, mut update: Update) {
     let resolved_path = update.provider.resolved_cli_path();
     if resolved_path.is_none() {
         let reason = "The CLI path in use could not be resolved; the update was not started.";
-        if record_failed_attempt(&provider_id, &update.version, reason, None) {
+        if record_failed_attempt(&provider_id, &update.version, reason) {
             service.completed(&provider_id, false, reason);
         }
         return;
@@ -335,7 +335,7 @@ fn start_update(service: &impl ProviderUpdateHost, mut update: Update) {
     let owned = match owned.transpose() {
         Ok(owned) => owned,
         Err(reason) => {
-            if record_failed_attempt(&provider_id, &update.version, &reason, None) {
+            if record_failed_attempt(&provider_id, &update.version, &reason) {
                 service.completed(&provider_id, false, &reason);
             }
             return;
@@ -563,7 +563,6 @@ pub fn record_failed_attempt(
     provider: &str,
     version: &ProviderUpdateAvailability,
     reason: &str,
-    tab_id: Option<&str>,
 ) -> bool {
     match storage::transact(|state| {
         let started = state.begin(provider, &version.current_version, &version.latest_version)
@@ -574,9 +573,6 @@ pub fn record_failed_attempt(
                 Err(reason.into()),
             );
         }
-        if let Some(tab_id) = tab_id {
-            state.failed_tabs.insert(provider.into(), tab_id.into());
-        }
         started
     }) {
         Ok(recorded) => recorded,
@@ -585,16 +581,6 @@ pub fn record_failed_attempt(
             false
         }
     }
-}
-
-pub fn failed_update_tab(provider: &str) -> Option<String> {
-    storage::read().ok()?.failed_tabs.get(provider).cloned()
-}
-
-pub fn record_failed_update_tab(provider: &str, tab_id: &str) -> Result<(), String> {
-    storage::transact(|state| {
-        state.failed_tabs.insert(provider.into(), tab_id.into());
-    })
 }
 
 fn summarize_runs(

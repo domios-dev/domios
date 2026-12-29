@@ -64,15 +64,6 @@ pub fn job_for_detected(
     resolve_recorded_job(&recorded, detected_version, latest_version)
 }
 
-pub fn failed_tab(provider: &str) -> Option<String> {
-    let recorded = JOBS
-        .lock()
-        .get(provider)
-        .filter(|recorded| recorded.job.state == "failed" && !recorded.job.tab_id.is_empty())
-        .map(|recorded| recorded.job.tab_id.clone());
-    recorded.or_else(|| crate::service::provider_update::failed_update_tab(provider))
-}
-
 fn resolve_recorded_job(
     recorded: &RecordedJob,
     detected_version: Option<&str>,

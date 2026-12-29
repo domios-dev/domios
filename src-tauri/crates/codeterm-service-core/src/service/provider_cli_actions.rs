@@ -209,14 +209,6 @@ pub fn launch_with_dispatch(
         CliOperation::Update => &status.updater_prerequisites,
     };
     let prerequisite_hint = codeterm_plugin::provider_cli::missing_prerequisite_hint(prerequisites);
-    if is_update {
-        if let Some(previous) = update::failed_tab(provider) {
-            let exists = svc.mux.read().get_tab(&previous).is_some();
-            if exists {
-                svc.close_tab(&previous)?;
-            }
-        }
-    }
     let general_workspace = crate::service::general_agent::general_workspace_id(&svc.mux.read());
     let handle = svc.spawn_tab(SpawnTabSpec {
         workspace_id: general_workspace,
@@ -447,11 +439,7 @@ pub fn launch_with_dispatch(
             };
             if is_update {
                 if unchanged_copy {
-                    if let Some(target) = &target { super::provider_update::record_failed_attempt(&provider, target, &summary, Some(&monitor_tab)); }
-                } else if !success {
-                    if let Err(error) = super::provider_update::record_failed_update_tab(&provider, &monitor_tab) {
-                        log::warn!("[provider-cli] failed update tab persistence failed: {error}");
-                    }
+                    if let Some(target) = &target { super::provider_update::record_failed_attempt(&provider, target, &summary); }
                 }
                 let terminal_job = codeterm_plugin::provider_cli::ProviderCliUpdateJob {
                     tab_id: monitor_tab.clone(),
