@@ -7,6 +7,7 @@ import type {
   RuntimeFrame,
   RuntimeRateLimit,
   RuntimeReduction,
+  RuntimeSettings,
   TokenUsage,
 } from "@codeterm/plugin-sdk";
 import { accountAuthEvent } from "./runtimeAuth";
@@ -579,9 +580,10 @@ export function runtimeReduce(
         const mode = asText(params.mode);
         const planReturnMode = asText(params.planReturnMode);
         const commands = normalizeCommands(params.commands);
+        const models = Array.isArray(params.models) && params.models.length ? params.models as RuntimeSettings["models"] : undefined;
         const chosenModel = params.chosenModel === true && Boolean(model);
         const chosenEffort = params.chosenEffort === true && Boolean(effort);
-        if (model || effort || mode || commands) {
+        if (model || effort || mode || commands || models) {
           events.push({
             kind: "controlsConfirmed",
             threadId,
@@ -591,6 +593,7 @@ export function runtimeReduce(
               ...(mode ? { mode } : {}),
               ...(planReturnMode ? { planReturnMode } : {}),
               ...(commands ? { commands } : {}),
+              ...(models ? { models } : {}),
               ...(chosenModel ? { chosenModel: true } : {}),
               ...(chosenEffort ? { chosenEffort: true } : {}),
             },

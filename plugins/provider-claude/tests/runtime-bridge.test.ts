@@ -92,6 +92,18 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     threadId: "sess-1",
     claimedSends: [{ threadId: "sess-1", sendId: "send-1", input: { text: "ping", attachments: [] } }],
   });
+  const liveModels = [{ id: "claude-opus-6-1", display_name: "Opus 6.1", description: null, effort_levels: ["high"] }];
+  const observed = runtimeReduce(boundCtx, null, [{
+    kind: "notification", method: "session/updated",
+    params: { sessionId: "sess-1", model: "claude-opus-6-1", models: liveModels },
+  }]);
+  const controls = observed.events.find(event => event.kind === "controlsConfirmed");
+  assert.equal(controls?.kind, "controlsConfirmed");
+  if (controls?.kind === "controlsConfirmed") {
+    assert.equal(controls.settings.model, "claude-opus-6-1", "the composer follows the model Claude actually reports");
+    assert.deepEqual(controls.settings.models, liveModels, "a late subscription catalogue reaches the picker");
+    assert.equal(controls.settings.chosenModel, undefined, "observing a model does not replace a saved alias choice");
+  }
   const resumeOp = { kind: "resumeThread", threadId: "sess-1", instructions: "", settings: {} } as const;
   for (const [code, threadId, expected] of [
     [-32004, "sess-1", "thread_not_found"],

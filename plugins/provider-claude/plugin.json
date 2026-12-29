@@ -1,6 +1,6 @@
 {
   "id": "claude",
-  "version": "1.15.12",
+  "version": "1.15.13",
   "minCodeterm": "1.25.5",
   "hostApi": 2,
   "accounts": {
@@ -199,28 +199,52 @@
   },
   "models": [
     {
-      "id": "opus",
-      "displayName": "Opus 5.5",
+      "id": "claude-opus-5-6",
+      "displayName": "Opus 5.6",
       "description": "Best for everyday, complex tasks.",
       "primary": true
     },
     {
-      "id": "sonnet",
-      "displayName": "Sonnet 5.5",
+      "id": "claude-sonnet-5-6",
+      "displayName": "Sonnet 5.6",
       "description": "Efficient for routine tasks.",
       "primary": true
     },
     {
-      "id": "haiku",
+      "id": "claude-haiku-5-5",
       "displayName": "Haiku 5.5",
       "description": "Fastest for quick answers.",
       "primary": true
     },
     {
-      "id": "fable",
+      "id": "claude-fable-5-2",
       "displayName": "Fable 5.2",
       "description": "Most capable for your hardest and longest-running tasks.",
       "primary": true
+    },
+    {
+      "id": "opus",
+      "displayName": "Opus (CLI alias)",
+      "description": "The Opus version selected by the installed Claude Code and account.",
+      "group": "CLI aliases"
+    },
+    {
+      "id": "sonnet",
+      "displayName": "Sonnet (CLI alias)",
+      "description": "The Sonnet version selected by the installed Claude Code and account.",
+      "group": "CLI aliases"
+    },
+    {
+      "id": "haiku",
+      "displayName": "Haiku (CLI alias)",
+      "description": "The Haiku version selected by the installed Claude Code and account.",
+      "group": "CLI aliases"
+    },
+    {
+      "id": "fable",
+      "displayName": "Fable (CLI alias)",
+      "description": "The Fable version selected by the installed Claude Code and account.",
+      "group": "CLI aliases"
     },
     {
       "id": "best",
@@ -393,7 +417,7 @@
         "confirmation": "(?i)^Set model to `?(?:{model}|{display_name})(?: [^`\\r\\n]+)?`? for this session only(?:$|[^a-z0-9_-])",
         "failure": "(?i)^(?:Kept model as .+|Set model to .+|Couldn't switch model:.+|Model switch cancelled|The model changed while you were confirming.+|Kept the model .+|Kept the workspace[’']s current model|No response from the cloud session.+|Cloud session couldn't switch to .+)$",
         "prompt": {
-          "screenRegex": "(?im)^\\s*[^\\r\\n?]+\\?\\s*$[\\s\\S]*?^\\s*❯\\s*1\\.\\s+[^\\r\\n]*(?:{model}|{display_name})[^\\r\\n]*\\r?\\n\\s*2\\.\\s+[^\\r\\n]+\\s*^\\s*[─━-]{3,}[^\\r\\n]*\\r?$|^\\s*Switch model\\?\\s*^\\s*Your next response will be slower and use more tokens\\s*^\\s*This conversation is cached for the current model\\.[^\\r\\n]*(?:\\r?\\n[ \\t]+[^\\r\\n]+){0,4}\\s*^\\s*❯\\s*1\\.\\s+Yes, switch to (?:{display_name}|{model})[^\\S\\r\\n]*\\r?\\n[ \\t]*2\\.\\s+No, go back[^\\S\\r\\n]*\\r?\\n\\s*Enter to confirm · Esc to cancel[^\\S\\r\\n]*\\r?$",
+          "screenRegex": "(?im)^\\s*[^\\r\\n?]+\\?\\s*$[\\s\\S]*?^\\s*❯\\s*1\\.\\s+[^\\r\\n]*(?:{model}|{display_name})[^\\r\\n]*\\r?\\n\\s*2\\.\\s+[^\\r\\n]+\\s*^\\s*[─━-]{3,}[^\\r\\n]*\\r?$|^\\s*Switch model\\?\\s*^\\s*Your next response will be slower and use more tokens\\s*^\\s*This conversation is cached for the current model\\.[^\\r\\n]*(?:\\r?\\n[ \\t]+[^\\r\\n]+){0,4}\\s*^\\s*❯\\s*1\\.\\s+Yes, switch to (?:{display_name}|{model}(?: [0-9]+(?:\\.[0-9]+)*)?)[^\\S\\r\\n]*\\r?\\n[ \\t]*2\\.\\s+No, go back[^\\S\\r\\n]*\\r?\\n\\s*Enter to confirm · Esc to cancel[^\\S\\r\\n]*\\r?$",
           "responseKeys": [
             "\r"
           ],
@@ -463,7 +487,11 @@
     ],
     "breaking": [],
     "modelMinimumCli": {
-      "fable": "2.1.258"
+      "claude-opus-5-6": "2.1.354",
+      "claude-sonnet-5-6": "2.1.354",
+      "claude-haiku-5-5": "2.1.293",
+      "claude-fable-5-2": "2.1.321",
+      "fable": "2.1.257"
     }
   },
   "workerLaneSettings": [
