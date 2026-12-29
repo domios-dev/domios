@@ -807,6 +807,11 @@ async fn operate(
         return Err("This tab's sign-in account changed. Start again.".into());
     }
     if waking {
+        if replacing
+            || source(svc, tab).is_none_or(|owner| owner.gate.is_closed() || !pending(svc, &owner))
+        {
+            super::starts::bind_gate(svc, &gate)?;
+        }
         engine::wake_for_login(svc, tab).await?;
     }
     let current =

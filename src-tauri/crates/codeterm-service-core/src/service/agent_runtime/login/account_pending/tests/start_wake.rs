@@ -1,10 +1,20 @@
 use super::*;
 use crate::service::agent_runtime::process::test_ports;
+use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 #[test]
 fn simultaneous_signin_joins_while_wake_has_a_session_without_an_adapter() {
+    start_while_waking(false);
+}
+
+#[test]
+fn cancelling_waking_signin_ends_waiters_and_allows_a_new_start() {
+    start_while_waking(true);
+}
+
+fn start_while_waking(cancel: bool) {
     const SOURCE: &str = r#"module.exports={
       runtimePlan(ctx,op){return {action:{kind:'request',call:{method:op.kind==='initialize'?'fixture/initialize':'fixture/control',params:op}},state:null};},
       runtimeResponse(ctx,op){return op.kind==='initialize'
@@ -31,9 +41,12 @@ fn simultaneous_signin_joins_while_wake_has_a_session_without_an_adapter() {
     }
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
+    let (initializing, initialized) = tokio::sync::oneshot::channel();
+    let initializing = Arc::new(Mutex::new(Some(initializing)));
     let _ports = test_ports::register(&tab, move || {
         let (process, peer) = test_ports::connected();
         let count = count.clone();
+        let initializing = initializing.clone();
         drop(crate::async_runtime::spawn(async move {
             let mut peer = BufReader::new(peer);
             loop {
@@ -42,6 +55,11 @@ fn simultaneous_signin_joins_while_wake_has_a_session_without_an_adapter() {
                     break;
                 }
                 let request: Value = serde_json::from_str(&line).unwrap();
+                if request["method"] == "fixture/initialize" {
+                    if let Some(initializing) = initializing.lock().take() {
+                        let _ = initializing.send(());
+                    }
+                }
                 if request["method"] == "fixture/control" {
                     assert_eq!(request["params"]["action"], "login");
                     count.fetch_add(1, Ordering::SeqCst);
@@ -67,6 +85,7 @@ fn simultaneous_signin_joins_while_wake_has_a_session_without_an_adapter() {
         .unwrap()
     };
     let first = request();
+    let first_id = first.start_id.clone();
     let second = request();
     let (entered, boundary) = std::sync::mpsc::sync_channel(0);
     let (release, released) = std::sync::mpsc::sync_channel(0);
@@ -99,22 +118,53 @@ fn simultaneous_signin_joins_while_wake_has_a_session_without_an_adapter() {
             ))
         });
         let held = boundary.recv_timeout(Duration::from_secs(2)).unwrap();
-        let second = scope.spawn(|| {
-            crate::async_runtime::block_on(crate::service::agent_runtime::login::operate(
-                &fixture.service,
-                &tab,
-                second,
-            ))
+        crate::async_runtime::block_on(async {
+            let second =
+                crate::service::agent_runtime::login::operate(&fixture.service, &tab, second);
+            tokio::pin!(second);
+            assert!(matches!(
+                std::future::poll_fn(|cx| std::task::Poll::Ready(second.as_mut().poll(cx))).await,
+                std::task::Poll::Pending
+            ));
+            if cancel {
+                let cancel_request = serde_json::from_value(json!({
+                    "action":"cancel", "startId":first_id,
+                }))
+                .unwrap();
+                crate::service::agent_runtime::login::operate(
+                    &fixture.service,
+                    &tab,
+                    cancel_request,
+                )
+                .await
+                .unwrap();
+                assert!(second.await.is_err());
+                assert!(first.join().unwrap().is_err());
+                assert_eq!(calls.load(Ordering::SeqCst), 0);
+                release.send(()).unwrap();
+                tokio::time::timeout(Duration::from_secs(2), initialized)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let session = engine::for_tab(&tab).unwrap();
+                drop(session.gate.acquire().await.unwrap());
+                let fresh = crate::service::agent_runtime::login::operate(
+                    &fixture.service,
+                    &tab,
+                    request(),
+                )
+                .await
+                .unwrap();
+                assert_eq!(fresh["login"]["loginId"], "own-attempt");
+            } else {
+                release.send(()).unwrap();
+                let second = second.await.unwrap();
+                let first = first.join().unwrap().unwrap();
+                assert_eq!(first["login"]["loginId"], "own-attempt");
+                assert_eq!(second["login"]["loginId"], first["login"]["loginId"]);
+            }
         });
-        release.send(()).unwrap();
-        assert_eq!(
-            held, 0,
-            "wake initialization must belong to the account start gate"
-        );
-        let first = first.join().unwrap().unwrap();
-        let second = second.join().unwrap().unwrap();
-        assert_eq!(first["login"]["loginId"], "own-attempt");
-        assert_eq!(second["login"]["loginId"], first["login"]["loginId"]);
+        assert_eq!(held, 0, "wake must hold the account start gate");
     });
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     crate::async_runtime::block_on(engine::stop(&fixture.service, &tab)).unwrap();

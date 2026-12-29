@@ -142,16 +142,25 @@ pub fn record(
 pub(crate) mod test_capture {
     use super::Event;
     use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::sync::LazyLock;
+
+    static TABS: LazyLock<parking_lot::Mutex<HashMap<String, Vec<Event>>>> =
+        LazyLock::new(Default::default);
 
     thread_local! {
         static EVENTS: RefCell<Option<Vec<Event>>> = const { RefCell::new(None) };
     }
 
     pub(super) fn active() -> bool {
-        EVENTS.with_borrow(|events| events.is_some())
+        EVENTS.with_borrow(|events| events.is_some()) || !TABS.lock().is_empty()
     }
 
     pub(super) fn record(event: Event) -> bool {
+        if let Some(events) = TABS.lock().get_mut(&event.tab) {
+            events.push(event);
+            return true;
+        }
         EVENTS.with_borrow_mut(|events| {
             if let Some(events) = events {
                 events.push(event);
@@ -160,6 +169,24 @@ pub(crate) mod test_capture {
                 false
             }
         })
+    }
+
+    pub(crate) fn capture_tab(tab: &str, action: impl FnOnce()) -> Vec<Event> {
+        struct Reset<'a>(&'a str);
+        impl Drop for Reset<'_> {
+            fn drop(&mut self) {
+                TABS.lock().remove(self.0);
+            }
+        }
+        {
+            let mut tabs = TABS.lock();
+            assert!(!tabs.contains_key(tab));
+            tabs.insert(tab.into(), Vec::new());
+        }
+        let _reset = Reset(tab);
+        action();
+        let events = TABS.lock().remove(tab).unwrap();
+        events
     }
 
     pub(crate) fn capture(action: impl FnOnce()) -> Vec<Event> {
