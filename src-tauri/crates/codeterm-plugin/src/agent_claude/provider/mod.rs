@@ -817,10 +817,6 @@ impl AgentProvider for ClaudeProvider {
         matches!(platform, "macos" | "linux" | "windows").then(|| "claude update".to_string())
     }
 
-    fn cli_npm_package(&self) -> Option<String> {
-        Some("@anthropic-ai/claude-code".into())
-    }
-
     fn available_models(&self) -> Vec<ModelInfo> {
         schemas::available_models()
     }
