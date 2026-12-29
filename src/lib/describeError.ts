@@ -35,7 +35,8 @@ export function isRestartConversationMissing(input: unknown): boolean {
 
 export function reportedErrorReason(input: unknown): string | null {
   const { errorText, reported } = unpack(input);
-  return errorText ?? reported ?? (typeof input === "string" ? input : null);
+  const reason = errorText ?? reported ?? (typeof input === "string" ? input : null);
+  return reason?.replace(/^(?:Error:\s*)?(?:[^\n]*?\s(?:→|->)\s*)?HTTP\s+\d{3}(?:\s+[^:\n]+)?(?::\s*|$)/i, "").trim() || null;
 }
 
 export function isMissingRuntimeConversation(input: unknown): boolean {

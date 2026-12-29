@@ -30,17 +30,19 @@ export function tabActionFailureNotice({ error, operation, id, tabId, workspaceI
 }): Notice {
   const description = describeError(error, { operation });
   const noConversation = isRestartConversationMissing(error);
+  const reason = description.genericFallback ? reportedErrorReason(error) : null;
+  const copyDetails = description.genericFallback ? reason ?? "" : description.raw;
   return {
     kind: "toast", id, tabId, workspaceId, severity: "Warning",
     title: description.title,
-    detail: description.genericFallback ? reportedErrorReason(error)?.slice(0, 2048) ?? description.cause : description.cause,
+    detail: reason?.slice(0, 2048) ?? description.cause,
     actions: [
       ...(noConversation ? [{ label: t("Open chat"), run: () => {
         setClientTabUiMode(tabId, "chat");
         openChat?.();
       } }] : []),
-      ...(description.raw ? [{ label: t("Copy details"), run: async () => {
-        try { await navigator.clipboard.writeText(description.raw); }
+      ...(copyDetails ? [{ label: t("Copy details"), run: async () => {
+        try { await navigator.clipboard.writeText(copyDetails); }
         catch { return; }
       } }] : []),
       ...(!noConversation && retry ? [{ label: t("Retry"), run: retry }] : []),

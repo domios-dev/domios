@@ -72,10 +72,22 @@ export const REMOTE_CHAT_COPY = {
 } as const;
 
 export class PeerTabRelayError extends Error {
-  constructor(public status: number | undefined, public path: string, public body: string,
-    public code?: string, public bytesWritten?: boolean) {
-    super(body);
+  constructor(public status: number | undefined, public path: string, message: string,
+    public code?: string, public bytesWritten?: boolean, public body = message) {
+    super(message);
   }
+}
+
+export function peerTabRelayError(reply: {status?: number; data?: unknown; error?: string | null}, path: string, fallback: string): PeerTabRelayError {
+  const record = (value: unknown) => value && typeof value === "object" ? value as Record<string, unknown> : null;
+  const data = record(reply.data);
+  const refusal = record(data?.error);
+  const code = typeof refusal?.code === "string" ? refusal.code : typeof data?.code === "string" ? data.code : undefined;
+  const written = typeof refusal?.bytes_written === "boolean" ? refusal.bytes_written
+    : typeof data?.bytes_written === "boolean" ? data.bytes_written : undefined;
+  const summary = reply.error ?? fallback;
+  const body = reply.data == null ? summary : typeof reply.data === "string" ? reply.data : JSON.stringify(reply.data);
+  return Object.assign(new PeerTabRelayError(reply.status, path, summary, code, written, body), {cause: reply.data});
 }
 
 export function remoteChatFailure(error: unknown, at = Date.now()): RemoteChatFailure {

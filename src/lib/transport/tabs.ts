@@ -1,6 +1,6 @@
 import { parseCompositeTabId } from "../remoteTabTransport";
 import { hydratePeerTabWorkspaceIds } from "../../components/Automation/blueprintOwnerModel";
-import { PeerTabRelayError } from "../remoteChatState";
+import { peerTabRelayError } from "../remoteChatState";
 import { childHistorySuffix, currentChildAuthority, type ChildTranscriptAuthority } from "../childTranscript";
 import { backgroundProcessesSuffix, providerBackgroundOutputSuffix, type BackgroundProcessAuthority, type ProviderBackgroundWorkTarget } from "../backgroundProcesses";
 import type { ShellCommandSnapshot } from "@codeterm/chat-core";
@@ -46,7 +46,7 @@ export async function relayToPeer(
 ): Promise<unknown> {
     if (!peer.trim()) throw new Error("An exact peer installation id is required");
     const isRead = method.toUpperCase() === "GET" || method.toUpperCase() === "HEAD";
-    type RelayResponse = { ok?: boolean; data?: unknown; error?: string | null; peer?: { instance_id: string } };
+    type RelayResponse = { ok?: boolean; status?: number; data?: unknown; error?: string | null; peer?: { instance_id: string } };
     const request = { target_instance_id: peer, method, path, body };
     const response = isRead
         ? await client.json<RelayResponse>("POST", "/api/mesh/relay-to", request, {
@@ -56,7 +56,7 @@ export async function relayToPeer(
         : opts?.signal
             ? await client.json<RelayResponse>("POST", "/api/mesh/relay-to", request, { signal: opts.signal })
             : await client.json<RelayResponse>("POST", "/api/mesh/relay-to", request);
-    if (!response.ok) throw Object.assign(new Error(response.error ?? `${peer} did not answer ${method} ${path}`), { cause: response.data });
+    if (!response.ok) throw peerTabRelayError(response, "/api/mesh/relay-to", `${peer} did not answer ${method} ${path}`);
     if (response.peer?.instance_id !== peer) throw new Error("Relay answered for a different installation");
     return response.data;
 }
@@ -226,6 +226,7 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
             const peer = s(a, "peerId", "peer_id");
             const response = await clientFor(a).json<{
                 ok?: boolean;
+                status?: number;
                 data?: MultiplexerState;
                 error?: string | null;
                 peer?: { instance_id: string; instance_name: string };
@@ -236,7 +237,7 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
                 body: null,
             });
             if (!response.ok)
-                throw new Error(response.error ?? "Failed to list remote Tabs");
+                throw peerTabRelayError(response, "/api/mesh/relay-to", "Failed to list remote Tabs");
             if (response.peer?.instance_id !== peer) throw new Error("Relay answered for a different installation");
             const snapshot = hydrateMuxSnapshot(response.data);
             if (!snapshot?.tabs || typeof snapshot.tabs !== "object") throw new Error("Remote peer returned no multiplexer snapshot");
@@ -362,9 +363,7 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
                 return relay.data;
             }
             if (!relay.ok) {
-                const refusal = (relay.data as { error?: { code?: string; bytes_written?: boolean } } | null)?.error;
-                throw new PeerTabRelayError(relay.status, readChatSuffix ? path : "/api/mesh/relay-to", relay.error ?? "Remote tab unavailable",
-                    refusal?.code, refusal?.bytes_written);
+                throw peerTabRelayError(relay, readChatSuffix ? path : "/api/mesh/relay-to", "Remote tab unavailable");
             }
             if (suffix === "/chat-send" && relay.data != null) {
                 const project = (receipt: ChatSendStatus): ChatSendStatus => {

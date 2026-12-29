@@ -1,11 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { authoredCause, describeError, describeRuntimeConnectionError, isPendingRuntimeDeadline, isRestartConversationMissing, type ErrorAction } from "./describeError";
+import { authoredCause, describeError, describeRuntimeConnectionError, isPendingRuntimeDeadline, isRestartConversationMissing, reportedErrorReason, type ErrorAction } from "./describeError";
 import { reorderFailureToast } from "../store/multiplexer/reorderFailure";
 import { fullRestartError } from "../components/Terminal/useRestartTab";
 import { restartRecovery } from "../components/Terminal/recovery/restartRecovery";
 import { getLocale, getLocaleDictionary, setLocaleRuntime } from "../i18n";
 import ru from "../i18n/locales/ru.json";
+
+test("untyped reported reasons omit transport prefixes without guessing a refusal code", () => {
+  for (const prefix of ["HTTP 400: ", "HTTP 400 Bad Request: ", "/api/mesh/relay-to → HTTP 400: ", "Error: /api/tabs/tab/agent/restart -> HTTP 400: "]) {
+    const error = new Error(`${prefix}opaque peer reason`);
+    assert.equal(reportedErrorReason(error), "opaque peer reason");
+    assert.equal(isRestartConversationMissing(error), false);
+  }
+  assert.equal(reportedErrorReason(new Error("HTTP 400")), null);
+  assert.equal(reportedErrorReason({body:JSON.stringify({error:"HTTP 409: opaque peer reason"})}), "opaque peer reason");
+});
 
 test("restart without a conversation chooses human text by code, including transported and native command errors", () => {
   const diagnostic = "Runtime thread identity missing; an explicit --fresh action is required";
