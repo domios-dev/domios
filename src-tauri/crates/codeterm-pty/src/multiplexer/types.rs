@@ -6,6 +6,7 @@ mod activity;
 mod boot_stage;
 mod context_reading;
 mod runtime_state;
+pub use runtime_state::retain_runtime_signin_requirement;
 mod shell;
 pub use shell::{
     CloseRestoreTabState, LostCommandResume, LostCommandResumeStatus, ShellActivity,

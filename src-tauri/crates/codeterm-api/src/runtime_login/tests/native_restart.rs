@@ -54,8 +54,10 @@ fn serve_with_login_gate(
             }
             let request: Value = serde_json::from_str(&line).unwrap();
             wire.lock().push(format!(
-                "{}:{}",
-                request["method"], request["params"]["action"]
+                "{}:{}:{}",
+                request["method"],
+                request["params"]["action"],
+                request["params"]["value"]["loginId"]
             ));
             if request["params"]["action"] == "login"
                 && request["params"]["value"]["action"] == "start"
