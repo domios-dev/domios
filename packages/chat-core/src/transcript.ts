@@ -3,6 +3,7 @@ import { foldCompactionRows, followsCompactCommand } from "./compactionFold";
 import { projectTranscriptParts } from "./messageParts";
 import { placePendingSends } from "./sendPlacement";
 import { placeQueuedRows } from "./queuedPlacement";
+import { inputFlowPlacement, storedTwinId } from "./inputFlowPlacement";
 import { inServerOrder, mergeBatchesById, mergeOldestArchivedRows, reconcileRow, type ReconcileMode } from "./merge";
 import { matchesMatchedRow, reconcileSends, sendIsPositivelyOutside, type ChatSend, type SendEcho, type UnloadedHistoryWindow } from "./sendOrder";
 import { timestampMs } from "./time";
@@ -191,12 +192,6 @@ function orderedSegments(segments: TranscriptSegment[]): TranscriptSegment[] {
   });
 }
 
-/** A live user row keeps its send id and names the stored copy of the same message. */
-function storedTwinId(row: NormalizedChatMessage): string | undefined {
-  return row.type === "user" && row.runtimeSourceItemId && row.runtimeSourceItemId !== row.id
-    ? row.runtimeSourceItemId : undefined;
-}
-
 /** A row's place in one batch of the server: everything from `next` on in `order` comes after it. */
 export interface ServerPlace {
   order: readonly string[];
@@ -379,6 +374,7 @@ function placeLiveRows(
     return found[place.prev + 1];
   };
   const target = new Map<string, number>();
+  const flowPlacement = inputFlowPlacement(rows, held, slots);
   const timedRoutes = new Map<string, number>();
   for (const segment of live) {
     const minSlot = new Array<number>(segment.rows.length).fill(0);
@@ -403,6 +399,11 @@ function placeLiveRows(
       const byPlace = slotAfter(place);
       following = loaded ?? copy ?? Math.min(following, byPlace);
       if (loaded !== undefined) continue;
+      const flowSlot = flowPlacement(row);
+      if (copy === undefined && place == null && flowSlot !== undefined) {
+        target.set(row.id, flowSlot);
+        continue;
+      }
       const hostBefore = slotBefore(place);
       const lowerBound = Math.max(minSlot[index], hostBefore);
       const placeFinished = Number.isFinite(byPlace) && byPlace < lastStoredUserSlot;
@@ -421,25 +422,24 @@ function placeLiveRows(
   }
   if (target.size === 0) return rows;
   const placed = new Map<number, NormalizedChatMessage[]>();
-  const rest: Array<{ row: NormalizedChatMessage; slot: number }> = [];
-  rows.forEach((row, slot) => {
+  rows.forEach(row => {
     const at = target.get(row.id);
     if (at === undefined) {
-      rest.push({ row, slot });
       return;
     }
     const group = placed.get(at);
     if (group) group.push(row);
     else placed.set(at, [row]);
   });
-  return rest.flatMap(({ row, slot }) => {
+  return rows.flatMap((row, slot) => {
+    const rest = target.has(row.id) ? [] : [row];
     const group = placed.get(slot);
-    if (!group) return [row];
+    if (!group) return rest;
     const routes = group.filter(candidate => timedRoutes.has(candidate.id)).sort((left, right) =>
       timedRoutes.get(left.id)! - timedRoutes.get(right.id)!);
     let next = 0;
-    return [...group.map(candidate => timedRoutes.has(candidate.id) ? routes[next++] : candidate), row];
-  });
+    return [...group.map(candidate => timedRoutes.has(candidate.id) ? routes[next++] : candidate), ...rest];
+  }).concat(placed.get(rows.length) ?? []);
 }
 
 /** Live rows that stand among pages the window does not hold now: kept, but not shown until a page places them. */
@@ -455,6 +455,7 @@ function unplacedLiveRows(
   const loaded = segmentRowIds(state.segments);
   const storedSegments = orderedSegments(state.segments.filter((segment) => !isLiveSegment(segment)));
   const stored = segmentRowIds(storedSegments);
+  const flowPlacement = inputFlowPlacement(storedSegments.flatMap(segment => segment.rows), stored, new Map());
   const storedOrdinal = new Map<string, number>();
   let lastStoredUserOrd = -1;
   let ord = 0;
@@ -474,6 +475,7 @@ function unplacedLiveRows(
       const row = segment.rows[index];
       const twin = storedTwinId(row);
       if (stored.has(row.id) || (twin != null && stored.has(twin))) continue;
+      if (flowPlacement(row) !== undefined) continue;
       const place = segment.places?.get(row.id);
       if (place && !loaded.has(place.order[place.held])) {
         unplaced.add(row.id);

@@ -8,16 +8,36 @@ const prompt: NormalizedChatMessage = { id: "prompt", type: "user", content: "pr
 const route = (n: number, twin: boolean): NormalizedChatMessage => ({
   id: `send-${n}`, type: "user", content: `relay ${n}`, inboundKind: "tab", seq: n * 3,
   timestamp: `2026-12-29T10:${48 + n}:00Z`, ...(twin ? { runtimeSourceItemId: `provider-${n}` } : {}),
+  toolFlowId: `opaque-flow-${n}`, inputMidTurn: false,
 });
-const reply = (n: number): NormalizedChatMessage => ({ id: `reply-${n}`, type: "assistant", content: `answer ${n}`, seq: n * 3 + 2 });
+const reply = (n: number): NormalizedChatMessage => ({ id: `reply-${n}`, type: "assistant", content: `answer ${n}`, seq: n * 3 + 2, toolFlowId: `opaque-flow-${n}` });
 const tool = (n: number): NormalizedChatMessage => ({
   id: `tool-${n}`, type: "tool_call", content: "tool", toolName: "exec", toolStatus: "completed", seq: n * 3 + 1,
   toolCompletedAtMs: Date.parse(`2026-12-29T10:${48 + n}:30Z`),
+  toolFlowId: `opaque-flow-${n}`,
 });
 function apply(state: TranscriptState, kind: TranscriptBatch["kind"], rows: NormalizedChatMessage[], end?: number) {
   const result = reduceTranscript(state, { kind, authority, rows, range: end == null ? null : { start: 0, end } });
   assert.equal(result.outcome, "adopted");
   return result.state;
+}
+
+for (const after of ["tool-1", undefined]) {
+  test(`mid-turn relay stays inside its flow with ${after ?? "unloaded predecessor"}`, () => {
+    const mid: NormalizedChatMessage = { id: "mid", type: "user", content: "mid", inboundKind: "tab",
+      toolFlowId: "opaque-flow-1", inputMidTurn: true, inputAfterId: after };
+    let state = apply(createTranscriptState(), "snapshot", [prompt], 100);
+    state = apply(state, "delta", [route(1, false), mid, route(2, false)]);
+    const stored = [prompt, tool(1), reply(1), tool(2), reply(2)];
+    state = apply(state, "snapshot", stored, 200);
+    const order = ["prompt", "send-1", "tool-1", ...(after ? ["mid"] : []), "reply-1",
+      ...(!after ? ["mid"] : []), "send-2", "tool-2", "reply-2"];
+    assert.deepEqual(ids(state), order);
+    state = apply(state, "delta", [{ id: "later", type: "assistant", content: "later", toolFlowId: "opaque-flow-2" }]);
+    assert.deepEqual(ids(state), [...order, "later"]);
+    state = apply(state, "snapshot", [...stored, { id: "later", type: "assistant", content: "later", toolFlowId: "opaque-flow-2" }], 300);
+    assert.deepEqual(ids(state), [...order, "later"]);
+  });
 }
 const ids = (state: TranscriptState) => projectTranscript(state).rows.map(row => row.id);
 const expected = [prompt.id, ...[1, 2, 3].flatMap(n => [`send-${n}`, `tool-${n}`, `reply-${n}`])];

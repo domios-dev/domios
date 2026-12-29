@@ -393,6 +393,14 @@ pub struct ChatMsg {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     #[ts(optional)]
     pub tool_flow_id: Option<String>,
+    /// Host-proven admission into an existing flow; absent on older rows.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[ts(optional)]
+    pub input_mid_turn: Option<bool>,
+    /// Last row in that flow when this input was taken, when retained.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[ts(optional)]
+    pub input_after_id: Option<String>,
     /// Set when the action re-reports a command another call in its flow represents.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     #[ts(optional)]
