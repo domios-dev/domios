@@ -67,6 +67,7 @@ async fn same_runtime_method_joins_from_another_chat_and_stale_code_is_refused()
         &fixture.service,
         &other,
         serde_json::from_value(json!({"method":"device"})).unwrap(),
+        false,
     )
     .await
     .unwrap();
@@ -77,6 +78,7 @@ async fn same_runtime_method_joins_from_another_chat_and_stale_code_is_refused()
         serde_json::from_value(json!({"action":"code","loginId":"ended",
         "binding":reply["loginBinding"],"code":"opaque-late-code"}))
         .unwrap(),
+        false,
     )
     .await
     .unwrap_err();
@@ -85,6 +87,7 @@ async fn same_runtime_method_joins_from_another_chat_and_stale_code_is_refused()
         &fixture.service,
         &other,
         serde_json::from_value(json!({"method":"browser"})).unwrap(),
+        false,
     )
     .await
     .unwrap_err();
