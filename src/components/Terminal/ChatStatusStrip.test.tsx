@@ -1,7 +1,7 @@
-import { act, useRef, useState } from "react";
+import { act, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, test, vi } from "vitest";
-import { ChatStatusContent, ChatStatusScope } from "./ChatStatusScope";
+import { ChatStatusContent, ChatStatusScope, useChatStatusScope } from "./ChatStatusScope";
 import { ChatStatusStrip } from "./ChatStatusStrip";
 import { ChatTurnTailViewProvider } from "./useChatTurnTail";
 import type { ChatTurnTailView } from "./chatTurnTailModel";
@@ -14,6 +14,23 @@ import type { Tab } from "../../lib/types";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+test("equal status metadata and removing an absent status converge without publishing another snapshot", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  function Publisher() {
+    const scope = useChatStatusScope()!;
+    useLayoutEffect(() => {
+      scope.publish("absent", null);
+      scope.publish("existing", { label: "Owned status", attention: true });
+    }, [scope]);
+    return <p>{scope.entries.size}</p>;
+  }
+  try {
+    await act(async () => root.render(<ChatStatusScope><Publisher /></ChatStatusScope>));
+    expect(host.textContent).toBe("1");
+  } finally { await act(async () => root.unmount()); }
+});
 
 function NestedStatusDetail() {
   const anchor = useRef<HTMLButtonElement>(null);

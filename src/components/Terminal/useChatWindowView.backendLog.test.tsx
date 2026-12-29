@@ -5,9 +5,30 @@ import { createTranscriptState, reduceTranscript, type NormalizedChatMessage } f
 import { clearTranscriptWindows, useTranscriptWindow } from "./transcriptStore";
 import { useChatWindowView, useOlderRowsReveal } from "./useChatWindowView";
 import { __resetWebEventsForTest } from "../../lib/webEvents";
+import { addChatSend, readChatSends, ensureChatSendTabHydrated, __setChatSendRepositoryForTest, forgetChatSendsInMemory } from "./chatSendStore";
+import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const authority = { sourceSessionId: "backend-log", sessionBindingNonce: "nonce" };
+
+it("a failed send matched by an archived row does not republish forever from the real window layout effect", async () => {
+  __setChatSendRepositoryForTest(new MemoryChatSendRepository());
+  try {
+    await ensureChatSendTabHydrated("backend-log");
+    addChatSend("backend-log", { id: "failed-archive", correlationId: "failed-archive-token", content: "opaque failed", sentAtMs: Date.now(), requestFailed: true,
+      matchedRow: { ordinal: 1, source: { source_session_id: "backend-log", record: { kind: "structured", thread_id: "backend-log", item_id: "archived-user" } } } });
+    const { host } = await mountTab(gap(), rows(300, 400), byKey({ "backend:head": [
+      { id: "archived-user", type: "user", sourceSessionId: "backend-log", content: "opaque failed" }, ...rows(250, 300),
+    ] }));
+    await act(async () => buttonByName(host, /Load previous/).click());
+    const stored = readChatSends("backend-log");
+    expect(stored.find(send => send.id === "failed-archive")?.requestFailed).toBe(true);
+    expect(stored.find(send => send.id === "failed-archive")?.echo).toBeUndefined();
+  } finally {
+    await act(async () => root?.unmount()); root = undefined;
+    forgetChatSendsInMemory(); __setChatSendRepositoryForTest(null);
+  }
+});
 const rows = (start: number, end: number): NormalizedChatMessage[] => Array.from({ length: end - start }, (_, index) => ({
   id: `m-${start + index}`, type: "assistant", content: `opaque-${start + index}`,
 }));
