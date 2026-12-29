@@ -1053,12 +1053,13 @@ console.log("\n--- Claude primary alias catalog ---\n");
 
   eq(
     manifest.models.map((m) => m.id),
-    ["opus", "sonnet", "haiku", "fable", "best", "sonnet[1m]", "opus[1m]", "fable[1m]", "opusplan"],
-    "catalogue includes every alias accepted by the installed CLI",
+    ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2",
+      "opus", "sonnet", "haiku", "fable", "best", "sonnet[1m]", "opus[1m]", "fable[1m]", "opusplan"],
+    "catalogue includes exact primary choices and every saved CLI alias",
   );
   eq(manifest.defaultModel, "sonnet", "default alias remains sonnet");
   eq(manifest.models.filter((model) => model.primary).map((model) => model.id),
-    ["opus", "sonnet", "haiku", "fable"], "manifest declares the primary aliases");
+    ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2"], "manifest declares exact primary models");
   for (const m of manifest.models) {
     if (m.id === "fable") {
       // Do not advertise model availability until installed-CLI discovery proves it.

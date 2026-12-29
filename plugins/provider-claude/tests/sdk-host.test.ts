@@ -527,6 +527,9 @@ try {
               total_cost_usd: 0.0012,
             };
           })();
+          gen.initializationResult = async () => ({ models: [
+            { value: "opus", resolvedModel: "claude-opus-6-1", displayName: "Opus" },
+          ] });
           gen.setModel = async () => {};
           gen.setPermissionMode = async () => {};
           gen.interrupt = async () => {};
@@ -563,6 +566,12 @@ try {
     attachments: [],
   });
 
+  assert.ok(iFrames.some(frame => frame.method === "session/updated"
+    && frame.params.model === "claude-haiku-4-5" && frame.params.chosenModel !== true),
+  "the CLI init model replaces the displayed alias without overwriting the saved choice");
+  assert.ok(iFrames.some(frame => frame.method === "session/updated"
+    && frame.params.models?.some((model: any) => model.id === "claude-opus-6-1")),
+  "a late SDK initialization catalogue is published to the composer");
   // I1: Path-only attachment tags travel in the text block with zero base64 image blocks or size budget errors.
   assert.deepEqual(sawPromptBlocks, [{ type: "text", text: multiPrompt }]);
   // I2: Multi-select + custom text returned in same turn keyed by q.question.

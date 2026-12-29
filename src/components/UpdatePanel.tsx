@@ -81,9 +81,11 @@ function UpdatePanelContents({ children, hiddenProviderOffers, providerOfferRows
                         </FloatingTooltip>
                       )}
                       {rowFailureTooltip && (
-                        <FloatingTooltip content={rowFailureTooltip} placement="left-center" touchMode={touchMode}>
-                          <span role="alert" aria-label={t("{name} update failed: {reason}", { name: item.name, reason: rowFailureTooltip })} className="inline-flex h-6 w-6 items-center justify-center text-[var(--ct-red)]">
-                            <CircleAlert size={14} aria-hidden="true" />
+                        <FloatingTooltip content={rowFailureTooltip} placement="left-center" focusable={false}>
+                          <span role="alert" aria-label={t("{name} update failed: {reason}", { name: item.name, reason: rowFailureTooltip })}>
+                            <button type="button" onClick={event => event.currentTarget.focus()} aria-label={t("Show details")} className="inline-flex h-6 w-6 items-center justify-center text-[var(--ct-red)]">
+                              <CircleAlert size={14} aria-hidden="true" />
+                            </button>
                           </span>
                         </FloatingTooltip>
                       )}

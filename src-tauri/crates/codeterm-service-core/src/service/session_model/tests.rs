@@ -45,6 +45,9 @@ mod model_refresh_tests {
 
     const AGENT: &str = "fixture-agent";
     const CWD: &str = "/fixture/project";
+    const OBSERVED_OPUS: &str = "claude-opus-5";
+    const OBSERVED_SONNET: &str = "claude-sonnet-5-5";
+    const FOREIGN_SONNET: &str = "claude-sonnet-5";
 
     /// Detector oracle: answers only for the session it is asked about, and can
     /// mutate the tab mid-detection to reproduce the real read/write race.
@@ -218,7 +221,7 @@ mod model_refresh_tests {
             .agent_registry
             .register_provider(Box::new(SessionModelProvider::new(&[(
                 "session-live",
-                "claude-opus-5",
+                OBSERVED_OPUS,
             )])));
 
         fixture
@@ -227,7 +230,7 @@ mod model_refresh_tests {
 
         assert_eq!(
             session_model(&fixture.service.mux, &tab_id).as_deref(),
-            Some("opus"),
+            Some(OBSERVED_OPUS),
             "an answer for the tab's current session must reach the tab"
         );
         let mux = fixture.service.mux.read();
@@ -287,17 +290,17 @@ mod model_refresh_tests {
         post_boundary_models
             .lock()
             .unwrap()
-            .insert("session-live".into(), "claude-sonnet-5-5".into());
+            .insert("session-live".into(), OBSERVED_SONNET.into());
         assert!(fixture.service.observe_post_launch_turn_after_stop(&tab_id));
         let reached_new_model = crate::service::boot_wait::wait_until(
             std::time::Instant::now() + Duration::from_secs(2),
-            || session_model(&fixture.service.mux, &tab_id).as_deref() == Some("sonnet"),
+            || session_model(&fixture.service.mux, &tab_id).as_deref() == Some(OBSERVED_SONNET),
         );
 
         assert!(reached_new_model);
         let mux = fixture.service.mux.read();
         let tab = mux.get_tab(&tab_id).unwrap();
-        assert_eq!(tab.agent_session_model.as_deref(), Some("sonnet"));
+        assert_eq!(tab.agent_session_model.as_deref(), Some(OBSERVED_SONNET));
         assert!(tab.model_identity_mismatch.is_none());
         assert!(tab.model_fallback.is_none());
         assert!(tab.pending_model_switch_observation.is_none());
@@ -398,14 +401,14 @@ mod model_refresh_tests {
         post_boundary_models
             .lock()
             .unwrap()
-            .insert("session-live".into(), "claude-sonnet-5-5".into());
+            .insert("session-live".into(), OBSERVED_SONNET.into());
         fixture
             .service
             .record_post_launch_turn_model(&tab_id, observation, "binding-switch");
 
         let mux = fixture.service.mux.read();
         let tab = mux.get_tab(&tab_id).unwrap();
-        assert_eq!(tab.agent_session_model.as_deref(), Some("sonnet"));
+        assert_eq!(tab.agent_session_model.as_deref(), Some(OBSERVED_SONNET));
         assert!(tab
             .agent_session_model_identity
             .as_ref()
@@ -443,18 +446,18 @@ mod model_refresh_tests {
         models
             .lock()
             .unwrap()
-            .insert("claude-worker-own".into(), "claude-opus-5".into());
+            .insert("claude-worker-own".into(), OBSERVED_OPUS.into());
         models
             .lock()
             .unwrap()
-            .insert("claude-foreign-newest".into(), "claude-sonnet-5".into());
+            .insert("claude-foreign-newest".into(), FOREIGN_SONNET.into());
         fixture
             .service
             .refresh_session_model_for_current_tab(&tab_id);
 
         assert_eq!(
             session_model(&fixture.service.mux, &tab_id).as_deref(),
-            Some("opus")
+            Some(OBSERVED_OPUS)
         );
         assert_eq!(
             fixture
@@ -550,7 +553,7 @@ mod model_refresh_tests {
         models
             .lock()
             .unwrap()
-            .insert("session-known".into(), "claude-opus-5".into());
+            .insert("session-known".into(), OBSERVED_OPUS.into());
         assert!(fixture
             .service
             .schedule_session_model_refresh_after_stop(&tab_id)
@@ -572,8 +575,8 @@ mod model_refresh_tests {
         let refreshed = crate::service::boot_wait::wait_until(
             std::time::Instant::now() + Duration::from_secs(30),
             || {
-                session_model(&fixture.service.mux, &tab_id).as_deref() == Some("opus")
-                    && attempt_model().as_deref() == Some("opus")
+                session_model(&fixture.service.mux, &tab_id).as_deref() == Some(OBSERVED_OPUS)
+                    && attempt_model().as_deref() == Some(OBSERVED_OPUS)
             },
         );
         assert!(
@@ -638,8 +641,8 @@ mod model_refresh_tests {
             .service
             .agent_registry
             .register_provider(Box::new(SessionModelProvider::new(&[
-                ("session-owned", "claude-opus-5"),
-                ("foreign-newer", "claude-sonnet-5"),
+                ("session-owned", OBSERVED_OPUS),
+                ("foreign-newer", FOREIGN_SONNET),
             ])));
         let mut plan = Plan::new(
             "attempt session models".into(),
@@ -748,7 +751,7 @@ mod model_refresh_tests {
             .remove(0);
         assert_eq!(
             own_attempt.attempt.session_model.as_deref(),
-            Some("opus"),
+            Some(OBSERVED_OPUS),
             "a newer foreign session must not replace the tab's own model"
         );
         assert_eq!(
@@ -757,7 +760,7 @@ mod model_refresh_tests {
         );
         assert_eq!(
             own_attempt.attempt.provider_resolved_model.as_deref(),
-            Some("opus")
+            Some(OBSERVED_OPUS)
         );
         let mismatch = own_attempt
             .attempt
@@ -766,20 +769,20 @@ mod model_refresh_tests {
             .unwrap();
         assert_eq!(mismatch.requested_model, "sonnet");
         assert_eq!(mismatch.provider_resolved_model.as_deref(), Some("sonnet"));
-        assert_eq!(mismatch.actual_model, "opus");
+        assert_eq!(mismatch.actual_model, OBSERVED_OPUS);
         let serialized = serde_json::to_value(&own_attempt.attempt).unwrap();
         assert_eq!(serialized["requested_model"], "sonnet");
-        assert_eq!(serialized["provider_resolved_model"], "opus");
-        assert_eq!(serialized["session_model"], "opus");
+        assert_eq!(serialized["provider_resolved_model"], OBSERVED_OPUS);
+        assert_eq!(serialized["session_model"], OBSERVED_OPUS);
         assert_eq!(
             serialized["model_identity_mismatch"]["actual_model"],
-            "opus"
+            OBSERVED_OPUS
         );
         assert_eq!(foreign_session_attempt.attempt.session_model, None);
         assert_eq!(nonce_mismatch_attempt.attempt.session_model, None);
         assert_eq!(
             foreign_tab_attempt.attempt.session_model.as_deref(),
-            Some("sonnet")
+            Some(FOREIGN_SONNET)
         );
         assert_eq!(unknown_attempt.attempt.session_model, None);
     }
@@ -887,7 +890,7 @@ mod model_refresh_tests {
             .agent_registry
             .register_provider(Box::new(SessionModelProvider::new(&[(
                 "session-live",
-                "claude-opus-5",
+                OBSERVED_OPUS,
             )])));
         let mut plan = Plan::new(
             "unbound attempt refresh".into(),
@@ -935,7 +938,7 @@ mod model_refresh_tests {
             .service
             .agent_registry
             .register_provider(Box::new(SessionModelProvider::racing(
-                &[("session-live", "claude-opus-5")],
+                &[("session-live", OBSERVED_OPUS)],
                 move || {
                     if let Some(tab) = racing_mux.write().get_tab_mut(&racing_tab_id) {
                         tab.agent_session_id = Some("session-next".into());
@@ -976,7 +979,7 @@ mod model_refresh_tests {
             .service
             .agent_registry
             .register_provider(Box::new(SessionModelProvider::racing(
-                &[("session-live", "claude-opus-5")],
+                &[("session-live", OBSERVED_OPUS)],
                 move || {
                     if let Some(tab) = racing_mux.write().get_tab_mut(&racing_tab_id) {
                         tab.agent_type = Some("other-agent".into());
@@ -1007,7 +1010,7 @@ mod model_refresh_tests {
             .agent_registry
             .register_provider(Box::new(SessionModelProvider::new(&[(
                 "session-bound",
-                "claude-opus-5",
+                OBSERVED_OPUS,
             )])));
 
         fixture
@@ -1040,7 +1043,7 @@ mod model_refresh_tests {
 
         assert_eq!(
             session_model(&fixture.service.mux, &tab_id).as_deref(),
-            Some("opus"),
+            Some(OBSERVED_OPUS),
             "the bound session's model must survive the startup/binding order"
         );
     }
@@ -1059,7 +1062,7 @@ mod model_refresh_tests {
             .agent_registry
             .register_provider(Box::new(SessionModelProvider::new(&[(
                 "session-live",
-                "claude-opus-5",
+                OBSERVED_OPUS,
             )])));
 
         fixture
@@ -1068,20 +1071,20 @@ mod model_refresh_tests {
 
         let mux = fixture.service.mux.read();
         let tab = mux.get_tab(&tab_id).unwrap();
-        assert_eq!(tab.agent_session_model.as_deref(), Some("opus"));
-        assert_eq!(tab.agent_provider_resolved_model.as_deref(), Some("opus"));
+        assert_eq!(tab.agent_session_model.as_deref(), Some(OBSERVED_OPUS));
+        assert_eq!(tab.agent_provider_resolved_model.as_deref(), Some(OBSERVED_OPUS));
         let mismatch = tab
             .model_identity_mismatch
             .as_ref()
             .expect("a runtime model unlike the request stays a structured mismatch");
         assert_eq!(mismatch.requested_model, "sonnet");
-        assert_eq!(mismatch.actual_model, "opus");
+        assert_eq!(mismatch.actual_model, OBSERVED_OPUS);
         assert_eq!(mismatch.reason, "runtime_session_model_mismatch");
         assert_eq!(
             tab.model_fallback
                 .as_ref()
                 .and_then(|fallback| fallback.actual_model.as_deref()),
-            Some("opus")
+            Some(OBSERVED_OPUS)
         );
         drop(mux);
         fixture
@@ -1149,7 +1152,7 @@ mod model_refresh_tests {
             .agent_registry
             .register_provider(Box::new(SessionModelProvider::new(&[(
                 "session-live",
-                "claude-opus-5",
+                OBSERVED_OPUS,
             )])));
 
         fixture
@@ -1159,7 +1162,7 @@ mod model_refresh_tests {
         let mux = fixture.service.mux.read();
         let tab = mux.get_tab(&tab_id).unwrap();
         assert_eq!(tab.agent_requested_model.as_deref(), Some("sonnet"));
-        assert_eq!(tab.agent_provider_resolved_model.as_deref(), Some("opus"));
-        assert_eq!(tab.agent_session_model.as_deref(), Some("opus"));
+        assert_eq!(tab.agent_provider_resolved_model.as_deref(), Some(OBSERVED_OPUS));
+        assert_eq!(tab.agent_session_model.as_deref(), Some(OBSERVED_OPUS));
     }
 }

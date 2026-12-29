@@ -52,6 +52,28 @@ pub struct ProviderCliStatus {
 }
 
 impl ProviderCliStatus {
+    pub fn apply_install_owner(&mut self, package: Option<&str>, platform: &str) {
+        let Some(path) = self.resolved_path.as_deref() else {
+            return;
+        };
+        let Some(invocation) =
+            crate::provider_self_update::volta::invocation(path, package, platform)
+        else {
+            return;
+        };
+        self.updater_prerequisites.clear();
+        match invocation {
+            Ok(invocation) => {
+                self.updater = Some(invocation.shell_command(platform));
+                self.update_refusal = None;
+            }
+            Err(reason) => {
+                self.updater = None;
+                self.update_refusal = Some(reason);
+            }
+        }
+    }
+
     pub fn apply_self_update(
         &mut self,
         capability: &crate::provider_self_update::ProviderSelfUpdateCapability,

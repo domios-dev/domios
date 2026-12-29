@@ -192,7 +192,7 @@ fn pending_settlement_drop_resolves_pending_entry_to_failed_and_bumps_revision()
         );
     }
     {
-        let _guard = PendingSettlement::new(unique.clone());
+        let _guard = PendingSettlement::new(unique.clone(), now);
     }
     let settled = CACHE.lock().entries.remove(&unique);
     assert_eq!(

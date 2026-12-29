@@ -175,7 +175,7 @@ pub fn launch_with_dispatch(
             true,
         )?
     };
-    if explicit_update && status.resolved_path.is_none() {
+    if is_update && status.resolved_path.is_none() {
         return Err("CLI executable cannot be resolved".into());
     }
     let mut command = operation_command(&status, operation, platform)?;
@@ -261,6 +261,7 @@ pub fn launch_with_dispatch(
     };
     let service = svc.clone();
     let initial_version = status.detected_version.clone();
+    let initial_path = status.resolved_path.clone();
     let monitor_tab = tab_id.clone();
     let monitor_pty = svc.resolve_pty_id(&tab_id).ok();
     let provider = provider.to_owned();
@@ -295,17 +296,24 @@ pub fn launch_with_dispatch(
                 .as_ref()
                 .map(|v| v.current_version.clone())
                 .or(initial_version);
-            let mut status = super::provider_cli::provider_cli_status_with_refresh(
-                &service.provider_registry,
-                &provider,
-                platform,
-                true,
-            )
+            let mut status = if is_update {
+                service.provider_registry.compute_cli_status(&provider, platform)
+            } else {
+                super::provider_cli::provider_cli_status_with_refresh(
+                    &service.provider_registry,
+                    &provider,
+                    platform,
+                    true,
+                )
+            }
             .ok();
-            // An update may install a copy that now wins on PATH; verify only the binary resolved after it.
-            // Never fall back to pre-update paths or cached/alternate-path versions.
-            let verified_path = status.as_ref().and_then(|s| s.resolved_path.clone());
+            let verified_path = if is_update {
+                initial_path
+            } else {
+                status.as_ref().and_then(|s| s.resolved_path.clone())
+            };
             let new_version = if is_update {
+                service.provider_registry.observe_installation(&provider);
                 verified_path
                     .as_deref()
                     .and_then(|path| codeterm_plugin::provider_version::refresh(path).version)
@@ -314,6 +322,7 @@ pub fn launch_with_dispatch(
             };
             if let Some(s) = status.as_mut().filter(|_| is_update) {
                 s.detected_version = new_version.clone();
+                s.resolved_path = verified_path.clone();
             }
             let exit_code = completion.and_then(ExecCompletion::exit_code);
             let outcome = if is_update {
@@ -334,10 +343,16 @@ pub fn launch_with_dispatch(
                 update::UpdateOutcome::Failed
             };
             let success = outcome.is_success();
+            let unchanged_copy = is_update && !success && exit_code == Some(0)
+                && new_version.is_some() && new_version == old_version;
             if explicit_update && success {
                 update::prune_releases(&service, &provider, verified_path.as_deref());
             }
-            let summary = if is_update && outcome == update::UpdateOutcome::SucceededWithWarning {
+            let summary = if unchanged_copy {
+                codeterm_plugin::provider_self_update::unchanged_copy_reason(
+                    verified_path.as_deref().expect("observed version has a path"), new_version.as_deref().unwrap_or_default(),
+                )
+            } else if is_update && outcome == update::UpdateOutcome::SucceededWithWarning {
                 match new_version.as_deref() {
                     Some(version) => format!(
                         "{provider} CLI updated to {version}; {}",
@@ -393,7 +408,7 @@ pub fn launch_with_dispatch(
                     failure_output.as_deref(),
                 )
             };
-            let report_summary = if is_update && !success {
+            let report_summary = if unchanged_copy { summary.clone() } else if is_update && !success {
                 if explicit_update {
                     format!(
                         "{}; installed version could not be verified as the requested target",
@@ -418,6 +433,9 @@ pub fn launch_with_dispatch(
                 summary.clone()
             };
             if is_update {
+                if unchanged_copy {
+                    if let Some(target) = &target { super::provider_update::record_failed_attempt(&provider, target, &summary); }
+                }
                 let terminal_job = codeterm_plugin::provider_cli::ProviderCliUpdateJob {
                     tab_id: monitor_tab.clone(),
                     state: if success { "succeeded" } else { "failed" }.into(),
@@ -490,7 +508,7 @@ pub fn launch_with_dispatch(
             if let Some(caller) = caller.filter(|_| !explicit_update) {
                 report_completion(&service, &caller, &monitor_tab, &report_summary);
             }
-            if outcome == update::UpdateOutcome::Succeeded {
+            if outcome == update::UpdateOutcome::Succeeded || unchanged_copy {
                 let _ = service.close_tab(&monitor_tab);
             }
         }).await;

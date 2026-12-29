@@ -6,6 +6,17 @@ const cases: Array<[string, () => Promise<void>]> = [];
 const test = (name: string, run: () => Promise<void>) => cases.push([name, run]);
 const settings = (t: any) => [t.session().model, t.session().effort, t.session().permissionMode];
 
+test("exact picker models and saved aliases reach Claude unchanged", async () => {
+  const t = await settingsTurn();
+  try {
+    await t.endFirst();
+    for (const model of ["claude-opus-5-6", "opus"]) {
+      assert.equal((await t.set({ model })).model, model);
+      assert.deepEqual(t.calls.at(-1), ["setModel", model]);
+    }
+  } finally { await t.mgr.close(); }
+});
+
 test("settings Claude refuses with a message change nothing", async () => {
   const t = await settingsTurn();
   await t.endFirst();

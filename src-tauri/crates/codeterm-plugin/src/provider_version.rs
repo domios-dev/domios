@@ -58,7 +58,17 @@ struct BinaryIdentity {
 
 impl BinaryIdentity {
     fn read(path: &Path) -> Option<Self> {
-        let path = path.canonicalize().ok()?;
+        // Volta selects its package by the invoked shim name, even when shims share a target.
+        let path = if crate::provider_self_update::volta::executable(
+            path,
+            crate::provider::current_platform_tag(),
+        )
+        .is_some()
+        {
+            path.to_owned()
+        } else {
+            path.canonicalize().ok()?
+        };
         let metadata = path.metadata().ok()?;
         if !metadata.is_file() {
             return None;
@@ -99,6 +109,7 @@ impl CacheEntry {
 #[derive(Default)]
 struct VersionCache {
     entries: HashMap<BinaryIdentity, CacheEntry>,
+    installations: HashMap<PathBuf, Option<BinaryIdentity>>,
 }
 
 impl VersionCache {
@@ -139,14 +150,33 @@ pub fn revision() -> u64 {
     REVISION.load(Ordering::Acquire)
 }
 
+pub fn observe_installation(path: &Path, metadata: &Path) {
+    let path = BinaryIdentity::read(path)
+        .map(|identity| identity.path)
+        .unwrap_or_else(|| path.to_owned());
+    let stamp = BinaryIdentity::read(metadata);
+    let mut cache = CACHE.lock();
+    if cache.installations.get(&path) == Some(&stamp) {
+        return;
+    }
+    if cache.installations.len() >= MAX_CACHE_ENTRIES {
+        cache.installations.clear();
+    }
+    cache.installations.insert(path.clone(), stamp);
+    cache.entries.retain(|key, _| key.path != path);
+    REVISION.fetch_add(1, Ordering::Release);
+}
+
 struct PendingSettlement {
     identity: Option<BinaryIdentity>,
+    reserved_at: Instant,
 }
 
 impl PendingSettlement {
-    fn new(identity: BinaryIdentity) -> Self {
+    fn new(identity: BinaryIdentity, reserved_at: Instant) -> Self {
         Self {
             identity: Some(identity),
+            reserved_at,
         }
     }
 
@@ -156,6 +186,11 @@ impl PendingSettlement {
         };
         let unchanged = BinaryIdentity::read(&identity.path).as_ref() == Some(&identity);
         let mut cache = CACHE.lock();
+        if !cache.entries.get(&identity).is_some_and(|entry| {
+            entry.settled == self.reserved_at && entry.observation.status == ProbeStatus::Pending
+        }) {
+            return;
+        }
         if unchanged {
             cache.settle(identity, observed, Instant::now());
         } else {
@@ -171,11 +206,9 @@ impl Drop for PendingSettlement {
             return;
         };
         let mut cache = CACHE.lock();
-        if cache
-            .entries
-            .get(&identity)
-            .is_some_and(|entry| entry.observation.status == ProbeStatus::Pending)
-        {
+        if cache.entries.get(&identity).is_some_and(|entry| {
+            entry.observation.status == ProbeStatus::Pending && entry.settled == self.reserved_at
+        }) {
             cache.settle(
                 identity,
                 VersionObservation::unknown(ProbeStatus::Failed),
@@ -214,13 +247,13 @@ pub fn observe_candidates_in(binaries: &[&str], extra_dirs: &[PathBuf]) -> Versi
     let Some(identity) = BinaryIdentity::read(&path) else {
         return VersionObservation::unknown(ProbeStatus::Unreadable);
     };
-    let (observation, start) = CACHE.lock().reserve(&identity, Instant::now());
+    let reserved_at = Instant::now();
+    let (observation, start) = CACHE.lock().reserve(&identity, reserved_at);
     if start {
-        let reserved = identity.clone();
+        let settlement = PendingSettlement::new(identity, reserved_at);
         let spawned = std::thread::Builder::new()
             .name("provider-version".into())
             .spawn(move || {
-                let settlement = PendingSettlement::new(identity);
                 let observed = probe(&path);
                 log::debug!(
                     "[provider-version] path={} status={:?} version={:?}",
@@ -231,12 +264,6 @@ pub fn observe_candidates_in(binaries: &[&str], extra_dirs: &[PathBuf]) -> Versi
                 settlement.settle(observed);
             });
         if spawned.is_err() {
-            CACHE.lock().settle(
-                reserved,
-                VersionObservation::unknown(ProbeStatus::Failed),
-                Instant::now(),
-            );
-            REVISION.fetch_add(1, Ordering::Release);
             return VersionObservation::unknown(ProbeStatus::Failed);
         }
     }
@@ -245,6 +272,13 @@ pub fn observe_candidates_in(binaries: &[&str], extra_dirs: &[PathBuf]) -> Versi
 
 pub fn refresh(path: &Path) -> VersionObservation {
     let identity = BinaryIdentity::read(path);
+    if let Some(identity) = &identity {
+        CACHE
+            .lock()
+            .entries
+            .retain(|key, _| key.path != identity.path);
+        REVISION.fetch_add(1, Ordering::Release);
+    }
     let observed = probe(path);
     if let Some(identity) =
         identity.filter(|identity| BinaryIdentity::read(path).as_ref() == Some(identity))

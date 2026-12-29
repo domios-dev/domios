@@ -2,6 +2,14 @@ use std::path::{Path, PathBuf};
 
 mod macos_app;
 mod prune;
+pub mod volta;
+
+pub fn unchanged_copy_reason(path: &Path, version: &str) -> String {
+    format!(
+        "CLI still uses {} (version {version}). The update went to another copy.",
+        path.display()
+    )
+}
 pub use macos_app::MacosAppBundle;
 pub use prune::prune_standalone_releases;
 
@@ -25,6 +33,7 @@ pub struct ProviderSelfUpdateCapability {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Installation {
+    Volta { executable: PathBuf },
     Npm { prefix: PathBuf },
     Standalone,
     AppManaged { guidance: String },
@@ -36,6 +45,9 @@ pub fn classify_installation(
     package_root: Option<(&Path, &str)>,
     platform: &str,
 ) -> Option<Installation> {
+    if let Some(executable) = volta::executable(executable, platform) {
+        return Some(Installation::Volta { executable });
+    }
     if let Some((root, metadata)) = package_root {
         let package: serde_json::Value = serde_json::from_str(metadata).ok()?;
         if package.get("name").and_then(serde_json::Value::as_str)
@@ -85,6 +97,9 @@ fn detect_installation_with(
     platform: &str,
     verify_app: impl FnOnce(&Path, &MacosAppBundle) -> bool,
 ) -> Option<Installation> {
+    if let Some(executable) = volta::executable(resolved, platform) {
+        return Some(Installation::Volta { executable });
+    }
     let executable = resolved.canonicalize().ok()?;
     if let Some(owner) = capability
         .macos_app_bundle
@@ -141,6 +156,16 @@ pub fn update_command(
         }
     };
     match installation {
+        Installation::Volta { executable } => Some(
+            volta::Invocation {
+                executable: executable.clone(),
+                args: vec![
+                    "install".into(),
+                    format!("{}@{{version}}", capability.npm_package),
+                ],
+            }
+            .shell_command(platform),
+        ),
         Installation::Npm { prefix } => Some(format!(
             "npm install --global --prefix {} {}",
             quote(&prefix.to_string_lossy()),
