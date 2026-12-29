@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createTranscriptState, projectTranscript, reduceTranscript, type NormalizedChatMessage, type ToolEvent } from "@codeterm/chat-core";
-import { deliveryProjectionSends, type DeliverySend } from "./chatDeliveryModel";
+import { applyDeliveryStatus, deliveryProjectionSends, type DeliverySend } from "./chatDeliveryModel";
 import { decodeChatSend, encodeChatSend } from "./chatSendDurableModel";
 import { createDeliveryProjectionMemory, stableDeliveryEntries } from "./chatDeliveryProjection";
 import { conversationEntries } from "./chatPagingModel";
@@ -34,6 +34,16 @@ test("receipt-only relays use host placement before untimed stored replies and k
     assert.deepEqual(projection.rows.map(row => row.id), expected);
     assert.equal(new Set(projection.rows.map(row => row.id)).size, expected.length);
   }
+});
+
+test("a later receipt without placement keeps the known one, and one that brings it is taken at the same sequence", () => {
+  const known = receipt(1, true);
+  const { placement, ...bare } = known.status!.system_send!;
+  const without = { ...known.status!, system_send: bare };
+  const kept = applyDeliveryStatus(known, { ...without, sequence: 9 });
+  assert.deepEqual(kept.status?.system_send?.placement, placement);
+  const learned = applyDeliveryStatus({ ...known, status: without }, known.status!);
+  assert.deepEqual(learned.status?.system_send?.placement, placement);
 });
 
 test("held receipts ignore stale placement and wait after the loaded transcript", () => {

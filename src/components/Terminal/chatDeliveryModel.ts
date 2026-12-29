@@ -86,7 +86,8 @@ function sameMatchedRow(left: ChatSendStatus["matched_row"], right: ChatSendStat
 function sameSystemSend(left: ChatSendStatus["system_send"], right: ChatSendStatus["system_send"]): boolean {
   if (left == null || right == null) return left === right;
   if (left.content !== right.content || left.sent_at_ms !== right.sent_at_ms
-    || (left.segments_version ?? undefined) !== (right.segments_version ?? undefined)) return false;
+    || (left.segments_version ?? undefined) !== (right.segments_version ?? undefined)
+    || left.placement?.toolFlowId !== right.placement?.toolFlowId || left.placement?.inputAfterId !== right.placement?.inputAfterId) return false;
   if (left.segments === right.segments) return true;
   if (!left.segments || !right.segments || left.segments.length !== right.segments.length) return false;
   return JSON.stringify(left.segments) === JSON.stringify(right.segments);
@@ -106,6 +107,7 @@ function mergeSystemSend(
 ): ChatSendStatus["system_send"] {
   if (!incoming) return sameSend ? prior : undefined;
   if (!sameSend || !prior || prior.content !== incoming.content) return incoming;
+  if (prior.placement && !incoming.placement) incoming = { ...incoming, placement: prior.placement };
   const incomingSegments = incoming.segments?.length ? incoming.segments : undefined;
   const priorSegments = prior.segments?.length ? prior.segments : undefined;
   if (incomingSegments) {
