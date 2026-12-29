@@ -193,7 +193,6 @@ async fn exercise_sleeping(
     }
     let another = uuid::Uuid::new_v4().to_string();
     if let Some(escape) = escape {
-        use futures_util::FutureExt;
         let replacing = matches!(escape, Escape::Replace);
         let deadline = matches!(escape, Escape::Deadline);
         let first_start = tokio::spawn(request(Some(body)));
@@ -213,11 +212,19 @@ async fn exercise_sleeping(
                 start(&another, &starting["loginBinding"]).to_string(),
             ))
             .unwrap();
-        let mut waiting = Box::pin(app.clone().oneshot(waiting_request));
+        let reached_gate = engine::test_support::observe_login_account_gate(&fixture.service);
         if deadline {
             tokio::time::pause();
         }
-        assert!(waiting.as_mut().now_or_never().is_none());
+        let waiting_app = app.clone();
+        let mut waiting = Box::pin(tokio::spawn(async move {
+            waiting_app.oneshot(waiting_request).await.unwrap()
+        }));
+        tokio::time::timeout(std::time::Duration::from_secs(2), reached_gate)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!waiting.is_finished());
         if deadline {
             tokio::time::advance(std::time::Duration::from_secs(3)).await;
             let response = waiting.as_mut().await.unwrap();
@@ -249,10 +256,20 @@ async fn exercise_sleeping(
                         .await
                         .unwrap()
                         .unwrap();
-                assert_eq!(response.status(), StatusCode::CONFLICT);
+                let status = response.status();
                 let bytes = axum::body::to_bytes(response.into_body(), 65536)
                     .await
                     .unwrap();
+                let answer: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                assert_eq!(
+                    status,
+                    StatusCode::CONFLICT,
+                    "cancelled waiter: startId={} loginStatus={} loginId={} spawns={}",
+                    answer["startId"],
+                    answer["login"]["status"],
+                    answer["login"]["loginId"],
+                    spawns.load(Ordering::SeqCst)
+                );
                 let reason = String::from_utf8_lossy(&bytes);
                 assert!(
                     reason.contains("ended") || reason.contains("unavailable"),
