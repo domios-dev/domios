@@ -544,7 +544,7 @@ async fn retire(svc: &ServiceContext, session: &Arc<Session>) -> Result<(), Stri
             let retiring = session.clone();
             crate::async_runtime::spawn(async move {
                 engine::publish(&owner, &tab, &retiring);
-                let result = engine::stop_owned_login(&owner, &tab, retiring.clone())
+                let result = engine::stop_owned_login(&owner, &tab, retiring.clone(), &completion)
                     .await
                     .and_then(|()| {
                         super::super::authority::restore_login_restart(&owner, &expected)

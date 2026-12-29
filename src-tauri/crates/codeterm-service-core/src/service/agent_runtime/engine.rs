@@ -232,6 +232,7 @@ pub(super) async fn stop_owned_login(
     svc: &ServiceContext,
     tab: &str,
     session: Arc<Session>,
+    progress: &tokio::sync::watch::Sender<Option<Result<(), String>>>,
 ) -> Result<(), String> {
     let process = session.process.lock().clone();
     #[cfg(test)]
@@ -244,7 +245,7 @@ pub(super) async fn stop_owned_login(
     let result = retirement::stop_login_by(svc, tab, session.clone(), deadline).await;
     if result.is_err() {
         if let Some(process) = process {
-            return retirement::finish_login_retirement(svc, tab, session, process).await;
+            return retirement::finish_login_retirement(svc, tab, session, process, progress).await;
         }
         if for_tab(tab).is_none() {
             return Ok(());
