@@ -211,7 +211,7 @@ it("keeps sign-in and native window controls usable while app settings stay lock
   }
 });
 
-it("orders right-side utility icons as Keep Awake | Apps Analytics | Bell Settings Account Updates", async () => {
+it("orders right-side utility icons as Keep Awake | Apps Analytics | Bell Updates Settings Account", async () => {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -227,9 +227,9 @@ it("orders right-side utility icons as Keep Awake | Apps Analytics | Bell Settin
       "Apps",
       "Analytics",
       "Notifications",
+      "Update",
       "Settings",
       "Account",
-      "Update",
     ]);
     const dividers = tray.querySelectorAll(':scope > span[aria-hidden="true"]');
     expect(dividers).toHaveLength(2);
