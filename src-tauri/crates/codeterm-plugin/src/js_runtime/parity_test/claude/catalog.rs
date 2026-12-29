@@ -34,7 +34,7 @@ mod restricted_runtime_errors {
         for model in ["claude-opus-5-6", "unlisted-model"] {
             let vm = claude_bundle_vm();
             let step = call_runtime_hook::<Value>(&vm, "runtimeResponse", &[
-                json!({"tabId":"tab","threadId":"thread","settings":{"model":model}}),
+                json!({"tabId":"tab","threadId":"thread","activeTurnId":"turn","settings":{"model":model}}),
                 json!({"kind":"submitTurn","threadId":"thread","activeTurnId":"turn","sendId":"send",
                     "input":{"text":"opaque","attachments":[]},"settings":{"model":model}}),
                 Value::Null,
