@@ -22,6 +22,7 @@ import { readTranscriptWindow, transcriptWindowKey } from "./transcriptStore";
 import type { ChatStartResult } from "./chatSessionAuthority";
 import { reconnectTabSession } from "./tabSessionActions";
 import { openChatStatus } from "./chatStatus.testSupport";
+import * as daemonBootstrap from "../../lib/daemonBootstrap";
 
 vi.mock("../../hooks/useAgentProviders", () => ({ useAgentProviders: () => ({ providers: [], loading: false, error: null }) }));
 vi.mock("./TerminalTab", async () => {
@@ -34,24 +35,30 @@ vi.mock("./TerminalTab", async () => {
 });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-it("shows sign-in inside General while the bound runtime is signed out and clears it on sign-in", async () => {
+it.each([true, false])("updates General's sign-in card and composer from the current runtime (session bound: %s)", async (bound) => {
+  const sessionId = bound ? "general-session" : null;
+  const nonce = bound ? "general-binding" : null;
+  const ownerRead = vi.fn(() => new Promise<never>(() => {}));
+  const ownerTransport = vi.spyOn(daemonBootstrap, "daemonTransportForPeer").mockReturnValue({ json: ownerRead } as ReturnType<typeof daemonBootstrap.daemonTransportForPeer>);
   const tab: Tab = {
     id: "general-auth", title: "Main", tab_type: "Terminal", cwd: null, pty_id: null, agent_type: "fixture",
-    role_profile: "general_agent", protected: true, agent_session_id: "general-session", session_binding_nonce: "general-binding",
-    backing: { kind: "chat_backend", plugin_id: "fixture", session_id: "general-session" },
+    role_profile: "general_agent", protected: true, agent_session_id: sessionId, session_binding_nonce: nonce,
+    backing: { kind: "chat_backend", plugin_id: "fixture", session_id: sessionId ?? "" },
     agent_runtime_state: { state: "loginPending", epoch: 1, auth: "signedOut", loginProviderName: "Fixture", loginMethods: ["browser"] },
   };
   const state: ExtendedState = { workspaces: [], tabs: { [tab.id]: tab }, teams: [], active_workspace_id: null, focused_tab_id: tab.id,
     notifications: [], tabStatuses: {}, toasts: [], activeTabIds: {}, generation: 1, pendingCloses: [] };
   let publish!: (event: { payload: AgentRuntimeStateEvent }) => void;
+  const calls: string[] = [];
   __setListenForTest(async (name, handler) => {
     if (name === "agent-runtime-state") publish = handler as typeof publish;
     return () => {};
   });
   __setInvokeForTest(<T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
+    calls.push(command);
     if (command === "chat_start") return Promise.resolve({
-      text: "", offset: 0, start_offset: 0, pending: false, messages: [], source_session_id: "general-session",
-      session_binding_nonce: "general-binding", subscription_id: args?.subscriptionId,
+      text: "", offset: 0, start_offset: 0, pending: false, messages: [], source_session_id: sessionId,
+      session_binding_nonce: nonce, subscription_id: args?.subscriptionId,
     } as T);
     const value = command === "delayed_send_list" || command === "list_agent_providers" ? []
       : command === "plugin_manager_snapshot" ? { plugins: [], channels: [], diff: [], marketplace: [] } : {};
@@ -73,24 +80,32 @@ it("shows sign-in inside General while the bound runtime is signed out and clear
     const waiting = [...signInCard()!.querySelectorAll("button")].find(button => button.textContent === "Waiting for sign-in");
     expect(waiting?.disabled).toBe(true);
     expect(signInCard()!.querySelector<HTMLInputElement>('input[aria-label="Sign-in code"]')?.disabled).toBe(true);
-    const editor = chat.querySelector('textarea[aria-label="Message composer"]');
+    const editor = chat.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message composer"]');
     expect(editor).not.toBeNull();
+    expect(editor!.placeholder).toBe("Sign in to start");
     expect(editor!.closest("[inert]")).not.toBeNull();
     await act(async () => publish({ payload: {
-      tab_id: tab.id, session_binding_nonce: "general-binding",
-      state: { state: "loaded", epoch: 1, auth: "signedIn", loginProviderName: "Fixture", loginMethods: ["browser"] },
+      tab_id: tab.id, session_binding_nonce: nonce,
+      state: { state: bound ? "loaded" : "loading", epoch: 1, auth: "signedIn", loginProviderName: "Fixture", loginMethods: ["browser"],
+        authAuthority: { cliAuth: "authenticated", sdkAuth: "authorized", entitlement: "not_required", skipLogin: true, allowedForInference: true } },
     } }));
     expect(signInCard()).toBeNull();
+    expect(chat.querySelector('textarea[aria-label="Message composer"]')).toBe(editor);
+    expect(editor!.placeholder).not.toBe("Sign in to start");
+    expect(editor!.closest("[inert]")).toBeNull();
+    expect(calls.filter(command => ["agent_runtime_login", "agent_runtime_retry", "chat_send_text", "write_pty_string", "wake_tab"].includes(command))).toEqual([]);
     await act(async () => publish({ payload: {
-      tab_id: tab.id, session_binding_nonce: "general-binding",
+      tab_id: tab.id, session_binding_nonce: nonce,
       state: { ...tab.agent_runtime_state!, authentication: { state: "authenticated", methods: [] } },
     } }));
     expect(signInCard()).not.toBeNull();
+    expect(editor!.placeholder).toBe("Sign in to start");
   } finally {
     await act(async () => root.unmount());
     host.remove();
     __setInvokeForTest(null);
     __setListenForTest(null);
+    ownerTransport.mockRestore();
   }
 });
 
