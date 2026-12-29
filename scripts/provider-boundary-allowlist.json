@@ -1150,6 +1150,13 @@
     },
     {
       "file": "src-tauri/crates/codeterm-plugin/src/agent_claude/provider/mod.rs",
+      "token": "claude-code",
+      "count": 1,
+      "justification": "The Claude adapter declares its own npm package, so that an update reaches the copy in use.",
+      "removalSlice": "Remaining provider boundary extraction"
+    },
+    {
+      "file": "src-tauri/crates/codeterm-plugin/src/agent_claude/provider/mod.rs",
       "token": "claude",
       "count": 14,
       "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
