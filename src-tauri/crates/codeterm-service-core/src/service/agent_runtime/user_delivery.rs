@@ -512,8 +512,6 @@ fn wake_on_permit(
 }
 
 pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String> {
-    super::blocking::require_supported_context()
-        .map_err(|reason| transport::before_write(tab, reason).ledger_message())?;
     let store = &svc.pending_delivery_payloads.user_sends;
     let owner = store.tab(tab);
     let _drain = match owner.runtime_drain.try_acquire() {

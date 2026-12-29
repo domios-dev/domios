@@ -102,7 +102,6 @@ fn send_inner(
     send_id: Option<&str>,
     selected: Option<(&Arc<Session>, &RuntimeContext)>,
 ) -> Result<(), DeliveryError> {
-    super::blocking::require_supported_context().map_err(|error| before_write(tab, error))?;
     svc.require_admitted_input_allowed(tab, send_id)
         .map_err(|detail| DeliveryError::TabBusyRefused {
             tab: tab.into(),
