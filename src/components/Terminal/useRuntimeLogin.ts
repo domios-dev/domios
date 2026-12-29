@@ -88,7 +88,13 @@ export function useRuntimeLogin(
 ) {
   const identity = loginIdentityKey(state);
   const attempt = loginAttemptKey(state);
-  const scope=JSON.stringify([tabId,state?.loginBinding?.providerId ?? providerId,state?.loginBinding?.account ?? "default",state?.loginBinding?.nonce]);
+  const instance = state?.loginIdentity?.instance;
+  const daemon = useRef({instance, generation:0});
+  const replaced = Boolean(instance && daemon.current.instance && instance !== daemon.current.instance);
+  if (instance && instance !== daemon.current.instance) {
+    daemon.current = {instance, generation:daemon.current.generation + (replaced ? 1 : 0)};
+  }
+  const scope=JSON.stringify([tabId,state?.loginBinding?.providerId ?? providerId,state?.loginBinding?.account ?? "default",state?.loginBinding?.nonce,daemon.current.generation]);
   const startKey=`start:${scope}`, controlKey=`control:${startKey}`;
   const [working,setWorking]=useState<{attempt:string;key:string;token:number}|null>(null);
   const [error,setError]=useState<string|null>(null);
@@ -100,6 +106,12 @@ export function useRuntimeLogin(
   latest.current={identity,attempt,currentIdentity,scope,startId:state?.startId,loginId:state?.login?.loginId};
   const submitted=useRef(new Set<string>());
   const localStart=useRef<{id:string;scope:string;previous?:string|null;previousLoginId?:string|null}|null>(null);
+  if (replaced) {
+    gates.current.clear();
+    submitted.current.clear();
+    localStart.current = null;
+    setWorking(null); setError(null); setCodeState(null);
+  }
   if(localStart.current && localStart.current.scope!==scope)localStart.current=null;
   if(localStart.current && state?.startId && state.startId!==localStart.current.id && state.startId!==localStart.current.previous)localStart.current=null;
   if(localStart.current && failedAttempt?.startId===localStart.current.id)localStart.current=null;

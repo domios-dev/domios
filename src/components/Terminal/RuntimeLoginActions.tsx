@@ -11,7 +11,7 @@ import { openNeighborPage } from "../Neighbors/neighborFocus";
 import { RecoveryNotice, type RecoveryAction } from "./recovery/RecoveryNotice";
 import { t } from "../../i18n";
 import { usePendingLoginProjection } from "./usePendingLoginProjection";
-import { loginIdentityKey } from "./runtimeLoginIdentity";
+import { loginAttemptKey, loginIdentityKey } from "./runtimeLoginIdentity";
 import { runtimeLoginErrorMessage } from "./runtimeLoginError";
 import { RuntimeSignInCard } from "./RuntimeSignInCard";
 import { redactSecrets } from "./recovery/recoveryQueue";
@@ -212,17 +212,18 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isActive 
 function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck, providerId, variant = "inline", title: customTitle, hint: customHint,actions:customActions,onCancel,onLoginReply,credentialRecovery }: RuntimeLoginActionsProps) {
   const {state, checked, failure: loginFailure, receive, currentIdentity} = usePendingLoginProjection(tabId, incoming, isActive, onLoginReply);
   const identity = loginIdentityKey(state);
+  const attempt = loginAttemptKey(state);
   const [keyEntry, setKeyEntry] = useState(false);
   const [keyMethod, setKeyMethod] = useState<string | undefined>();
-  const [codeEntry, setCodeEntry] = useState({identity, value:""});
-  const code = codeEntry.identity === identity ? codeEntry.value : "";
-  const setCode = (value:string) => setCodeEntry({identity,value});
+  const [codeEntry, setCodeEntry] = useState({attempt, value:""});
+  const code = codeEntry.attempt === attempt ? codeEntry.value : "";
+  const setCode = (value:string) => setCodeEntry({attempt,value});
   const [apiKey, setApiKey] = useState("");
   const [copied, setCopied] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [linkCopyFailed, setLinkCopyFailed] = useState(false);
   const [codeCopyFailed, setCodeCopyFailed] = useState(false);
-  useEffect(()=>{setCodeEntry({identity,value:""});setApiKey("");setReplacement(null);setCopied(false);setLinkCopied(false);setLinkCopyFailed(false);setCodeCopyFailed(false);},[identity]);
+  useEffect(()=>{setCodeEntry({attempt,value:""});setApiKey("");setReplacement(null);setCopied(false);setLinkCopied(false);setLinkCopyFailed(false);setCodeCopyFailed(false);},[attempt]);
   const [sentLogin, setSentLogin] = useState<string | undefined>();
   const [replacement, setReplacement] = useState<string | null>(null);
   const recoveryIntent = useRef(0);
@@ -393,12 +394,12 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
   </div> : <form aria-label={t("Sign-in code", undefined, "runtime-sign-in")} className="ct-runtime-sign-in__code-row" onSubmit={event => {
     event.preventDefault();
     if (!codeAvailable || !code.trim() || busy || codeLocked) return;
-    if (codeEntry.identity !== currentIdentity()) { setCode(""); return; }
+    if (codeEntry.attempt !== attempt || identity !== currentIdentity()) { setCode(""); return; }
     const value = code;
     const fieldEl = event.currentTarget.querySelector<HTMLInputElement>("input");
     if (fieldEl) fieldEl.value = "";
     setCode("");
-    void operate({ action: "code", code: value }, codeEntry.identity);
+    void operate({ action: "code", code: value }, identity);
   }}>
     <input type="password" aria-label={t("Sign-in code", undefined, "runtime-sign-in")} value={code} autoComplete="off" spellCheck={false}
       disabled={!codeAvailable || busy || codeLocked} onChange={event => setCode(event.target.value)}

@@ -91,7 +91,7 @@ function connect(record: SubscriptionRecord): void {
             boot?: string;
             seq?: number;
         };
-        if (record.kind === "chat" && message.event_type === "overflow") {
+        if ((record.kind === "chat" || record.kind === "runtime") && message.event_type === "overflow") {
             const reset = message.data;
             if (typeof reset?.boot === "string" && typeof reset.next_seq === "number") {
                 record.recovery.noteProgress(generation, { boot: reset.boot, seq: reset.next_seq - 1 });
@@ -143,6 +143,8 @@ function connect(record: SubscriptionRecord): void {
             record.ready = true;
             deadline.arm();
             if (record.kind === "provider-switch-status")
+                signalRemoteTabEvent(record.event, "ready");
+            if (record.kind === "runtime" && generation > 1)
                 signalRemoteTabEvent(record.event, "ready");
             if (record.kind === "chat") {
                 recoverRemoteChatRoute(record.ordinaryTabId);

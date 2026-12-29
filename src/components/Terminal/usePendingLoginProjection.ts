@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { daemonTransportForPeer } from "../../lib/daemonBootstrap";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
+import { onRemoteTabEventSignal } from "../../lib/remoteTabEvents";
+import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "../../lib/terminalViewerEvents";
 import { mergeRemoteRuntimeLoginReply } from "../../lib/cloudBootstrap/model";
 import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
 import type { RuntimeLoginReply } from "./useRuntimeLogin";
@@ -37,13 +39,14 @@ export function usePendingLoginProjection(tabId: string, incoming: AgentRuntimeS
     activation.current = {tabId, active:isActive};
     if (!isActive) return;
     let active = true;
-    let pending = false;
+    let request: AbortController | null = null;
+    let reconnectQueued = false;
     let transition = 0;
     let lastRead = activated || privateIdentity.current !== incomingIdentity ? -1 : 0;
-    const controller = new AbortController();
     const refresh = async () => {
-      if (!active || pending || transition === lastRead || document.visibilityState === "hidden") return;
-      pending = true;
+      if (!active || request || transition === lastRead || document.visibilityState === "hidden") return;
+      const controller = new AbortController();
+      request = controller;
       const reading = transition;
       lastRead = reading;
       try {
@@ -51,13 +54,36 @@ export function usePendingLoginProjection(tabId: string, incoming: AgentRuntimeS
         const result = await daemonTransportForPeer(target?.peerId).json<RuntimeLoginReply>("GET",
           `/api/tabs/${encodeURIComponent(target?.remoteTabId ?? tabId)}/agent/runtime/login`,
           { signal: controller.signal, timeoutMs: 5000 });
-        if (active && reading === transition) receive(result);
+        if (active && request === controller && reading === transition) receive(result);
       } catch { /* The existing card remains available when the computer is unreachable. */ }
       finally {
-        pending = false;
-        if (active && lastRead !== transition) void refresh();
+        if (request === controller) {
+          request = null;
+          if (active && lastRead !== transition) void refresh();
+        }
       }
     };
+    const reconnect = () => {
+      if (reconnectQueued) return;
+      reconnectQueued = true;
+      queueMicrotask(() => {
+        reconnectQueued = false;
+        if (!active) return;
+        transition++;
+        request?.abort();
+        request = null;
+        void refresh();
+      });
+    };
+    const target = parseCompositeTabId(tabId);
+    const stopResync = target
+      ? onRemoteTabEventSignal(`agent-runtime-state:${tabId}`, signal => {
+        if (signal === "ready" || signal === "resync") reconnect();
+      })
+      : (() => {
+        window.addEventListener(TERMINAL_VIEWER_RECONNECTED_EVENT, reconnect);
+        return () => window.removeEventListener(TERMINAL_VIEWER_RECONNECTED_EVENT, reconnect);
+      })();
     const away = () => { transition++; };
     const visible = () => { if (document.visibilityState === "hidden") away(); else void refresh(); };
     const returning = () => { void refresh(); };
@@ -68,7 +94,7 @@ export function usePendingLoginProjection(tabId: string, incoming: AgentRuntimeS
     window.addEventListener("focus", returning);
     void refresh();
     return () => {
-      active = false; controller.abort();
+      active = false; request?.abort(); stopResync();
       document.removeEventListener("visibilitychange", visible);
       window.removeEventListener("pagehide", away); window.removeEventListener("blur", away);
       window.removeEventListener("pageshow", returning); window.removeEventListener("focus", returning);
