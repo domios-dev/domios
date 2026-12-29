@@ -46,6 +46,51 @@ async fn reply(peer: &mut BufReader<DuplexStream>, request: &Value, result: Valu
         .unwrap();
 }
 
+async fn fail_auth_turn(svc: &ServiceContext, session: &Arc<engine::Session>, epoch: u64) {
+    let turn = |state, detail| AgentRuntimeEvent::TurnState {
+        thread_id: "own-thread".into(),
+        turn_id: Some("failed-turn".into()),
+        state,
+        detail,
+        status_line: None,
+        started_at: None,
+        completed_at: None,
+        parent_thread_id: None,
+    };
+    subscriber::publish_events(
+        svc,
+        session,
+        epoch,
+        vec![turn(RuntimeTurnState::Working, None)],
+        10,
+    )
+    .await
+    .unwrap();
+    subscriber::publish_events(
+        svc,
+        session,
+        epoch,
+        vec![
+            AgentRuntimeEvent::ChatItem {
+                thread_id: "own-thread".into(),
+                item: ChatMsg {
+                    id: "typed-auth-error".into(),
+                    kind: "system".into(),
+                    content: "opaque refusal".into(),
+                    system_subtype: Some("api_error".into()),
+                    tool_flow_id: Some("failed-turn".into()),
+                    tool_input: Some(json!({"apiError":"authentication"})),
+                    ..Default::default()
+                },
+            },
+            turn(RuntimeTurnState::Idle, Some(RuntimeTurnDetail::Failed)),
+        ],
+        20,
+    )
+    .await
+    .unwrap();
+}
+
 #[test]
 fn waiting_owner_work_preempts_an_unanswered_auth_recheck_and_its_late_reply() {
     for already_queued in [true, false] {
@@ -73,49 +118,8 @@ fn waiting_owner_work_preempts_an_unanswered_auth_recheck_and_its_late_reply() {
         };
         let mut queued = already_queued.then(|| admit());
         let mut peer = BufReader::new(peer);
-        let turn = |state, detail| AgentRuntimeEvent::TurnState {
-            thread_id: "own-thread".into(),
-            turn_id: Some("failed-turn".into()),
-            state,
-            detail,
-            status_line: None,
-            started_at: None,
-            completed_at: None,
-            parent_thread_id: None,
-        };
         let (send_id, mut peer) = crate::async_runtime::block_on(async {
-            subscriber::publish_events(
-                svc,
-                &session,
-                epoch,
-                vec![turn(RuntimeTurnState::Working, None)],
-                10,
-            )
-            .await
-            .unwrap();
-            subscriber::publish_events(
-                svc,
-                &session,
-                epoch,
-                vec![
-                    AgentRuntimeEvent::ChatItem {
-                        thread_id: "own-thread".into(),
-                        item: ChatMsg {
-                            id: "typed-auth-error".into(),
-                            kind: "system".into(),
-                            content: "opaque refusal".into(),
-                            system_subtype: Some("api_error".into()),
-                            tool_flow_id: Some("failed-turn".into()),
-                            tool_input: Some(json!({"apiError":"authentication"})),
-                            ..Default::default()
-                        },
-                    },
-                    turn(RuntimeTurnState::Idle, Some(RuntimeTurnDetail::Failed)),
-                ],
-                20,
-            )
-            .await
-            .unwrap();
+            fail_auth_turn(svc, &session, epoch).await;
             let pending_probe = if already_queued {
                 None
             } else {
@@ -164,6 +168,29 @@ fn waiting_owner_work_preempts_an_unanswered_auth_recheck_and_its_late_reply() {
                 answered.unwrap().unwrap();
             }
             assert_eq!(*session.auth.lock(), RuntimeAuthState::SignedIn);
+            subscriber::publish_events(
+                svc,
+                &session,
+                epoch,
+                vec![AgentRuntimeEvent::TurnState {
+                    thread_id: "own-thread".into(),
+                    turn_id: Some("next-turn".into()),
+                    state: RuntimeTurnState::Idle,
+                    detail: None,
+                    status_line: None,
+                    started_at: None,
+                    completed_at: None,
+                    parent_thread_id: None,
+                }],
+                30,
+            )
+            .await
+            .unwrap();
+            assert!(session
+                .capacity_retry
+                .lock()
+                .authentication_failure_turn
+                .is_none());
             (record.send_id, peer)
         });
         await_owner_idle(&fixture, &tab);
@@ -177,6 +204,136 @@ fn waiting_owner_work_preempts_an_unanswered_auth_recheck_and_its_late_reply() {
             .queued(&tab)
             .unwrap()
             .is_empty());
+        assert!(matches!(
+            Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
+            Poll::Pending
+        ));
+    }
+}
+
+#[test]
+fn a_preempted_auth_check_resumes_once_after_unwritten_input_is_withdrawn_or_stop_held() {
+    use crate::service::agent_runtime::controls;
+    use crate::service::pending_delivery_payloads::user_sends::UserSendState;
+
+    for stop_held in [false, true] {
+        let (fixture, tab, peer, _cleanup) = engine::sync_fixture::runtime_fixture_with(SOURCE);
+        let svc = &fixture.service;
+        svc.bind_user_send_owner();
+        let session = engine::for_tab(&tab).unwrap();
+        let epoch = session.context.lock().epoch;
+        let store = &svc.pending_delivery_payloads.user_sends;
+        let owner = store.tab(&tab);
+        owner.running.store(true, Ordering::Release);
+        let mut peer = BufReader::new(peer);
+        let first = crate::async_runtime::block_on(async {
+            fail_auth_turn(svc, &session, epoch).await;
+            let request = read(&mut peer).await;
+            assert_eq!(request["params"]["action"], "auth");
+            request
+        });
+        let token = stop_held.then(|| "runtime-envelope:opaque-report".into());
+        let reservation = store
+            .reserve(svc.user_send_authority(&tab).unwrap(), token, || {
+                svc.chat_send_ledger.reserve_identity()
+            })
+            .unwrap();
+        let record = store
+            .admit(
+                &reservation,
+                "opaque waiting input",
+                "opaque waiting input",
+                None,
+            )
+            .unwrap();
+        svc.chat_send_ledger.admit_user(&record);
+        drop(reservation);
+        svc.wake_user_owner(&tab, UserWake::Admission);
+        crate::async_runtime::block_on(async {
+            let _permit = tokio::time::timeout(Duration::from_secs(2), session.gate.acquire())
+                .await
+                .unwrap()
+                .unwrap();
+        });
+        assert!(session
+            .capacity_retry
+            .lock()
+            .authentication_failure_turn
+            .is_some());
+        if stop_held {
+            assert_eq!(
+                store.hold_queued_envelopes_on_stop(&tab).unwrap(),
+                vec![record.send_id.clone()]
+            );
+            owner.running.store(false, Ordering::Release);
+            svc.wake_user_owner(&tab, UserWake::Readiness);
+        } else {
+            owner.running.store(false, Ordering::Release);
+            assert!(controls::interrupt(svc, &tab).unwrap());
+            assert_eq!(
+                svc.chat_send_ledger.status(&record.send_id).unwrap().state,
+                ChatSendState::Failed
+            );
+        }
+        crate::async_runtime::block_on(async {
+            let request = read(&mut peer).await;
+            assert_eq!(
+                request["params"]["action"], "auth",
+                "no input may be written"
+            );
+            assert_ne!(request["id"], first["id"]);
+            let mut changes = session.control_changes.subscribe();
+            reply(
+                &mut peer,
+                &first,
+                json!({"events":[{"kind":"auth","state":"signedIn"}]}),
+            )
+            .await;
+            reply(
+                &mut peer,
+                &request,
+                json!({"events":[{"kind":"auth","state":"signedOut"}]}),
+            )
+            .await;
+            tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    let done = {
+                        let retry = session.capacity_retry.lock();
+                        !retry.authentication_check_running
+                            && retry.authentication_failure_turn.is_none()
+                    };
+                    if done {
+                        break;
+                    }
+                    changes.changed().await.unwrap();
+                }
+            })
+            .await
+            .unwrap();
+        });
+        await_owner_idle(&fixture, &tab);
+        assert_eq!(*session.auth.lock(), RuntimeAuthState::SignedOut);
+        assert_eq!(
+            svc.mux
+                .read()
+                .get_tab(&tab)
+                .unwrap()
+                .agent_runtime_state
+                .as_ref()
+                .unwrap()["auth"],
+            "signedOut"
+        );
+        let queued = store.queued(&tab).unwrap();
+        if stop_held {
+            assert_eq!(queued.len(), 1);
+            assert_eq!(queued[0].send_id, record.send_id);
+            assert_eq!(queued[0].state, UserSendState::Queued);
+            assert!(queued[0].held_after_stop);
+        } else {
+            assert!(queued.is_empty());
+        }
+        svc.wake_user_owner(&tab, UserWake::Housekeeping);
+        await_owner_idle(&fixture, &tab);
         assert!(matches!(
             Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
             Poll::Pending

@@ -17,6 +17,18 @@ pub(super) enum PublishOrigin<'a> {
 }
 
 impl<'a> PublishOrigin<'a> {
+    pub(super) fn check_event(
+        self,
+        session: &Session,
+        event: &RuntimeEvent,
+    ) -> Result<(), RuntimeFailure> {
+        self.check()?;
+        if !matches!(self, Self::GuardedReply(_)) {
+            crate::service::agent_runtime::capacity_retry::invalidate_auth_check(session, event);
+        }
+        Ok(())
+    }
+
     pub(super) fn check(self) -> Result<(), RuntimeFailure> {
         match self {
             Self::GuardedReply(guard) => guard(),

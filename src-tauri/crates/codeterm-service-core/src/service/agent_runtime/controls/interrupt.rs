@@ -513,10 +513,11 @@ fn interrupt_pressed_with_origin(
                             mark_stop_batch(&session, &context, press.as_ref());
                         }
                         drop(permit);
-                        if remaining_queued {
-                            deferred_wake.disarm();
-                            svc.wake_user_owner_on_state_change(tab);
-                        }
+                        deferred_wake.disarm();
+                        svc.wake_user_owner(
+                            tab,
+                            crate::service::parked_user_delivery::UserWake::Readiness,
+                        );
                         return Ok(InterruptOutcome::Stopped {
                             session_binding_nonce: target.nonce,
                             session_id: target.thread,
