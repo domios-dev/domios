@@ -1,7 +1,7 @@
 import { act, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
-import { liveRowHash, liveRowHashHex, type NormalizedChatMessage, type TranscriptState } from "@codeterm/chat-core";
+import { liveRowHash, liveRowHashHex, type NormalizedChatMessage, type TranscriptState, type MessageSegment } from "@codeterm/chat-core";
 import { useChatWindowView } from "./useChatWindowView";
 import { clearTranscriptWindows, commitTranscriptReplay, readTranscriptWindow, reconcileTranscriptWindow, useTranscriptWindow } from "./transcriptStore";
 import { addChatSend, ensureChatSendTabHydrated, forgetChatSendsInMemory, __setChatSendRepositoryForTest } from "./chatSendStore";
@@ -12,6 +12,9 @@ import { __resetWebEventsForTest } from "../../lib/webEvents";
 const authority = { sourceSessionId: "return-A", sessionBindingNonce: "binding" };
 const key = "relay-hook:return-A";
 const tab = "relay-hook";
+const segments = (body: string): MessageSegment[] => [{ type: "frame", kind: "tab", from: "tab",
+  attrs: { from: "tab", label: "Sender", tab: "sender" }, body, tip: null }];
+const wire = (body: string) => `<domios from="tab" label="Sender" tab="sender">${body}</domios>`;
 
 it.each([false, true])("keeps relays interleaved through the real hook when wire session ids are present=%s", async stamped => {
   __setChatSendRepositoryForTest(new MemoryChatSendRepository());
@@ -56,18 +59,14 @@ it.each([false, true])("keeps relays interleaved through the real hook when wire
     for (let n = 1; n <= 12; n++) {
       const id = `starter-${n}`, at = Date.parse(`2026-12-29T11:${40 + n}:00Z`);
       expected.push(id);
-      await emit([{ id, type: "user", content: `relay ${n}`, inboundKind: "tab", fromTab: "sender", timestamp: String(at) }]);
+      await emit([{ id, type: "user", content: `relay ${n}`, segments: segments(`relay ${n}`), inboundKind: "tab", fromTab: "sender", timestamp: String(at) }]);
       expected.push(`thought-${n}`);
       await emit([{ id: `thought-${n}`, type: "thinking", content: "thought", toolFlowId: `flow-${n}` }]);
       expected.push(`tool-${n}`);
       await emit([{ id: `tool-${n}`, type: "tool_call", content: "tool", toolName: "exec", toolStatus: "completed", toolCompletedAtMs: at + 100, toolFlowId: `flow-${n}` }]);
       if (n === 2) {
         expected.push("joined");
-        await emit([{ id: "joined", type: "user", content: "joined", inboundKind: "tab", toolFlowId: `flow-${n}` }]);
-        await act(async () => { addChatSend(tab, { id: "joined", content: "joined", sentAtMs: at,
-          status: { tab_id: tab, send_id: "joined", state: "delivered", sequence: n, ledger_id: "ledger", retained_from: 1, error: null,
-            system_send: { content: "joined", sent_at_ms: at } } }); render(); });
-        check();
+        await emit([{ id: "joined", type: "user", content: "joined", segments: segments("joined"), inboundKind: "tab", toolFlowId: `flow-${n}` }]);
       }
       expected.push(`answer-${n}`);
       await emit([{ id: `answer-${n}`, type: "assistant", content: "one", toolFlowId: `flow-${n}` }]);
@@ -80,12 +79,12 @@ it.each([false, true])("keeps relays interleaved through the real hook when wire
         });
         text += append; check();
       }
-      await emit([{ id, type: "user", content: `relay ${n}`, inboundKind: "tab", timestamp: String(at), runtimeSourceItemId: `provider-${n}` }]);
-      await act(async () => { addChatSend(tab, { id, correlationId: id, content: `relay ${n}`, sentAtMs: at,
+      await emit([{ id, type: "user", content: `relay ${n}`, segments: segments(`relay ${n}`), inboundKind: "tab", timestamp: String(at), runtimeSourceItemId: `provider-${n}` }]);
+      await act(async () => { addChatSend(tab, { id, correlationId: id, content: wire(`relay ${n}`), sentAtMs: at,
         matchedRow: { ordinal: 1, source: { source_session_id: authority.sourceSessionId,
           record: { kind: "structured", thread_id: authority.sourceSessionId, item_id: id } } },
         status: { tab_id: tab, send_id: id, correlationId: id, state: "delivered", sequence: n + 10, ledger_id: "ledger", retained_from: 1, error: null,
-          system_send: { content: `relay ${n}`, sent_at_ms: at } } }); render(); });
+          system_send: { content: wire(`relay ${n}`), sent_at_ms: at, segments: segments(`relay ${n}`), segments_version: 6 } } }); render(); });
       check();
     }
   } finally {
