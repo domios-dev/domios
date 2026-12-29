@@ -682,7 +682,7 @@ pub(super) fn resume_waiting(svc: &ServiceContext, session: &Session) {
 pub(super) async fn operate_scoped(
     svc: &ServiceContext,
     tab: &str,
-    request: LoginRequest,
+    mut request: LoginRequest,
     expected_scope: Option<(&str, Option<&str>)>,
 ) -> Result<Value, String> {
     if let Some((account, profile)) = expected_scope {
@@ -691,6 +691,27 @@ pub(super) async fn operate_scoped(
                 "Target tab account or profile does not match owner-authorized scope".into(),
             );
         }
+    }
+    if request.code.is_none()
+        && matches!(
+            request.action.as_deref(),
+            None | Some("start" | "replace" | "recover_send_login" | "api_key" | "terminal")
+        )
+    {
+        let (provider, account) = scope(svc, tab).ok_or("Sign-in account unavailable")?;
+        if request
+            .provider_id
+            .as_deref()
+            .is_some_and(|id| id != provider)
+        {
+            return Err("The sign-in request belongs to a different provider".into());
+        }
+        super::starts::bind_new_start(
+            &mut request,
+            &super::view::binding(svc, tab, &provider, &account)?,
+            false,
+        )?;
+        engine::wake_for_login(svc, tab).await?;
     }
     if cli::supported(svc, tab, request.provider_id.as_deref()) {
         cli::operate_scoped(svc, tab, request, expected_scope).await
