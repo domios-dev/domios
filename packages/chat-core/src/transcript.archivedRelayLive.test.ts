@@ -42,6 +42,9 @@ for (const archived of [false, true, "return"] as const) for (const storedCurren
     const check = () => {
       const projection = projectTranscript(state, receipts ? sends : [], "source");
       const retained = state.segments.flatMap(segment => segment.rows).map(row => row.id);
+      for (const id of expected.filter(id => id.startsWith("send-") || id.startsWith("joined-") || id.startsWith("answer-") || id.startsWith("tool-") || id.startsWith("thought-"))) {
+        assert.ok(retained.includes(id), `recent row retained: ${id}`);
+      }
       const wanted = expected.filter(id => retained.includes(id));
       assert.deepEqual(projection.rows.map(row => row.id), wanted);
       assert.equal(new Set(projection.rows.map(row => row.id)).size, wanted.length);
@@ -51,15 +54,20 @@ for (const archived of [false, true, "return"] as const) for (const storedCurren
       state = apply(state, { kind: "delta", range: null, rows: [input] });
       expected.push(`send-${n}`); check();
       for (const row of [
-        { id: `thought-${n}`, type: "thinking" as const, content: "thought", seq: n * 10 + 1 },
-        { id: `tool-${n}`, type: "tool_call" as const, content: "tool", toolName: "exec", toolStatus: "completed", toolCompletedAtMs: Date.parse(time(n)) + 500, seq: n * 10 + 2 },
-        { id: `answer-${n}`, type: "assistant" as const, content: "answer", seq: n * 10 + 3 },
+        { id: `thought-${n}`, type: "thinking" as const, content: "thought", toolFlowId: `flow-${n}`, seq: n * 10 + 1 },
+        { id: `tool-${n}`, type: "tool_call" as const, content: "tool", toolFlowId: `flow-${n}`, toolName: "exec", toolStatus: "completed", toolCompletedAtMs: Date.parse(time(n)) + 500, seq: n * 10 + 2 },
+        { id: `answer-${n}`, type: "assistant" as const, content: "answer", toolFlowId: `flow-${n}`, seq: n * 10 + 4 },
       ]) {
         state = apply(state, { kind: "delta", range: null, rows: [{ ...row, seq: (full ? 400 : 0) + row.seq }] });
         expected.push(row.id); check();
+        if (n === 2 && row.type === "tool_call") {
+          state = apply(state, { kind: "delta", range: null, rows: [{ id: `joined-${n}`, type: "user", content: "joined",
+            inboundKind: "tab", toolFlowId: `flow-${n}`, seq: input.seq + 3 }] });
+          expected.push(`joined-${n}`); check();
+        }
       }
       sends.push(receipt(n));
-      state = apply(state, { kind: "delta", range: null, rows: [{ ...input, runtimeSourceItemId: `provider-${n}`, seq: input.seq + 4 }] });
+      state = apply(state, { kind: "delta", range: null, rows: [{ ...input, runtimeSourceItemId: `provider-${n}`, seq: input.seq + 5 }] });
       check();
     }
   });
