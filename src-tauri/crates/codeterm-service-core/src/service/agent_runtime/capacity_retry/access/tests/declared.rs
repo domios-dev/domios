@@ -166,7 +166,7 @@ fn a_typed_declared_submit_auth_refusal_rechecks_once_without_replaying() {
                     );
                     reply(&mut peer, &next, json!({})).await;
                 });
-            answered.unwrap();
+            answered.unwrap().unwrap();
         });
         await_owner_idle(&fixture, &tab);
     }
