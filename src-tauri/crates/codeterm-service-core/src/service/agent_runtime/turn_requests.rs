@@ -16,6 +16,7 @@ use tokio::sync::watch;
 pub(in crate::service::agent_runtime) mod boundary;
 mod cold_start;
 mod handoff_wait;
+mod input_placement;
 pub(super) mod joined;
 pub(super) mod late;
 mod own_turns;
@@ -29,7 +30,7 @@ mod unread;
 pub(super) use unread::settle_stopped_reply;
 
 pub(super) use handoff_wait::await_handoff_evidence;
-pub(super) use own_turns::{no_provider_turn, opens_own_turn};
+pub(super) use own_turns::{call_joins_turn, no_provider_turn, opens_own_turn};
 
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
@@ -46,6 +47,7 @@ pub(super) struct PendingTurn {
     observed: AtomicBool,
     had_predecessor: bool,
     input_only: bool,
+    joined: bool,
     link: joined::Link,
     started_at: u64,
     order: u64,
@@ -318,6 +320,7 @@ pub(super) async fn publish_written_inputs(
                 }
                 let (item, cursor) = {
                     let mut cache = session.cache.lock();
+                    input_placement::stamp(&mut item, &cache, &pending.turn, pending.joined);
                     let item = cache.reconcile_live(item, pending.started_at);
                     let cursor = cache.items_cursor_for(&item);
                     (item, cursor)
@@ -457,6 +460,7 @@ pub(super) async fn run(
         observed: AtomicBool::new(false),
         had_predecessor: written_pending(session, &context),
         input_only,
+        joined: joins,
         link: joined::Link::new(joined_prompt),
         started_at: now(),
         order: NEXT_REQUEST.fetch_add(1, Ordering::Relaxed),
@@ -1038,15 +1042,6 @@ pub(super) fn submit_joins_turn(session: &Session, operation: &RuntimeOperation)
             ..
         }
     ) && boundary::accepts_mid_turn_input(session)
-}
-
-/// A joined request owns input evidence, never completion of the foreground turn.
-pub(super) fn call_joins_turn(operation: &RuntimeOperation, call: &RpcCall) -> bool {
-    matches!(
-        operation,
-        RuntimeOperation::SubmitTurn { active_turn_id: Some(active), .. }
-            if call.target.as_ref().and_then(|target| target.turn_id.as_ref()) == Some(active)
-    )
 }
 
 /// Whether a refusal proves the running turn never got the input. A request that spans
