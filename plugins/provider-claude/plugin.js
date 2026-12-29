@@ -1143,6 +1143,10 @@ var model_capabilities_default = {
     opus47: { efforts: { low: "low", medium: "medium", high: "high", xhigh: "max", max: "max" }, defaultEffort: "xhigh", contextWindowTokens: 1e6 }
   },
   models: {
+    "claude-opus-5-6": "long",
+    "claude-sonnet-5-6": "long",
+    "claude-haiku-5-5": "long",
+    "claude-fable-5-2": "long",
     opus: "standard",
     sonnet: "standard",
     haiku: "standard",
@@ -2238,6 +2242,220 @@ function accountAuthEvent(value) {
     billingMode,
     detail
   };
+}
+
+// plugins/provider-claude/sdk-host/modelIdentity.mjs
+var FAMILIES = { opus: "Opus", sonnet: "Sonnet", haiku: "Haiku", fable: "Fable" };
+function isModelAlias(id) {
+  return /^(?:(?:opus|sonnet|haiku|fable)(?:\[1m\])?|best|opusplan)$/i.test(id);
+}
+function modelDisplayName(id, reported = "") {
+  const alias = /^(opus|sonnet|haiku|fable)(\[1m\])?$/.exec(id.toLowerCase());
+  if (alias) return `${FAMILIES[alias[1]]}${alias[2] ? " (1M context)" : ""} (CLI alias)`;
+  if (id === "best") return "Claude Best (CLI alias)";
+  if (id === "opusplan") return "Opus Plan (CLI alias)";
+  const major = /^claude-(opus|sonnet|haiku|fable)-(\d+)$/.exec(id);
+  if (major) return `${FAMILIES[major[1]]} ${major[2]}`;
+  const exact = /^claude-(opus|sonnet|haiku|fable)-(\d+)-(\d{1,3})(?:-\d{8})?(\[1m\])?$/.exec(id);
+  if (exact) return `${FAMILIES[exact[1]]} ${exact[2]}.${exact[3]}${exact[4] ? " (1M context)" : ""}`;
+  return reported || id;
+}
+
+// plugins/provider-claude/src/models.ts
+var FAMILIES2 = ["opus", "sonnet", "haiku", "fable"];
+function decideAvailability(probe, minimum, declared) {
+  if (declared === false) return "unavailable";
+  if (probe.kind !== "version") return "unknown";
+  return atLeast(probe.version, minimum) ? "available" : "unavailable";
+}
+function* discoverAnthropicModels() {
+  const installed = yield* probeInstalledCli();
+  const key = host.envGet("ANTHROPIC_API_KEY") || host.envGet("CLAUDE_API_KEY");
+  const live = yield* fetchLiveModels(key);
+  if (!live) return applyInstalledCapabilities(manifestModels(), installed);
+  const mapped = mapAliasesToLive(manifestModels(), live, installed);
+  return mapped.length ? applyInstalledCapabilities(mapped, installed, true) : null;
+}
+function manifestModels() {
+  const m = manifest();
+  if (!Array.isArray(m && m.models)) return [];
+  return m.models.map((model) => modelWithCapabilities({
+    ...model,
+    id: model.id,
+    displayName: modelDisplayName(model.id, model.displayName),
+    ...model.description ? { description: model.description } : {}
+  }));
+}
+function* fetchLiveModels(key) {
+  if (!key) return null;
+  let raw;
+  try {
+    raw = yield* ioEncoded(host.io.fetch({
+      url: "https://api.anthropic.com/v1/models?limit=1000",
+      method: "GET",
+      timeoutMs: 3e3,
+      headers: {
+        "x-api-key": key,
+        "anthropic-version": "2023-06-01"
+      }
+    }));
+  } catch (_) {
+    return null;
+  }
+  const response = safeJson(raw);
+  if (!response || response.status !== 200 || typeof response.body !== "string") return null;
+  const body = safeJson(response.body);
+  const data = body && body.data;
+  if (!Array.isArray(data)) return null;
+  const out = [];
+  for (let i = 0; i < data.length; i++) {
+    const item = data[i];
+    if (item && typeof item.id === "string" && item.id.trim()) out.push(item);
+  }
+  return out.length ? out : null;
+}
+function* probeInstalledCli() {
+  let raw;
+  try {
+    raw = yield* ioJson({ op: "providerVersion" });
+  } catch (_) {
+    return { kind: "unreachable" };
+  }
+  const result = safeJson(raw);
+  if (!result || result.status !== "detected") return { kind: "unreachable" };
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(result.version || ""));
+  if (!match) return { kind: "unreachable" };
+  return { kind: "version", version: [Number(match[1]), Number(match[2]), Number(match[3])] };
+}
+function applyInstalledCapabilities(models, probe, liveDiscovery = false) {
+  return models.map((model) => {
+    const declaredMinimum = minimumModelCli(model.id);
+    const minimum = declaredMinimum?.split(".").map(Number);
+    if (!minimum) return { ...model };
+    const verdict = decideAvailability(probe, minimum, liveDiscovery ? model.available : void 0);
+    if (verdict === "unknown") {
+      const unknown = {
+        ...model,
+        availability: "unknown",
+        description: `${model.description || model.displayName} Requires Claude Code ${declaredMinimum} or later; update Claude Code if this model is refused.`
+      };
+      delete unknown.available;
+      return unknown;
+    }
+    const update = probe.kind === "version" && !atLeast(probe.version, minimum);
+    return {
+      ...model,
+      available: verdict === "available",
+      availability: verdict,
+      ...update ? {
+        badge: "Claude update required",
+        description: `Update Claude Code to ${declaredMinimum} or later to use ${model.displayName}.`
+      } : {}
+    };
+  });
+}
+function minimumModelCli(model) {
+  if (!model) return void 0;
+  const minimums = manifest()?.cliCompatibility?.modelMinimumCli;
+  const pin = model.replace(/\[1m\]$/i, "").replace(/-\d{8}$/, "");
+  return minimums?.[model] ?? minimums?.[pin];
+}
+function modelRefusalMessage(message, model, errorKind) {
+  const minimum = minimumModelCli(model);
+  if (!minimum) return message;
+  const refusal = { error: errorKind, message: { content: [{ type: "text", text: message }] } };
+  if (billingRefusal(refusal) || classifyAccessError(errorKind, refusal) !== "other") return message;
+  return `${message}
+This model requires Claude Code ${minimum} or later. Update Claude Code if this version cannot use it.`;
+}
+function atLeast(version, minimum) {
+  for (let i = 0; i < minimum.length; i++) {
+    const actual = version[i] || 0;
+    if (actual !== minimum[i]) return actual > minimum[i];
+  }
+  return true;
+}
+function mapAliasesToLive(aliases, live, installed) {
+  const out = [];
+  for (let i = 0; i < aliases.length; i++) {
+    const alias = aliases[i];
+    const family = familyOf(alias, installed);
+    const match = isModelAlias(alias.id) ? family ? bestLiveMatch(live, family) : null : live.find((model) => model.id === alias.id);
+    const mapped = {
+      ...alias,
+      id: alias.id,
+      displayName: modelDisplayName(alias.id, alias.displayName)
+    };
+    if (alias.description) mapped.description = alias.description;
+    mapped.available = !!match;
+    out.push(mapped);
+  }
+  for (const model of live) {
+    if (!model.id || out.some((entry) => entry.id === model.id)) continue;
+    out.push(modelWithCapabilities({
+      id: model.id,
+      displayName: modelDisplayName(model.id, liveDisplay(model)),
+      available: true,
+      group: isModelAlias(model.id) ? "CLI aliases" : "Additional models"
+    }));
+  }
+  return out;
+}
+function familyOf(alias, installed) {
+  const id = alias.id.toLowerCase();
+  if (id === "best") return installed.kind === "version" && !atLeast(installed.version, [2, 1, 321]) ? "fable" : "opus";
+  if (id === "opusplan") return "opus";
+  const hay = (id.replace(/\[1m\]$/, "") + " " + alias.displayName).toLowerCase();
+  for (let i = 0; i < FAMILIES2.length; i++) {
+    if (hay.indexOf(FAMILIES2[i]) !== -1) return FAMILIES2[i];
+  }
+  return null;
+}
+function bestLiveMatch(live, family) {
+  let best = null;
+  let bestKey = -1;
+  for (let i = 0; i < live.length; i++) {
+    const m = live[i];
+    const hay = (String(m.id || "") + " " + liveDisplay(m)).toLowerCase();
+    if (hay.indexOf(family) === -1) continue;
+    const k = versionKey(versionOf(m));
+    if (k >= bestKey) {
+      bestKey = k;
+      best = m;
+    }
+  }
+  return best;
+}
+function liveDisplay(m) {
+  if (typeof m.display_name === "string" && m.display_name.trim()) return m.display_name.trim();
+  if (typeof m.displayName === "string" && m.displayName.trim()) return m.displayName.trim();
+  return "";
+}
+function versionOf(m) {
+  const fromName = matchVersion(liveDisplay(m));
+  if (fromName) return fromName;
+  const id = String(m.id || "");
+  const seg = /(\d+)-(\d+)/.exec(id);
+  if (seg) return seg[1] + "." + seg[2];
+  return matchVersion(id.replace(/-/g, "."));
+}
+function matchVersion(s) {
+  const m = /(\d+(?:\.\d+)?)/.exec(s);
+  return m ? m[1] : "";
+}
+function versionKey(v) {
+  if (!v) return 0;
+  const parts = v.split(".");
+  const major = parseInt(parts[0], 10) || 0;
+  const minor = parts.length > 1 ? parseInt(parts[1], 10) || 0 : 0;
+  return major * 1e3 + minor;
+}
+function safeJson(s) {
+  try {
+    return JSON.parse(String(s || "null"));
+  } catch (_) {
+    return null;
+  }
 }
 
 // plugins/provider-shared/elicitationForm.ts
@@ -3641,9 +3859,10 @@ function runtimeReduce(ctx, raw, frames) {
         const mode = asText4(params.mode);
         const planReturnMode = asText4(params.planReturnMode);
         const commands = normalizeCommands(params.commands);
+        const models = Array.isArray(params.models) && params.models.length ? params.models : void 0;
         const chosenModel = params.chosenModel === true && Boolean(model);
         const chosenEffort = params.chosenEffort === true && Boolean(effort);
-        if (model || effort || mode || commands) {
+        if (model || effort || mode || commands || models) {
           events.push({
             kind: "controlsConfirmed",
             threadId,
@@ -3653,6 +3872,7 @@ function runtimeReduce(ctx, raw, frames) {
               ...mode ? { mode } : {},
               ...planReturnMode ? { planReturnMode } : {},
               ...commands ? { commands } : {},
+              ...models ? { models } : {},
               ...chosenModel ? { chosenModel: true } : {},
               ...chosenEffort ? { chosenEffort: true } : {}
             }
@@ -3704,7 +3924,8 @@ function runtimeReduce(ctx, raw, frames) {
           delete state.activeTurnId;
         }
         const status = asText4(params.status);
-        const errorText = asText4(params.error);
+        const rawErrorText = asText4(params.error);
+        const errorText = rawErrorText && modelRefusalMessage(rawErrorText, ctx.settings.model, params.errorKind);
         const errorId = errorText && turnErrorId(state, turnId, errorText);
         if (errorText && errorId) {
           const row = stampSettled(state, {
@@ -4110,7 +4331,8 @@ function runtimeReduce(ctx, raw, frames) {
       }
       case "error": {
         delete state.lastSuccessfulTurnId;
-        const message = asText4(params.message) ?? asText4(asObject4(params.error).message);
+        const rawMessage = asText4(params.message) ?? asText4(asObject4(params.error).message);
+        const message = rawMessage && modelRefusalMessage(rawMessage, ctx.settings.model, params.errorKind);
         const errorId = message && (turnId ? turnErrorId(state, turnId, message) : "runtime:error");
         if (message && errorId) {
           const refusal = { error: params.errorKind, message: { content: [{ type: "text", text: message }] } };
@@ -4762,7 +4984,9 @@ function runtimeResponse(ctx, op, rawState, reply) {
     const isEntitlementBlocked = reply.error.code === -32011;
     const code = reply.error.code === -32012 ? "binding_mismatch" : isEntitlementBlocked && (op.kind === "submitTurn" || errorData.cliAuth === "signed_out") ? "authentication_required" : "provider_refused";
     const beforeAcceptance = op.kind === "submitTurn" && PREWRITE_RPC_ERROR_CODES.has(reply.error.code);
-    const message = isEntitlementBlocked ? "Account access is blocked pending verified billing or entitlement authority" : reply.error.message;
+    const rawMessage = isEntitlementBlocked ? "Account access is blocked pending verified billing or entitlement authority" : reply.error.message;
+    const model = "settings" in op ? op.settings.model : op.kind === "control" && op.action === "model" ? asText5(op.value) : op.kind === "control" && op.action === "settings" ? asText5(asObject5(op.value).model) : void 0;
+    const message = code === "provider_refused" && !isEntitlementBlocked && model ? modelRefusalMessage(rawMessage, model, reply.error.data) : rawMessage;
     return refused(message, code, beforeAcceptance);
   }
   const value = asObject5(reply.value);
@@ -5321,7 +5545,7 @@ function usageNormalize(raw) {
 }
 var CLAUDE_USAGE_KIND = "codeterm_usage_v1";
 function parseFetchedClaudeUsage(raw, nowMs) {
-  const fetched = safeJson(raw);
+  const fetched = safeJson2(raw);
   if (stringAt(fetched, "kind") !== CLAUDE_USAGE_KIND) return void 0;
   return {
     provider: "claude",
@@ -5337,7 +5561,7 @@ function parseFetchedClaudeUsage(raw, nowMs) {
     raw_text: raw
   };
 }
-function safeJson(raw) {
+function safeJson2(raw) {
   if (typeof raw !== "string" || !raw.trim()) return null;
   try {
     const parsed = JSON.parse(raw);
@@ -5494,174 +5718,6 @@ function usageParseDayToken(s) {
 }
 function usageIsWeekday(s) {
   return /^(mon|monday|tue|tues|tuesday|wed|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday|sun|sunday)$/.test(s);
-}
-
-// plugins/provider-claude/src/models.ts
-var FAMILIES = ["opus", "sonnet", "haiku", "fable"];
-function decideAvailability(probe, minimum, declared) {
-  if (declared === false) return "unavailable";
-  if (probe.kind !== "version") return "unknown";
-  return atLeast(probe.version, minimum) ? "available" : "unavailable";
-}
-function* discoverAnthropicModels() {
-  const installed = yield* probeInstalledCli();
-  const key = host.envGet("ANTHROPIC_API_KEY") || host.envGet("CLAUDE_API_KEY");
-  const live = yield* fetchLiveModels(key);
-  if (!live) return applyInstalledCapabilities(manifestModels(), installed);
-  const mapped = mapAliasesToLive(manifestModels(), live);
-  return mapped.length ? applyInstalledCapabilities(mapped, installed, true) : null;
-}
-function manifestModels() {
-  const m = manifest();
-  if (!Array.isArray(m && m.models)) return [];
-  return m.models.map((model) => modelWithCapabilities({
-    ...model,
-    id: model.id,
-    displayName: model.displayName,
-    ...model.description ? { description: model.description } : {}
-  }));
-}
-function* fetchLiveModels(key) {
-  if (!key) return null;
-  let raw;
-  try {
-    raw = yield* ioEncoded(host.io.fetch({
-      url: "https://api.anthropic.com/v1/models?limit=1000",
-      method: "GET",
-      timeoutMs: 3e3,
-      headers: {
-        "x-api-key": key,
-        "anthropic-version": "2023-06-01"
-      }
-    }));
-  } catch (_) {
-    return null;
-  }
-  const response = safeJson2(raw);
-  if (!response || response.status !== 200 || typeof response.body !== "string") return null;
-  const body = safeJson2(response.body);
-  const data = body && body.data;
-  if (!Array.isArray(data)) return null;
-  const out = [];
-  for (let i = 0; i < data.length; i++) {
-    const item = data[i];
-    if (item && typeof item.id === "string" && item.id.trim()) out.push(item);
-  }
-  return out.length ? out : null;
-}
-function* probeInstalledCli() {
-  let raw;
-  try {
-    raw = yield* ioJson({ op: "providerVersion" });
-  } catch (_) {
-    return { kind: "unreachable" };
-  }
-  const result = safeJson2(raw);
-  if (!result || result.status !== "detected") return { kind: "unreachable" };
-  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(result.version || ""));
-  if (!match) return { kind: "unreachable" };
-  return { kind: "version", version: [Number(match[1]), Number(match[2]), Number(match[3])] };
-}
-function applyInstalledCapabilities(models, probe, liveDiscovery = false) {
-  return models.map((model) => {
-    const declaredMinimum = manifest()?.cliCompatibility?.modelMinimumCli?.[model.id];
-    const minimum = declaredMinimum?.split(".").map(Number);
-    if (!minimum) return { ...model };
-    const verdict = decideAvailability(probe, minimum, liveDiscovery ? model.available : void 0);
-    if (verdict === "unknown") {
-      const unknown = { ...model, availability: "unknown" };
-      delete unknown.available;
-      return unknown;
-    }
-    return { ...model, available: verdict === "available", availability: verdict };
-  });
-}
-function atLeast(version, minimum) {
-  for (let i = 0; i < minimum.length; i++) {
-    const actual = version[i] || 0;
-    if (actual !== minimum[i]) return actual > minimum[i];
-  }
-  return true;
-}
-function mapAliasesToLive(aliases, live) {
-  const out = [];
-  for (let i = 0; i < aliases.length; i++) {
-    const alias = aliases[i];
-    const family = familyOf(alias);
-    const match = family ? bestLiveMatch(live, family) : null;
-    const mapped = {
-      ...alias,
-      id: alias.id,
-      displayName: match && alias.primary && liveDisplay(match) ? liveDisplay(match) : match ? withVersion(alias.displayName, versionOf(match)) : alias.displayName
-    };
-    if (alias.description) mapped.description = alias.description;
-    mapped.available = !!match;
-    out.push(mapped);
-  }
-  return out;
-}
-function familyOf(alias) {
-  const id = alias.id.toLowerCase();
-  if (id === "best") return "fable";
-  if (id === "opusplan") return "opus";
-  const hay = (id.replace(/\[1m\]$/, "") + " " + alias.displayName).toLowerCase();
-  for (let i = 0; i < FAMILIES.length; i++) {
-    if (hay.indexOf(FAMILIES[i]) !== -1) return FAMILIES[i];
-  }
-  return null;
-}
-function bestLiveMatch(live, family) {
-  let best = null;
-  let bestKey = -1;
-  for (let i = 0; i < live.length; i++) {
-    const m = live[i];
-    const hay = (String(m.id || "") + " " + liveDisplay(m)).toLowerCase();
-    if (hay.indexOf(family) === -1) continue;
-    const k = versionKey(versionOf(m));
-    if (k >= bestKey) {
-      bestKey = k;
-      best = m;
-    }
-  }
-  return best;
-}
-function liveDisplay(m) {
-  if (typeof m.display_name === "string" && m.display_name.trim()) return m.display_name.trim();
-  if (typeof m.displayName === "string" && m.displayName.trim()) return m.displayName.trim();
-  return "";
-}
-function versionOf(m) {
-  const fromName = matchVersion(liveDisplay(m));
-  if (fromName) return fromName;
-  const id = String(m.id || "");
-  const seg = /(\d+)-(\d+)/.exec(id);
-  if (seg) return seg[1] + "." + seg[2];
-  return matchVersion(id.replace(/-/g, "."));
-}
-function matchVersion(s) {
-  const m = /(\d+(?:\.\d+)?)/.exec(s);
-  return m ? m[1] : "";
-}
-function versionKey(v) {
-  if (!v) return 0;
-  const parts = v.split(".");
-  const major = parseInt(parts[0], 10) || 0;
-  const minor = parts.length > 1 ? parseInt(parts[1], 10) || 0 : 0;
-  return major * 1e3 + minor;
-}
-function withVersion(displayName, version) {
-  if (!version) return displayName;
-  const suffixIndex = displayName.indexOf(" (");
-  const label = suffixIndex === -1 ? displayName : displayName.slice(0, suffixIndex);
-  const suffix = suffixIndex === -1 ? "" : displayName.slice(suffixIndex);
-  return (/\d+(?:\.\d+)?/.test(label) ? label.replace(/\d+(?:\.\d+)?/, version) : label + " " + version) + suffix;
-}
-function safeJson2(s) {
-  try {
-    return JSON.parse(String(s || "null"));
-  } catch (_) {
-    return null;
-  }
 }
 
 // plugins/provider-claude/src/fileDiffs.ts
@@ -7314,8 +7370,7 @@ var plugin = {
     }
     return null;
   },
-  // Discovery is genuine-only: null (no keys / failed fetch) keeps the host on
-  // the registered manifest seed and must never be persisted as a live snapshot.
+  // The account-scoped SDK catalogue supersedes this CLI-gated fallback at runtime.
   *discoverModels() {
     return yield* discoverAnthropicModels();
   },
