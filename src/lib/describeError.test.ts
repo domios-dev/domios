@@ -78,6 +78,7 @@ const fixtures: { input: unknown; title: string; actions: ErrorAction[] }[] = [
   { input: { code: "memory_run_incomplete", raw: "opaque" }, title: "The memory run needs attention", actions: ["retry"] },
   { input: { code: "frontend_version_mismatch", raw: "opaque" }, title: "The interface needs an update", actions: ["retry"] },
   { input: { code: "frontend_crash", raw: "opaque" }, title: "The interface could not render", actions: [] },
+  { input: { code: "chat_crash", raw: "opaque" }, title: "This chat could not be shown", actions: [] },
   { input: { code: "plugin_load_failed", raw: "opaque" }, title: "The plugin could not load", actions: ["retry"] },
   { input: { code: "plugin_reload_failed", raw: "opaque" }, title: "The plugin could not reload", actions: ["retry"] },
   { input: { code: "plugin_removed", raw: "opaque" }, title: "This chat's plugin was removed", actions: [] },

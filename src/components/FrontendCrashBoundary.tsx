@@ -124,9 +124,8 @@ export class FrontendCrashBoundary extends Component<Props, State> {
 
     if (!this.state.error) return this.props.children;
 
-    if (this.props.scope === "chat") return <section aria-label={t("This chat could not render.")}>
-      <p role="alert">{t("This chat could not render.")}</p>
-      <PaneState error={{ code: "frontend_crash", raw: this.state.error.message }}
+    if (this.props.scope === "chat") return <section role="alert" className="h-full">
+      <PaneState error={{ code: "chat_crash", raw: this.state.error.message }}
         actions={[{ label: t("Reload chat"), onClick: () => this.setState({ error: null, componentStack: undefined }) }]} />
     </section>;
 
