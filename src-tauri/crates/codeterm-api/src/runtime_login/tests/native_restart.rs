@@ -16,6 +16,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 #[path = "native_restart/sleeping.rs"]
 mod sleeping;
 
+#[path = "native_restart/transport.rs"]
+mod transport;
+
 const PROVIDER: &str = r#"module.exports = {
   runtimePlan(ctx,op) { const method={initialize:'fixture/initialize',control:'fixture/control',openThread:'fixture/open',resumeThread:'fixture/resume',readHistory:'fixture/history'}[op.kind]; return {action:{kind:'request',call:{method,params:op}},state:null}; },
   runtimeResponse(ctx,op,state,reply) {

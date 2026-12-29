@@ -5,6 +5,8 @@ enum Escape {
     Cancel,
     Replace,
     Deadline,
+    Disconnect,
+    Revoke,
 }
 
 #[test]
@@ -45,6 +47,13 @@ async fn sleeping_native_and_declared_signin_wakes_once_for_local_and_full_peer_
 #[tokio::test]
 async fn a_refused_signin_wake_is_visible_and_start_again_uses_the_same_tab() {
     exercise_sleeping(true, true, true, true, None).await;
+}
+
+#[tokio::test]
+async fn admitted_signin_survives_a_lost_http_waiter_but_remote_revocation_ends_the_work() {
+    for escape in [Escape::Disconnect, Escape::Revoke] {
+        exercise_sleeping(true, false, false, true, Some(escape)).await;
+    }
 }
 
 async fn exercise_sleeping(
@@ -141,9 +150,9 @@ async fn exercise_sleeping(
             let response = tokio::spawn(async move {
                 engine::stack_budget::record(&target, "request.enter");
                 Box::pin(app.oneshot(request)).await.unwrap()
-            })
-            .await
-            .unwrap();
+            });
+            let _http = super::transport::AbortRequest(response.abort_handle());
+            let response = response.await.unwrap();
             let status = response.status();
             let bytes = axum::body::to_bytes(response.into_body(), 65536)
                 .await
@@ -203,6 +212,67 @@ async fn exercise_sleeping(
         assert_eq!(starting["startId"], second);
         assert_eq!(starting["login"]["status"], "pending");
         assert!(starting["login"]["loginId"].is_null());
+        if matches!(escape, Escape::Disconnect | Escape::Revoke) {
+            if matches!(escape, Escape::Disconnect) {
+                first_start.abort();
+                assert!(first_start.await.unwrap_err().is_cancelled());
+                let (_, visible) = request(None).await;
+                assert_eq!(visible["startId"], second);
+                assert_eq!(visible["login"]["status"], "pending");
+                login_gate.add_permits(1);
+                let (status, joined) =
+                    request(Some(start(&another, &visible["loginBinding"]))).await;
+                assert_eq!(status, StatusCode::OK);
+                assert!(joined["login"]["loginId"].is_string());
+                let (_, current) = request(None).await;
+                assert_eq!(current["startId"], second);
+                assert_eq!(current["login"]["loginId"], joined["login"]["loginId"]);
+                let (status, _) = request(Some(json!({"action":"cancel","startId":second}))).await;
+                assert_eq!(status, StatusCode::OK);
+            } else {
+                {
+                    let mut mesh = fixture
+                        .service
+                        .ext::<codeterm_service_core::MeshStateHandle>()
+                        .lock();
+                    let mut account = mesh.account_state().clone();
+                    account.presence =
+                        codeterm_service_core::mesh::account_mesh::AccountPresence::SignedOut;
+                    mesh.apply_account_state(account);
+                }
+                let ended = tokio::time::timeout(std::time::Duration::from_secs(2), first_start)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(ended.0, StatusCode::SERVICE_UNAVAILABLE);
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    crate::runtime_login::tasks::wait_idle(&fixture.service),
+                )
+                .await
+                .unwrap();
+                login_gate.add_permits(1);
+                let visible = codeterm_service_core::service::agent_runtime::login::show(
+                    &fixture.service,
+                    &tab,
+                )
+                .unwrap();
+                assert!(visible["login"]["loginId"].is_null());
+                codeterm_service_core::service::agent_runtime::login::operate(
+                    &fixture.service,
+                    &tab,
+                    serde_json::from_value(json!({"action":"cancel","startId":second})).unwrap(),
+                )
+                .await
+                .unwrap();
+            }
+            assert_eq!(spawns.load(Ordering::SeqCst), 1);
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            for server in servers.lock().drain(..) {
+                server.abort();
+            }
+            return;
+        }
         let waiting_request = Request::builder()
             .method("POST")
             .uri(format!("/api/tabs/{tab}/agent/runtime/login"))
@@ -374,6 +444,11 @@ fn owner_app(fixture: &ServiceFixture, remote: bool) -> (axum::Router, String) {
         .ext::<codeterm_service_core::MeshStateHandle>()
         .clone();
     state.config.lock().api.token = Some("owner-token".into());
+    {
+        let mut mesh = state.mesh.lock();
+        let account = mesh.account_state().clone();
+        mesh.apply_account_state(account);
+    }
     let (private, public_key) = generate_peer_keypair();
     state.mesh.lock().insert_account_peer_for_test(PairedPeer {
         instance_id: "owner-peer".into(),
@@ -402,7 +477,10 @@ fn owner_app(fixture: &ServiceFixture, remote: bool) -> (axum::Router, String) {
         "/api/tabs/{id}/chat-send",
         axum::routing::post(crate::tab_routes::chat_send_text),
     );
-    (crate::routes::apply_middleware(routes, state), token)
+    (
+        super::transport::outer_router(crate::routes::apply_middleware(routes, state), remote),
+        token,
+    )
 }
 
 async fn exercise_cold_peer_send() {
