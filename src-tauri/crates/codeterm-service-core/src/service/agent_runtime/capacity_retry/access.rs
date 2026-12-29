@@ -102,7 +102,7 @@ pub(super) async fn observe(
     .await
 }
 
-pub(super) fn recheck_after_failed_turn(
+pub(in crate::service::agent_runtime) fn recheck_after_failed_turn(
     svc: &ServiceContext,
     session: &std::sync::Arc<engine::Session>,
     turn: Option<&str>,
