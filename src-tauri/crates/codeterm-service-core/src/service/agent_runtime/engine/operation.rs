@@ -132,7 +132,7 @@ async fn run_tracked(
     let result = codeterm_plugin::provider_account::scope(invocation, async {
         tokio::time::timeout_at(
             deadline,
-            run_inner(
+            Box::pin(run_inner(
                 svc,
                 session,
                 process,
@@ -140,7 +140,7 @@ async fn run_tracked(
                 handed_off,
                 authority,
                 deadline,
-            ),
+            )),
         )
         .await
         .map_err(|_| {
@@ -175,6 +175,7 @@ async fn run_inner(
         return Err(RuntimeFailure::Refused("Server is shutting down".into()));
     }
     let tab_id = session.context.lock().tab_id.clone();
+    super::stack_budget::record(&tab_id, "operation.enter");
     let transcript_handoff = match &*operation {
         RuntimeOperation::SubmitTurn { send_id, .. } => {
             svc.require_transcript_handoff(&tab_id, send_id)?
@@ -1074,6 +1075,7 @@ async fn run_inner(
                         *reply = super::super::login::probe_reply_authority(svc, session, &events);
                     }
                     let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
+                    super::stack_budget::record(&context.tab_id, "operation.publish");
                     subscriber::publish_guarded_events(
                         svc,
                         session,

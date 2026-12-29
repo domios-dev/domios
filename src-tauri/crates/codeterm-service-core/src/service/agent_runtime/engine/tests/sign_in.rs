@@ -314,6 +314,62 @@ fn cold_and_slept_envelopes_hold_without_access_then_write_once_when_credentials
 }
 
 #[test]
+fn explicit_cli_signin_wakes_the_sleeping_runtime_before_starting_its_helper() {
+    use std::sync::atomic::AtomicUsize;
+    let (fixture, tab, _peer, _cleanup) = test_support::runtime_fixture_for_login(SOURCE, true);
+    fixture.install_seeded_storage_desk();
+    crate::async_runtime::block_on(stop(&fixture.service, &tab)).unwrap();
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .frozen = true;
+    let spawns = Arc::new(AtomicUsize::new(0));
+    let observed = spawns.clone();
+    let servers = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let restarted = servers.clone();
+    let _ports = crate::service::agent_runtime::process::test_ports::register(&tab, move || {
+        observed.fetch_add(1, Ordering::SeqCst);
+        let (process, peer) = crate::service::agent_runtime::process::test_ports::connected();
+        restarted
+            .lock()
+            .push(login_peer(peer, Arc::new(AtomicBool::new(false))));
+        process
+    });
+    let (started, release) = login::test_support::controlled_cli(&fixture.service);
+    let empty = login::show(&fixture.service, &tab).unwrap();
+    assert_eq!(empty["loginBinding"]["epoch"], 0);
+    assert!(fixture.service.mux.read().get_tab(&tab).unwrap().frozen);
+    let pending = crate::async_runtime::block_on(login::operate(&fixture.service, &tab,
+        serde_json::from_value(json!({"method":"browser","binding":empty["loginBinding"],"startId":uuid::Uuid::new_v4().to_string()})).unwrap()
+    )).unwrap();
+    let (target, id) = started.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(target, tab);
+    assert_eq!(pending["login"]["loginId"], id);
+    assert_eq!(pending["login"]["status"], "pending");
+    assert!(!fixture.service.mux.read().get_tab(&tab).unwrap().frozen);
+    assert_eq!(spawns.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        pending["loginBinding"]["epoch"],
+        for_tab(&tab).unwrap().context.lock().epoch
+    );
+    crate::async_runtime::block_on(login::operate(&fixture.service, &tab,
+        serde_json::from_value(json!({"action":"cancel","startId":pending["startId"],"loginId":pending["login"]["loginId"]})).unwrap()
+    )).unwrap();
+    release.send(()).unwrap();
+    fixture
+        .service
+        .ready_user_send_tasks
+        .wait(&tab, Duration::from_secs(10));
+    crate::async_runtime::block_on(stop(&fixture.service, &tab)).unwrap();
+    for server in servers.lock().drain(..) {
+        server.abort();
+    }
+}
+
+#[test]
 fn completed_cli_history_cannot_block_a_woken_siblings_first_signin_or_replay_its_held_message() {
     exercise_cold_envelope(true, true);
 }

@@ -24,7 +24,8 @@ use std::{
 
 mod account_check;
 mod login_start;
-pub(super) use login_start::ensure_for_login;
+pub mod stack_budget;
+pub(super) use login_start::{ensure_for_login, wake_for_login};
 pub use login_start::{retry_login_retirement, with_login_initialization};
 #[cfg(any(test, feature = "test-support"))]
 pub use recovery::ensure_locked;
@@ -270,7 +271,7 @@ pub(in crate::service::agent_runtime) use accounts::account_authority_matches;
 pub(in crate::service::agent_runtime) use accounts::{ensure_addressed, ensure_for_stop};
 
 pub async fn ensure(svc: &ServiceContext, tab: &str) -> Result<Arc<Session>, RuntimeFailure> {
-    accounts::ensure(svc, tab, None).await
+    Box::pin(accounts::ensure(svc, tab, None)).await
 }
 
 pub(crate) async fn ensure_if_not_stopped(

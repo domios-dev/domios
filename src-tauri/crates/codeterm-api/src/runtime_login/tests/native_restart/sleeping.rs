@@ -1,0 +1,354 @@
+use super::*;
+
+#[test]
+fn full_peer_cold_native_declared_and_send_fit_half_the_production_stack() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .thread_name("signin-peer-proof")
+        .thread_stack_size(1024 * 1024)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        tokio::spawn(async {
+            for declared in [false, true] {
+                for asleep in [false, true] {
+                    Box::pin(exercise_sleeping(true, declared, false, asleep)).await;
+                }
+            }
+            Box::pin(exercise_cold_peer_send()).await;
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[tokio::test]
+async fn sleeping_native_and_declared_signin_wakes_once_for_local_and_full_peer_requests() {
+    for remote in [false, true] {
+        for declared in [false, true] {
+            exercise_sleeping(remote, declared, false, true).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_refused_signin_wake_is_visible_and_start_again_uses_the_same_tab() {
+    exercise_sleeping(true, true, true, true).await;
+}
+
+async fn exercise_sleeping(remote: bool, declared: bool, refuse_wake: bool, asleep: bool) {
+    let source = if declared {
+        PROVIDER
+            .replace("events:[{kind:'auth',state:'signedOut'},", "events:[")
+            .replace("events:[{kind:'auth',state:'signedOut'}]", "events:[]")
+    } else {
+        PROVIDER.to_owned()
+    };
+    let (fixture, tab, _peer, _cleanup) =
+        engine::test_support::runtime_fixture_for_login(&source, false);
+    let stack = engine::stack_budget::Observation::install(&tab);
+    fixture.install_seeded_storage_desk();
+    engine::stop(&fixture.service, &tab).await.unwrap();
+    assert!(engine::for_tab(&tab).is_none());
+    let cwd = {
+        let mut mux = fixture.service.mux.write();
+        let target = mux.get_tab_mut(&tab).unwrap();
+        target.agent_session_id = None;
+        target.reported_session_binding_nonce = None;
+        target.restored_from_snapshot = true;
+        target.frozen = asleep;
+        target.agent_runtime_state =
+            Some(json!({"state":"loginPending","auth":"signedOut","epoch":4}));
+        if let codeterm_service_core::multiplexer::types::TabBacking::ChatBackend {
+            session_id,
+            ..
+        } = &mut target.backing
+        {
+            session_id.clear();
+        }
+        let cwd = target.cwd.clone();
+        if refuse_wake {
+            target.cwd = Some(
+                fixture
+                    .temp
+                    .path()
+                    .join("absent-workspace")
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+        cwd
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let spawns = Arc::new(AtomicUsize::new(0));
+    let wire = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let servers = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let restarted = servers.clone();
+    let observed = calls.clone();
+    let spawned = spawns.clone();
+    let captured = wire.clone();
+    let _ports = test_ports::register(&tab, move || {
+        spawned.fetch_add(1, Ordering::SeqCst);
+        let (process, peer) = test_ports::connected();
+        restarted
+            .lock()
+            .push(serve(peer, observed.clone(), captured.clone()));
+        process
+    });
+    let (app, token) = owner_app(&fixture, remote);
+    let request = |body: Option<Value>| {
+        let app = app.clone();
+        let path = format!("/api/tabs/{tab}/agent/runtime/login");
+        let token = token.clone();
+        async move {
+            let mut request = Request::builder()
+                .uri(path)
+                .header("authorization", format!("Bearer {token}"));
+            let body = if let Some(body) = body {
+                request = request
+                    .method("POST")
+                    .header("content-type", "application/json");
+                Body::from(body.to_string())
+            } else {
+                Body::empty()
+            };
+            let response = app.oneshot(request.body(body).unwrap()).await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 65536)
+                .await
+                .unwrap();
+            (
+                status,
+                serde_json::from_slice::<Value>(&bytes)
+                    .unwrap_or_else(|_| json!({"reason":String::from_utf8_lossy(&bytes)})),
+            )
+        }
+    };
+    let (status, empty) = request(None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty["loginBinding"]["epoch"], 0);
+    assert_eq!(
+        fixture.service.mux.read().get_tab(&tab).unwrap().frozen,
+        asleep
+    );
+    assert_eq!(spawns.load(Ordering::SeqCst), 0);
+    let start = |id: &str, binding: &Value| {
+        let mut value = json!({"startId":id,"binding":binding});
+        if declared {
+            value["methodId"] = json!("fixture:device");
+        } else {
+            value["method"] = json!("device");
+        }
+        value
+    };
+    let first = uuid::Uuid::new_v4().to_string();
+    if refuse_wake {
+        let (status, refused) = request(Some(start(&first, &empty["loginBinding"]))).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+        let (_, visible) = request(None).await;
+        assert_eq!(visible["failure"]["startId"], first);
+        assert!(visible["failure"]["reason"]
+            .as_str()
+            .is_some_and(|reason| !reason.is_empty()));
+        assert_eq!(spawns.load(Ordering::SeqCst), 0);
+        fixture.service.mux.write().get_tab_mut(&tab).unwrap().cwd = cwd;
+    }
+    let second = uuid::Uuid::new_v4().to_string();
+    let mut body = start(&second, &empty["loginBinding"]);
+    if refuse_wake {
+        body["action"] = json!("replace");
+        body["ownerConfirmed"] = json!(true);
+        body["replacesStartId"] = json!(first);
+    }
+    let another = uuid::Uuid::new_v4().to_string();
+    let (left, right) = if refuse_wake {
+        let retried = request(Some(body)).await;
+        (retried.clone(), retried)
+    } else {
+        tokio::join!(
+            request(Some(body)),
+            request(Some(start(&another, &empty["loginBinding"])))
+        )
+    };
+    assert_eq!(left.0, StatusCode::OK, "{}", left.1);
+    assert_eq!(right.0, StatusCode::OK, "{}", right.1);
+    assert_eq!(left.1["login"]["loginId"], right.1["login"]["loginId"]);
+    assert_eq!(spawns.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(!fixture.service.mux.read().get_tab(&tab).unwrap().frozen);
+    assert!(fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab)
+        .unwrap()
+        .agent_session_id
+        .is_none());
+    assert!(wire.lock().iter().all(|call| !call.contains("fixture/open")
+        && !call.contains("fixture/resume")
+        && !call.contains("fixture/submit")));
+    let (status, canceled) = request(Some(
+        json!({"action":"cancel","startId":left.1["startId"],"loginId":left.1["login"]["loginId"]}),
+    ))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{canceled}");
+    assert!(canceled["login"].is_null());
+    assert!(engine::for_tab(&tab).is_none());
+    let samples = stack.samples();
+    eprintln!(
+        "peer sign-in stack declared={declared} remote={remote} asleep={asleep}: {samples:?}"
+    );
+    #[cfg(windows)]
+    {
+        assert!(samples.iter().any(|sample| sample.stage == "login.http"));
+        assert!(samples
+            .iter()
+            .any(|sample| sample.stage == "operation.enter"));
+        assert!(
+            samples.iter().all(|sample| sample.used < 1024 * 1024),
+            "{samples:?}"
+        );
+    }
+    for server in servers.lock().drain(..) {
+        server.abort();
+    }
+}
+
+fn owner_app(fixture: &ServiceFixture, remote: bool) -> (axum::Router, String) {
+    let mut state = crate::test_support::app_state(fixture);
+    state.mesh = fixture
+        .service
+        .ext::<codeterm_service_core::MeshStateHandle>()
+        .clone();
+    state.config.lock().api.token = Some("owner-token".into());
+    let (private, public_key) = generate_peer_keypair();
+    state.mesh.lock().insert_account_peer_for_test(PairedPeer {
+        instance_id: "owner-peer".into(),
+        instance_name: "Owner peer".into(),
+        addresses: vec![],
+        api_port: 7685,
+        public_key,
+        paired_at: "now".into(),
+        last_seen: None,
+        online: true,
+        is_primary: false,
+        access_level: AccessLevel::Full,
+        domios_version: None,
+        domios_build: None,
+        web_ui: None,
+        relay_protocol_version: RELAY_PROTOCOL_VERSION,
+        consecutive_misses: 0,
+        last_active_ms: None,
+    });
+    let token = if remote {
+        sign_request_with_origin(&private, "owner-peer", AuthenticatedOrigin::Owner).unwrap()
+    } else {
+        "owner-token".into()
+    };
+    let routes = router().route(
+        "/api/tabs/{id}/chat-send",
+        axum::routing::post(crate::tab_routes::chat_send_text),
+    );
+    (crate::routes::apply_middleware(routes, state), token)
+}
+
+async fn exercise_cold_peer_send() {
+    use codeterm_service_core::service::{
+        agent_runtime::engine::sync_fixture::RUNTIME_FIXTURE_SOURCE,
+        parked_user_delivery::test_support::await_owner_idle,
+    };
+    let (fixture, tab, _peer, _cleanup) =
+        engine::test_support::runtime_fixture_for_login(RUNTIME_FIXTURE_SOURCE, false);
+    fixture.install_seeded_storage_desk();
+    engine::stop(&fixture.service, &tab).await.unwrap();
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .frozen = true;
+    let stack = engine::stack_budget::Observation::install(&tab);
+    let writes = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let captured = writes.clone();
+    let servers = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let spawned = servers.clone();
+    let _ports = test_ports::register(&tab, move || {
+        let (process, peer) = test_ports::connected();
+        let writes = captured.clone();
+        spawned.lock().push(tokio::spawn(async move {
+            let mut peer = BufReader::new(peer);
+            loop {
+                let mut line = String::new();
+                if peer.read_line(&mut line).await.unwrap_or_default() == 0 {
+                    break;
+                }
+                let request: Value = serde_json::from_str(&line).unwrap();
+                if request["method"] == "fixture/submit" {
+                    writes.lock().push((
+                        request["params"]["sendId"].clone(),
+                        request["params"]["input"]["text"].clone(),
+                    ));
+                }
+                let reply = json!({"id":request["id"],"result":{"turnId":"cold-peer-turn"}});
+                if peer
+                    .get_mut()
+                    .write_all(format!("{reply}\n").as_bytes())
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
+        process
+    });
+    let (app, token) = owner_app(&fixture, true);
+    let send = || {
+        let app = app.clone();
+        let token = token.clone();
+        let tab = tab.clone();
+        async move {
+            let response = app.oneshot(Request::builder().method("POST")
+                .uri(format!("/api/tabs/{tab}/chat-send"))
+                .header("authorization",format!("Bearer {token}"))
+                .header("content-type","application/json")
+                .body(Body::from(json!({"text":"opaque cold peer input","client_token":"cold-peer-once"}).to_string())).unwrap()).await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 65536)
+                .await
+                .unwrap();
+            assert_eq!(
+                status,
+                StatusCode::OK,
+                "{}",
+                String::from_utf8_lossy(&bytes)
+            );
+        }
+    };
+    send().await;
+    // The existing idle boundary waits for ledger publication after the single runtime write.
+    tokio::task::block_in_place(|| await_owner_idle(&fixture, &tab));
+    assert_eq!(writes.lock().len(), 1);
+    assert_eq!(writes.lock()[0].1, "opaque cold peer input");
+    send().await;
+    tokio::task::block_in_place(|| await_owner_idle(&fixture, &tab));
+    assert_eq!(writes.lock().len(), 1);
+    let samples = stack.samples();
+    eprintln!("cold peer send stack: {samples:?}");
+    #[cfg(windows)]
+    {
+        assert!(samples
+            .iter()
+            .any(|sample| sample.stage == "operation.enter"));
+        assert!(
+            samples.iter().all(|sample| sample.used < 1024 * 1024),
+            "{samples:?}"
+        );
+    }
+    engine::stop(&fixture.service, &tab).await.unwrap();
+    for server in servers.lock().drain(..) {
+        server.abort();
+    }
+}

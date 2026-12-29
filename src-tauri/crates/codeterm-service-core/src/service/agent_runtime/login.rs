@@ -646,7 +646,7 @@ async fn operate_with_expected_scope(
     request: LoginRequest,
     expected_scope: Option<(&str, Option<&str>)>,
 ) -> Result<Value, String> {
-    starts::operate(svc, tab, request, expected_scope).await
+    Box::pin(starts::operate(svc, tab, request, expected_scope)).await
 }
 
 async fn operate_scoped_inner(
