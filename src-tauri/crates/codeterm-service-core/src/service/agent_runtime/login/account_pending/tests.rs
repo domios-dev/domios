@@ -1,5 +1,7 @@
 use super::*;
 
+mod start_wake;
+
 fn pending(session: &Arc<Session>, id: &str) {
     *session.auth.lock() = RuntimeAuthState::SignedOut;
     session.login.lock().login = Some(serde_json::from_value(json!({"status":"pending","loginId":id,

@@ -736,12 +736,12 @@ pub(super) async fn operate_scoped(
             );
         }
     }
-    if request.code.is_none()
+    let waking = request.code.is_none()
         && matches!(
             request.action.as_deref(),
             None | Some("start" | "replace" | "recover_send_login" | "api_key" | "terminal")
-        )
-    {
+        );
+    if waking {
         let (provider, account) = scope(svc, tab).ok_or("Sign-in account unavailable")?;
         if request
             .provider_id
@@ -755,12 +755,14 @@ pub(super) async fn operate_scoped(
             &super::view::binding(svc, tab, &provider, &account)?,
             false,
         )?;
-        engine::wake_for_login(svc, tab).await?;
     }
     if cli::supported(svc, tab, request.provider_id.as_deref()) {
+        if waking {
+            engine::wake_for_login(svc, tab).await?;
+        }
         cli::operate_scoped(svc, tab, request, expected_scope).await
     } else {
-        operate(svc, tab, request).await
+        operate(svc, tab, request, waking).await
     }
 }
 
@@ -768,6 +770,7 @@ async fn operate(
     svc: &ServiceContext,
     tab: &str,
     mut request: LoginRequest,
+    waking: bool,
 ) -> Result<Value, String> {
     let key = scope(svc, tab).ok_or("Sign-in account unavailable")?;
     if request
@@ -802,6 +805,9 @@ async fn operate(
     }
     if scope(svc, tab).as_ref() != Some(&key) {
         return Err("This tab's sign-in account changed. Start again.".into());
+    }
+    if waking {
+        engine::wake_for_login(svc, tab).await?;
     }
     let current =
         source(svc, tab).filter(|session| !session.gate.is_closed() && pending(svc, session));
