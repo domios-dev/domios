@@ -343,6 +343,8 @@ export function useChatWindowView({
   // Far from the tail, the newer pages in between are back on disk: the window shows only the rows on the reader's side.
   const hole = transcriptHole(transcript);
   const followTailNow = followTailRef.current;
+  const renderedFollowTailRef = useRef(followTailNow);
+  renderedFollowTailRef.current = followTailNow;
   const readableMessages = useMemo(() => hole ? rowsBesideHole(allMessages, hole, followTailNow) : allMessages,
     [allMessages, followTailNow, hole]);
   const visibleMessages = useVisibleChatTools(readableMessages, liveToolsScope);
@@ -869,7 +871,7 @@ export function useChatWindowView({
   }, [allTimelineItems, pendingNewer, revealNewer]);
 
   const showLatest = useLatestCallback(() => {
-    const returningToTail = !followTailRef.current;
+    const returningToTail = !renderedFollowTailRef.current;
     followTailRef.current = true;
     committedStartRef.current = null;
     if (returningToTail) setReadingSize({ key: windowKey, size: CHAT_PAGE_SIZE });
