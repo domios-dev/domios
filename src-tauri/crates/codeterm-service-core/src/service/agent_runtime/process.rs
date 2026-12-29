@@ -84,7 +84,7 @@ impl Process {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn for_controlled_stop(
         client: Client,
     ) -> (
@@ -256,6 +256,14 @@ impl Process {
     }
 
     pub(super) async fn recheck_owned_cleanup(&self) -> Result<(), RuntimeFailure> {
+        #[cfg(any(test, feature = "test-support"))]
+        test_ports::attempt_cleanup(self);
+        #[cfg(any(test, feature = "test-support"))]
+        if test_ports::owned_cleanup(self).is_some_and(|ended| !*ended.borrow()) {
+            return Err(RuntimeFailure::OwnedCleanupPending(
+                "retained child has not exited".into(),
+            ));
+        }
         #[cfg(windows)]
         if let Some(boundary) = self
             .boundary
@@ -267,6 +275,43 @@ impl Process {
                 .map_err(|error| RuntimeFailure::HookFailed(error.to_string()))??;
         }
         Ok(())
+    }
+
+    pub(super) async fn wait_owned_cleanup_change(&self) -> Result<(), RuntimeFailure> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(mut ended) = test_ports::owned_cleanup(self) {
+            while !*ended.borrow_and_update() {
+                ended.changed().await.map_err(|_| {
+                    RuntimeFailure::OwnedCleanupPending("retained child exit is unconfirmed".into())
+                })?;
+            }
+            return Ok(());
+        }
+        #[cfg(windows)]
+        {
+            use super::process_boundary::ExitWaitCancel;
+            struct Cancel(Arc<ExitWaitCancel>);
+            impl Drop for Cancel {
+                fn drop(&mut self) {
+                    self.0.cancel();
+                }
+            }
+            let boundary = self.boundary.clone().ok_or_else(|| {
+                RuntimeFailure::OwnedCleanupPending(
+                    "No retained process boundary is available".into(),
+                )
+            })?;
+            let cancel =
+                Arc::new(ExitWaitCancel::new().map_err(RuntimeFailure::OwnedCleanupPending)?);
+            let _cancel_on_drop = Cancel(cancel.clone());
+            tokio::task::spawn_blocking(move || boundary.wait_owned_cleanup_change(cancel))
+                .await
+                .map_err(|error| RuntimeFailure::HookFailed(error.to_string()))?
+        }
+        #[cfg(not(windows))]
+        Err(RuntimeFailure::OwnedCleanupPending(
+            "No retained child exit evidence is available".into(),
+        ))
     }
 
     #[cfg(windows)]

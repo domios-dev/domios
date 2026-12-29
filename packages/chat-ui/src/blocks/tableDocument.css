@@ -146,6 +146,10 @@
   line-height: 1.4;
 }
 
+.ct-table-doc .ct-table-doc__grid { display: table; max-width: none; overflow: visible; }
+.ct-table-doc--compact .ct-table-doc__scroll { overflow: visible; max-height: none; }
+.ct-table-doc__grid thead .ct-table-doc__rownum { min-width: 2rem; padding: 0.35rem 0.5rem; }
+
 .ct-table-doc__grid thead th {
   position: sticky;
   top: 0;

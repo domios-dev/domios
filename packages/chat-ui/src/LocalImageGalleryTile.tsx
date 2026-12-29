@@ -9,7 +9,7 @@ import { useLocalArtifactTabId } from "./LocalArtifactScope";
 import type { ChatCardMenuItem } from "./blocks/ChatBlockHost";
 import { MediaLoading, MediaUnavailable, useMediaReveal } from "./media/MediaPlaceholder";
 import { rowImageBox, singleImageBox, viewedImageBox } from "./media/mediaSizeModel";
-import { rememberMediaSize, useMediaSize, useShownSize } from "./media/mediaSizeStore";
+import { rememberMediaSize, useMediaSize } from "./media/mediaSizeStore";
 import "./chatImageFrame.css";
 
 const FRAME_STYLE: CSSProperties = { borderColor: "var(--ct-border)", background: "color-mix(in srgb, var(--ct-fg) 4%, transparent)", color: "var(--ct-muted-fg)" };
@@ -34,7 +34,7 @@ export function LocalImageGalleryTile({ image, readPath, single, reveal, onOpen,
   const tabId = useLocalArtifactTabId();
   const sized = useMediaSize(readPath, "preview");
   const shown = useMediaReveal(image.pending || image.error ? undefined : image.src);
-  const size = useShownSize(sized.size, shown.revealed);
+  const size = sized.size;
   const [broken, setBroken] = useState<string | null>(null);
   const undecodable = Boolean(image.src) && broken === image.src;
   const error = image.error ?? (undecodable ? t("This image could not be shown. It may be damaged or in an unsupported format.") : undefined);
@@ -83,7 +83,7 @@ export function LocalImageGalleryTile({ image, readPath, single, reveal, onOpen,
   return (
     // A px width under `max-w-full`, not `min(100%, …)`, still sizes a content-sized bubble. 2px: borders.
     <figure className={`group m-0 flex max-w-full flex-col gap-1${viewed ? " ct-viewed-image-tile" : ""}`} style={{ width: box.width + (viewed ? 0 : 2) }}>
-      <div className={`relative overflow-hidden rounded-lg${viewed ? " ct-chat-image-edge" : " border"}${sized.unsized && !error && !shown.revealed ? " ct-media-frame--unsized" : ""}`} style={viewed ? undefined : FRAME_STYLE}>
+      <div className={`relative overflow-hidden rounded-lg${viewed ? " ct-chat-image-edge" : " border"}`} style={viewed ? undefined : FRAME_STYLE}>
         <button
           type="button"
           aria-label={t("Fullscreen {label}", { label: image.name })}
@@ -116,6 +116,7 @@ export function LocalImageGalleryTile({ image, readPath, single, reveal, onOpen,
             </>
           )}
         </button>
+        {error && renderError && <div className="absolute inset-x-0 bottom-0 max-h-full overflow-auto p-2 text-xs">{renderError(error)}</div>}
         {!image.pending && (
           <OverpaintTileActions
             label={image.name}
@@ -128,7 +129,6 @@ export function LocalImageGalleryTile({ image, readPath, single, reveal, onOpen,
       {!viewed && <figcaption className={`${FIT_TILE} truncate px-0.5 text-[11px] leading-4`} style={{ color: "var(--ct-muted-fg)" }} title={image.path}>
         {image.name}
       </figcaption>}
-      {error && renderError && <div className={FIT_TILE}>{renderError(error)}</div>}
     </figure>
   );
 }

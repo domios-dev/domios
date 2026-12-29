@@ -551,6 +551,7 @@ pub(super) fn release(svc: &ServiceContext, session: &Arc<Session>, pending: &Pe
     }
     drop(requests);
     session.control_changes.send_replace(());
+    super::super::capacity_retry::resume_after_owner_idle(svc, &pending.context.tab_id);
     crate::service::provider_accounts::runtime_boundary(svc, session);
     svc.wake_user_owner_on_state_change(&pending.context.tab_id);
 }

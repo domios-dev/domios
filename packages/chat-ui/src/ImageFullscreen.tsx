@@ -222,8 +222,9 @@ export function ImageFullscreen({ image, images, anchorRef, onClose, onImageErro
               {item.pending ? (
                 <DeferredLoader state="present" role="status" aria-label={t("Loading {name}", { name: item.name })}>Loading…</DeferredLoader>
               ) : item.error ? (
-                <span role="status" aria-label={t("{name} not available", { name: item.name })} className="flex h-full w-full items-center justify-center rounded-xl border border-[var(--ct-border)] bg-[var(--ct-surface)] p-4 text-lg">
-                  Image not available
+                <span role="status" aria-label={t("{name} not available", { name: item.name })} className="flex h-full w-full flex-col items-center justify-center gap-2 rounded-xl border border-[var(--ct-border)] bg-[var(--ct-surface)] p-4 text-center text-lg">
+                  {t("Image not available")}
+                  <span className="text-sm text-[var(--ct-muted-fg)]" style={{ overflowWrap: "anywhere" }}>{item.error}</span>
                 </span>
               ) : (
                 <img

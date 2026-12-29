@@ -6,7 +6,7 @@ import type {
   NormalizedChatMessage as ChatMessage,
   TimelineItem,
 } from "@codeterm/chat-core";
-import { CONTEXT_EPOCH_BOUNDARY_TEXT, getLocale, guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, msg, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, sentAnswerText, shortTabRef, systemOriginLabel, t, tp, userMessageAttachments } from "@codeterm/chat-core";
+import { CONTEXT_EPOCH_BOUNDARY_TEXT, getLocale, guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, msg, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, sentAnswerText, shortTabRef, systemOriginLabel, t, tp, userMessageAttachments } from "@codeterm/chat-core";
 import {
   Send,            // generic chat (telegram / service)
   Settings,        // plugin_config (Configure card)
@@ -18,7 +18,7 @@ import {
   StepForward,
 } from "lucide-react";
 import { ToolCallBubble } from "./ToolCallBubble";
-import { retainStreamedCommandShell, toolPresentationKey } from "./toolPresentationState";
+import { toolPresentationKey } from "./toolPresentationState";
 import { AttachmentStrip } from "./AttachmentStrip";
 import { OrderedAttachmentContent } from "./OrderedAttachmentContent";
 import { EnvelopeContent } from "./EnvelopeContent";
@@ -36,8 +36,6 @@ import { CompactMessageContent } from "./codeterm/CompactMessageContent";
 import { TaskStridesBlock } from "./TaskStridesBlock";
 import { ChatNoticeCard } from "./ChatNoticeCard";
 import { InboundActivityCard } from "./codeterm/InboundActivityCard";
-import { parseCoordinationReport } from "./codeterm/coordinationReport";
-import { communicationNeedsAttention } from "./codeterm/communicationPreview";
 import { MessageSquareReply } from "lucide-react";
 import { SystemInboundRow } from "./SystemInboundRow";
 import { BoundedMessageContent } from "./BoundedMessageContent";
@@ -72,6 +70,9 @@ import { hasCanonicalMentions } from "./codeterm/canonicalMentions";
 import { LinkedText, PlanRefCards, type ResolvedChatPlanRef } from "./codeterm/LinkedText";
 import { hasPlanRefs } from "./codeterm/planRefs";
 import { hasEntityMarkers } from "./codeterm/entityMarkers";
+import { useCommunicationNeedsAnswer } from "./codeterm/useCommunicationNeedsAnswer";
+import { ChoiceBindingContext } from "./blocks/choiceBinding";
+import { useMessageMarkerFacts } from "./MessageMarker";
 import { useDsSegments } from "./blocks/useDsSegments";
 import { DsRenderContext } from "./blocks/DsRenderContext";
 import { EmbedActionChip } from "./blocks/EmbedActionChip";
@@ -180,19 +181,14 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   const sourceIdentity = `${dsScope.authority}:${message.sourceSessionId ?? ""}:${message.sourceMessageId ?? message.id}:${message.contextEpoch ?? 0}`;
   const renderedText = message.content;
   const referenceSegments = useDsSegments(message.type === "assistant" ? renderedText : "", { id: `references:${sourceIdentity}`, trusted: dsScope.trusted && origin?.kind !== "neighbor" }, streaming ?? dsScope.streaming, dsScope.cancelled);
+  const answerState = useCommunicationNeedsAnswer(message, referenceSegments);
+  useMessageMarkerFacts(message.type === "assistant" ? answerState.marker : undefined);
   recordBubbleRender(message.id);
-  const isInboundCommunication = origin?.kind === "tab" || origin?.kind === "mesh" || origin?.kind === "pebble" || origin?.kind === "plugin" || message.inboundKind === "tab" || message.inboundKind === "report" || message.inboundKind === "mesh" || message.inboundKind === "pebble" || message.inboundKind === "plugin";
-  const [startedPendingCommand] = useState(() => {
-    const event = item?.kind === "tool" ? item.event : materializeToolEvent(message);
-    return event ? retainStreamedCommandShell(event) : false;
-  });
-  const isToolOperation = item?.kind === "tool" || message.type === "tool_call" || message.type === "tool_result";
-  const quietAgent = origin?.kind === "tab" || origin?.kind === "mesh" || message.inboundKind === "tab" || message.inboundKind === "report" || message.inboundKind === "mesh";
-  const shouldAutoExpand = !isToolOperation && !startedPendingCommand && isInboundCommunication && (!quietAgent || communicationNeedsAttention(message, Boolean(quietAgent && parseCoordinationReport(message.content))));
+  const inboundServiceExpanded = origin?.kind === "pebble" || origin?.kind === "plugin" || message.inboundKind === "pebble" || message.inboundKind === "plugin";
   const persistKey = `tool:${toolPresentationKey(message, item)}`;
   const [expanded, setExpanded] = useState(() => {
     const persisted = readChatRowUiValue<boolean>(persistKey);
-    return persisted ?? shouldAutoExpand;
+    return persisted ?? inboundServiceExpanded;
   });
   const onContentLayoutRef = useRef(onContentLayout);
   onContentLayoutRef.current = onContentLayout;
@@ -254,8 +250,8 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       setExpanded(persisted);
       return;
     }
-    setExpanded(shouldAutoExpand);
-  }, [persistKey, shouldAutoExpand]);
+    setExpanded(inboundServiceExpanded);
+  }, [persistKey, inboundServiceExpanded]);
 
   const setExpandedPersistent = useCallback((next: boolean) => {
     writeChatRowUiValue(persistKey, next);
@@ -505,7 +501,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     if (effectiveOrigin?.kind === "mesh") {
       const peerName = resolvePeerName?.(effectiveOrigin.peerId) ?? effectiveOrigin.peerId;
       const label = effectiveOrigin.label?.trim();
-      const sender = label ? `${label} @ ${peerName}` : peerName;
+      const sender = formatCommunicationEndpoint(label ? `${label} @ ${peerName}` : peerName);
       return (
         <InboundMessageCard
           message={message}
@@ -655,13 +651,11 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       <div className="ct-chat-message-row ct-chat-message-row--agent mb-3 w-full min-w-0">
         <div className="ct-chat-message-column relative w-full min-w-0">
           <CollapsibleMessageBody
-            streaming={Boolean(streaming)}
-            contentLength={message.content.length}
             resetKey={sourceIdentity}
             className={`min-w-0 max-w-full ${assistantText} leading-relaxed select-text cursor-text ${TEXT_WRAP_CLASS}`}
             style={{ color: "var(--ct-fg)" }}
           >
-            {renderedContent}
+            <ChoiceBindingContext.Provider value={answerState.choiceBinding}>{renderedContent}</ChoiceBindingContext.Provider>
           </CollapsibleMessageBody>
         </div>
       </div>

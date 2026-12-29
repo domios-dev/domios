@@ -6,6 +6,7 @@ export interface CoordinationReportDescriptor {
   state: string;
   task?: string;
   diagnostics: string;
+  reason?: string;
 }
 
 const COORDINATION_KINDS = new Set([
@@ -111,5 +112,6 @@ export function parseCoordinationReport(reportText: string): CoordinationReportD
     state: actionableState(kind, payload),
     task: planId && taskId ? `${planId}/${taskId}` : taskId,
     diagnostics: reportText,
+    ...(typeof payload.error === "string" ? { reason: displayText(payload.error, 160) } : {}),
   };
 }

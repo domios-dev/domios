@@ -68,7 +68,7 @@ export function buildRemoteRuntimeLoginState(
       m === "browser" || m === "device" || m === "apiKey",
   );
   return {
-    state: "loginPending",
+    state: "unloaded",
     epoch: 0,
     auth: "signedOut",
     loginProviderName: provider.display_name,
@@ -89,11 +89,13 @@ export function resolveRemoteLoginTabId(
 }
 
 export interface RemoteRuntimeLoginReply {
+  startId?: string | null;
   login?: AgentRuntimeState["login"];
   state?: Partial<AgentRuntimeState>;
   authentication?: AgentRuntimeState["authentication"];
   apiKeyMethods?: AgentRuntimeState["apiKeyMethods"];
   loginBinding?: AgentRuntimeState["loginBinding"];
+  loginIdentity?: AgentRuntimeState["loginIdentity"];
   codeSubmission?: AgentRuntimeState["codeSubmission"];
 }
 
@@ -114,7 +116,9 @@ export function mergeRemoteRuntimeLoginReply(
     if (typeof reply.loginBinding.epoch === "number") next.epoch = reply.loginBinding.epoch;
   }
   if (reply.codeSubmission !== undefined) next.codeSubmission = reply.codeSubmission;
-  if (next.login?.status === "completed") {
+  if (reply.startId !== undefined) next.startId = reply.startId;
+  if (reply.loginIdentity !== undefined) next.loginIdentity = reply.loginIdentity;
+  if (next.login?.status === "completed" && reply.state?.auth !== "signedOut") {
     next.auth = "signedIn";
     next.state = "loaded";
   }

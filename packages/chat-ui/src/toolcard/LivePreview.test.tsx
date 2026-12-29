@@ -2,6 +2,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { reduceToolEvents, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { ChatBlockHostProvider } from "../blocks/ChatBlockHost";
+import { MessageMarkerReason } from "../MessageMarker";
 import { MessageBubble } from "../MessageBubble";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -17,10 +19,10 @@ afterEach(async () => {
 
 async function render(messages: NormalizedChatMessage[]): Promise<HTMLElement> {
   if (!host) { host = document.createElement("div"); document.body.append(host); root = createRoot(host); }
-  await act(async () => root?.render(<>{reduceToolEvents(messages).map((item) => {
+  await act(async () => root?.render(<ChatBlockHostProvider value={{ renderMenu: ({ marker, items }) => <><MessageMarkerReason marker={marker} />{items.map(item => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</> }}><>{reduceToolEvents(messages).map((item) => {
     const message = item.kind === "message" ? item.message : item.event.message;
     return <MessageBubble key={message.id} message={message} item={item.kind === "tool" ? item : undefined} />;
-  })}</>));
+  })}</></ChatBlockHostProvider>));
   return host;
 }
 
@@ -61,7 +63,7 @@ describe("live work on running tool calls", () => {
       fileDiffs: [{ path: "src/a.ts", additions: 1, deletions: 1, hunks: [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, lines: [" keep", "-const a = 1;", "+const a = 2;"] }] }] }]);
     const line = view.querySelector('[data-testid="chat-live-preview"]');
     expect(line?.textContent).toBe("+ const a = 2;");
-    expect(line?.closest('[data-testid="file-diff-header"]')).not.toBeNull();
+    expect(line?.closest('[role="note"]')).not.toBeNull();
   });
 
   it("reads the line being written from the raw argument text while a write streams without input or diff", async () => {
@@ -98,7 +100,7 @@ describe("live work on running tool calls", () => {
     const run = view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]');
     expect(run?.dataset.live).toBe("true");
     expect(view.querySelector('[data-testid="chat-tool-run-now"]')?.textContent).toContain("#3 Click 3");
-    expect(view.querySelector('[data-testid="chat-tool-run-now"]')?.closest('[data-testid="chat-tool-run-toggle"]')).not.toBeNull();
+    expect(view.querySelector('[data-testid="chat-tool-run-now"]')?.closest('[role="note"]')).not.toBeNull();
     view = await render([step(1), done("tu-1"), step(2), done("tu-2"), step(3), done("tu-3")]);
     expect(view.querySelector('[data-testid="chat-tool-run-now"]')).toBeNull();
     expect(view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]')?.dataset.live).toBeUndefined();
@@ -110,7 +112,7 @@ describe("live work on running tool calls", () => {
       toolKind: "generic", toolStatus: "running", toolInput: {},
     };
     let view = await render([starting]);
-    expect(view.textContent).toContain("Question for you");
+    expect(view.textContent).toContain("Question");
     expect(view.textContent).not.toContain('{"questions"');
 
     const asking: NormalizedChatMessage = {
@@ -120,21 +122,21 @@ describe("live work on running tool calls", () => {
     };
     view = await render([asking]);
     const header = view.querySelector(".ct-card__header")?.textContent ?? "";
-    expect(header).toContain("Question for you");
+    expect(header).toContain("Question");
     expect(header).not.toContain("Asking a question");
     expect(header).not.toContain('{"questions"');
     expect(header).toContain("Pick a color?");
-    expect(header).toContain("awaiting answer");
+    expect(view.textContent).toContain("Needs your answer");
     expect(view.querySelector('[data-testid="toolcard-summary"]')?.getAttribute("title")).toBe("Pick a color?");
-    expect(view.querySelector('[data-testid="toolcard-status"]')).toBeNull();
+    expect(view.querySelector('[data-testid="toolcard-status"]')?.getAttribute("aria-label")).not.toBe("running");
     expect(view.querySelector('.ct-motion-spinner, [role="timer"]')).toBeNull();
     expect(view.querySelector('[data-live="true"]')).toBeNull();
     await act(async () => view.querySelector<HTMLButtonElement>('button[aria-label="Expand tool details"]')?.click());
     expect(view.querySelector('[data-testid="toolcard-question"]')?.textContent).toContain("Pick a color?");
     expect(view.querySelector('[data-testid="toolcard-question"]')?.textContent).toContain("Red");
-    expect(view.querySelector(".ct-card__header")?.textContent).toContain("Question for you");
-    expect(view.querySelector(".ct-card__header")?.textContent).not.toContain("Pick a color?");
-    expect(view.textContent?.match(/Pick a color\?/g)).toHaveLength(1);
+    expect(view.querySelector(".ct-card__header")?.textContent).toContain("Question");
+    expect(view.querySelector(".ct-card__header")?.textContent).toContain("Pick a color?");
+    expect(view.querySelector('[data-testid="toolcard-question"]')?.textContent?.match(/Pick a color\?/g)).toHaveLength(1);
     expect(view.querySelector('.ct-motion-spinner, [role="timer"], [data-testid="toolcard-outcome-facts"]')).toBeNull();
     await act(async () => view.querySelector<HTMLButtonElement>('button[aria-label="Collapse tool details"]')?.click());
     expect(view.querySelector(".ct-card__header")?.textContent).toContain("Pick a color?");

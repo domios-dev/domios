@@ -144,7 +144,7 @@ describe("a click on a locked item opens the plans modal", () => {
   it.each([
     ["workspace row", ["ws-1"], /^Open workspace Workspace 1$/, WORKSPACES],
     ["tab row", ["tab-1"], /^Open tab tab-1$/, TABS],
-    ["Team", ["team-0"], /^Open task status for Team$/, TEAMS],
+    ["Team", ["team-0"], /^Open task status for Team,/, TEAMS],
   ] as const)("%s", async (_name, ids, control, line) => {
     const state = seeded();
     setLocked(state, ids, true);

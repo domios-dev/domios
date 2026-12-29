@@ -9,6 +9,8 @@ export function showChatTimeGutter(paneWidth: number, timestampWidth: number, co
 }
 
 export function chatHorizontalInsets(width: number, _composerInset: number, timestampWidth: number, columnWidth: number) {
+  // A phone gives its whole width to the chat: equal margins, no column for message times.
+  if (Number.isFinite(width) && width > 0 && width <= 480) return { composerInset: 12, contentInset: 12, timeGutter: 0 };
   const timeGutter = showChatTimeGutter(width, timestampWidth, columnWidth) ? timestampWidth + CHAT_TIME_GAP : 0;
   return { composerInset: 20, contentInset: 20, timeGutter };
 }

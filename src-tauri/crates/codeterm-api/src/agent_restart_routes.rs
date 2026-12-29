@@ -215,6 +215,15 @@ pub(crate) async fn agent_restart_handler(
             })),
         ).into_response(),
         Err(codeterm_service_core::service::agent_lifecycle::RestartAttemptError::Request(
+            error @ codeterm_service_core::service::agent_lifecycle::AgentRestartError::RuntimeThreadIdentityMissing,
+        )) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "code": "restart_conversation_missing",
+                "error": error.to_string(),
+            })),
+        ).into_response(),
+        Err(codeterm_service_core::service::agent_lifecycle::RestartAttemptError::Request(
             codeterm_service_core::service::agent_lifecycle::AgentRestartError::BadRequest(message),
         )) => (
             StatusCode::BAD_REQUEST,

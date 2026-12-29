@@ -14,6 +14,10 @@ fn snapshot(queue: &WriteQueue) -> HolderTab {
             pid: 42,
             created: 123,
         },
+        shell: Some(HolderProcess {
+            pid: 7,
+            created: 100,
+        }),
         tab_id: "tab-build".into(),
         title: "Build".into(),
         workspace: "Project".into(),
@@ -22,6 +26,36 @@ fn snapshot(queue: &WriteQueue) -> HolderTab {
         pty_id: "pty-build".into(),
         pty_generation: 1,
         input_revision: queue.input_revision(),
+    }
+}
+
+#[test]
+fn changing_children_keep_shell_reservation_and_changed_shell_refuses() {
+    for (change, allowed) in [("child", true), ("shell", false), ("tab", false)] {
+        let queue = WriteQueue::new(Box::new(std::io::sink()));
+        let tab = snapshot(&queue);
+        let gate = Arc::new(Mutex::new(GateState::default()));
+        let mut current = tab.clone();
+        match change {
+            "child" => {
+                current.process.pid += 1;
+                current.process.created += 1;
+            }
+            "shell" => current.shell.as_mut().unwrap().created += 1,
+            _ => current.tab_id = "another-tab".into(),
+        }
+        let result = reserve_with(
+            &gate,
+            std::slice::from_ref(&tab),
+            strict(),
+            |expected| queue.reserve_update_shutdown(Some(expected.input_revision)),
+            || Ok(vec![current]),
+        );
+        assert_eq!(result.is_ok(), allowed);
+        assert_eq!(gate.lock().reservation.is_some(), allowed);
+        if !allowed {
+            assert!(queue.admit_work().is_ok());
+        }
     }
 }
 
@@ -65,7 +99,10 @@ fn new_input_after_preflight_refuses_even_before_busy_state_is_reported() {
         |tab| queue.reserve_update_shutdown(Some(tab.input_revision)),
         || Ok(vec![expected]),
     );
-    assert!(result.unwrap_err().contains("Build in Project"));
+    assert_eq!(
+        result.unwrap_err(),
+        codeterm_update::holders::changed_tab(&snapshot(&queue))
+    );
     assert!(state.lock().reservation.is_none());
 }
 
@@ -103,7 +140,10 @@ fn active_service_admission_prevents_shutdown_without_freezing_or_teardown() {
         |_| panic!("in-flight work must refuse before freezing"),
         || panic!("no shutdown authority"),
     );
-    assert!(result.unwrap_err().contains("input admission is in flight"));
+    assert_eq!(
+        result.unwrap_err(),
+        codeterm_update::holders::changed_tab(&snapshot(&queue))
+    );
     assert!(state.lock().reservation.is_none());
 }
 
@@ -171,7 +211,7 @@ fn changed_holder_identity_cannot_authorize_shutdown() {
         let expected = snapshot(&queue);
         let mut current = expected.clone();
         match change {
-            "process" => current.process.created += 1,
+            "process" => current.shell.as_mut().unwrap().created += 1,
             "pty" => current.pty_id = "replacement-pty".into(),
             _ => current.pty_generation += 1,
         }
@@ -183,9 +223,10 @@ fn changed_holder_identity_cannot_authorize_shutdown() {
             |tab| queue.reserve_update_shutdown(Some(tab.input_revision)),
             || Ok(vec![current]),
         );
-        assert!(refused
-            .unwrap_err()
-            .contains("holder identity changed during reservation"));
+        assert_eq!(
+            refused.unwrap_err(),
+            codeterm_update::holders::changed_tab(&snapshot(&queue))
+        );
         assert!(state.lock().reservation.is_none());
         assert!(queue.admit_work().is_ok());
     }

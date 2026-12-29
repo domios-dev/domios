@@ -53,6 +53,118 @@ async fn input_cannot_join_once_the_turn_took_its_last_reply() {
 }
 
 #[tokio::test]
+async fn retiring_a_joined_prompt_keeps_written_until_its_reason_and_accepts_late_evidence() {
+    use crate::service::chat_send_transaction::{
+        ChatSendStatus, SendLiveBinding, RPC_AWAITS_READ, RPC_KEPT_BY_AGENT,
+    };
+
+    let (fixture, tab, _peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
+    let svc = &fixture.service;
+    let session = engine::for_tab(&tab).unwrap();
+    let process = session.process.lock().clone().unwrap();
+    let context = session.context.lock().clone();
+    let thread = context.thread_id.clone().unwrap();
+    let send = svc
+        .chat_send_ledger
+        .try_start_scoped_with_normalization(
+            &tab,
+            "opaque retained input",
+            None,
+            None,
+            Default::default(),
+        )
+        .unwrap();
+    assert!(svc.chat_send_ledger.bind_rpc_send(
+        &send.send_id,
+        SendLiveBinding {
+            session_id: Some(thread.clone()),
+            binding_nonce: Some(context.binding_nonce.clone()),
+        }
+    ));
+    svc.chat_send_ledger
+        .mark_rpc_awaiting_read(&send.send_id)
+        .unwrap();
+    session.context.lock().claimed_sends.push(ClaimedSend {
+        send_id: send.send_id.clone(),
+        thread_id: thread.clone(),
+        input: TurnInput {
+            text: "opaque retained input".into(),
+            attachments: Vec::new(),
+        },
+    });
+    let link = Link::new(true);
+    link.accepted.store(2, Ordering::Release);
+    let pending = request(&session, &send.send_id, 2, link);
+    pending.witness.prove_written();
+
+    late::retire(svc, &session, &pending);
+    let retired = svc.chat_send_ledger.status(&send.send_id).unwrap();
+    assert_eq!(retired.state, ChatSendState::Written);
+    assert_eq!(retired.pending_reason.as_deref(), Some(RPC_AWAITS_READ));
+    assert!(late::window(&session, &context)
+        .iter()
+        .any(|entry| entry.send_id == send.send_id && entry.written));
+    assert!(!fixture
+        .ui
+        .0
+        .lock()
+        .iter()
+        .any(|(event, value)| { event == "chat-send-status" && value["send_id"] == send.send_id }));
+
+    engine::record_completed_turn(&session, &thread, Some(&pending.turn));
+    settle_at_turn_end(svc, &session, &process, &pending, false).await;
+    release(svc, &session, &pending);
+    assert!(!session.turn_requests.lock().contains_key(&send.send_id));
+    let kept = svc.chat_send_ledger.status(&send.send_id).unwrap();
+    assert_eq!(kept.state, ChatSendState::Unknown);
+    assert!(kept
+        .error
+        .as_deref()
+        .unwrap()
+        .starts_with(RPC_KEPT_BY_AGENT));
+
+    subscriber::publish_events(
+        svc,
+        &session,
+        context.epoch,
+        vec![AgentRuntimeEvent::SendEvidence {
+            thread_id: thread,
+            send_id: send.send_id.clone(),
+            turn_id: pending.turn.clone(),
+            item_id: None,
+        }],
+        now(),
+    )
+    .await
+    .unwrap();
+    let confirmed = svc.chat_send_ledger.status(&send.send_id).unwrap();
+    assert_eq!(confirmed.state, ChatSendState::Sent);
+    assert!(confirmed.error.is_none());
+    assert!(late::window(&session, &context).is_empty());
+
+    let statuses: Vec<ChatSendStatus> = fixture
+        .ui
+        .0
+        .lock()
+        .iter()
+        .filter(|(event, _)| event == "chat-send-status")
+        .map(|(_, value)| serde_json::from_value(value.clone()).unwrap())
+        .filter(|status: &ChatSendStatus| status.send_id == send.send_id)
+        .collect();
+    assert!(statuses
+        .iter()
+        .any(|status| status.state == ChatSendState::Unknown));
+    assert!(statuses
+        .iter()
+        .all(|status| status.state != ChatSendState::Unknown
+            || status
+                .error
+                .as_deref()
+                .is_some_and(|reason| reason.starts_with(RPC_KEPT_BY_AGENT))));
+    assert_eq!(statuses.last().unwrap().state, ChatSendState::Sent);
+}
+
+#[tokio::test]
 async fn joined_prompt_after_stop_settles_agent_may_have_read_not_kept_by_agent() {
     use crate::service::chat_send_transaction::{
         ChatSendState, SendLiveBinding, RPC_KEPT_BY_AGENT, RPC_MAY_HAVE_READ,

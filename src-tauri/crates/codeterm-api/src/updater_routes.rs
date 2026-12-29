@@ -15,12 +15,43 @@ use codeterm_update::UpdatePhase;
 #[derive(Clone)]
 pub struct InstalledExecutable(pub std::path::PathBuf);
 
+pub async fn inspect_job(
+    AxumState(state): AxumState<AppState>,
+    headers: crate::auth::ActorHeaders,
+    Json(query): Json<codeterm_update::holders::HolderJobQuery>,
+) -> Result<Json<Vec<codeterm_update::holders::JobMembership>>, (StatusCode, String)> {
+    if !matches!(headers.actor, crate::auth::RequestActor::Owner) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "native owner credential required".into(),
+        ));
+    }
+    if query.processes.len() > codeterm_update::holders::JOB_QUERY_LIMIT {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "bounded process question required".into(),
+        ));
+    }
+    tokio::task::spawn_blocking(move || state.svc.inspect_update_job(query))
+        .await
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .map(Json)
+        .map_err(|error| (StatusCode::CONFLICT, error))
+}
+
 pub async fn reserve_shutdown(
     AxumState(state): AxumState<AppState>,
     headers: crate::auth::ActorHeaders,
     Json(request): Json<codeterm_update::holders::ReserveHolders>,
 ) -> Result<Json<String>, (StatusCode, String)> {
-    if !matches!(headers.actor, crate::auth::RequestActor::Owner) || request.tabs.len() > 256 {
+    if !matches!(headers.actor, crate::auth::RequestActor::Owner)
+        || request.tabs.len() > 256
+        || request.jobs.len() > 1024
+        || request
+            .jobs
+            .iter()
+            .any(|job| job.processes.len() > codeterm_update::holders::JOB_QUERY_LIMIT)
+    {
         return Err((
             StatusCode::FORBIDDEN,
             "native owner credential and bounded holder snapshot required".into(),

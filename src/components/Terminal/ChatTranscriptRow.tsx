@@ -1,7 +1,7 @@
 import { memo, useCallback, useMemo, type ReactNode } from "react";
 import { guideQuestionLabel, t } from "@codeterm/chat-core";
 import type { InteractiveAnswerHandler, OutboundReportDescriptor } from "@codeterm/chat-ui";
-import { ChatDaySeparator, ChatHighlightRow, MessageBubble, MessageTimeFrame, OutboundReportCard, messageRowTime } from "@codeterm/chat-ui";
+import { ChatDaySeparator, ChatHighlightRow, MessageBubble, MessageTimeFrame, OutboundReportCard, messageRowTime, mergeMessageMarkers } from "@codeterm/chat-ui";
 import type { Notification } from "../../lib/types";
 import type { ChatOrigin } from "../../lib/chatPrefixes";
 import { ChatAskCard } from "../Notifications/ChatAskCard";
@@ -9,11 +9,11 @@ import { ChatWindowRow } from "./ChatWindowRow";
 import { AccountContinuationNoticeCard } from "./AccountContinuationNoticeCard";
 import { DeniedActionNotice, deniedAction } from "./DeniedActionNotice";
 import { ChatMessageRow, type MessageRowHandlers } from "./ChatMessageRow";
-import { ChatDeliveryState, UnreadMessageNotice } from "./ChatDeliveryState";
-import { DroppedUploadNotice } from "./DroppedUploadNotice";
+import { chatDeliveryPresentation } from "./ChatDeliveryState";
+import { useDroppedUploadRecovery } from "./DroppedUploadNotice";
 import { ChatQueueDivider, type ChatQueueHead } from "./ChatQueue";
 import { VoiceTranscriptionProgress } from "./voice/VoiceTranscriptionProgress";
-import { isTranscriptionFailure, TranscriberSetupAction } from "./voice/TranscriberSetupAction";
+import { isTranscriptionFailure, useTranscriberSetupAction } from "./voice/TranscriberSetupAction";
 import { isRemoteMessageAttachmentRefusal } from "../../lib/remoteChatState";
 import { canRetryChatSend, canDeleteChatSend, canEditChatSend, deliveryError, resendsWithCli, type DeliverySend, type DeliveryState } from "./chatDeliveryModel";
 import { ZERO_WRITE_REFUSAL_CODE } from "./chatZeroWriteRefusal";
@@ -173,6 +173,8 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
       : deliveryError(deliverySend))
     : null;
   const transcriptionFailed = deliveryView === "failed" && Boolean(deliverySend?.draft?.recordedVoiceAttachments.length) && isTranscriptionFailure(error);
+  const uploadAction = useDroppedUploadRecovery(context.tabId, deliverySend?.id ?? "", deliverySend?.droppedUploads);
+  const transcriber = useTranscriberSetupAction(transcriptionFailed);
   // Stable handlers keep the memoized message row and its menu consumers still when this row renders again.
   const { retrySend, deleteSend, forkFrom, revertTo, tabId } = context;
   const sendId = deliverySend?.id;
@@ -199,11 +201,20 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   }
   if (queueFolded) return <ChatWindowRow message={msg}><div hidden data-testid="chat-queue-folded" /></ChatWindowRow>;
   const queued = deliveryView === "queued" && !queuePending;
-  const waitingNotice = waitsForLargeChat
-    ? <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Opening a large chat, this can take a few minutes</p>
+  const waitingLabel = waitsForLargeChat
+    ? t("Opening a large chat, this can take a few minutes")
     : waitsForStoppedAgent
-      ? <p role="status" className="text-xs text-[var(--ct-muted-fg)]">{t(waitsForStoppedAgent === "continuation" ? "Waiting for the current answer to finish" : waitsForStoppedAgent === "agent" ? "Waiting for a message or Restart." : "Waiting for your message or Restart.")}</p>
+      ? t(waitsForStoppedAgent === "continuation" ? "Waiting for the current answer to finish" : waitsForStoppedAgent === "agent" ? "Waiting for a message or Restart." : "Waiting for your message or Restart.")
       : undefined;
+  const deliveryPresentation = pendingDelivery ? chatDeliveryPresentation({ state: deliveryView, error, pendingReason: deliverySend.status?.pending_reason, systemSend: Boolean(deliverySend.status?.system_send), queuedBehindTurn: deliveryBehindTurn, onRetry, onRemove, onEdit, resendWithCli, agentName: context.agentName }) : null;
+  const hasDroppedUploads = Boolean(deliverySend?.droppedUploads?.length);
+  const notices = waitingLabel || transcriptionFailed || hasDroppedUploads ? {
+    state: transcriptionFailed || hasDroppedUploads ? "failed" as const : "waiting" as const,
+    label: [waitingLabel, transcriptionFailed ? t("Not sent") : undefined, hasDroppedUploads ? t("{names} was not attached.", { names: deliverySend!.droppedUploads!.join(", ") }) : undefined].filter(Boolean).join(" · "),
+    content: <>{waitingLabel && <p>{waitingLabel}</p>}{transcriptionFailed && <p>{error}</p>}{transcriber.error && <p role="alert">{transcriber.error}</p>}{hasDroppedUploads && <p>{t("{names} was not attached.", { names: deliverySend!.droppedUploads!.join(", ") })}</p>}</>,
+  } : undefined;
+  const marker = mergeMessageMarkers(deliveryPresentation?.marker, notices);
+  const markerActions = [...(deliveryPresentation?.actions ?? []), ...(uploadAction ? [uploadAction] : []), ...(transcriber.action ? [transcriber.action] : [])];
   return (
     <ChatWindowRow message={msg} liveActivityLabel={liveActivityLabel}>
       <ChatDaySeparator label={daySeparator} />
@@ -214,6 +225,8 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
           msg={msg}
           timestamp={messageRowTime(msg, item, origin)?.timestamp}
           deliveryState={deliveryView}
+          marker={marker}
+          markerActions={markerActions}
           sourceOrdinal={sourceOrdinal}
           ariaLabel={guideQuestion ? t("Question from the Guide. {guideQuestion}", { guideQuestion }) : ariaLabel}
           onDelete={onRemove}
@@ -232,20 +245,6 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
             queued={deliveryView === "queued"}
             userProgress={deliveryView === "sending" && deliverySend?.draft?.voiceTranscribing
               ? <VoiceTranscriptionProgress /> : undefined}
-            userFooter={deliverySend ? <>
-              {pendingDelivery && <ChatDeliveryState state={deliveryView} error={error} pendingReason={deliverySend.status?.pending_reason} systemSend={Boolean(deliverySend.status?.system_send)} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} agentName={context.agentName} />}
-              <div className="mt-1.5 min-w-0 break-words empty:hidden">
-              {waitingNotice}
-              <UnreadMessageNotice state={deliveryView} error={error} onResend={onRetry} onRetry={remoteFailure ? onRetry : undefined} onEdit={onEdit} quietFailure={transcriptionFailed} agentName={context.agentName} />
-              {transcriptionFailed && <TranscriberSetupAction reason={error!} />}
-              <DroppedUploadNotice tabId={context.tabId} id={deliverySend.id} names={deliverySend.droppedUploads} />
-              </div>
-            </> : undefined}
-            noticeStatus={pendingDelivery ? <>
-              <ChatDeliveryState inline state={deliveryView} error={error} pendingReason={deliverySend?.status?.pending_reason} systemSend={Boolean(deliverySend?.status?.system_send)} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} agentName={context.agentName} />
-              {transcriptionFailed && <TranscriberSetupAction reason={error!} />}
-            </> : transcriptionFailed ? <TranscriberSetupAction reason={error!} /> : undefined}
-            noticeFooter={waitingNotice}
             item={item.kind === "tool" ? item : undefined}
             isLatestFailedToolCall={latestFailedToolCall}
             origin={originProps?.origin ?? origin}

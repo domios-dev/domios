@@ -5,6 +5,174 @@ use codeterm_service_core::{
 };
 use tower::ServiceExt;
 
+#[path = "tests/native_restart.rs"]
+mod native_restart;
+#[path = "tests/start_identity.rs"]
+mod start_identity;
+
+#[tokio::test]
+async fn an_owner_submits_a_native_browser_code_from_a_sibling_account_chat() {
+    use codeterm_service_core::mesh::{
+        crown::{generate_peer_keypair, sign_request_with_origin, AuthenticatedOrigin},
+        types::{AccessLevel, PairedPeer, Permission, RELAY_PROTOCOL_VERSION},
+    };
+    use codeterm_service_core::service::agent_runtime::{engine, login};
+    use serde_json::{json, Value};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let source = r#"module.exports = {
+        runtimePlan(ctx, op) { return {action:{kind:'request',call:{method:'fixture/control',params:op}},state:null}; },
+        runtimeResponse(ctx, op, state, reply) { return {kind:'complete',result:{kind:'done'}}; },
+        runtimeReduce(ctx, state, frames) { return {state:null,events:[]}; }
+    };"#;
+    let (fixture, tab, peer, _cleanup) = engine::test_support::runtime_fixture_with(source);
+    let session = engine::for_tab(&tab).unwrap();
+    *session.auth.lock() = codeterm_plugin::agent_runtime::RuntimeAuthState::SignedOut;
+    session.maps.lock().authentication = Some(serde_json::from_value(json!({
+        "state":"needs_auth", "methods":[{"id":"fixture:browser","name":"Fixture browser","available":true,"input":"none"}]
+    })).unwrap());
+    let other = {
+        let mut mux = fixture.service.mux.write();
+        let other = mux.create_tab_record();
+        let target = mux.get_tab_mut(&other).unwrap();
+        target.agent_type = Some(session.provider.clone());
+        target.session_binding_nonce = Some("sibling-nonce".into());
+        other
+    };
+    let mut state = crate::test_support::app_state(&fixture);
+    state.mesh = fixture
+        .service
+        .ext::<codeterm_service_core::MeshStateHandle>()
+        .clone();
+    state.config.lock().api.token = Some("owner-token".into());
+    let (read_key, public_key) = generate_peer_keypair();
+    state.mesh.lock().insert_account_peer_for_test(PairedPeer {
+        instance_id: "read-output".into(),
+        instance_name: "Read output".into(),
+        addresses: vec![],
+        api_port: 7685,
+        public_key,
+        paired_at: "now".into(),
+        last_seen: None,
+        online: true,
+        is_primary: false,
+        access_level: AccessLevel::Custom(vec![Permission::ReadOutput]),
+        domios_version: None,
+        domios_build: None,
+        web_ui: None,
+        relay_protocol_version: RELAY_PROTOCOL_VERSION,
+        consecutive_misses: 0,
+        last_active_ms: None,
+    });
+    let app = router()
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::auth::auth_middleware,
+        ))
+        .with_state(state);
+    let wire = tokio::spawn(async move {
+        let mut peer = BufReader::new(peer);
+        let mut calls = Vec::new();
+        for action in ["start", "code"] {
+            let mut line = String::new();
+            tokio::time::timeout(std::time::Duration::from_secs(2), peer.read_line(&mut line))
+                .await
+                .unwrap()
+                .unwrap();
+            let call: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(call["method"], "fixture/control");
+            assert_eq!(call["params"]["value"]["action"], action);
+            let response = json!({"jsonrpc":"2.0","id":call["id"],"result":{}});
+            peer.get_mut()
+                .write_all(format!("{response}\n").as_bytes())
+                .await
+                .unwrap();
+            calls.push(call);
+        }
+        calls
+    });
+    let request = |target: String, body: Option<Value>| {
+        let app = app.clone();
+        async move {
+            let mut request = Request::builder()
+                .uri(format!("/api/tabs/{target}/agent/runtime/login"))
+                .header("authorization", "Bearer owner-token");
+            let body = if let Some(body) = body {
+                request = request
+                    .method("POST")
+                    .header("content-type", "application/json");
+                Body::from(body.to_string())
+            } else {
+                Body::empty()
+            };
+            let response = app.oneshot(request.body(body).unwrap()).await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 65536)
+                .await
+                .unwrap();
+            assert_eq!(
+                status,
+                StatusCode::OK,
+                "{}",
+                String::from_utf8_lossy(&bytes)
+            );
+            serde_json::from_slice::<Value>(&bytes).unwrap()
+        }
+    };
+    let started = request(tab.clone(), Some(json!({"methodId":"fixture:browser"}))).await;
+    let id = started["login"]["loginId"].as_str().unwrap().to_owned();
+    let epoch = session.context.lock().epoch;
+    login::apply(
+        &fixture.service,
+        &session,
+        epoch,
+        serde_json::from_value(json!({
+            "status":"pending", "method":"browser", "loginId":id,
+            "url":"https://example.test/owner-challenge", "codeInput":true
+        }))
+        .unwrap(),
+    );
+    for method in ["GET", "POST"] {
+        let token =
+            sign_request_with_origin(&read_key, "read-output", AuthenticatedOrigin::Owner).unwrap();
+        let denied = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(format!("/api/tabs/{other}/agent/runtime/login"))
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from("{\"action\":\"cancel\"}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    }
+    let shown = request(other.clone(), None).await;
+    assert_eq!(shown["login"]["loginId"], id);
+    assert_eq!(
+        shown["login"]["url"],
+        "https://example.test/owner-challenge"
+    );
+    assert_eq!(shown["loginBinding"]["tabId"], other);
+    assert_eq!(shown["loginBinding"]["nonce"], "sibling-nonce");
+    let accepted = request(
+        other.clone(),
+        Some(json!({"action":"code", "loginId":id,
+        "binding":shown["loginBinding"], "code":"opaque-owner-code"})),
+    )
+    .await;
+    assert_eq!(accepted["outcome"], "accepted");
+    assert_eq!(accepted["loginBinding"]["tabId"], other);
+    let calls = wire.await.unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0]["params"]["value"]["loginId"], id);
+    assert_eq!(calls[1]["params"]["value"]["loginId"], id);
+    assert_eq!(calls[1]["params"]["value"]["code"], "opaque-owner-code");
+}
+
 #[test]
 fn compact_control_schema_accepts_only_the_bound_operation_without_caller_command_text() {
     let request = serde_json::json!({"action":"compact","threadId":"own","bindingNonce":"nonce","epoch":1,"operationId":"operation"});
@@ -342,10 +510,37 @@ async fn runtime_login_get_and_all_post_actions_require_owner_or_full_peer_autho
         StatusCode::FORBIDDEN
     );
 
-    // Full peer with Owner or Mesh origin passes authority check (reaches 409 without a runtime).
+    // An authorized owner can recover an empty sign-in view before a runtime exists.
     let full_owner_get =
         sign_request_with_origin(&full_priv, "peer-full", AuthenticatedOrigin::Owner).unwrap();
-    assert_eq!(get_status(full_owner_get).await, StatusCode::CONFLICT);
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(login_path.as_str())
+                .header("authorization", format!("Bearer {full_owner_get}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 65536)
+        .await
+        .unwrap();
+    let empty: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(empty["login"].is_null());
+    assert!(empty["codeSubmission"].is_null());
+    assert_eq!(empty["state"]["state"], "unloaded");
+    assert!(codeterm_service_core::service::agent_runtime::engine::for_tab(&tab).is_none());
+    assert!(fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab)
+        .unwrap()
+        .agent_runtime_state
+        .is_none());
     let full_mesh_post =
         sign_request_with_origin(&full_priv, "peer-full", AuthenticatedOrigin::Mesh).unwrap();
     assert_eq!(

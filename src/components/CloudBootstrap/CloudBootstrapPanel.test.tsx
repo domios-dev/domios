@@ -17,6 +17,8 @@ vi.mock("../Terminal/RuntimeLoginActions", () => ({
     tabId: string;
     providerId?: string;
     state: {
+      state: string;
+      auth?: string;
       loginProviderName?: string;
       login?: { status?: string; userCode?: string; url?: string };
       loginBinding?: { nonce?: string; epoch?: number };
@@ -27,6 +29,9 @@ vi.mock("../Terminal/RuntimeLoginActions", () => ({
       data-testid="runtime-login-card"
       data-tab-id={props.tabId}
       data-provider-id={props.providerId}
+      data-runtime-state={props.state.state}
+      data-auth={props.state.auth}
+      data-login-status={props.state.login?.status ?? ""}
       data-user-code={props.state.login?.userCode ?? ""}
       data-binding-nonce={props.state.loginBinding?.nonce ?? ""}
     >
@@ -178,6 +183,9 @@ describe("CloudBootstrapPanel", () => {
     // Claude already has login_tab_id so RuntimeLoginActions mounts immediately on remote mesh tab.
     const claudeCard = container.querySelector('[data-provider-id="claude"]');
     expect(claudeCard?.getAttribute("data-tab-id")).toBe("mesh:peer-cloud-1/tab-claude");
+    expect(claudeCard?.getAttribute("data-runtime-state")).toBe("unloaded");
+    expect(claudeCard?.getAttribute("data-auth")).toBe("signedOut");
+    expect(claudeCard?.getAttribute("data-login-status")).toBe("");
 
     // ACP profile prepares its sign-in card on owner click and mounts RuntimeLoginActions.
     const prepareButton = Array.from(container.querySelectorAll("button")).find((btn) =>
@@ -193,6 +201,9 @@ describe("CloudBootstrapPanel", () => {
     });
     const agCard = container.querySelector('[data-provider-id="acp"]');
     expect(agCard?.getAttribute("data-tab-id")).toBe("mesh:peer-cloud-1/tab-ag");
+    expect(agCard?.getAttribute("data-runtime-state")).toBe("unloaded");
+    expect(agCard?.getAttribute("data-auth")).toBe("signedOut");
+    expect(agCard?.getAttribute("data-login-status")).toBe("");
 
     // Ready and unsupported providers retain truthful states.
     const readyList = container.querySelector('[aria-label="Ready providers"]');

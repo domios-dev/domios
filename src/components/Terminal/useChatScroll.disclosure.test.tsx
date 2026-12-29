@@ -174,7 +174,7 @@ function MountedHarness({ list }: { list: RowSpec[] }) {
               >
                 {row.longHeight != null ? (
                   <div data-message-id={row.msg.id} data-source-message-id={row.msg.sourceMessageId}>
-                    <CollapsibleMessageBody resetKey={row.msg.id} contentLength={row.longHeight * 3}>
+                    <CollapsibleMessageBody resetKey={row.msg.id}>
                       <div>{row.msg.id}</div>
                     </CollapsibleMessageBody>
                   </div>
@@ -225,7 +225,7 @@ function StandaloneHarness({ list }: { list: RowSpec[] }) {
         <div key={row.msg.id} data-chat-window-row={row.msg.id} data-long-height={row.longHeight}>
           {row.longHeight != null ? (
             <div data-message-id={row.msg.id} data-source-message-id={row.msg.sourceMessageId}>
-              <CollapsibleMessageBody resetKey={row.msg.id} contentLength={row.longHeight * 3}>
+              <CollapsibleMessageBody resetKey={row.msg.id}>
                 <div>{row.msg.id}</div>
               </CollapsibleMessageBody>
             </div>

@@ -26,7 +26,7 @@ function runtimeClass(code: string | undefined, status: number | null): string {
   return "provider_error";
 }
 
-export function runtimeError(value:unknown, willRetry=false, limits?:unknown): {message:string; metadata:RuntimeErrorSignal} {
+export function runtimeError(value:unknown, willRetry=false, limits?:unknown): {message:string; metadata:RuntimeErrorSignal & {apiError?:"authentication"|"auth_expiry"}} {
   const error=typeof value === "string" ? {message:value} : object(value);
   const info=error.codexErrorInfo;
   const infoObject=object(info);
@@ -39,7 +39,7 @@ export function runtimeError(value:unknown, willRetry=false, limits?:unknown): {
   const kind = runtimeClass(code, status);
   const retry: Pick<RuntimeErrorSignal,"retryableKind"|"retryAtMs"> = limited ? {retryableKind:"output_limit" as const} : retrySignal(code,status,limits);
   const accountQuota = !willRetry && !limited && ((code === "usageLimitExceeded" && kind === "usage_limit") || (code === "rateLimitExceeded" && retry.retryableKind === "rate_limited_until"));
-  return {message,metadata:{...(code ? {code} : {}),class:kind,retryable:willRetry,...retry,...(accountQuota ? {accountLimit: {...(retry.retryAtMs == null ? {} : {resetsAtMs:retry.retryAtMs})}} : {})}};
+  return {message,metadata:{...(code ? {code} : {}),class:kind,...(kind === "authentication" || kind === "auth_expiry" ? {apiError:kind} : {}),retryable:willRetry,...retry,...(accountQuota ? {accountLimit: {...(retry.retryAtMs == null ? {} : {resetsAtMs:retry.retryAtMs})}} : {})}};
 }
 
 function retrySignal(code:string|undefined, status:number|null, limits:unknown): Pick<RuntimeErrorSignal,"retryableKind"|"retryAtMs"> {

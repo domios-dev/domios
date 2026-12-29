@@ -7,13 +7,16 @@ use crate::service::ServiceContext;
 use codeterm_plugin::agent_runtime::*;
 use std::sync::Arc;
 
+#[path = "apply/auth.rs"]
+mod auth;
 #[path = "apply/origin.rs"]
 mod origin;
 #[path = "apply/withdrawal.rs"]
 mod withdrawal;
 use origin::{project_reply_item, PublishOrigin};
 pub(in crate::service::agent_runtime) use origin::{
-    publish_events, publish_host_rows, publish_live_events, publish_turn_reply,
+    publish_events, publish_guarded_events, publish_host_rows, publish_live_events,
+    publish_turn_reply,
 };
 use withdrawal::settle_withdrawn;
 
@@ -31,6 +34,7 @@ async fn publish_with_origin(
         return Err(RuntimeFailure::Superseded);
     }
     engine::validate_binding(svc, session)?;
+    origin.check()?;
     // Reported after the loop: one unsaved event must not drop the turn end behind it.
     let mut incomplete =
         super::super::turn_requests::publish_written_inputs(svc, session, epoch).await;
@@ -58,6 +62,7 @@ async fn publish_with_origin(
             return Err(RuntimeFailure::Superseded);
         }
         engine::validate_binding(svc, session)?;
+        origin.check()?;
         if let AgentRuntimeEvent::SendWithdrawn {
             thread_id,
             send_id,
@@ -509,20 +514,17 @@ fn apply(
 ) {
     let live = matches!(origin, PublishOrigin::RuntimeNotification);
     let context = session.context.lock().clone();
-    if context.epoch != epoch || engine::validate_binding(svc, session).is_err() {
+    if context.epoch != epoch
+        || engine::validate_binding(svc, session).is_err()
+        || origin.check_event(session, &event).is_err()
+    {
         return;
     }
     let owned = |thread: &str| context.thread_id.as_deref() == Some(thread);
     let mut mux_changed = false;
     match event {
         RuntimeEvent::AuthenticationDeclared { authentication } => {
-            use codeterm_plugin::agent_runtime::RuntimeAuthenticationState;
-            *session.auth.lock() = match authentication.state {
-                RuntimeAuthenticationState::Authenticated => RuntimeAuthState::SignedIn,
-                RuntimeAuthenticationState::NeedsAuth => RuntimeAuthState::SignedOut,
-                _ => RuntimeAuthState::Unknown,
-            };
-            engine::publish(svc, &context.tab_id, session);
+            auth::declared(svc, session, &context, &authentication);
             mux_changed = true;
         }
         RuntimeEvent::Notice { thread_id, message } if owned(&thread_id) => {
@@ -541,73 +543,7 @@ fn apply(
             detail,
             ..
         } => {
-            super::super::projections::billing(svc, session, billing_mode.unwrap_or_default(), at);
-            let authority = super::super::login::parse_runtime_auth_authority(
-                svc,
-                session,
-                &state,
-                billing_mode,
-                detail.as_deref(),
-            );
-            let authority_changed = {
-                let mut login = session.login.lock();
-                let changed = login.auth_authority != authority;
-                if let Some(authority) = authority.as_ref() {
-                    super::super::login::account::observe(&mut login, authority);
-                    login.auth_authority_seq = login.auth_authority_seq.saturating_add(1);
-                }
-                if authority.is_some() {
-                    if let Some(check) = super::super::login::shareable_check(detail.as_deref()) {
-                        login.shared_check = Some(check);
-                    }
-                }
-                login.auth_authority = authority;
-                changed
-            };
-            let previous = std::mem::replace(&mut *session.auth.lock(), state.clone());
-            let loaded = session
-                .thread_loaded
-                .load(std::sync::atomic::Ordering::Acquire);
-            if super::super::provider_commands::models_may_differ(
-                &previous,
-                &state,
-                authority_changed,
-                loaded,
-            ) {
-                super::super::provider_commands::refresh_models(svc, session);
-            }
-            if matches!(state, RuntimeAuthState::SignedIn)
-                && matches!(previous, RuntimeAuthState::SignedOut)
-            {
-                if session
-                    .thread_loaded
-                    .load(std::sync::atomic::Ordering::Acquire)
-                {
-                    if let Some(thread) = &context.thread_id {
-                        session.state.lock().load(epoch, thread);
-                    }
-                } else {
-                    session.state.lock().phase = RuntimePhase::Loading;
-                }
-                engine::publish(svc, &context.tab_id, session);
-                mux_changed = true;
-            } else if authority_changed && !matches!(state, RuntimeAuthState::SignedOut) {
-                engine::publish(svc, &context.tab_id, session);
-                mux_changed = true;
-            }
-            if matches!(state, RuntimeAuthState::SignedOut) {
-                log::debug!(
-                    "[runtime-auth] tab={} sign-in pending (authority_present={})",
-                    context.tab_id,
-                    session.login.lock().auth_authority.is_some()
-                );
-                session
-                    .state
-                    .lock()
-                    .degrade(epoch, &RuntimeFailure::SignInRequired);
-                engine::publish(svc, &context.tab_id, session);
-                mux_changed = true;
-            }
+            mux_changed |= auth::native(svc, session, &context, at, state, billing_mode, detail);
         }
         RuntimeEvent::ItemUpdated {
             thread_id,
@@ -966,7 +902,7 @@ fn apply(
                 .flatten();
             session.context.lock().active_turn_id = match state {
                 RuntimeTurnState::Idle => None,
-                _ => turn_id.or(context.active_turn_id.clone()),
+                _ => turn_id.clone().or(context.active_turn_id.clone()),
             };
             match state {
                 RuntimeTurnState::Working => {
@@ -993,6 +929,12 @@ fn apply(
             engine::publish(svc, &context.tab_id, session);
             mux_changed = true;
             if matches!(state, RuntimeTurnState::Idle) {
+                super::super::capacity_retry::recheck_after_failed_turn(
+                    svc,
+                    session,
+                    turn_id.as_deref().or(context.active_turn_id.as_deref()),
+                    detail,
+                );
                 if let Some(process) = session.process.lock().clone() {
                     process.note_turn_idle();
                 }

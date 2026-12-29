@@ -2,6 +2,32 @@ use super::*;
 use crate::multiplexer::types::Tab;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+type EnsureFuture<'a> = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Arc<Session>, RuntimeFailure>> + Send + 'a>,
+>;
+
+#[inline(never)]
+fn ensure_scoped<'a>(
+    svc: &'a ServiceContext,
+    tab: &'a str,
+    fork: Option<(String, String)>,
+    expected_nonce: Option<String>,
+    original: Option<Tab>,
+    acquisition: Option<Arc<ExpectedAcquisition>>,
+    mode: EnsureMode,
+) -> EnsureFuture<'a> {
+    super::stack_budget::record(tab, "ensure.scoped.construct");
+    Box::pin(super::ensure_scoped_inner(
+        svc,
+        tab,
+        fork,
+        expected_nonce,
+        original,
+        acquisition,
+        mode,
+    ))
+}
+
 pub(crate) struct ExpectedEnsureOutcome {
     result: Result<Arc<Session>, RuntimeFailure>,
     observation: Option<Arc<ExpectedAcquisition>>,
@@ -177,6 +203,7 @@ pub(super) async fn ensure(
     tab: &str,
     fork: Option<(String, String)>,
 ) -> Result<Arc<Session>, RuntimeFailure> {
+    super::stack_budget::record(tab, "ensure.enter");
     ensure_account(svc, tab, fork, None, None, EnsureMode::Standard).await
 }
 
@@ -229,7 +256,27 @@ pub(crate) async fn ensure_expected_observed(
     }
 }
 
-async fn ensure_account(
+#[inline(never)]
+fn ensure_account<'a>(
+    svc: &'a ServiceContext,
+    tab: &'a str,
+    fork: Option<(String, String)>,
+    expected_nonce: Option<String>,
+    acquisition: Option<Arc<ExpectedAcquisition>>,
+    mode: EnsureMode,
+) -> EnsureFuture<'a> {
+    super::stack_budget::record(tab, "ensure.account.construct");
+    Box::pin(ensure_account_inner(
+        svc,
+        tab,
+        fork,
+        expected_nonce,
+        acquisition,
+        mode,
+    ))
+}
+
+async fn ensure_account_inner(
     svc: &ServiceContext,
     tab: &str,
     fork: Option<(String, String)>,
@@ -243,7 +290,30 @@ async fn ensure_account(
     } else {
         crate::service::messenger::switch_handoff::launch_authority(svc, tab)
     };
-    crate::service::messenger::switch_handoff::scope_launch(authority.clone(), async {
+    let work = account_work(
+        svc,
+        tab,
+        fork,
+        expected_nonce,
+        acquisition,
+        mode,
+        authority.clone(),
+    );
+    crate::service::messenger::switch_handoff::scope_launch(authority, work).await
+}
+
+#[inline(never)]
+fn account_work<'a>(
+    svc: &'a ServiceContext,
+    tab: &'a str,
+    fork: Option<(String, String)>,
+    expected_nonce: Option<String>,
+    acquisition: Option<Arc<ExpectedAcquisition>>,
+    mode: EnsureMode,
+    authority: Option<Arc<crate::service::messenger::switch_handoff::SwitchLaunchAuthority>>,
+) -> EnsureFuture<'a> {
+    super::stack_budget::record(tab, "ensure.account.work.construct");
+    Box::pin(async move {
         let expected = match &authority {
             Some(authority) => {
                 authority
@@ -379,7 +449,6 @@ async fn ensure_account(
         )
         .await
     })
-    .await
 }
 
 pub fn reserve_switch_launch(
@@ -462,7 +531,7 @@ fn concurrent_ensure_authority_matches(
     account_authority_matches(&bound, current)
 }
 
-pub(super) fn account_authority_matches(
+pub(in crate::service::agent_runtime) fn account_authority_matches(
     expected: &crate::multiplexer::types::Tab,
     current: &crate::multiplexer::types::Tab,
 ) -> bool {

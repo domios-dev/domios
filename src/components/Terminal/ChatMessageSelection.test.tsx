@@ -127,10 +127,10 @@ async function render(tabId: string, rows = ROWS) {
 }
 
 const row = (id: string) => host!.querySelector<HTMLElement>(`[data-message-id="${id}"]`)!;
-const dot = (id: string) => row(id).querySelector<HTMLButtonElement>('button[aria-label="Message actions"]');
+const dot = (id: string) => row(id).querySelector<HTMLButtonElement>('button[aria-label^="Message actions"], [data-message-menu-trigger]');
 // The menu portals to the document; it belongs to the row whose dot is expanded.
-const menu = (id: string) => dot(id)?.getAttribute("aria-expanded") === "true" ? document.querySelector<HTMLElement>('[role="menu"][aria-label="Message actions"]') : null;
-const item = (id: string, label: string) => menu(id)?.querySelector<HTMLButtonElement>(`[role="menuitem"][aria-label="${label}"]`) ?? null;
+const menu = (id: string) => { const trigger = dot(id); return trigger?.getAttribute("aria-expanded") === "true" ? document.getElementById(trigger.getAttribute("aria-controls") ?? "") ?? document.querySelector<HTMLElement>('[role="menu"][aria-label="Message actions"]') : null; };
+const item = (id: string, label: string) => [...(menu(id)?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])].find(button => (button.getAttribute("aria-label") ?? button.textContent?.trim()) === label) ?? null;
 const barButton = (text: string) => Array.from(host!.querySelectorAll<HTMLButtonElement>('[role="toolbar"][aria-label="Selected messages"] button')).find((button) => button.textContent === text)!;
 const bar = () => host!.querySelector('[role="toolbar"][aria-label="Selected messages"]');
 const composer = () => host!.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer"]')!;
@@ -150,6 +150,7 @@ async function hover(id: string) {
 async function openMenu(id: string) {
   const trigger = await hover(id);
   await act(async () => trigger.focus());
+  if (trigger.getAttribute("aria-expanded") !== "true") await act(async () => trigger.click());
   await vi.waitFor(() => expect(menu(id)).not.toBeNull());
 }
 async function keyOn(target: Element, code: string, shiftKey = false, key = code) {
@@ -183,13 +184,15 @@ async function typeInComposer(text: string) {
   });
 }
 
-it("shows a quiet dot only for the row under the pointer or focus, and none while selecting", async () => {
+it("keeps one stationary marker before hover and hides actions while selecting", async () => {
   await render("dot-tab");
-  expect(dot("a1")).toBeNull();
+  const marker = dot("a1");
+  expect(marker).not.toBeNull();
   await hover("a1");
+  expect(dot("a1")).toBe(marker);
   expect(dot("a1")?.getAttribute("aria-expanded")).toBe("false");
   expect(dot("a1")?.closest("[data-message-gutter]")).not.toBeNull();
-  expect(dot("u1")).toBeNull();
+  expect(dot("u1")).not.toBeNull();
   expect(menu("a1")).toBeNull();
   await shiftClick("t1");
   expect(dot("a1")).toBeNull();
@@ -200,6 +203,7 @@ it("places the action in the right gutter for every message kind", async () => {
   for (const id of ["u1", "a1", "t1"]) {
     await hover(id);
     expect(dot(id)?.closest("[data-message-gutter]")?.getAttribute("data-side")).toBe("end");
+    expect(row(id).querySelectorAll('button[aria-label^="Message actions"], [data-message-menu-trigger]')).toHaveLength(1);
   }
 });
 

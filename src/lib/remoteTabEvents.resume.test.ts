@@ -132,9 +132,9 @@ describe("remote chat event subscription ownership", () => {
     vi.unstubAllGlobals();
   });
 
-  it("signals Chat recovery after a generation change and adopts B's overflow boundary", async () => {
+  it.each(["chat", "runtime"] as const)("signals %s recovery after a generation change and adopts B's overflow boundary", async kind => {
     vi.stubGlobal("window", new EventTarget());
-    const event = "tab-chat-msg-mesh:peer/tab";
+    const event = kind === "chat" ? "tab-chat-msg-mesh:peer/tab" : "agent-runtime-state:mesh:peer/tab";
     const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
     vi.stubGlobal("fetch", async () => new Response(new ReadableStream<Uint8Array>({
       start(controller) { streams.push(controller); },
@@ -151,7 +151,8 @@ describe("remote chat event subscription ownership", () => {
     const stop = subscribeRemoteTabEvent(event, () => resolveFrame())!;
     const encode = (value: object) => new TextEncoder().encode(`data: ${JSON.stringify(value)}\n\n`);
     try {
-      streams[0].enqueue(encode({ event_type: "tab-chat-msg-tab", data: { tab_id: "tab" }, boot: "old", seq: 1 }));
+      streams[0].enqueue(encode({ event_type: kind === "chat" ? "tab-chat-msg-tab" : "agent-runtime-state",
+        data: { tab_id: "tab" }, boot: "old", seq: 1 }));
       await frame;
       const reconnect = nextResync();
       streams[0].close();
@@ -159,7 +160,7 @@ describe("remote chat event subscription ownership", () => {
       const reset = nextResync();
       streams[1].enqueue(encode({ event_type: "overflow", data: { boot: "new", next_seq: 7 } }));
       await reset;
-      expect(signals).toEqual(["resync", "resync"]);
+      expect(signals).toEqual([kind === "chat" ? "resync" : "ready", "resync"]);
       expect(remoteTabEventSubscriptionSnapshot(event)).toMatchObject({ generation: 2, cursor: "new:6" });
     } finally {
       stop();

@@ -3,7 +3,8 @@ import { ReportCommandMember } from "../codeterm/ReportPresentationScope";
 import { t, tp, toolCallDisplaySummaryLine, type ToolEvent } from "@codeterm/chat-core";
 import { ChevronRight } from "lucide-react";
 import { useId, useState } from "react";
-import { CardChevron } from "../CompactCard";
+import { ToolHeadingCount, ToolHeadingTime, toolMessageMarker } from "./ToolHeading";
+import { ChatCardMenu } from "../ChatCardMenu";
 import { RowMenuIsolate } from "../messageMenu";
 import { ThoughtLine } from "./ThoughtLine";
 import { StatusGlyph, statusName, type RenderStreamAction } from "./ToolActivityStream";
@@ -112,6 +113,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
               <span className="shrink-0 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{`#${ordinal}`}</span>
               <span data-testid="chat-tool-run-member-summary" className={`min-w-0 flex-1 truncate${!member.description && (member.kind === "command" || member.kind === "read") ? " font-mono" : ""}`}>{summary}</span>
               <ToolOutcomeFacts event={member} />
+              <span style={{ width: 56, flex: "0 0 56px" }}>{memberStatus === "error" && <ToolHeadingTime event={member} />}</span>
               <ChevronRight aria-hidden="true" size={12} className="shrink-0" style={{ color: "var(--ct-muted-fg)" }} />
             </button>
           )}
@@ -129,8 +131,8 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
     : failed ? "error"
       : memberStatuses.includes("interrupted") ? "interrupted"
         : memberStatuses.includes("unresolved") ? "unresolved" : "success";
+  const statusLabel = failed ? status === "error" ? t("Done, {count} failed", { count: failedCount }) : `${statusName(status)}, ${t("{count} failed", { count: failedCount })}` : statusName(status);
   return (
-    <RowMenuIsolate>
       <section
         data-testid="chat-tool-run"
         data-tool-status={status}
@@ -138,58 +140,21 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
         data-tool-kind={toolRun.kind}
         data-expanded={expanded}
         aria-label={heading}
-        className={`ct-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md${commandRun ? " ct-command-group" : ""}${status === "error" ? " ct-card--error" : ""}`}
+        className={`ct-card ct-tool-heading-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md${commandRun ? " ct-command-group" : ""}`}
       >
-        <div className="ct-command-inline__head flex w-full min-w-0 items-center gap-2 text-xs">
-          <button
-            type="button"
-            data-testid="chat-tool-run-toggle"
-            aria-expanded={expanded}
-            aria-controls={regionId}
+        <div className="ct-command-inline__head ct-tool-heading">
+          <button type="button" className="ct-tool-heading__subject" data-testid="chat-tool-run-toggle"
+            aria-expanded={expanded} aria-controls={regionId}
             aria-label={expanded ? t("Collapse {heading}", { heading }) : t("Expand {heading}", { heading })}
-            onClick={() => onToggle(!expanded)}
-            className="flex min-w-0 flex-1 items-center gap-2 text-left"
-          >
-            <span className="ct-card__icon" style={{ color: iconColor }}>
-              <Glyph aria-hidden="true" size={14} strokeWidth={2} style={{ color: iconColor }} />
-            </span>
-            <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden text-[12.5px]" style={{ fontFamily: "var(--ct-font-ui)" }}>
-              <span data-testid="chat-tool-run-title" className={`flex items-baseline font-medium ${commandRun ? "shrink-0" : "min-w-0"}`} style={{ color: "var(--ct-fg)" }}>
-                <span className="min-w-0 truncate">{heading}</span>
-              </span>
-              {!expanded && !liveMember && subject && (
-                <span data-testid="chat-tool-run-subject" title={subject} className={`min-w-0 flex-1 truncate${!toolRun.members[0].description ? " font-mono" : ""}`} style={{ color: "var(--ct-muted-fg)" }}>{subject}</span>
-              )}
-              {!expanded && liveMember && (
-                <span data-testid="chat-tool-run-now" aria-hidden="true" className="ct-live-line">{`#${liveOrdinal} ${memberLabel(liveMember, liveOrdinal)}`}</span>
-              )}
-              {failed && (
-                <span
-                  data-testid="chat-tool-run-failures"
-                  className="shrink-0 text-[11px]"
-                  style={{ color: "var(--ct-red)" }}
-                >
-                  {`· ${t("{count} failed", { count: failedCount })}`}
-                </span>
-              )}
-            </span>
+            onClick={() => onToggle(!expanded)}>
+            <Glyph aria-hidden size={16} style={{ color: iconColor }} />
+            <span data-testid="chat-tool-run-title" className="ct-tool-heading__name">{subject ?? displayName}</span>
           </button>
-          <span
-            data-testid="chat-tool-run-status"
-            role="status"
-            aria-label={failed ? status === "error"
-              ? t("Done, {count} failed", { count: failedCount })
-              : `${statusName(status)}, ${t("{count} failed", { count: failedCount })}` : statusName(status)}
-            className={status === "success" ? "sr-only" : "ct-tool-status-icon flex w-4 shrink-0 items-center justify-center"}
-          >
-            <StatusGlyph status={status} />
-          </span>
-          <CardChevron
-            expanded={expanded}
-            label={expanded ? t("Collapse {heading}", { heading }) : t("Expand {heading}", { heading })}
-            controls={regionId}
-            onToggle={() => onToggle(!expanded)}
-          />
+          <ToolHeadingTime event={liveMember ?? event} />
+          <ToolHeadingCount label={heading}>{count}</ToolHeadingCount>
+          <span className="ct-tool-heading__menu"><ChatCardMenu joinRow fallback label={t("Actions for {title}", { title: displayName })}
+            marker={{ ...toolMessageMarker({ ...event, status }, <><span data-testid="chat-tool-run-status" role="status" aria-label={statusLabel}>{statusLabel}</span><div>{heading}</div>{liveMember && <div data-testid="chat-tool-run-now">{`#${liveOrdinal} ${memberLabel(liveMember, liveOrdinal)}`}</div>}{failed && <div data-testid="chat-tool-run-failures">{t("{count} failed", { count: failedCount })}</div>}</>), label: statusLabel, state: failed ? "failed" : status === "success" ? undefined : status === "pending" ? "waiting" : "uncertain" }}
+            items={[{ label: expanded ? t("Collapse {heading}", { heading }) : t("Expand {heading}", { heading }), onSelect: () => onToggle(!expanded) }]} /></span>
         </div>
         <div
           id={regionId}
@@ -199,7 +164,7 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
           className="pb-1.5 pl-6 pr-2 pt-0.5"
         >
           {expanded && (
-            <ul data-testid="chat-tool-run-list" className="m-0 flex list-none flex-col gap-0.5 p-0">
+            <RowMenuIsolate><ul data-testid="chat-tool-run-list" className="m-0 flex list-none flex-col gap-0.5 p-0">
               {toolRun.entries.map((entry) => entry.kind === "action"
                 ? renderMemberRow(entry.event, "chat-tool-run-member")
                 : (
@@ -207,10 +172,9 @@ export function ToolRunCard({ event, expanded, onToggle, renderAction }: {
                     <ThoughtLine text={entry.text} />
                   </li>
                 ))}
-            </ul>
+            </ul></RowMenuIsolate>
           )}
         </div>
       </section>
-    </RowMenuIsolate>
   );
 }

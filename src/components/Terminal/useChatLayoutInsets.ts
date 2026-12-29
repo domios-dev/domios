@@ -4,11 +4,13 @@ import { syncChatTimeGutter } from "./chatTimeGutter";
 import { chatScrollDiagnostic } from "./chatScrollDiagnostic";
 import { barMutationsAffectFloating, chatFloatingBottomInset } from "./chatLayoutInsets";
 import { CHAT_READABLE_WIDTH_REM } from "./chatLayoutTokens";
+import { getLocale } from "@codeterm/chat-core";
 
 /** Things that sit on the bubble but overlay the transcript; the transcript keeps that much extra room at its end. */
-const FLOATING_OVER_TRANSCRIPT = ".ct-ctx-pill, .ct-agent-stop, .ct-composer-status .ct-agent-row";
+const FLOATING_OVER_TRANSCRIPT = ".ct-composer-status .ct-agent-stop";
 
 export function useChatLayoutInsets(rootRef: RefObject<HTMLDivElement | null>, active = true): number {
+  const locale = getLocale();
   const previousInset = useRef(0);
   const [inset, setInset] = useState(0);
   useLayoutEffect(() => {
@@ -21,7 +23,7 @@ export function useChatLayoutInsets(rootRef: RefObject<HTMLDivElement | null>, a
     const lane = bar.querySelector<HTMLElement>(".ct-composer-dock .ct-composer-lane") ?? bar.querySelector<HTMLElement>(".ct-composer-lane");
     const timeMeasure = document.createElement("span");
     timeMeasure.className = "ct-chat-message-time ct-chat-time-measure";
-    timeMeasure.textContent = "00:00";
+    timeMeasure.textContent = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(new Date(2000, 0, 1, 23, 58));
     timeMeasure.setAttribute("aria-hidden", "true");
     root.append(timeMeasure);
     const measureTimeGutter = () => {
@@ -103,6 +105,6 @@ export function useChatLayoutInsets(rootRef: RefObject<HTMLDivElement | null>, a
       if (!resize) window.removeEventListener("resize", measureAndSet);
       timeMeasure.remove();
     };
-  }, [rootRef, active]);
+  }, [rootRef, active, locale]);
   return inset;
 }

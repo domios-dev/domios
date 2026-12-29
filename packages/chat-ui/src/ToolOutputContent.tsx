@@ -200,7 +200,7 @@ function ToolImagePreview({ image, index }: { image: ExtractedToolImage; index: 
   const name = `tool-image-${index + 1}.${ext}`;
   const box = React.useMemo(() => {
     const size = dataImageSize(image.dataUrl);
-    return size && resultImageBox(size);
+    return resultImageBox(size);
   }, [image.dataUrl]);
   const canOverpaint = isImageEditorAvailable();
   const triggerOverpaint = canOverpaint
@@ -227,7 +227,7 @@ function ToolImagePreview({ image, index }: { image: ExtractedToolImage; index: 
           alt={`Tool output image ${index + 1}`}
           className="block max-w-full max-h-[28rem] w-auto object-contain"
           // Sized from the header, so the card does not grow when the picture decodes.
-          style={box ? { width: box.width, aspectRatio: box.ratio ?? undefined } : undefined}
+          style={{ width: box.width, aspectRatio: box.ratio ?? undefined }}
           draggable={false}
         />
       </button>

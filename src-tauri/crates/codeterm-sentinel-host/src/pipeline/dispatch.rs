@@ -124,6 +124,7 @@ pub(super) fn run_step(
                 reason: result.error.clone().map(Into::into),
                 next_text: serde_json::to_string(&result).unwrap_or_default(),
                 decision: None,
+                source: None,
                 uncertain: false,
             }
         }
@@ -156,6 +157,7 @@ pub(super) fn run_step(
                     reason: None,
                     next_text: previous.into(),
                     decision: Some(("filter_match".into(), None)),
+                    source: None,
                     uncertain: false,
                 }
             }
@@ -167,6 +169,7 @@ pub(super) fn run_step(
                 reason: Some("filter_no_match".into()),
                 next_text: previous.into(),
                 decision: Some(("filter_no_match".into(), Some("filter_no_match".into()))),
+                source: None,
                 uncertain: false,
             },
             Err(_) => StepResult {
@@ -177,6 +180,7 @@ pub(super) fn run_step(
                 reason: Some("invalid_filter".into()),
                 next_text: previous.into(),
                 decision: Some(("probe_error".into(), Some("invalid_filter".into()))),
+                source: None,
                 uncertain: false,
             },
         },
@@ -211,6 +215,7 @@ pub(super) fn run_step(
                     reason: None,
                     next_text: output,
                     decision: None,
+                    source: None,
                     uncertain: false,
                 },
                 Err(reason) => StepResult {
@@ -221,6 +226,7 @@ pub(super) fn run_step(
                     reason: Some(reason.clone().into()),
                     next_text: format!("Input conversion failed: {reason}"),
                     decision: None,
+                    source: None,
                     uncertain: false,
                 },
             }

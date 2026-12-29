@@ -10,6 +10,19 @@ pub use codeterm_shutdown::{subscribe_sentinel_shutdown, ShutdownReason, Shutdow
 const NOT_SHUTTING_DOWN: u8 = 0;
 
 static SHUTDOWN_CAUSE: AtomicU8 = AtomicU8::new(NOT_SHUTTING_DOWN);
+static SHUTDOWN_CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+pub async fn wait_for_shutdown() {
+    loop {
+        let changed = SHUTDOWN_CHANGED.notified();
+        tokio::pin!(changed);
+        changed.as_mut().enable();
+        if is_shutting_down() {
+            return;
+        }
+        changed.await;
+    }
+}
 
 #[derive(Default)]
 pub struct ShutdownAdmission(std::sync::Mutex<bool>);
@@ -119,6 +132,7 @@ pub fn mark_shutting_down_for(reason: ShutdownReason) {
             )
             .is_ok()
     });
+    SHUTDOWN_CHANGED.notify_waiters();
     if let Some(recorded) = decode(SHUTDOWN_CAUSE.load(Ordering::SeqCst)) {
         codeterm_shutdown::arm_sentinel_shutdown(recorded);
     }

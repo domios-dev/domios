@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { barMutationsAffectFloating, chatFloatingBottomInset } from "./chatLayoutInsets";
+import { barMutationsAffectFloating, chatColumnInsets, chatFloatingBottomInset } from "./chatLayoutInsets";
+
+{
+  assert.deepEqual(chatColumnInsets(1120, 1116, 768, { contentInset: 20, composerInset: 20 }), { start: 174, end: 178 }, "wide composer shares the centred scrollport column");
+  assert.deepEqual(chatColumnInsets(390, 386, 768, { contentInset: 12, composerInset: 12 }), { start: 12, end: 16 }, "phone composer reserves the scrollport's scrollbar, without a time gutter");
+  assert.deepEqual(chatColumnInsets(390, 390, 768, { contentInset: 12, composerInset: 12 }), { start: 12, end: 12 }, "overlay scrollbars add no outside inset");
+}
 
 assert.equal(chatFloatingBottomInset(500, []), 0);
 assert.equal(chatFloatingBottomInset(500, [458]), 42);

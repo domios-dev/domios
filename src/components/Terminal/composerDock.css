@@ -27,6 +27,99 @@
     border-color var(--ct-duration-liquid-toggle) var(--ct-ease-liquid-settle);
 }
 .ct-composer-lane { max-width: var(--ct-chat-readable-width); }
+.ct-composer-sign-in-surface { position: relative; min-width: 0; }
+.ct-composer-sign-in-overlay {
+  position: absolute;
+  z-index: 4;
+  left: var(--ct-sign-in-left, 0px);
+  right: var(--ct-sign-in-right, 0px);
+  bottom: var(--ct-sign-in-bottom, var(--ct-safe-bottom, 0px));
+  max-height: var(--ct-sign-in-height, calc(var(--ct-visual-height, 100dvh) - 24px));
+  overflow: visible;
+}
+.ct-runtime-sign-in {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: var(--ct-sign-in-height, calc(var(--ct-visual-height, 100dvh) - 24px));
+  overflow: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  border: 1px solid var(--ct-border);
+  border-radius: 14px;
+  padding: 16px;
+  background: var(--ct-surface);
+  color: var(--ct-fg);
+  font: 13px/20px var(--ct-font-ui);
+  text-align: start;
+}
+.ct-runtime-sign-in > * { flex-shrink: 0; }
+.ct-runtime-sign-in__title {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 600 14px/20px var(--ct-font-ui);
+}
+.ct-runtime-sign-in__description {
+  margin: 0;
+  color: var(--ct-muted-fg);
+  overflow-wrap: anywhere;
+}
+.ct-runtime-sign-in__main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  height: 40px;
+}
+.ct-runtime-sign-in__main[data-copy] { grid-template-columns: minmax(0, 1fr) 124px; }
+.ct-runtime-sign-in button,
+.ct-runtime-sign-in a,
+.ct-runtime-sign-in input,
+.ct-runtime-sign-in output {
+  box-sizing: border-box;
+  min-width: 0;
+  height: 40px;
+  border-radius: 7px;
+  padding-inline: 12px;
+  font: 13px/20px var(--ct-font-ui);
+}
+.ct-runtime-sign-in button,
+.ct-runtime-sign-in a { display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.ct-runtime-sign-in button:disabled { cursor: default; opacity: 0.6; }
+.ct-runtime-sign-in button:focus-visible,
+.ct-runtime-sign-in a:focus-visible,
+.ct-runtime-sign-in input:focus-visible { outline: 1px solid var(--ct-accent); outline-offset: 1px; }
+.ct-runtime-sign-in__primary {
+  border: 1px solid color-mix(in srgb, var(--ct-accent) 38%, var(--ct-border));
+  background: color-mix(in srgb, var(--ct-accent) 14%, var(--ct-surface));
+  color: var(--ct-fg);
+  font-weight: 600 !important;
+  text-decoration: none;
+}
+.ct-runtime-sign-in__main > :not(:first-child) { border: 0; background: transparent; color: var(--ct-muted-fg); font-size: 12px; }
+.ct-runtime-sign-in__code {
+  min-width: 0;
+}
+.ct-runtime-sign-in__code-label { display: block; height: 16px; margin-bottom: 4px; color: var(--ct-muted-fg); font-size: 12px; line-height: 16px; }
+.ct-runtime-sign-in__code-row { display: grid; grid-template-columns: minmax(0, 1fr) 104px; gap: 8px; margin: 0; }
+.ct-runtime-sign-in__code-row > button { padding-inline: 8px; white-space: nowrap; }
+.ct-runtime-sign-in input,
+.ct-runtime-sign-in output { width: 100%; border: 1px solid var(--ct-border); background: var(--ct-bg); color: var(--ct-fg); }
+.ct-runtime-sign-in input::placeholder { font-size: 12px; color: var(--ct-muted-fg); }
+.ct-runtime-sign-in output { display: flex; align-items: center; overflow: auto hidden; scrollbar-width: none; white-space: nowrap; font-family: var(--ct-font-mono, monospace); }
+.ct-runtime-sign-in output::-webkit-scrollbar { display: none; }
+.ct-runtime-sign-in__hint { margin: 0; color: var(--ct-muted-fg); font-size: 12px; line-height: 16px; }
+.ct-runtime-sign-in__footer { display: grid; grid-template-columns: 112px 80px; gap: 8px; height: 40px; }
+.ct-runtime-sign-in__footer > button,
+.ct-runtime-sign-in .ct-runtime-sign-in__other-trigger { position: relative; inset-inline-start: -8px; border: 0; padding-inline: 8px; background: transparent; color: var(--ct-muted-fg); font-size: 12px; justify-content: flex-start; white-space: nowrap; }
+.ct-runtime-sign-in .ct-runtime-sign-in__other-trigger { align-self: flex-start; height: 32px; }
+.ct-runtime-sign-in__alternatives { max-height: min(320px, calc(var(--ct-visual-height, 100dvh) - 24px)); overflow: auto; padding: 12px; font: 12px/18px var(--ct-font-ui); }
+.ct-runtime-sign-in__alternatives button { min-height: 40px; border-radius: 7px; }
+.ct-runtime-sign-in__alternatives p { overflow-wrap: anywhere; white-space: pre-wrap; }
 
 .ct-composer-expand {
   position: absolute;
@@ -301,8 +394,9 @@
 .ct-chat-shell { container: ct-chat / size; }
 .ct-chat-bottom-bar {
   position: relative;
-  margin: 0 max(0.5rem, calc((100% - var(--ct-chat-readable-width) - 2 * var(--ct-composer-bubble-inset)) / 2)) 0.5rem;
-  /* The same inset on all four sides of the card: top, bottom and the dock's sides all use the bubble inset. */
+  margin: 0 var(--ct-chat-column-end, max(var(--ct-chat-composer-inset, 20px), calc((100% - var(--ct-chat-readable-width)) / 2))) 0.5rem var(--ct-chat-column-start, max(var(--ct-chat-content-inset, 20px), calc((100% - var(--ct-chat-readable-width)) / 2)));
+  /* The shared column owns horizontal edges; the context frame adds vertical space only. */
+  --ct-composer-stack-gutter: 0px;
   padding-block: var(--ct-composer-bubble-inset);
   border-radius: var(--ct-composer-bubble-radius);
   background-color: var(--ct-bg);
@@ -314,14 +408,10 @@
   --ct-composer-control-size: 2.5rem;
   --ct-capsule-line-height: 22px;
 }
-.ct-chat-bottom-bar .ct-composer-dock { padding: 0 var(--ct-composer-bubble-inset) var(--ct-safe-bottom, 0px); border-top: 0; }
-/* The outer bubble only exists to hold the plan/task header with the input. With nothing to hold, only the card
-   shows; when a header arrives the bubble fades in around it. Geometry never changes, so the card never moves. */
-.ct-chat-bottom-bar:not(:has(.ct-ctx-slot .ct-ctx__head)) {
+.ct-chat-bottom-bar .ct-composer-dock { padding: 0 0 var(--ct-safe-bottom, 0px); border-top: 0; }
+.ct-chat-bottom-bar {
   background-color: transparent;
   box-shadow: none;
-  /* Without a header there is nothing above the card: no reserved band between the transcript and the input.
-     The bar is anchored to the bottom, so a header arriving grows it upward and the card itself does not move. */
   padding-top: 0;
 }
 .ct-chat-bottom-bar .ct-composer-card {
@@ -355,11 +445,6 @@
     --ct-capsule-line-height: 20px;
     margin-bottom: 0.375rem;
   }
-  /* The header's icon lines up with the + glyph below it: bubble inset + card border + button margin + half the free button width. */
-  .ct-chat-bottom-bar .ct-ctx { padding-inline: var(--ct-composer-bubble-inset); }
-  .ct-chat-bottom-bar .ct-ctx__head { min-height: 22px; padding-block: 3px 7px; padding-inline: 11px 6px; font-size: 12px; }
-  .ct-chat-bottom-bar .ct-ctx__head .ct-ctx-kind { height: 24px; min-width: 24px; padding-inline: 6px; }
-  .ct-chat-bottom-bar .ct-ctx__head .ct-ctx__kinds { margin-block: -3px; }
   /* Controls sit on the last line: centred while the draft is one line (2px under each 32px control in a 36px row),
      and they stay at the bottom as the draft grows. */
   .ct-chat-bottom-bar .ct-composer-card { flex-direction: row; flex-wrap: wrap; align-items: flex-end; }
@@ -394,9 +479,7 @@
 /* Narrow panes (and phones): the plan/task header gives its row to the transcript, and the card stacks again,
    text on top and +, model, clock, mic below, so nothing is squeezed into one line. */
 @container ct-chat (max-width: 30rem) {
-  .ct-chat-bottom-bar .ct-ctx-slot:not(:has(.ct-ctx[data-narrow-active])) { display: none; }
   /* With the header gone there is nothing for the bubble to hold, so only the card shows. */
-  .ct-chat-bottom-bar:not(:has(.ct-ctx-slot .ct-ctx[data-narrow-active])) { background-color: transparent; box-shadow: none; }
   .ct-chat-bottom-bar .ct-composer-card { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
   .ct-chat-bottom-bar .ct-composer-card > .ct-composer-toolbar,
   .ct-chat-bottom-bar .ct-composer-toolbar__start { display: flex; }

@@ -2,6 +2,7 @@ use super::*;
 use axum::body::to_bytes;
 
 mod fixture;
+mod owner_files;
 mod pad_shares;
 use fixture::{directory_link, Fixture};
 
@@ -43,7 +44,9 @@ async fn saves_exact_original_image_bytes_with_scoped_file_authority() {
     fixture.reference(&fixture.owner, &path);
     fixture.reference(&fixture.sibling, &path);
 
-    let response = fixture.read(&fixture.owner, &path, "image-original").await;
+    let response = fixture
+        .read_as_tab(&fixture.owner, &path, "image-original")
+        .await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_headers(&response);
     let original = json(response).await;
@@ -56,7 +59,7 @@ async fn saves_exact_original_image_bytes_with_scoped_file_authority() {
     );
     assert_eq!(
         fixture
-            .read(&fixture.sibling, &path, "image-original")
+            .read_as_tab(&fixture.sibling, &path, "image-original")
             .await
             .status(),
         StatusCode::NOT_FOUND
@@ -86,7 +89,7 @@ async fn nested_pad_images_preview_across_tabs_but_documents_stay_private() {
         std::fs::write(&path, bytes).unwrap();
         fixture.reference(&fixture.owner, &path);
         fixture.reference(&fixture.sibling, &path);
-        let response = fixture.read(&fixture.owner, &path, kind).await;
+        let response = fixture.read_as_tab(&fixture.owner, &path, kind).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_headers(&response);
         assert!(json(response).await["data"]
@@ -103,7 +106,7 @@ async fn nested_pad_images_preview_across_tabs_but_documents_stay_private() {
             .await;
         assert_eq!(batch.status(), StatusCode::OK);
         assert_eq!(json(batch).await["paths"], serde_json::json!([path]));
-        let foreign = fixture.read(&fixture.sibling, &path, kind).await;
+        let foreign = fixture.read_as_tab(&fixture.sibling, &path, kind).await;
         if kind == "image" {
             assert_eq!(foreign.status(), StatusCode::OK);
             assert!(json(foreign).await["data"]
@@ -115,7 +118,7 @@ async fn nested_pad_images_preview_across_tabs_but_documents_stay_private() {
         }
         assert_eq!(
             fixture
-                .read(&fixture.sibling, &path, "document")
+                .read_as_tab(&fixture.sibling, &path, "document")
                 .await
                 .status(),
             StatusCode::NOT_FOUND
@@ -130,7 +133,7 @@ async fn nested_pad_images_preview_across_tabs_but_documents_stay_private() {
         fixture.reference(&fixture.owner, &path);
         assert_eq!(
             fixture
-                .read(&fixture.owner, &path, "document")
+                .read_as_tab(&fixture.owner, &path, "document")
                 .await
                 .status(),
             StatusCode::NOT_FOUND
@@ -156,7 +159,7 @@ async fn own_pad_exception_refuses_escapes_and_other_data_directory_files() {
         fixture.reference(&fixture.owner, &path);
         assert_eq!(
             fixture
-                .read(&fixture.owner, &path, "document")
+                .read_as_tab(&fixture.owner, &path, "document")
                 .await
                 .status(),
             StatusCode::NOT_FOUND
@@ -181,7 +184,7 @@ async fn own_pad_exception_refuses_escapes_and_other_data_directory_files() {
         fixture.reference(&fixture.owner, &path);
         assert_eq!(
             fixture
-                .read(&fixture.owner, &path, "document")
+                .read_as_tab(&fixture.owner, &path, "document")
                 .await
                 .status(),
             StatusCode::NOT_FOUND
@@ -191,7 +194,7 @@ async fn own_pad_exception_refuses_escapes_and_other_data_directory_files() {
     fixture.reference(&fixture.owner, &traversal);
     assert_eq!(
         fixture
-            .read(&fixture.owner, &traversal, "document")
+            .read_as_tab(&fixture.owner, &traversal, "document")
             .await
             .status(),
         StatusCode::NOT_FOUND
@@ -209,7 +212,7 @@ async fn pad_root_alias_cannot_grant_access_to_another_tabs_pad() {
     fixture.reference(&fixture.owner, &path);
     assert_eq!(
         fixture
-            .read(&fixture.owner, &path, "document")
+            .read_as_tab(&fixture.owner, &path, "document")
             .await
             .status(),
         StatusCode::NOT_FOUND
@@ -243,7 +246,7 @@ async fn referenced_images_documents_and_pages_match_desktop_shape_and_headers()
             std::fs::write(&path, png()).unwrap();
         }
         fixture.reference(&fixture.owner, &path);
-        let response = fixture.read(&fixture.owner, &path, kind).await;
+        let response = fixture.read_as_tab(&fixture.owner, &path, kind).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_headers(&response);
         assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
@@ -265,12 +268,14 @@ async fn unreferenced_and_other_tabs_paths_return_identical_not_found() {
     let fixture = Fixture::new();
     let path = fixture.write("owned.md", "opaque");
     fixture.reference(&fixture.owner, &path);
-    let own = fixture.read(&fixture.owner, &path, "document").await;
+    let own = fixture.read_as_tab(&fixture.owner, &path, "document").await;
     assert_eq!(own.status(), StatusCode::OK);
-    let foreign = fixture.read(&fixture.sibling, &path, "document").await;
+    let foreign = fixture
+        .read_as_tab(&fixture.sibling, &path, "document")
+        .await;
     assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
     let missing = fixture
-        .read(
+        .read_as_tab(
             &fixture.sibling,
             &fixture.root.join("missing.md"),
             "document",
@@ -318,7 +323,7 @@ async fn symlink_or_junction_escape_is_refused_even_when_referenced() {
     fixture.reference(&fixture.owner, &path);
     assert_eq!(
         fixture
-            .read(&fixture.owner, &path, "document")
+            .read_as_tab(&fixture.owner, &path, "document")
             .await
             .status(),
         StatusCode::NOT_FOUND
@@ -331,7 +336,10 @@ async fn symlink_or_junction_escape_is_refused_even_when_referenced() {
     let path = alias.join("image.png");
     fixture.reference(&fixture.owner, &path);
     assert_eq!(
-        fixture.read(&fixture.owner, &path, "image").await.status(),
+        fixture
+            .read_as_tab(&fixture.owner, &path, "image")
+            .await
+            .status(),
         StatusCode::NOT_FOUND
     );
 }
@@ -350,7 +358,7 @@ async fn secret_directories_credentials_and_configured_paths_are_refused() {
         fixture.reference(&fixture.owner, &path);
         assert_eq!(
             fixture
-                .read(&fixture.owner, &path, "document")
+                .read_as_tab(&fixture.owner, &path, "document")
                 .await
                 .status(),
             StatusCode::NOT_FOUND
@@ -391,7 +399,7 @@ async fn missing_directory_wrong_kind_and_oversized_files_match_desktop_refusals
             )
             .is_err()
         );
-        let response = fixture.read(&fixture.owner, path, kind).await;
+        let response = fixture.read_as_tab(&fixture.owner, path, kind).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         assert_headers(&response);
         assert_eq!(
@@ -430,7 +438,7 @@ async fn batch_check_filters_unreferenced_secret_missing_and_unsupported_paths()
             &fixture.owner,
             "check",
             serde_json::json!({"paths": [&allowed, &allowed_text, &unrelated, &secret, &wrong, &non_utf8, &binary_document, &missing]}),
-            Some("Bearer preview-test-token"),
+            Some(&fixture.tab_auth(&fixture.owner)),
         )
         .await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -438,7 +446,7 @@ async fn batch_check_filters_unreferenced_secret_missing_and_unsupported_paths()
     let result = json(response).await;
     assert_eq!(result["paths"], serde_json::json!([allowed, allowed_text]));
     let response = fixture
-        .read(&fixture.owner, &allowed_text, "document")
+        .read_as_tab(&fixture.owner, &allowed_text, "document")
         .await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(json(response).await["data"], "opaque");
@@ -568,7 +576,7 @@ async fn hardlink_alias_is_refused_even_when_referenced() {
     fixture.reference(&fixture.owner, &alias);
     assert_eq!(
         fixture
-            .read(&fixture.owner, &alias, "document")
+            .read_as_tab(&fixture.owner, &alias, "document")
             .await
             .status(),
         StatusCode::NOT_FOUND
@@ -606,7 +614,7 @@ async fn only_complete_live_canonical_tags_grant_exact_own_session_reads() {
     ];
     for content in examples {
         fixture.content(&fixture.owner, content.clone());
-        let response = fixture.read(&fixture.owner, &path, "document").await;
+        let response = fixture.read_as_tab(&fixture.owner, &path, "document").await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{content}");
         assert_eq!(json(response).await["error"]["code"], "preview_unshared");
     }
@@ -625,7 +633,7 @@ async fn only_complete_live_canonical_tags_grant_exact_own_session_reads() {
         fixture.inbound_content(&fixture.owner, tag.clone(), kind, &wire);
         assert_eq!(
             fixture
-                .read(&fixture.owner, &path, "document")
+                .read_as_tab(&fixture.owner, &path, "document")
                 .await
                 .status(),
             StatusCode::NOT_FOUND,
@@ -634,12 +642,12 @@ async fn only_complete_live_canonical_tags_grant_exact_own_session_reads() {
     }
     let routed = format!("<domios from=\"tab\" tab=\"author\">\n<context>old instructions</context>\n{tag}\n</domios>");
     fixture.inbound_content(&fixture.owner, routed.clone(), "tab", &routed);
-    let response = fixture.read(&fixture.owner, &path, "document").await;
+    let response = fixture.read_as_tab(&fixture.owner, &path, "document").await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(json(response).await["data"], "owned source bytes");
     assert_eq!(
         fixture
-            .read(&fixture.sibling, &path, "document")
+            .read_as_tab(&fixture.sibling, &path, "document")
             .await
             .status(),
         StatusCode::NOT_FOUND
@@ -647,7 +655,7 @@ async fn only_complete_live_canonical_tags_grant_exact_own_session_reads() {
     fixture.bind_session(&fixture.owner, "foreign-empty-session");
     assert_eq!(
         fixture
-            .read(&fixture.owner, &path, "document")
+            .read_as_tab(&fixture.owner, &path, "document")
             .await
             .status(),
         StatusCode::NOT_FOUND
@@ -670,21 +678,21 @@ async fn gallery_json_entities_authorize_exact_paths_and_limit_at_thirty_two() {
     );
     assert_eq!(
         fixture
-            .read(&fixture.owner, &paths[0], "image")
+            .read_as_tab(&fixture.owner, &paths[0], "image")
             .await
             .status(),
         StatusCode::OK
     );
     assert_eq!(
         fixture
-            .read(&fixture.owner, &paths[31], "image")
+            .read_as_tab(&fixture.owner, &paths[31], "image")
             .await
             .status(),
         StatusCode::OK
     );
     assert_eq!(
         fixture
-            .read(&fixture.owner, &paths[32], "image")
+            .read_as_tab(&fixture.owner, &paths[32], "image")
             .await
             .status(),
         StatusCode::NOT_FOUND
@@ -699,7 +707,7 @@ async fn gallery_json_entities_authorize_exact_paths_and_limit_at_thirty_two() {
     );
     assert_eq!(
         fixture
-            .read(&fixture.owner, &paths[0], "image")
+            .read_as_tab(&fixture.owner, &paths[0], "image")
             .await
             .status(),
         StatusCode::NOT_FOUND
@@ -717,14 +725,14 @@ async fn gallery_json_entities_authorize_exact_paths_and_limit_at_thirty_two() {
     fixture.content(&fixture.owner, tags);
     assert_eq!(
         fixture
-            .read(&fixture.owner, &paths[31], "image")
+            .read_as_tab(&fixture.owner, &paths[31], "image")
             .await
             .status(),
         StatusCode::OK
     );
     assert_eq!(
         fixture
-            .read(&fixture.owner, &paths[32], "image")
+            .read_as_tab(&fixture.owner, &paths[32], "image")
             .await
             .status(),
         StatusCode::NOT_FOUND
@@ -748,19 +756,19 @@ async fn authenticated_closed_context_with_unmatched_fence_allows_only_its_live_
     );
     let source = format!("<domios from=\"tab\" tab=\"author\">\n{context}\n{tag}\n</domios>");
     fixture.inbound_content(&fixture.owner, source.clone(), "tab", &source);
-    let response = fixture.read(&fixture.owner, &path, "document").await;
+    let response = fixture.read_as_tab(&fixture.owner, &path, "document").await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(json(response).await["data"], "exact live bytes");
     assert_eq!(
         fixture
-            .read(&fixture.owner, &quoted, "document")
+            .read_as_tab(&fixture.owner, &quoted, "document")
             .await
             .status(),
         StatusCode::NOT_FOUND
     );
     assert_eq!(
         fixture
-            .read(&fixture.sibling, &path, "document")
+            .read_as_tab(&fixture.sibling, &path, "document")
             .await
             .status(),
         StatusCode::NOT_FOUND
@@ -774,7 +782,7 @@ async fn authenticated_closed_context_with_unmatched_fence_allows_only_its_live_
         fixture.inbound_content(&fixture.owner, prefix.into(), "tab", prefix);
         assert_eq!(
             fixture
-                .read(&fixture.owner, &path, "document")
+                .read_as_tab(&fixture.owner, &path, "document")
                 .await
                 .status(),
             StatusCode::NOT_FOUND,
@@ -800,7 +808,7 @@ async fn authenticated_closed_context_with_unmatched_fence_allows_only_its_live_
         fixture.inbound_content(&fixture.owner, wire.clone(), kind, &wire);
         assert_eq!(
             fixture
-                .read(&fixture.owner, &path, "document")
+                .read_as_tab(&fixture.owner, &path, "document")
                 .await
                 .status(),
             StatusCode::NOT_FOUND,
@@ -822,7 +830,7 @@ async fn completed_claimed_route_requires_positive_matching_host_source_provenan
     fixture.user_content(&fixture.owner, source.clone());
     assert_eq!(
         fixture
-            .read(&fixture.owner, &path, "document")
+            .read_as_tab(&fixture.owner, &path, "document")
             .await
             .status(),
         StatusCode::NOT_FOUND
@@ -830,7 +838,7 @@ async fn completed_claimed_route_requires_positive_matching_host_source_provenan
     fixture.content(&fixture.owner, source.clone());
     assert_eq!(
         fixture
-            .read(&fixture.owner, &path, "document")
+            .read_as_tab(&fixture.owner, &path, "document")
             .await
             .status(),
         StatusCode::NOT_FOUND
@@ -849,7 +857,7 @@ async fn completed_claimed_route_requires_positive_matching_host_source_provenan
         fixture.inbound_content(&fixture.owner, source.clone(), stamp, &wire);
         assert_eq!(
             fixture
-                .read(&fixture.owner, &path, "document")
+                .read_as_tab(&fixture.owner, &path, "document")
                 .await
                 .status(),
             StatusCode::NOT_FOUND,
@@ -864,7 +872,7 @@ async fn completed_claimed_route_requires_positive_matching_host_source_provenan
     );
     assert_eq!(
         fixture
-            .read(&fixture.owner, &path, "document")
+            .read_as_tab(&fixture.owner, &path, "document")
             .await
             .status(),
         StatusCode::NOT_FOUND
@@ -872,14 +880,14 @@ async fn completed_claimed_route_requires_positive_matching_host_source_provenan
     fixture.inbound_content(&fixture.owner, source.clone(), "tab", &source);
     assert_eq!(
         fixture
-            .read(&fixture.owner, &path, "document")
+            .read_as_tab(&fixture.owner, &path, "document")
             .await
             .status(),
         StatusCode::OK
     );
     assert_eq!(
         fixture
-            .read(&fixture.sibling, &path, "document")
+            .read_as_tab(&fixture.sibling, &path, "document")
             .await
             .status(),
         StatusCode::NOT_FOUND
@@ -887,7 +895,7 @@ async fn completed_claimed_route_requires_positive_matching_host_source_provenan
     fixture.inbound_content(&fixture.owner, tag.clone(), "tab", &source);
     assert_eq!(
         fixture
-            .read(&fixture.owner, &path, "document")
+            .read_as_tab(&fixture.owner, &path, "document")
             .await
             .status(),
         StatusCode::OK
@@ -895,7 +903,7 @@ async fn completed_claimed_route_requires_positive_matching_host_source_provenan
     fixture.inbound_content(&fixture.owner, format!("\n{tag}\n"), "tab", &source);
     assert_eq!(
         fixture
-            .read(&fixture.owner, &path, "document")
+            .read_as_tab(&fixture.owner, &path, "document")
             .await
             .status(),
         StatusCode::OK
@@ -903,7 +911,7 @@ async fn completed_claimed_route_requires_positive_matching_host_source_provenan
     fixture.user_content(&fixture.owner, tag.clone());
     assert_eq!(
         fixture
-            .read(&fixture.owner, &path, "document")
+            .read_as_tab(&fixture.owner, &path, "document")
             .await
             .status(),
         StatusCode::OK
@@ -911,7 +919,7 @@ async fn completed_claimed_route_requires_positive_matching_host_source_provenan
     fixture.content(&fixture.owner, tag);
     assert_eq!(
         fixture
-            .read(&fixture.owner, &path, "document")
+            .read_as_tab(&fixture.owner, &path, "document")
             .await
             .status(),
         StatusCode::OK
@@ -944,7 +952,6 @@ async fn remote_non_owner_origins_cannot_prepare_read_or_check_previews_while_pe
         },
     );
     let page = fixture.write("remote-view.html", "<main>owner peer page</main>");
-    fixture.reference(&fixture.owner, &page);
 
     let agent_auth = format!(
         "Bearer {}",
@@ -1013,6 +1020,24 @@ async fn remote_non_owner_origins_cannot_prepare_read_or_check_previews_while_pe
         .await;
     assert_eq!(read.status(), StatusCode::OK);
     assert_eq!(json(read).await["data"], "<main>owner peer page</main>");
+    let daemon_auth = format!(
+        "Bearer {}",
+        codeterm_service_core::mesh::crown::sign_request_with_origin(
+            &private,
+            "remote-peer",
+            AuthenticatedOrigin::Mesh,
+        )
+        .unwrap()
+    );
+    let read = fixture
+        .post(
+            &fixture.owner,
+            "read",
+            serde_json::json!({"path": page, "kind": "page"}),
+            Some(&daemon_auth),
+        )
+        .await;
+    assert_eq!(read.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -1048,7 +1073,7 @@ async fn limited_callers_get_one_refusal_and_no_unnamed_own_files() {
     }
     assert_eq!(
         fixture
-            .read(&fixture.owner, &own, "document")
+            .read_as_tab(&fixture.owner, &own, "document")
             .await
             .status(),
         StatusCode::OK

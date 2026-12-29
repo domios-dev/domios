@@ -625,6 +625,7 @@ pub(super) fn create_router_with_preview_admission(
             post(updater_routes::describe_holders),
         )
         .route("/api/update/install", post(updater_routes::install_update))
+        .route("/api/update/job", post(updater_routes::inspect_job))
         .route(
             "/api/update/reserve",
             post(updater_routes::reserve_shutdown),

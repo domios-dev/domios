@@ -4,6 +4,7 @@ import { Window } from "happy-dom";
 import type { ToolEvent } from "@codeterm/chat-core";
 import { DEFAULT_THEME, themeToCSS } from "../../../../src/lib/themeCss";
 import { CodetermActionCard, CodetermActionDetail } from "./CodetermActionCard";
+import { openMessageMenu, closeMessageMenu } from "../messageMenu.testSupport";
 
 const window = new Window({ url: "http://localhost/" });
 for (const [name, value] of Object.entries({ window, document: window.document, navigator: window.navigator, HTMLElement: window.HTMLElement, Element: window.Element, Node: window.Node })) Object.defineProperty(globalThis, name, { configurable: true, value });
@@ -60,10 +61,12 @@ const collapsedTaskHost = await render(
 );
 if (collapsedTaskHost.host.querySelector('[data-testid="toolcard-summary"]')?.textContent !== "Readable task title") throw new Error("task name must be the primary row text");
 if (!collapsedTaskHost.host.textContent?.includes("COD-2212") || !collapsedTaskHost.host.textContent.includes("gpt")) throw new Error("created task row must retain service key and model metadata");
-const collapsedTaskOpener = collapsedTaskHost.host.querySelector<HTMLButtonElement>('[data-testid="codeterm-show-plan"]');
+const collapsedTaskOpener = (await openMessageMenu(collapsedTaskHost.host)).querySelector<HTMLButtonElement>('[data-testid="codeterm-show-plan"]');
 if (collapsedTaskOpener?.textContent !== "Show Task") throw new Error("collapsed task row must expose its accessible opener");
+if (collapsedTaskOpener.getAttribute("role") !== "menuitem") throw new Error("task navigation must participate in menu keyboard navigation");
 await act(async () => collapsedTaskOpener.click());
 if (taskCalls[0]?.join("|") !== `${PLAN}|${TASK}|task`) throw new Error("collapsed opener must open the exact plan task");
+await closeMessageMenu(collapsedTaskHost.host);
 
 const updateCalls: Array<[string, string | undefined, string | undefined]> = [];
 const updatedTaskHost = await render(
@@ -77,10 +80,11 @@ const updatedTaskHost = await render(
 );
 if (updatedTaskHost.host.querySelector('[data-testid="toolcard-summary"]')?.textContent !== "Resolved task title") throw new Error("successful update uses the existing resolver's authoritative task title");
 if (!updatedTaskHost.host.textContent?.includes("COD-2212") || !updatedTaskHost.host.textContent.includes("in_review")) throw new Error("update keeps resolved task key and successful command status as secondary details");
-const updatedTaskOpener = updatedTaskHost.host.querySelector<HTMLButtonElement>('[data-testid="codeterm-show-plan"]');
+const updatedTaskOpener = (await openMessageMenu(updatedTaskHost.host)).querySelector<HTMLButtonElement>('[data-testid="codeterm-show-plan"]');
 if (!updatedTaskOpener) throw new Error("successful update row must expose its exact task opener");
 await act(async () => updatedTaskOpener.click());
 if (updateCalls[0]?.join("|") !== `${PLAN}|${TASK}|task`) throw new Error("successful update opener uses the exact command plan and task ids");
+await closeMessageMenu(updatedTaskHost.host);
 
 const expandedTaskHost = await render(
   <CodetermActionCard
@@ -151,12 +155,17 @@ const successfulSendHost = await render(<CodetermActionCard event={{ ...event('c
 if (successfulSendHost.host.querySelector('[data-testid="toolcard-result"]') || successfulSendHost.host.textContent?.includes("OK (sent)")) throw new Error("successful send result must stay hidden");
 const pendingSendHost = await render(<CodetermActionCard event={{ ...event('codeterm send --tab e3fa0754 "hello"'), result: "OK (pending)" }} expanded onToggle={() => {}} />);
 if (pendingSendHost.host.querySelector('[data-testid="toolcard-result"]') || pendingSendHost.host.textContent?.includes("OK (pending)")) throw new Error("pending send wrapper output must stay hidden");
-if (pendingSendHost.host.querySelector('[data-testid="chat-sent-status"]')?.getAttribute("aria-label") !== "pending") throw new Error("pending send must not render as successful");
+if ((await openMessageMenu(pendingSendHost.host)).querySelector('[data-testid="chat-sent-status"]')?.getAttribute("aria-label") !== "pending") throw new Error("pending send must not render as successful");
+await closeMessageMenu(pendingSendHost.host);
 const contradictorySendHost = await render(<CodetermActionCard event={{ ...event('codeterm send --tab e3fa0754 "hello"'), status: "error", result: 'Exit code: 2\nOK (sent)\nCODETERM_RESOLVED_TEXT="hello"' }} expanded onToggle={() => {}} />);
-if (!contradictorySendHost.host.querySelector('[role="alert"]')?.textContent?.includes("Exit code: 2")) throw new Error("send error evidence must remain visible beside a contradictory success result");
-if (contradictorySendHost.host.querySelector('[data-testid="chat-sent-status"]')?.getAttribute("aria-label") !== "failed") throw new Error("a wrapper error must not be upgraded to delivered");
+const contradictoryMenu = await openMessageMenu(contradictorySendHost.host);
+if (!contradictoryMenu.querySelector('[role="alert"]')?.textContent?.includes("Exit code: 2")) throw new Error("send error evidence must remain one tap away beside a contradictory success result");
+if (contradictoryMenu.querySelector('[data-testid="chat-sent-status"]')?.getAttribute("aria-label") !== "failed") throw new Error("a wrapper error must not be upgraded to delivered");
+await closeMessageMenu(contradictorySendHost.host);
 const failedSendHost = await render(<CodetermActionCard event={{ ...event('codeterm send --tab e3fa0754 "hello"'), status: "error", result: "error: tab not found" }} expanded onToggle={() => {}} />);
-if (!failedSendHost.host.querySelector('[role="alert"]') || !failedSendHost.host.textContent?.includes("tab not found")) throw new Error("failed send reason must remain visible");
+const failedMenu = await openMessageMenu(failedSendHost.host);
+if (!failedMenu.querySelector('[role="alert"]') || !failedMenu.textContent?.includes("tab not found")) throw new Error("failed send reason must remain one tap away");
+await closeMessageMenu(failedSendHost.host);
 const resolvedSendHost = await render(<CodetermActionCard event={{ ...event('codeterm send --tab e3fa0754 "$VAR"'), result: 'OK (sent)\nCODETERM_RESOLVED_TEXT="expanded ***REDACTED*** text"' }} expanded onToggle={() => {}} />);
 if (!resolvedSendHost.host.textContent.includes("expanded REDACTED text")) throw new Error("resolved send must render redacted text");
 if (resolvedSendHost.host.textContent.includes("expanded-secret")) throw new Error("resolved send must not reveal secret text");
@@ -187,8 +196,9 @@ if (unresolvedFocusHost.host.querySelector('[data-testid="codeterm-focus-tab"]')
 const closeHost = await render(<CodetermActionCard event={event("codeterm tab close tab_x99ab")} expanded={false} onToggle={() => {}} resolveTabName={(ref) => (ref === "tab_x99ab" ? "Research board" : undefined)} />);
 if (!buttonByRoleName(closeHost.host, "Show full command")) throw new Error("close tab card missing accessible command toggle button");
 if (!closeHost.host.textContent?.includes("tab close") || !closeHost.host.textContent.includes("Research board (tab_x99ab)")) throw new Error("close tab summary must include resolved label and id");
-const closeStatus = closeHost.host.querySelector<HTMLSpanElement>('[data-testid="toolcard-status"]');
+const closeStatus = (await openMessageMenu(closeHost.host)).querySelector<HTMLSpanElement>('[data-testid="toolcard-status"]');
 if (closeStatus?.getAttribute("aria-label") !== "success") throw new Error("close tab success event must render success icon");
+await closeMessageMenu(closeHost.host);
 
 const closeHostA = await render(<CodetermActionCard event={event("codeterm tab close tab_a12b")} expanded={false} onToggle={() => {}} resolveTabName={() => "Shared title"} />);
 const closeHostB = await render(<CodetermActionCard event={event("codeterm tab close tab_c34d")} expanded={false} onToggle={() => {}} resolveTabName={() => "Shared title"} />);

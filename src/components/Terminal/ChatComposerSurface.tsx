@@ -7,11 +7,16 @@ import { LockedComposer } from "../billing/LockedComposer";
 import { lockedView, type LockedView } from "../billing/freeLimitModel";
 import { ComposerDock } from "./ComposerDock";
 import { ComposerQueueTray } from "./ComposerQueueTray";
+import { ChatStatusContent } from "./ChatStatusScope";
+import { ChatStatusStrip } from "./ChatStatusStrip";
+import { ComposerSignInSurface, useComposerSignInOverlay } from "./ComposerSignInSurface";
 
-/** `above` is the status tab: it rides on the bubble's top edge, over the transcript, never between the plan header and the input. */
-export function ChatComposerSurface({ view, children, above, providerId, tabId, tab, turnInProgress, active = true, lock = lockedView("agent.tabs", tab), limitUntil, queueEditable = false }: { view: ChatBodyView; children: ReactNode; above?: ReactNode; providerId?: string; tabId?: string; tab?: Pick<Tab, "role_profile" | "locked" | "neighbor_authority"> | null; turnInProgress?: boolean; active?: boolean; lock?: LockedView; limitUntil?: number; queueEditable?: boolean }) {
-  if (isConciergeTab(tab)) return <div data-composer-height-surface className="shrink-0"><div role="group" aria-label="Concierge management" className="ct-chat-bottom-bar shrink-0">{above}{children}</div></div>;
-  if (isReadOnlyTab(tab)) return <div data-composer-height-surface className="shrink-0"><div className="ct-chat-bottom-bar shrink-0">{above}
+export function ChatComposerSurface({ view, children, above, signInOverlay, providerId, tabId, tab, turnInProgress, active = true, lock = lockedView("agent.tabs", tab), limitUntil, queueEditable = false }: { view: ChatBodyView; children: ReactNode; above?: ReactNode; signInOverlay?: ReactNode; providerId?: string; tabId?: string; tab?: Pick<Tab, "role_profile" | "locked" | "neighbor_authority"> | null; turnInProgress?: boolean; active?: boolean; lock?: LockedView; limitUntil?: number; queueEditable?: boolean }) {
+  const runtimeSignInOverlay = useComposerSignInOverlay();
+  const overlay = signInOverlay ?? runtimeSignInOverlay;
+  if (isConciergeTab(tab)) return <div data-composer-height-surface className="shrink-0"><div role="group" aria-label="Concierge management" className="ct-chat-bottom-bar shrink-0"><ChatStatusStrip tabId={tabId} />{above && <ChatStatusContent>{above}</ChatStatusContent>}<ComposerSignInSurface overlay={overlay}>{children}</ComposerSignInSurface></div></div>;
+  if (isReadOnlyTab(tab)) return <div data-composer-height-surface className="shrink-0"><div className="ct-chat-bottom-bar shrink-0"><ChatStatusStrip tabId={tabId} />{above && <ChatStatusContent>{above}</ChatStatusContent>}
+    <ComposerSignInSurface overlay={overlay}>
     <ComposerDock mode="floating">
       <div role="status" className="ct-composer-card">
         <div className="ct-composer-row flex items-center justify-center px-3.5 text-center font-[family-name:var(--ct-font-ui)] text-[length:var(--ct-capsule-font-size)] leading-[var(--ct-capsule-line-height)] text-[var(--ct-muted-fg)]">
@@ -19,11 +24,12 @@ export function ChatComposerSurface({ view, children, above, providerId, tabId, 
         </div>
       </div>
     </ComposerDock>
+    </ComposerSignInSurface>
   </div></div>;
   if (lock.locked) return <LockedComposer view={lock} />;
   return composerVisible(view) ? <div data-composer-height-surface className="shrink-0">
-    {providerId && <div className="ct-provider-update-slot"><ProviderUpdateBubble providerId={providerId} callerTabId={tabId} turnInProgress={turnInProgress} singleInstance active={active} offerInHeader /></div>}
+    {providerId && <ProviderUpdateBubble providerId={providerId} callerTabId={tabId} turnInProgress={turnInProgress} singleInstance active={active} />}
     {tabId && limitUntil != null && <ComposerQueueTray tabId={tabId} items={[]} editable={queueEditable && active} limitUntil={limitUntil} />}
-    <div role="group" aria-label="Message composer" className="ct-chat-bottom-bar">{above}{children}</div>
+    <div role="group" aria-label="Message composer" className="ct-chat-bottom-bar"><ChatStatusStrip tabId={tabId} />{above && <ChatStatusContent>{above}</ChatStatusContent>}<ComposerSignInSurface overlay={overlay}>{children}</ComposerSignInSurface></div>
   </div> : null;
 }

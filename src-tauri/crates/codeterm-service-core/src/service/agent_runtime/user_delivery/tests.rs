@@ -534,7 +534,7 @@ fn stage_timeline_separates_initial_readiness_hold_write_ack_evidence_and_provid
     });
 
     let mut send_id = String::new();
-    let events = crate::flow_trace::test_capture::capture(|| {
+    let events = crate::flow_trace::test_capture::capture_tab(&tab, || {
         let record = admit_plain(svc, &tab, payload);
         send_id = record.send_id.clone();
 

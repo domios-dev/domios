@@ -18,8 +18,8 @@ pub const SESSION_CHANGED: &str = "Preview session changed";
 pub(crate) fn agent_pad_root(svc: &super::ServiceContext, tab_id: &str) -> Option<PathBuf> {
     svc.mux.read().get_tab(tab_id)?;
     let pad = super::agent_pad::AgentPad::open(&svc.agent_pad_data_dir, tab_id).ok()?;
-    let root = pad.path().canonicalize().ok()?;
-    let pads = pad.path().parent()?.canonicalize().ok()?;
+    let root = html_preview::resolve_local_root(pad.path()).ok()?;
+    let pads = html_preview::resolve_local_root(pad.path().parent()?).ok()?;
     (root.parent() == Some(pads.as_path()) && root.file_name()?.to_str()? == tab_id).then_some(root)
 }
 
@@ -44,7 +44,7 @@ fn tab_authority(svc: &super::ServiceContext, tab_id: &str) -> Result<TabAuthori
     })
 }
 
-/// Whether the viewer may open the tab's own pad and workspace files without a chat reference.
+/// Read authority derived from the authenticated caller.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OwnFiles {
     /// The owner's own client.
@@ -76,6 +76,11 @@ fn viewer_policy(
     configured: &[String],
     paths: &[String],
 ) -> Result<PreviewPolicy, String> {
+    if own_files == OwnFiles::Open {
+        tab_authority(svc, tab_id)?;
+        return artifact_policy(svc, Some(tab_id), Default::default(), configured)
+            .map(PreviewPolicy::with_owner_files);
+    }
     if own_files != OwnFiles::ReferencedOnly {
         let authority = tab_authority(svc, tab_id)?;
         let policy =
@@ -215,8 +220,9 @@ pub fn read(
 ) -> Result<LocalPreviewFile, String> {
     let paths = [path.to_owned()];
     // Whether the chat names the file decides here, so the reference index is needed.
-    let needs_reference =
-        kind == "document" && html_preview::is_text_media(std::path::Path::new(path));
+    let needs_reference = own_files != OwnFiles::Open
+        && kind == "document"
+        && html_preview::is_text_media(std::path::Path::new(path));
     let policy = if needs_reference {
         tab_policy(svc, tab_id, own_files, configured, &paths)
     } else {
@@ -258,6 +264,9 @@ fn canvas_policy(
     configured: &[String],
     canvas: &str,
 ) -> Result<PreviewPolicy, String> {
+    if own_files == OwnFiles::Open {
+        return viewer_policy(svc, tab_id, own_files, configured, &[canvas.to_owned()]);
+    }
     tab_policy(svc, tab_id, own_files, configured, &[canvas.to_owned()]).and_then(|policy| {
         let board = policy.location(canvas);
         let file = read_local_preview_file_guarded(&board, "canvas", |path, canonical| {

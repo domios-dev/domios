@@ -122,7 +122,7 @@ it.each([
   ["preview_too_large", "Preview exceeds 10485760 bytes", /too large.*10 MB/],
   ["preview_too_large", "Preview exceeds 100000000 pixels", /too large.*100 megapixels/],
   ["preview_unshared", "Preview unavailable", /No message here grants this file/],
-  ["preview_bad_path", "Preview unavailable", /not a plain path/],
+  ["preview_bad_path", "Preview unavailable", /network and device paths are not allowed/],
   ["preview_private", "Preview unavailable", /private/],
   ["preview_unsupported", "Preview unavailable", /format/],
 ])("explains %s in plain words", (code, message, expected) => {
@@ -203,15 +203,27 @@ it.each(["audio", "video"])("renews broken %s only once, even when its header lo
   let leases = 0;
   serve(path => Response.json(path.endsWith("/media/lease") ? { lease: `lease-${leases += 1}` } : {}));
   await show(`<ds-${kind} src="C:/pad/broken.${kind === "audio" ? "mp3" : "mp4"}" />`);
-  for (let failure = 0; failure < 3; failure += 1) {
+  let lastPlayer: Element | null = null;
+  for (let failure = 0; failure < 2; failure += 1) {
+    lastPlayer = host.querySelector(kind)!;
+    expect(lastPlayer).not.toBeNull();
     await act(async () => {
-      host.querySelector(kind)!.dispatchEvent(new Event("loadedmetadata"));
-      host.querySelector(kind)!.dispatchEvent(new Event("error"));
+      lastPlayer!.dispatchEvent(new Event("loadedmetadata"));
+      lastPlayer!.dispatchEvent(new Event("error"));
     });
     await act(settleDaemon);
   }
+  await act(async () => {
+    lastPlayer!.dispatchEvent(new Event("loadedmetadata"));
+    lastPlayer!.dispatchEvent(new Event("error"));
+  });
+  await act(settleDaemon);
   expect(leases).toBe(2);
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("playback failed");
+  if (kind === "video") {
+    expect(host.querySelector("video")).toBeNull();
+    expect(host.querySelector('button[aria-label="Retry loading media"]')).not.toBeNull();
+  }
 });
 
 it("shows Retry when a comparison image cannot be decoded", async () => {

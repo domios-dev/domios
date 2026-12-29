@@ -3,6 +3,20 @@
 
 use std::path::{Path, PathBuf};
 
+use codeterm_types::native_update::apply::MAC_APPLICATIONS_REFUSAL;
+
+fn target_write_error(os: &str, dir: &Path, reason: String) -> String {
+    log::warn!(
+        "[updater] install target not writable: {}: {reason}",
+        dir.display()
+    );
+    if os == "macos" && dir == Path::new("/Applications") {
+        MAC_APPLICATIONS_REFUSAL.into()
+    } else {
+        reason
+    }
+}
+
 /// Real probe for the plugin (in-place) install path: verified payload present
 /// and signature-checked, staging dir writable with extraction headroom, real
 /// macOS/Linux install target writable with room, and relaunch binary + env
@@ -26,7 +40,8 @@ pub fn plugin_install_viability(
     let target_check = relaunch_ready.as_ref().ok().and_then(|binary| {
         install_target_dir_for_platform(std::env::consts::OS, binary, appimage_env.as_deref()).map(
             |dir| {
-                let writable = probe_writable(&dir);
+                let writable = probe_writable(&dir)
+                    .map_err(|reason| target_write_error(std::env::consts::OS, &dir, reason));
                 let free = codeterm_util::fs_space::available_bytes(&dir)
                     .map_err(|e| format!("{}: {e}", dir.display()));
                 (writable, free)
@@ -102,7 +117,13 @@ pub(crate) fn evaluate_viability(
         ));
     }
     if let Some((target_writable, target_free_bytes)) = install_target {
-        target_writable.map_err(|e| format!("viability: install target not writable: {e}"))?;
+        target_writable.map_err(|e| {
+            if e == MAC_APPLICATIONS_REFUSAL {
+                e
+            } else {
+                format!("viability: install target not writable: {e}")
+            }
+        })?;
         let target_available = target_free_bytes
             .map_err(|e| format!("viability: install target free space check failed: {e}"))?;
         if target_available < required {
@@ -122,151 +143,4 @@ fn probe_writable(dir: &Path) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn empty_payload_is_never_viable() {
-        let err = evaluate_viability(0, Ok(()), Ok(PathBuf::from("/x")), Ok(()), Ok(1024), None)
-            .unwrap_err();
-        assert!(err.contains("payload is empty"));
-    }
-
-    #[test]
-    fn unverified_payload_aborts_before_teardown() {
-        let err = evaluate_viability(
-            10,
-            Err("signature mismatch".to_string()),
-            Ok(PathBuf::from("/x/codeterm")),
-            Ok(()),
-            Ok(1024),
-            None,
-        )
-        .unwrap_err();
-        assert!(err.contains("installer payload verification failed"));
-        assert!(err.contains("signature mismatch"));
-    }
-
-    #[test]
-    fn unresolved_relaunch_path_aborts_before_teardown() {
-        let err = evaluate_viability(
-            10,
-            Ok(()),
-            Err("no current exe".to_string()),
-            Ok(()),
-            Ok(1024),
-            None,
-        )
-        .unwrap_err();
-        assert!(err.contains("relaunch path unresolved"));
-        assert!(err.contains("no current exe"));
-    }
-
-    #[test]
-    fn unwritable_staging_dir_aborts_before_teardown() {
-        let err = evaluate_viability(
-            10,
-            Ok(()),
-            Ok(PathBuf::from("/x/codeterm")),
-            Err("Permission denied".to_string()),
-            Ok(1024),
-            None,
-        )
-        .unwrap_err();
-        assert!(err.contains("staging dir not writable"));
-        assert!(err.contains("Permission denied"));
-    }
-
-    #[test]
-    fn insufficient_staging_space_aborts_before_teardown() {
-        let err = evaluate_viability(
-            1024,
-            Ok(()),
-            Ok(PathBuf::from("/x/codeterm")),
-            Ok(()),
-            Ok(1500),
-            None,
-        )
-        .unwrap_err();
-        assert!(err.contains("insufficient space in staging dir"));
-        assert!(err.contains("2048"));
-        assert!(err.contains("1500"));
-    }
-
-    #[test]
-    fn unwritable_or_full_install_target_aborts_before_teardown() {
-        let err = evaluate_viability(
-            100,
-            Ok(()),
-            Ok(PathBuf::from(
-                "/Applications/Domios.app/Contents/MacOS/Domios",
-            )),
-            Ok(()),
-            Ok(1024),
-            Some((Err("read-only volume".into()), Ok(1024))),
-        )
-        .unwrap_err();
-        assert!(err.contains("install target not writable"));
-        assert!(err.contains("read-only volume"));
-
-        let full = evaluate_viability(
-            100,
-            Ok(()),
-            Ok(PathBuf::from(
-                "/Applications/Domios.app/Contents/MacOS/Domios",
-            )),
-            Ok(()),
-            Ok(1024),
-            Some((Ok(()), Ok(150))),
-        )
-        .unwrap_err();
-        assert!(full.contains("insufficient space in install target"));
-        assert!(full.contains("200"));
-        assert!(full.contains("150"));
-    }
-
-    #[test]
-    fn platform_install_target_resolution_covers_macos_linux_and_windows() {
-        assert_eq!(
-            install_target_dir_for_platform(
-                "macos",
-                Path::new("/Applications/Domios.app/Contents/MacOS/Domios"),
-                None,
-            ),
-            Some(PathBuf::from("/Applications"))
-        );
-        assert_eq!(
-            install_target_dir_for_platform(
-                "linux",
-                Path::new("/tmp/.mount_Domios/usr/bin/domios"),
-                Some(Path::new("/home/user/Applications/Domios.AppImage")),
-            ),
-            Some(PathBuf::from("/home/user/Applications"))
-        );
-        assert_eq!(
-            install_target_dir_for_platform("linux", Path::new("/usr/bin/domios"), None),
-            None
-        );
-        assert_eq!(
-            install_target_dir_for_platform(
-                "windows",
-                Path::new("C:\\Program Files\\Domios\\Domios.exe"),
-                None,
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn all_inputs_ok_is_viable() {
-        assert!(evaluate_viability(
-            10,
-            Ok(()),
-            Ok(PathBuf::from("/x/codeterm")),
-            Ok(()),
-            Ok(1024),
-            Some((Ok(()), Ok(1024))),
-        )
-        .is_ok());
-    }
-}
+mod tests;

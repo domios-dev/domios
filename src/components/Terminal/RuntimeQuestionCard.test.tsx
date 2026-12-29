@@ -34,7 +34,14 @@ it("uses the existing question control and sends the native answer once through 
       tabId: "owned", itemId: "item", answers: [{ questionId: "q", values: ["native-a"] }],
     });
     expect(receipt).toHaveBeenCalledExactlyOnceWith(status);
-    expect(host.querySelectorAll("button:not(:disabled)")).toHaveLength(0);
+    expect(host.querySelector('[data-testid="interactive-question"]')?.textContent).toContain("Fixture question");
+    expect(host.querySelector('[data-testid="interactive-question"]')?.textContent).toContain("Display A");
+    expect(host.querySelector('[role="group"][aria-label="Options"]')).toBeNull();
+    expect(host.contains(option)).toBe(false);
+    expect(host.contains(submit)).toBe(false);
+    const deliveryDisclosure = host.querySelector<HTMLButtonElement>('button[aria-label="Sending"][aria-haspopup="dialog"]');
+    expect(deliveryDisclosure).not.toBeNull();
+    expect([...host.querySelectorAll('button:not(:disabled)')]).toEqual([deliveryDisclosure]);
     await act(async () => root.render(<RuntimeQuestionCard tabId="owned" item={{ ...item, resolved: { answers: [], sendId: "receipt", status } }} onReceipt={receipt} />));
     expect(bridge.invoke).toHaveBeenCalledTimes(1);
   } finally { await act(async () => root.unmount()); }

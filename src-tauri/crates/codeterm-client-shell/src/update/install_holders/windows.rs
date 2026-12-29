@@ -125,11 +125,13 @@ fn holds_registered_file(info: &RM_PROCESS_INFO, files: &[PathBuf]) -> Result<bo
 
 struct PinnedHolder {
     holder: Holder,
+    identity: Option<codeterm_update::holders::HolderProcess>,
     handle: Option<Handle>,
     disposition: HolderDisposition,
 }
 
 pub(super) struct OwnedServerHolders {
+    pub(super) jobs: Vec<codeterm_update::holders::HolderJobQuery>,
     holders: Vec<PinnedHolder>,
     tree: OwnedProcessTree,
 }
@@ -183,25 +185,41 @@ pub(super) fn holder_processes() -> Result<Vec<codeterm_update::holders::HolderP
 pub(super) fn preflight_with_tabs(
     server: crate::application_host::AttachedServerIdentity,
     tabs: &[codeterm_update::holders::HolderTab],
+    membership: &super::membership::Port,
 ) -> Result<OwnedServerHolders, String> {
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let root = executable.parent().ok_or("install directory unresolved")?;
-    inspect_directory_with_server(root, false, Some(&server), tabs, FOREIGN_RELEASE_DEADLINE)
+    inspect_directory_with_server(
+        root,
+        false,
+        Some(&server),
+        tabs,
+        FOREIGN_RELEASE_DEADLINE,
+        Some(membership),
+    )
+    .map_err(|reason| {
+        log::warn!("[updater] preflight refused: {reason}");
+        if reason.starts_with("Update paused: the tab") {
+            return reason;
+        }
+        tabs.first()
+            .map(codeterm_update::holders::changed_tab)
+            .unwrap_or(reason)
+    })
 }
 
-pub(super) fn release_with_tabs(
-    tabs: &[codeterm_update::holders::HolderTab],
-) -> Result<(), String> {
+pub(super) fn release_after_stop() -> Result<(), String> {
     let executable =
         std::fs::canonicalize(std::env::current_exe().map_err(|error| error.to_string())?)
             .map_err(|error| error.to_string())?;
     let root = executable.parent().ok_or("install directory unresolved")?;
-    inspect_directory_with_server(root, true, None, tabs, FOREIGN_RELEASE_DEADLINE).map(|_| ())
+    inspect_directory_with_server(root, true, None, &[], FOREIGN_RELEASE_DEADLINE, None).map(|_| ())
 }
 
 #[cfg(test)]
 fn inspect_directory(root: &Path, release: bool) -> Result<(), String> {
-    inspect_directory_with_server(root, release, None, &[], std::time::Duration::ZERO).map(|_| ())
+    inspect_directory_with_server(root, release, None, &[], std::time::Duration::ZERO, None)
+        .map(|_| ())
 }
 
 fn inspect_directory_with_server(
@@ -210,6 +228,7 @@ fn inspect_directory_with_server(
     server: Option<&crate::application_host::AttachedServerIdentity>,
     tabs: &[codeterm_update::holders::HolderTab],
     foreign_grace: std::time::Duration,
+    membership: Option<&super::membership::Port>,
 ) -> Result<OwnedServerHolders, String> {
     let files = collect_install_binaries(root)?;
     let mut clis = files
@@ -239,14 +258,31 @@ fn inspect_directory_with_server(
     let foreign_deadline = std::time::Instant::now() + foreign_grace;
     let deadline = foreign_deadline + std::time::Duration::from_secs(30);
     loop {
-        let (owned, owned_server) = await_foreign_release(
+        let (owned, owned_server, jobs) = await_foreign_release(
             || {
                 let session = Session::register(&files)?;
+                let discovered = session.holders()?;
+                let subjects = discovered
+                    .iter()
+                    .map(|info| codeterm_update::holders::HolderProcess {
+                        pid: info.Process.dwProcessId,
+                        created: (u64::from(info.Process.ProcessStartTime.dwHighDateTime) << 32)
+                            | u64::from(info.Process.ProcessStartTime.dwLowDateTime),
+                    })
+                    .collect::<Vec<_>>();
+                let jobs = match membership {
+                    Some(port) => {
+                        codeterm_update::holders::query_scan_jobs(tabs, &subjects, |query| {
+                            port.ask(query)
+                        })?
+                    }
+                    None => Vec::new(),
+                };
                 let processes = process_table().map_err(|error| error.to_string())?;
                 let mut foreign = Vec::new();
                 let mut owned = Vec::new();
                 let mut owned_server = Vec::new();
-                for info in session.holders()? {
+                for info in discovered {
                     let created = ((info.Process.ProcessStartTime.dwHighDateTime as u64) << 32)
                         | info.Process.ProcessStartTime.dwLowDateTime as u64;
                     if super::model::is_attached_server(server, info.Process.dwProcessId, created)
@@ -258,9 +294,12 @@ fn inspect_directory_with_server(
                     let Some(mut holder) = pin_holder(&info, &processes, &clis, &helpers)? else {
                         continue;
                     };
-                    if let Some(tab) = tabs.iter().find(|tab| {
-                        tab.process.pid == holder.holder.pid && tab.process.created == created
-                    }) {
+                    if let Some(tab) = holder
+                        .identity
+                        .as_ref()
+                        .and_then(|identity| codeterm_update::holders::job_owner(&jobs, identity))
+                        .and_then(|id| tabs.iter().find(|tab| tab.tab_id == id))
+                    {
                         holder.holder.owned_tab = Some(format!(
                             "{} in {}: {}",
                             tab.title, tab.workspace, tab.command
@@ -292,7 +331,7 @@ fn inspect_directory_with_server(
                     }
                 }
                 Ok(if foreign.is_empty() {
-                    HolderScan::Clear((owned, owned_server))
+                    HolderScan::Clear((owned, owned_server, jobs))
                 } else {
                     HolderScan::Foreign(foreign)
                 })
@@ -316,6 +355,7 @@ fn inspect_directory_with_server(
                 None => OwnedProcessTree::default(),
             };
             return Ok(OwnedServerHolders {
+                jobs,
                 holders: owned_server,
                 tree,
             });
@@ -400,6 +440,7 @@ fn pin_holder(
         }
         return Ok(Some(PinnedHolder {
             holder,
+            identity: None,
             handle: None,
             disposition: HolderDisposition::Foreign,
         }));
@@ -415,6 +456,7 @@ fn pin_holder(
     if unsafe { GetProcessTimes(raw, &mut creation, &mut exit, &mut kernel, &mut user) } == 0 {
         return Ok(Some(PinnedHolder {
             holder,
+            identity: None,
             handle: Some(handle),
             disposition: HolderDisposition::Foreign,
         }));
@@ -438,6 +480,10 @@ fn pin_holder(
     let disposition = classify_holder(&holder, std::process::id(), clis, helpers);
     Ok(Some(PinnedHolder {
         holder,
+        identity: Some(codeterm_update::holders::HolderProcess {
+            pid,
+            created: (u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime),
+        }),
         handle: Some(handle),
         disposition,
     }))

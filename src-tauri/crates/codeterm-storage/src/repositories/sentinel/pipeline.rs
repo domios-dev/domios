@@ -59,7 +59,11 @@ fn append(
     cx.write(
         "DELETE FROM blueprint_step_journal WHERE blueprint_id = ?1 AND run_id NOT IN \
          (SELECT run_id FROM blueprint_step_journal WHERE blueprint_id = ?1 \
-          GROUP BY run_id ORDER BY MAX(entry_id) DESC LIMIT ?2)",
+          GROUP BY run_id ORDER BY MAX(entry_id) DESC LIMIT ?2) \
+          AND run_id NOT IN (SELECT run_id FROM blueprint_step_journal WHERE blueprint_id = ?1 \
+          AND step_name = '$result' AND state = 'done' AND outcome = 'handler_result' \
+          AND json_type(evidence_json, '$.source_lifecycle') = 'object' \
+          ORDER BY entry_id DESC LIMIT 1)",
         params![id, RETAIN_RUNS],
     )?;
     Ok(())

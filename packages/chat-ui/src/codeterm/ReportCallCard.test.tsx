@@ -19,7 +19,7 @@ try {
   await act(async () => root.render(<ToolCallBubble event={report} expanded={false} onToggle={() => {}} />));
   let card = host.querySelector<HTMLElement>('[data-testid="chat-report-call"]')!;
   assert.ok(card, "the command path uses the communication row without requiring a receipt");
-  assert.match(card.querySelector("summary")!.textContent!, /parent.*report/);
+  assert.equal(card.querySelector("summary")!.textContent!.trim(), "parent", "an unresolved report keeps its recipient without inventing body text");
   assert.equal(card.querySelector("summary")?.textContent?.includes("result.md"), false, "a pad path is not a report preview");
   assert.equal(card.querySelector("summary")?.textContent?.includes("Message"), false, "unknown report text has no invented preview");
   assert.equal(card.querySelector('summary [role="status"]'), null, "success has no check/status badge");
@@ -41,7 +41,15 @@ try {
   await act(async () => host.querySelector<HTMLElement>('[data-member-id="failed-report"] button')!.click());
   assert.equal(host.querySelectorAll('[data-testid="chat-report-call"]').length, 1, "a report member has one quiet row inside the existing command run");
   card = host.querySelector<HTMLElement>('[data-testid="chat-report-call"]')!;
-  assert.ok(card.querySelector('details[data-chat-disclosure][open]'));
+  assert.equal(card.querySelector('details[data-chat-disclosure][open]'), null, "a failed report member arrives closed");
+  assert.ok(card.querySelector('summary [data-state="failed"]'), "the closed row keeps a visible failure marker");
+  const marker = card.querySelector<HTMLButtonElement>('summary button[aria-haspopup="menu"]')!;
+  assert.ok(marker.getAttribute("aria-label")?.includes("Needs attention"), "the failure marker has an accessible name");
+  await act(async () => marker.click());
+  assert.ok(document.querySelector('[role="note"]')?.textContent?.includes("Opaque refusal zeta-83"), "one tap reveals the refusal without opening the report");
+  assert.equal(card.querySelector('summary[aria-expanded]')?.getAttribute("aria-expanded"), "false");
+  await act(async () => marker.click());
+  await act(async () => card.querySelector<HTMLElement>('summary[aria-expanded="false"]')!.click());
   assert.equal(card.querySelector('[role="alert"]')?.textContent, "Opaque refusal zeta-83");
 } finally {
   await act(async () => root.unmount());

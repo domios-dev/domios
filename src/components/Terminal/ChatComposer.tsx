@@ -61,7 +61,7 @@ import { classifyAttachmentPaths } from "./composerFiles";
 import { ComposerMentions, type ComposerMentionsHandle } from "./ComposerMentions";
 import { useDsTasksExpander } from "./dsTasks/useDsTasksExpander";
 import { ReplyQuote } from "@codeterm/chat-ui";
-import { inlineReplyText, replyMarker, type ComposerReply } from "./composerReply";
+import { inlineReplyText, replyMarker, replyNeedsInline, type ComposerReply } from "./composerReply";
 import { useComposerReply } from "./useComposerReply";
 import { useStartupSend } from "./useStartupSend";
 import { isTranscriptionFailure, TranscriberSetupAction } from "./voice/TranscriberSetupAction";
@@ -283,7 +283,7 @@ function ChatComposerImpl({
     showComposerError(message, access);
   }, [showComposerError]);
   const muxStore = useMuxStateStore();
-  const keepReplyInline = Boolean(tabProvider && provider?.attachments && !provider.attachments.filePaths && provider.attachments.inlineText);
+  const keepReplyInline = Boolean(tabProvider && replyNeedsInline(provider?.attachments));
   const capsules = useComposerCapsules({ tabId, textareaRef, sinkRef: inlineAttachmentSink, onError: flagComposerError,
     keepTextInline: Boolean(tabProvider && !provider?.attachments?.filePaths), focusAttachments: !transcriptOwner });
   const paste = useComposerPaste({ draft: input, registryRef: capsules.registryRef, pasteFiles: handlePasteEvent,

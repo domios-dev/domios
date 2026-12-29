@@ -3,7 +3,7 @@ import { BoundedMessageContent } from "../BoundedMessageContent";
 import { aggregateCommandBatch, t, tp, type ShellScript, type ToolEvent } from "@codeterm/chat-core";
 import { ChatCardMenu } from "../ChatCardMenu";
 import { SquareTerminal } from "lucide-react";
-import { CardChevron } from "../CompactCard";
+import { ToolHeadingCount, ToolHeadingTime, toolMessageMarker } from "./ToolHeading";
 import { useId, useState, type ReactElement } from "react";
 import { usePersistedRowUiState } from "../chatRowUiState";
 import { SyntaxHighlighter } from "../syntaxHighlighter";
@@ -14,7 +14,7 @@ import { SYNTAX_HIGHLIGHT_ROOT_CLASS, themeAwarePrismStyle } from "../syntaxThem
 import { ToolOutputContent } from "../ToolOutputContent";
 import { CodetermActionDetail, type CodetermNavigationProps } from "./CodetermActionCard";
 import { COMMAND_TREE_CAP, CommandTree, commandCallKey, openSegmentOf, rememberOpenSegment } from "./CommandTree";
-import { StatusGlyph, statusName } from "./ToolActivityStream";
+import { statusName } from "./ToolActivityStream";
 import { effectiveToolStatus, hasLiveProgressFact, ToolOutcomeFacts } from "./ToolOutcomeFacts";
 import { ToolCallProgress } from "./ToolCallProgress";
 import { shellFileOperationPreview } from "./ShellFileOperations";
@@ -152,16 +152,16 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
   const summaryEvent = members ? aggregateCommandBatch(members, event) : event;
   const status = effectiveToolStatus(summaryEvent);
   const live = (members ?? [summaryEvent]).some(isLiveToolEvent);
+  const failed = (members ?? [summaryEvent]).some(member => effectiveToolStatus(member) === "error");
   const groupDescription = members ? groupLevelDescription(event, members) : undefined;
   const count = members ? members.length : rows.length;
   const countLabel = tp("{count} command", "{count} commands", count);
   const title = isCommandBatch
     ? (groupDescription || countLabel)
     : (summaryEvent.description || commandGroupSummary(rows));
-  const showSeparateCount = !isCommandBatch || Boolean(groupDescription);
 
   return (
-    <ExpandableReader label={title} openerPlacement="header" ownsMenu>{(fullscreen, opener, _openReader, readerItems) => (
+    <ExpandableReader label={title} openerPlacement="header" ownsMenu>{(fullscreen, _opener, _openReader, readerItems) => (
     <section
 
       data-testid="chat-command-group"
@@ -169,42 +169,24 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
       data-live={live || undefined}
       data-expanded={expanded || fullscreen}
       aria-label={isCommandBatch ? (groupDescription ? `${groupDescription}, ${countLabel}` : countLabel) : t("Command, {countLabel}", { countLabel })}
-      className="ct-card ct-command-inline ct-command-group mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md"
+      className="ct-card ct-tool-heading-card ct-command-inline ct-command-group mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md"
     >
-      <div className="ct-reader-row ct-command-inline__head flex w-full min-w-0 items-center gap-2 text-xs">
-      <button
-        type="button"
-        data-testid="chat-command-group-toggle"
-        aria-expanded={expanded || fullscreen}
-        aria-controls={regionId}
-        aria-label={expanded ? t("Hide commands in {title}", { title }) : t("Show commands in {title}", { title })}
-        onClick={() => onToggle(!expanded)}
-        className="flex min-w-0 flex-1 items-center gap-2 text-left"
-      >
-        <SquareTerminal aria-hidden size={16} className="shrink-0" style={{ color: "var(--ct-muted-fg)" }} />
-        <span data-testid="chat-command-group-title" title={title} className={`min-w-0 flex-1 truncate text-[12px]${!isCommandBatch && !summaryEvent.description ? " font-mono" : ""}`} style={{ color: "var(--ct-fg)" }}>
-          {title}
-        </span>
-        {members ? <CommandBatchOutcomeFacts event={summaryEvent} members={members} /> : <ToolOutcomeFacts event={summaryEvent} />}
-        {!expanded && !fullscreen && <LiveLine event={summaryEvent} testId="chat-live-command-output" />}
-        {showSeparateCount && (
-          <span data-testid="chat-command-group-count" className="shrink-0 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{countLabel}</span>
-        )}
-      </button>
-      {opener}
-      <span className="ct-tool-status-slot">
-      <span data-testid="chat-command-group-status" role="status" aria-label={statusName(status)} className={status === "success" ? "sr-only" : "ct-tool-status-icon flex items-center justify-center"}>
-        <StatusGlyph status={status} />
-      </span>
-      <ChatCardMenu label={t("Actions for {title}", { title })} items={[...readerItems, {
-        label: t("Details"), kind: "details", icon: <SquareTerminal size={14} aria-hidden />, checked: technicalOpen,
-        onSelect: () => setTechnicalOpen(value => !value),
-      }]} joinRow />
-      </span>
-      <CardChevron expanded={expanded} label={expanded ? t("Collapse command group") : t("Expand command group")} onToggle={() => onToggle(!expanded)} />
+      <div className="ct-command-inline__head ct-tool-heading">
+        <button type="button" className="ct-tool-heading__subject" data-testid="chat-command-group-toggle"
+          aria-expanded={expanded || fullscreen} aria-controls={regionId}
+          aria-label={expanded ? t("Hide commands in {title}", { title }) : t("Show commands in {title}", { title })}
+          onClick={() => onToggle(!expanded)}>
+          <SquareTerminal aria-hidden size={16} style={{ color: "var(--ct-muted-fg)" }} />
+          <span data-testid="chat-command-group-title" title={title} className={`ct-tool-heading__name${!isCommandBatch && !summaryEvent.description ? " font-mono" : ""}`}>{title}</span>
+        </button>
+        <ToolHeadingTime event={summaryEvent} />
+        <ToolHeadingCount label={countLabel}><span data-testid="chat-command-group-count">{count}</span></ToolHeadingCount>
+        <span className="ct-tool-heading__menu"><ChatCardMenu joinRow fallback label={t("Actions for {title}", { title })}
+          marker={{ ...toolMessageMarker(summaryEvent, <><span data-testid="chat-command-group-status" role="status" aria-label={statusName(status)}>{statusName(status)}</span>{members ? <CommandBatchOutcomeFacts event={summaryEvent} members={members} /> : null}<div>{countLabel}</div>{!expanded && !fullscreen && <LiveLine event={summaryEvent} testId="chat-live-command-output" />}</>, !expanded && !fullscreen), state: failed ? "failed" : status === "success" ? undefined : status === "pending" ? "waiting" : "uncertain" }}
+          items={[...readerItems, { label: t("Details"), kind: "details", icon: <SquareTerminal size={14} aria-hidden />, checked: technicalOpen, onSelect: () => setTechnicalOpen(value => !value) }]} /></span>
       </div>
       {shellFileOperationPreview(summaryEvent)}
-      <div className="pb-1 pr-2">
+      <div className="pb-1" role="region" aria-label={t("Tool details")}>
         {(expanded || fullscreen) && <ToolOutcomeFacts event={summaryEvent} details />}
         <CommandGroupDetail event={summaryEvent} rows={rows} expanded={expanded || fullscreen} onExpand={() => onToggle(true)} {...navigation} />
       </div>

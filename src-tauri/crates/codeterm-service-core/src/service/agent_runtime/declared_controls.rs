@@ -197,7 +197,9 @@ pub(super) async fn authenticate(
         .lock()
         .clone()
         .ok_or("Runtime unavailable")?;
-    engine::run(
+    super::login::begin_declared_login(session, tab, method)?;
+    engine::publish(svc, tab, session);
+    let result = engine::run(
         svc,
         &session.provider,
         session,
@@ -208,9 +210,22 @@ pub(super) async fn authenticate(
             value: json!({"methodId":method}),
         },
     )
-    .await
-    .map_err(|e| e.to_string())?;
-    if *session.auth.lock() == codeterm_plugin::agent_runtime::RuntimeAuthState::SignedIn {
+    .await;
+    if session.gate.is_closed() {
+        return Err("This sign-in has ended. Start again.".into());
+    }
+    if let Err(failure) = result {
+        super::login::end_declared_login(session, Some(&failure.to_string()));
+        engine::publish(svc, tab, session);
+        return Err(failure.to_string());
+    }
+    let signed_in =
+        *session.auth.lock() == codeterm_plugin::agent_runtime::RuntimeAuthState::SignedIn;
+    super::login::end_declared_login(
+        session,
+        (!signed_in).then_some("The provider is still signed out. Start again."),
+    );
+    if signed_in {
         if session
             .thread_loaded
             .load(std::sync::atomic::Ordering::Acquire)
@@ -225,6 +240,7 @@ pub(super) async fn authenticate(
         engine::ensure_addressed(svc, tab)
             .await
             .map_err(|e| e.to_string())?;
+        super::login::resume_account_waiters(svc, session);
     }
     engine::publish(svc, tab, session);
     super::login::show(svc, tab)

@@ -50,7 +50,14 @@ function mountedRowTops(el: HTMLElement, elements: readonly HTMLElement[] = moun
   return { rows, heights };
 }
 
-interface ChatWindowRow { msg: { id: string; sourceMessageId?: string }; item?: TimelineItem }
+interface ChatWindowRow { msg: { id: string; sourceMessageId?: string; inboundKind?: string }; item?: TimelineItem }
+
+export function quietChatRowEstimate(row: ChatWindowRow, touch: boolean): number | undefined {
+  const event = row.item?.kind === "tool" ? row.item.event : undefined;
+  return row.msg.inboundKind === "tab" || row.msg.inboundKind === "report" || row.msg.inboundKind === "mesh" || event?.fileChangeSummary || event?.agents
+    ? touch ? 44 : 32
+    : undefined;
+}
 
 const MAX_MEASURED_HEIGHTS = 4096;
 
@@ -157,7 +164,8 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   }
   activeRef.current = active;
   const transcript = useMemo(() => {
-    const next = indexChatTranscript(rows.map(({ msg, item }) => ({ id: msg.id, sourceMessageId: msg.sourceMessageId, aliases: item ? timelineItemAliases(item) : undefined })), heights.current, transcriptRef.current);
+    const touch = typeof window !== "undefined" && ((scrollRef.current?.clientWidth || window.innerWidth) <= 480 || Boolean(window.matchMedia?.("(pointer: coarse)").matches));
+    const next = indexChatTranscript(rows.map(row => ({ id: row.msg.id, sourceMessageId: row.msg.sourceMessageId, aliases: row.item ? timelineItemAliases(row.item) : undefined, estimatedHeight: quietChatRowEstimate(row, touch) })), heights.current, transcriptRef.current);
     transcriptRef.current = next;
     if (heights.current.size > MAX_MEASURED_HEIGHTS) {
       for (const id of heights.current.keys()) {

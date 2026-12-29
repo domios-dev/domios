@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod authority;
 mod compact;
-pub(in crate::service::agent_runtime) use authority::run_auth_probe;
 use authority::OperationAuthority;
+pub(in crate::service::agent_runtime) use authority::{run_auth_probe, run_auth_probe_guarded};
 #[cfg(any(debug_assertions, test))]
 mod policy;
 #[cfg(any(debug_assertions, test))]
@@ -97,7 +97,9 @@ pub(in crate::service::agent_runtime) async fn run_submit_with_guard(
         OperationAuthority {
             origin,
             guard,
+            apply_guard: None,
             auth_reply: None,
+            preserve_known_auth: false,
         },
     )
     .await;
@@ -128,20 +130,16 @@ async fn run_tracked(
     let mut guard = OperationZeroizeGuard(operation);
     let invocation = session.invocation.lock().clone();
     let result = codeterm_plugin::provider_account::scope(invocation, async {
-        tokio::time::timeout_at(
+        let work = authority::operation_future(
+            svc,
+            session,
+            process,
+            &mut guard.0,
+            handed_off,
+            authority,
             deadline,
-            run_inner(
-                svc,
-                session,
-                process,
-                &mut guard.0,
-                handed_off,
-                authority,
-                deadline,
-            ),
-        )
-        .await
-        .map_err(|_| {
+        );
+        tokio::time::timeout_at(deadline, work).await.map_err(|_| {
             if is_compact {
                 compact::transport_outcome(
                     &session.context.lock().tab_id,
@@ -173,6 +171,10 @@ async fn run_inner(
         return Err(RuntimeFailure::Refused("Server is shutting down".into()));
     }
     let tab_id = session.context.lock().tab_id.clone();
+    super::stack_budget::record(&tab_id, "operation.enter");
+    if matches!(&*operation, RuntimeOperation::Initialize) {
+        super::stack_budget::record(&tab_id, "initialize.enter");
+    }
     let transcript_handoff = match &*operation {
         RuntimeOperation::SubmitTurn { send_id, .. } => {
             svc.require_transcript_handoff(&tab_id, send_id)?
@@ -798,10 +800,15 @@ async fn run_inner(
         let reply = match reply {
             Ok(value) => RpcReply::Success { value },
             Err(error) => {
-                let diagnostic = error
-                    .data
-                    .as_ref()
-                    .and_then(|data| data["diagnostic"].as_str());
+                let diagnostic = if matches!(operation, RuntimeOperation::Control { action, .. } if matches!(action.as_str(), "login" | "auth"))
+                {
+                    Some("sign_in_refused")
+                } else {
+                    error
+                        .data
+                        .as_ref()
+                        .and_then(|data| data["diagnostic"].as_str())
+                };
                 log::debug!(
                     "[runtime-rpc] tab={} code={} refused diagnostic={}",
                     context.tab_id,
@@ -1022,6 +1029,22 @@ async fn run_inner(
                     let events: Vec<_> = events
                         .into_iter()
                         .filter(|event| {
+                            if authority.preserve_known_auth
+                                && matches!(
+                                    event,
+                                    AgentRuntimeEvent::Auth {
+                                        state: RuntimeAuthState::Unknown,
+                                        ..
+                                    } | AgentRuntimeEvent::Authentication {
+                                        authentication: RuntimeAuthentication {
+                                            state: RuntimeAuthenticationState::Unknown,
+                                            ..
+                                        }
+                                    }
+                                )
+                            {
+                                return false;
+                            }
                             if let (
                                 RuntimeOperation::OpenThread { .. }
                                 | RuntimeOperation::ResumeThread { .. },
@@ -1042,13 +1065,25 @@ async fn run_inner(
                                 && model::accepts_response_event(&context, &current, event)
                         })
                         .collect();
+                    if let Some(guard) = &authority.apply_guard {
+                        guard()?;
+                    }
                     if let Some(reply) = authority.auth_reply.as_deref_mut().filter(|_| {
                         !refused && matches!(&next.action, RuntimeAction::Request { .. })
                     }) {
                         *reply = super::super::login::probe_reply_authority(svc, session, &events);
                     }
                     let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
-                    subscriber::publish_events(svc, session, context.epoch, events, at).await?;
+                    super::stack_budget::record(&context.tab_id, "operation.publish");
+                    subscriber::publish_guarded_events(
+                        svc,
+                        session,
+                        context.epoch,
+                        events,
+                        at,
+                        authority.apply_guard.as_ref(),
+                    )
+                    .await?;
                 }
                 if let RuntimeResult::HistoryPage {
                     ref thread_id,

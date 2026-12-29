@@ -27,6 +27,9 @@ import type { EnrichedChatEntry } from "../components/Terminal/chatEnrichment";
 import type { ChatTranscriptRowContext } from "../components/Terminal/ChatTranscriptRow";
 import { MountedChatRows } from "../components/Terminal/MountedChatRows";
 import { ChatTurnTailViewProvider } from "../components/Terminal/useChatTurnTail";
+import { ChatStatusScope } from "../components/Terminal/ChatStatusScope";
+import { ChatStatusStrip } from "../components/Terminal/ChatStatusStrip";
+import { ChatBlockActivityProvider } from "../../packages/chat-ui/src/blocks/liveBinding";
 import { TabContent } from "../components/Terminal/TabContent";
 import { clearTranscriptWindows } from "../components/Terminal/transcriptStore";
 import { installRegistrationLedger, ledgerGrowth, type RegistrationLedger } from "./registrationLedger";
@@ -423,7 +426,7 @@ describe("chat surfaces release everything they register per mount cycle", () =>
     } finally { await mount.unmount(); }
   });
 
-  it("MountedChatRows with ChatLiveTail: one ticker while shown, none while hidden or unmounted", async () => {
+  it("mounted rows with the composer strip: one ticker while shown, none while hidden or unmounted", async () => {
     const rows: EnrichedChatEntry[] = Array.from({ length: 6 }, (_, index) => {
       const msg: NormalizedChatMessage = { id: `row-${index}`, type: "assistant", content: `opaque ${index}` };
       return { msg, item: { kind: "message", message: msg }, origin: undefined };
@@ -447,14 +450,15 @@ describe("chat surfaces release everything they register per mount cycle", () =>
       onRerunShellCommand: () => {}, onStopReminder: () => {}, onOpenJobs: () => {}, onFocusTab: () => {}, onJumpToMessage: () => {},
       onAnswerAsk: () => {}, deleteSend: () => {}, retrySend: () => {}, forkFrom: () => {}, revertTo: () => {} } as unknown as ChatTranscriptRowContext;
     const view = (visible: boolean) => (
-      <ChatTurnTailViewProvider view={liveTailView}>
+      <ChatBlockActivityProvider active={visible}><ChatStatusScope><ChatTurnTailViewProvider view={liveTailView}>
         <MountedChatRows visible={visible} rows={rows} start={0} end={rows.length}
           identities={rows.map(({ msg }) => ({ id: msg.id, key: msg.id, ordinal: 0 }))} liveToolId={null}
           daySeparators={empty} originPropsById={empty} reportRowsByRow={empty} reportAfterIndex={empty} outboundReports={[]}
           askAfterIndex={empty} asks={[]} deliverySends={[]} claimedSendIds={[]} agentActivityKind="working" agentActive selected={none}
           selecting={false} cursor={null} streamingId={null} latestFailedToolCallId={null} latestStopNoticeId={null} readOnly={false}
           forkableMessages={none} canRevertTurns={false} rowContext={rowContext} />
-      </ChatTurnTailViewProvider>
+        <ChatStatusStrip />
+      </ChatTurnTailViewProvider></ChatStatusScope></ChatBlockActivityProvider>
     );
     const tickers = () => [...ledger.live()].filter(([key]) =>
       key.startsWith("interval @ packages/chat-ui/src/visibleClock")

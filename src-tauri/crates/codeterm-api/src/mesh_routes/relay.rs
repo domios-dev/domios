@@ -898,7 +898,7 @@ async fn perform_relay_unredacted(
     log::debug!(
         "[mesh/relay] {} {} from {}",
         cmd.method,
-        cmd.path,
+        crate::remote_app_frame_routes::redact_path_for_log(&cmd.path),
         sender_id
     );
 

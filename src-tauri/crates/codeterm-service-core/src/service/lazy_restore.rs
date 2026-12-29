@@ -508,7 +508,7 @@ impl ServiceContext {
     }
 }
 
-fn wake_with(
+pub(super) fn wake_with(
     svc: &ServiceContext,
     tab_id: &str,
     allow_failed: bool,

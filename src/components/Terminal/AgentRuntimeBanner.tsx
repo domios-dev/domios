@@ -42,7 +42,7 @@ export function AgentRuntimeBanner({ state, onRetry, tabId, startupOwned = false
         ? t("Model {model} unavailable in current store", { model: restore.missingModel })
         : t("Session store unavailable");
       return (
-        <RecoveryNotice
+        <RecoveryNotice needsAttention={!retrying && !fresh.startingNewSession}
           cause="runtime"
           severity="red"
           rank={4}
@@ -59,7 +59,7 @@ export function AgentRuntimeBanner({ state, onRetry, tabId, startupOwned = false
     if (restore.kind === "budget_exhausted") {
       if (accessBlocked) return null;
       return (
-        <RecoveryNotice
+        <RecoveryNotice needsAttention={!retrying && !fresh.startingNewSession}
           cause="runtime"
           severity="red"
           rank={4}
@@ -74,7 +74,7 @@ export function AgentRuntimeBanner({ state, onRetry, tabId, startupOwned = false
       );
     }
     return (
-      <RecoveryNotice
+      <RecoveryNotice needsAttention={!retrying && !fresh.startingNewSession}
         cause="runtime"
         severity="red"
         rank={4}
@@ -97,7 +97,7 @@ export function AgentRuntimeBanner({ state, onRetry, tabId, startupOwned = false
   const sentence = missing ? t("This conversation is no longer available")
     : view.kind === "unavailable" ? describeRuntimeConnectionError(view.details).title : view.reason;
 
-  return <RecoveryNotice cause="runtime" severity="red" rank={1} testId="runtime-chat-notice" busy={retrying || fresh.startingNewSession}
+  return <RecoveryNotice needsAttention={!retrying && !fresh.startingNewSession} cause="runtime" severity="red" rank={1} testId="runtime-chat-notice" busy={retrying || fresh.startingNewSession}
     title={retrying ? t("Reconnecting to the agent…") : sentence.replace(/\.$/, "")}
     detail={fresh.actionError ? t("A new session didn't start. Try again.") : null}
     details={fresh.actionError ?? view.details ?? view.reason}

@@ -2,10 +2,13 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use super::references::{is_shown_image, path_key};
-use crate::html_preview::{checked_path, is_text_media, passive_media_mime};
+use crate::html_preview::{
+    checked_path, checked_root_path, is_text_media, passive_media_mime, resolve_local_path,
+    resolve_local_root,
+};
 
 mod own_files;
-use own_files::{is_grantable, private_places, OwnFolder};
+use own_files::{is_grantable, owner_sensitive, private_places, OwnFolder};
 
 pub struct PreviewPolicy {
     references: std::sync::Arc<HashSet<String>>,
@@ -28,6 +31,8 @@ pub struct PreviewPolicy {
     workspace_denied: Vec<String>,
     own_folders: Vec<OwnFolder>,
     own_files: bool,
+    owner_read: bool,
+    owner_denied: Vec<String>,
     unsettled: Option<String>,
 }
 
@@ -57,11 +62,12 @@ impl PreviewPolicy {
         }
         if let Some(root) = &roots.agent_pads {
             let root = known_root(root)?;
-            if let Ok(canonical) = root.canonicalize() {
+            if let Ok(canonical) = resolve_local_root(&root) {
                 policy.agent_pads = Some((root, canonical));
             }
         }
         policy.provisioned_homes = provisioned_homes(&private, roots.ssh.as_deref());
+        policy.owner_denied = private_places(&policy.provisioned_homes);
         policy.provisioned_denied = Self::new(HashSet::new(), &evidence_denied)?.denied;
         if let Some(pad) = roots.own_pad {
             policy = policy.with_own_pad(&pad, &evidence_denied)?;
@@ -81,7 +87,7 @@ impl PreviewPolicy {
         for path in denied {
             let validated = known_root(path)?;
             roots.push(denial_key(&validated));
-            if let Ok(canonical) = validated.canonicalize() {
+            if let Ok(canonical) = resolve_local_root(&validated) {
                 roots.push(denial_key(&canonical));
             }
         }
@@ -104,6 +110,8 @@ impl PreviewPolicy {
             workspace_denied: Vec::new(),
             own_folders: Vec::new(),
             own_files: false,
+            owner_read: false,
+            owner_denied: Vec::new(),
             unsettled: None,
         })
     }
@@ -113,6 +121,45 @@ impl PreviewPolicy {
     pub fn with_own_files(mut self) -> Self {
         self.own_files = true;
         self
+    }
+
+    pub fn with_owner_files(mut self) -> Self {
+        self.owner_read = true;
+        self.own_files = true;
+        self
+    }
+
+    fn authorize_owner(&self, requested: &Path, canonical: Option<&Path>) -> Result<(), String> {
+        if self.exact_pad_read.is_none()
+            && self
+                .own_folders
+                .iter()
+                .any(|folder| folder.admits_owner(requested, canonical))
+        {
+            return Ok(());
+        }
+        if let Some((_, pads)) = &self.agent_pads {
+            let ordinary = std::iter::once(requested).chain(canonical).all(|path| {
+                below(&denial_key(path), &denial_key(pads))
+                    .is_some_and(|relative| !owner_sensitive(relative))
+            });
+            if ordinary && self.inside(pads, &self.pad_denied, requested, canonical) {
+                return Ok(());
+            }
+        }
+        for path in std::iter::once(requested).chain(canonical) {
+            let key = denial_key(path);
+            if owner_sensitive(&key)
+                || self
+                    .denied
+                    .iter()
+                    .chain(&self.owner_denied)
+                    .any(|root| within(&key, root))
+            {
+                return Err("Preview path is private".into());
+            }
+        }
+        Ok(())
     }
 
     /// Adds the host-recorded pictures. They count only together with `with_own_files`, only for
@@ -147,14 +194,27 @@ impl PreviewPolicy {
     /// Where to open `raw`: an own file reached through a link above its folder is opened under the
     /// resolved folder, and every other path stays as requested.
     pub fn location(&self, raw: &str) -> String {
-        let located = checked_path(raw).ok().and_then(|path| {
+        let normalized = checked_path(raw).ok();
+        if self.owner_read {
+            if let Some(path) = &normalized {
+                if self.authorize_owner(path, None).is_ok() {
+                    if let Ok(resolved) = resolve_local_path(path) {
+                        if self.authorize_owner(path, Some(&resolved)).is_ok() {
+                            let text = resolved.to_string_lossy();
+                            return text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned();
+                        }
+                    }
+                }
+            }
+        }
+        let located = normalized.as_ref().and_then(|path| {
             let owned = self.own_files && self.exact_pad_read.is_none();
             self.own_folders
                 .iter()
-                .filter(|folder| owned && folder.admits(&path, None))
-                .find_map(|folder| folder.locate(&path))
+                .filter(|folder| owned && folder.admits(path, None))
+                .find_map(|folder| folder.locate(path))
         });
-        located.map_or_else(
+        located.or(normalized).map_or_else(
             || raw.to_owned(),
             |path| path.to_string_lossy().into_owned(),
         )
@@ -227,7 +287,7 @@ impl PreviewPolicy {
         let buckets = self.uploads.iter().chain(&self.referenced_uploads);
         let resolved = canonical
             .map(Path::to_path_buf)
-            .or_else(|| requested.canonicalize().ok());
+            .or_else(|| resolve_local_path(&requested).ok());
         let inside = |path: &Path| buckets.clone().any(|root| path.starts_with(root));
         if std::iter::once(requested)
             .chain(resolved.as_deref())
@@ -240,7 +300,7 @@ impl PreviewPolicy {
 
     pub fn with_uploads(mut self, uploads: &Path, denied: &[PathBuf]) -> Result<Self, String> {
         self.upload_denied = Self::new(HashSet::new(), denied)?.denied;
-        if let Ok(root) = uploads.canonicalize() {
+        if let Ok(root) = resolve_local_root(uploads) {
             self.uploads.push(root);
         }
         Ok(self)
@@ -254,16 +314,14 @@ impl PreviewPolicy {
         denied: &[PathBuf],
     ) -> Result<Self, String> {
         self.referenced_upload_denied = Self::new(HashSet::new(), denied)?.denied;
-        if let Ok(root) = uploads.canonicalize() {
+        if let Ok(root) = resolve_local_root(uploads) {
             self.referenced_uploads.push(root);
         }
         Ok(self)
     }
 
     pub fn with_own_pad(mut self, root: &Path, denied: &[PathBuf]) -> Result<Self, String> {
-        let canonical = root
-            .canonicalize()
-            .map_err(|_| "Unable to resolve preview pad")?;
+        let canonical = resolve_local_root(root).map_err(|_| "Unable to resolve preview pad")?;
         self.pad_denied = Self::new(HashSet::new(), denied)?.denied;
         let spelled = self
             .agent_pads
@@ -289,7 +347,7 @@ impl PreviewPolicy {
         private: &[PathBuf],
         denied: &[PathBuf],
     ) -> Result<Self, String> {
-        let Ok(canonical) = root.canonicalize() else {
+        let Ok(canonical) = resolve_local_root(root) else {
             return Ok(self);
         };
         let key = denial_key(&canonical);
@@ -324,7 +382,7 @@ impl PreviewPolicy {
     ) -> bool {
         let resolved = canonical
             .map(Path::to_path_buf)
-            .or_else(|| requested.canonicalize().ok());
+            .or_else(|| resolve_local_path(&requested).ok());
         resolved.as_deref().is_some_and(|path| {
             let Ok(relative) = path.strip_prefix(root) else {
                 return false;
@@ -355,7 +413,7 @@ impl PreviewPolicy {
         }
         let resolved = canonical
             .map(Path::to_path_buf)
-            .or_else(|| requested.canonicalize().ok());
+            .or_else(|| resolve_local_path(&requested).ok());
         resolved.as_deref().is_some_and(|path| {
             path.parent() != Some(canonical_root)
                 && self.inside(canonical_root, &self.pad_denied, requested, Some(path))
@@ -381,7 +439,7 @@ impl PreviewPolicy {
         }
         let resolved = canonical
             .map(Path::to_path_buf)
-            .or_else(|| requested.canonicalize().ok());
+            .or_else(|| resolve_local_path(&requested).ok());
         let Some(resolved) = resolved.as_deref() else {
             return false;
         };
@@ -409,7 +467,7 @@ impl PreviewPolicy {
         requested: &Path,
         canonical: Option<&Path>,
     ) -> Result<(), String> {
-        if self.exact_pad_read.is_some() {
+        if self.owner_read || self.exact_pad_read.is_some() {
             return self.authorize(requested, canonical);
         }
         if is_shown_image(requested) && self.allows_cross_tab_pad(requested, canonical) {
@@ -431,6 +489,9 @@ impl PreviewPolicy {
         {
             return Err("Unsupported passive media file extension".into());
         }
+        if self.owner_read {
+            return self.authorize(requested, canonical);
+        }
         if self.exact_pad_read.is_none()
             && (self.allows_cross_tab_pad(requested, canonical)
                 || self.allows_provisioned_workspace_media(requested, canonical, |path| {
@@ -443,6 +504,9 @@ impl PreviewPolicy {
     }
 
     pub fn authorize(&self, requested: &Path, canonical: Option<&Path>) -> Result<(), String> {
+        if self.owner_read {
+            return self.authorize_owner(requested, canonical);
+        }
         if self.owns(requested, canonical) {
             return Ok(());
         }
@@ -457,7 +521,7 @@ impl PreviewPolicy {
         requested: &Path,
         canonical: Option<&Path>,
     ) -> Result<(), String> {
-        if is_text_media(requested) || canonical.is_some_and(is_text_media) {
+        if !self.owner_read && (is_text_media(requested) || canonical.is_some_and(is_text_media)) {
             self.authorize_referenced(&checked_path(named)?, None)?;
         }
         self.authorize(requested, canonical)
@@ -472,7 +536,7 @@ impl PreviewPolicy {
         if let Some((pad, file)) = &self.exact_pad_read {
             let resolved = canonical
                 .map(Path::to_path_buf)
-                .or_else(|| requested.canonicalize().ok());
+                .or_else(|| resolve_local_path(&requested).ok());
             return if path_key(requested) == path_key(file)
                 && resolved.as_ref() == Some(file)
                 && self.allows_pad_file(pad, requested, file)
@@ -496,7 +560,7 @@ impl PreviewPolicy {
             for uploads in &self.referenced_uploads {
                 let direct_child = requested
                     .parent()
-                    .and_then(|parent| parent.canonicalize().ok())
+                    .and_then(|parent| resolve_local_path(&parent).ok())
                     .as_ref()
                     == Some(uploads)
                     && canonical.is_none_or(|path| path.parent() == Some(uploads.as_path()));
@@ -517,7 +581,7 @@ impl PreviewPolicy {
         for uploads in &self.uploads {
             if requested
                 .parent()
-                .and_then(|parent| parent.canonicalize().ok())
+                .and_then(|parent| resolve_local_path(&parent).ok())
                 .as_ref()
                 == Some(uploads)
                 && canonical.is_none_or(|path| path.parent() == Some(uploads.as_path()))
@@ -551,7 +615,7 @@ impl PreviewPolicy {
 /// roaming home.
 fn known_root(path: &Path) -> Result<PathBuf, String> {
     let text = path.to_string_lossy();
-    checked_path(&text).or_else(|error| {
+    let root = checked_root_path(&text).or_else(|error| {
         let network = cfg!(windows) && path.is_absolute() && text.starts_with(r"\\");
         let climbs = path
             .components()
@@ -561,7 +625,16 @@ fn known_root(path: &Path) -> Result<PathBuf, String> {
         } else {
             Err(error)
         }
-    })
+    })?;
+    if root
+        .components()
+        .any(|part| part == std::path::Component::ParentDir)
+    {
+        resolve_local_root(&root)
+            .map_err(|error| format!("Unable to resolve preview root: {error}"))
+    } else {
+        Ok(root)
+    }
 }
 
 fn is_passive_image(path: &Path) -> bool {
@@ -574,21 +647,26 @@ fn is_domios_instance_dir(component: &str) -> bool {
 }
 
 fn provisioned_homes(private: &[PathBuf], ssh: Option<&Path>) -> Vec<(String, String)> {
+    let spellings =
+        |path: &Path| std::iter::once(path.to_path_buf()).chain(resolve_local_root(path).ok());
     let mut candidates: Vec<PathBuf> = private
         .iter()
+        .flat_map(|path| spellings(path))
         .filter_map(|path| {
             let name = path.file_name()?.to_str()?;
             is_domios_instance_dir(name).then(|| path.parent().map(Path::to_path_buf))?
         })
         .collect();
-    if let Some(parent) = ssh.and_then(|path| {
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .filter(|name| name.eq_ignore_ascii_case(".ssh"))
-            .and_then(|_| path.parent())
-            .map(Path::to_path_buf)
-    }) {
-        candidates.push(parent);
+    for path in ssh.into_iter().flat_map(spellings) {
+        if let Some(parent) = {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .filter(|name| name.eq_ignore_ascii_case(".ssh"))
+                .and_then(|_| path.parent())
+                .map(Path::to_path_buf)
+        } {
+            candidates.push(parent);
+        }
     }
     if let Some(home) = dirs::home_dir() {
         candidates.push(home);
@@ -598,7 +676,7 @@ fn provisioned_homes(private: &[PathBuf], ssh: Option<&Path>) -> Vec<(String, St
         let Ok(root) = known_root(&candidate) else {
             continue;
         };
-        let Ok(canonical) = root.canonicalize() else {
+        let Ok(canonical) = resolve_local_root(&root) else {
             continue;
         };
         let pair = (denial_key(&root), denial_key(&canonical));

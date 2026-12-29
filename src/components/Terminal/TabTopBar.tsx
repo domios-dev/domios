@@ -1,6 +1,6 @@
 import type { ErrorOperation } from "../../lib/errorOperations";
 import { createNoticePublisher } from "../../lib/notices";
-import { describeError } from "../../lib/describeError";
+import { tabActionFailureNotice, tabMenuActionOperation } from "./tabActionFailure";
 import { useMultiplexer } from "../../store/multiplexer/hooks";
 import { usePairedWorkspaceInventory } from "../../store/multiplexer/context";
 import { findObservedTabOwnerWorkspaceId } from "../Sidebar/remoteWorkspaceManagement";
@@ -183,24 +183,8 @@ export function TabTopBar({
   const telegramThread = useTelegramThreadMenu(tabId, menuTab !== null && !menuTab.remote_peer_id);
 
   const reportFailure = useCallback((error: unknown, operation: ErrorOperation, retry?: () => void | Promise<void>) => {
-    const description = describeError(error, { operation });
-    createNoticePublisher({ upsertToast })({ kind: "toast", id: `tab-header-action-failure-${tabId}`,
-      title: description.title,
-      detail: description.cause,
-      severity: "Warning",
-      tabId: tabId,
-      workspaceId: workspaceId ?? null,
-      actions: [
-        ...(description.raw ? [{ label: t("Copy details"), run: async () => {
-              try {
-                await navigator.clipboard.writeText(description.raw);
-              }
-              catch {
-                return;
-              }
-            } }] : []),
-        ...(retry ? [{ label: t("Retry"), run: retry }] : []),
-      ] });
+    createNoticePublisher({ upsertToast })(tabActionFailureNotice({ error, operation, retry,
+      id: `tab-header-action-failure-${tabId}`, tabId, workspaceId }));
   }, [tabId, upsertToast, workspaceId]);
 
   const runRetryable = useCallback(async (operation: ErrorOperation, action: () => Promise<unknown>): Promise<void> => {
@@ -353,7 +337,7 @@ export function TabTopBar({
         else planSidePanelStore.open({ planId: "", documentsTabId: tabId, tabView: "changes" });
       },
     })
-      .catch((error) => reportFailure(error, action.type === "sleep" ? "putting this tab to sleep" : "updating this tab"));
+      .catch((error) => reportFailure(error, tabMenuActionOperation(action)));
   };
 
   const usageLabel = shellTab ? (shellTab.agent_runtime_state?.agentName ?? resolveTabProvider(shellTab)?.displayName) : undefined;

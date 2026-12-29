@@ -48,14 +48,14 @@ describe("tool call lifecycle", () => {
     vi.spyOn(window,"setInterval").mockImplementation((callback) => { tick = callback as () => void; return 42; });
     const clear = vi.spyOn(window,"clearInterval");
     const view = await render(call);
-    expect(view.querySelector('[role="timer"]')?.textContent).toBe("Running · 10s");
+    expect(view.querySelector('[role="timer"]')?.textContent).toBe("00:10");
     vi.mocked(Date.now).mockReturnValue(611000);
     await act(async () => tick?.());
-    expect(view.querySelector('[role="timer"]')?.textContent).toBe("Running · 10m 10s");
+    expect(view.querySelector('[role="timer"]')?.textContent).toBe("10:10");
     expect(call.toolStatus).toBe("running");
     await render({...call,toolStatus:"abandoned",toolInterrupted:true});
-    expect(view.querySelector('[role="timer"]')?.textContent).toBe("Interrupted by a new turn");
-    expect(view.querySelector('[aria-label="interrupted"]')).not.toBeNull();
+    expect(view.querySelector('[role="timer"]')).toBeNull();
+    expect(view.querySelector('button[aria-label*="interrupted"]')).not.toBeNull();
     expect(clear).toHaveBeenCalledWith(42);
   });
 });

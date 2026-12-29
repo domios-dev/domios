@@ -69,6 +69,7 @@ export function AgentActivityCard({ event, expanded, onToggle, renderAction }: {
     tree.messages.length > 0 ? tp("{count} message", "{count} messages", tree.messages.length, { count: tree.messages.length }) : "",
   ].filter(Boolean).join(" · ");
   const singleAgent = tree.agents.length === 1 ? tree.agents[0] : undefined;
+  const attention = tree.agents.find(agent => agent.state === "failed" || agent.state === "interrupted" || agent.state === "unknown");
   const described = singleAgent?.description && tree.messages.length === 0 ? singleAgent : undefined;
   const toggleStream = (key: string, open: boolean) => setCollapsedStreams((previous) => {
     const next = new Set(previous);
@@ -82,7 +83,7 @@ export function AgentActivityCard({ event, expanded, onToggle, renderAction }: {
     <CommunicationRow toolStatus={event.status} testId="chat-agent-activity" name={singleAgent?.name ?? t("Agents")} label={t("Agent activity, {counts}", { counts })}
       preview={communicationPreview(described?.description ?? described?.result ?? "", counts)}
       expanded={expanded || fullscreen} onToggle={() => onToggle(!expanded)}
-      forceOpen={tree.agents.some(agent => agent.state === "failed" || agent.state === "interrupted" || agent.state === "unknown")}
+      status={attention && <span role="status" style={{ color: STATE_COLOR[attention.state] }}>{t(STATE_LABELS[attention.state])}</span>}
       footer={opener}
       details={<><div data-testid="chat-agent-counts">{counts}</div>{described && <><span data-testid="chat-agent-title">{described.description}</span><div data-testid="chat-agent-facts">{agentFacts(described).join(" · ")}</div><span data-testid="chat-agent-header-state">{t(STATE_LABELS[described.state])}</span></>}</>}
     >

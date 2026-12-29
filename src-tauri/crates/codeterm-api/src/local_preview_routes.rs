@@ -166,6 +166,12 @@ pub(super) async fn prepare(
         return busy(admission.retry_after());
     }
     let own_files = own_files(&tab, caller.as_deref(), origin.as_deref());
+    if own_files == codeterm_service_core::service::local_preview::OwnFiles::Open {
+        if state.svc.mux.read().get_tab(&tab).is_none() {
+            return refusal("Tab not found", own_files);
+        }
+        return Json(serde_json::json!({"state": "ready", "index_id": ""})).into_response();
+    }
     let prepared = tokio::task::spawn_blocking(move || {
         codeterm_service_core::service::local_preview::reference_inventory::prepare_waitable(
             &state.svc, &tab,
@@ -203,13 +209,15 @@ pub(super) async fn read(
         use codeterm_service_core::service::local_preview::{
             read as read_file, read_canvas_item, read_owner_share,
         };
-        if matches!(
-            (caller.as_deref(), origin.as_deref()),
-            (
-                Some(CallerIdentity::Local | CallerIdentity::Peer { .. }),
-                Some(AuthenticatedOrigin::Owner)
+        if own_files != codeterm_service_core::service::local_preview::OwnFiles::Open
+            && matches!(
+                (caller.as_deref(), origin.as_deref()),
+                (
+                    Some(CallerIdentity::Local | CallerIdentity::Peer { .. }),
+                    Some(AuthenticatedOrigin::Owner)
+                )
             )
-        ) {
+        {
             if let Some(file) = read_owner_share(
                 &state.svc,
                 &tab,

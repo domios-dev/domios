@@ -5,6 +5,8 @@ import { ChatBlockActivityProvider } from "../../../packages/chat-ui/src/blocks/
 import { ComposerQueueTray, useQueuePresentation } from "./ComposerQueueTray";
 import { applyQueuedSendEdit, composerSendFeedback, type QueuedSendItem } from "./composerQueueModel";
 import type { ChatSendStatus } from "./chatSendStatus";
+import { ChatStatusScope } from "./ChatStatusScope";
+import { ChatStatusStrip } from "./ChatStatusStrip";
 
 const change = vi.hoisted(() => vi.fn());
 vi.mock("./chatSendStatus", () => ({ changeComposerSendQueue: change }));
@@ -141,5 +143,48 @@ test("the queue slot keeps a read-only count when no composer controls mount", a
     expect(host.querySelector("button")).toBeNull();
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+test("the shared status popover retains a queue addition and refuses its stale version", async () => {
+  change.mockReset().mockResolvedValue({ outcome: "unavailable" });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const render = (version: number) => root.render(<ChatStatusScope>
+    <ChatStatusStrip />
+    <ComposerQueueTray tabId="chat-a" items={[{ ...item, version }]} editable />
+  </ChatStatusScope>);
+  try {
+    await act(async () => render(2));
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Chat status"]')!;
+    expect(document.querySelector('[aria-label="Append to queued message 1"]')).toBeNull();
+    await act(async () => trigger.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Append to queued message 1"]')!.click());
+    const editor = document.querySelector<HTMLTextAreaElement>("textarea")!;
+    const value = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!;
+    await act(async () => {
+      value.call(editor, "unsaved addition");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => editor.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", bubbles: true })));
+    expect(document.activeElement).toBe(trigger);
+    expect(document.querySelector("textarea")).toBeNull();
+    await act(async () => trigger.click());
+    expect(document.querySelector("textarea")).toBe(editor);
+    expect(editor.value).toBe("unsaved addition");
+    const submit = document.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await act(async () => submit.click());
+    expect(change).toHaveBeenLastCalledWith("chat-a", { sendId: item.sendId, correlationId: item.correlationId, version: 2, action: "append", text: "unsaved addition" });
+    expect(document.querySelector('[role="alert"]')?.textContent).toMatch(/left the editable queue or changed/);
+    await act(async () => render(3));
+    expect(submit.disabled).toBe(true);
+    await act(async () => submit.click());
+    expect(change).toHaveBeenCalledOnce();
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Cancel queued message 1"]')!.click());
+    expect(change).toHaveBeenLastCalledWith("chat-a", { sendId: item.sendId, correlationId: item.correlationId, version: 3, action: "cancel" });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
   }
 });

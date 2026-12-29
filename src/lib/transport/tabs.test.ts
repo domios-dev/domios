@@ -1,8 +1,82 @@
-import type { HttpMethod, TransportClient } from "../transportClient";
+import { createTransportClient, type HttpMethod, type TransportClient } from "../transportClient";
 import { describe, expect, it } from "vitest";
 import { REST_READ_TIMEOUT_MS } from "../restTimeoutPolicy";
 import { remoteTransportCall } from "../remoteTabTransport";
 import { createTabsTransport, relayToPeer, type TabsTransportClient } from "./tabs";
+import { PeerTabRelayError, remoteChatFailure } from "../remoteChatState";
+import { MUX_JSON_BODY } from "../streamMuxModel";
+import { createCommandRegistry, dispatchCommand } from "../transportCommands";
+import { tabActionFailureNotice } from "../../components/Terminal/tabActionFailure";
+import { getLocale, getLocaleDictionary, setLocaleRuntime } from "../../i18n";
+import ru from "../../i18n/locales/ru.json";
+
+it.each(["http-json", "mux-json"])("keeps the peer's root-level refusal code through %s and the real remote action adapter", async carrier => {
+  const diagnostic = "Runtime thread identity missing; an explicit --fresh action is required";
+  const data = { code:"restart_conversation_missing", error:diagnostic };
+  const wire = { ok:false, status:400, error:`HTTP 400: ${diagnostic}`, data, peer:{instance_id:"peer"} };
+  const calls: Array<{url:string; request:unknown}> = [];
+  const client = createTransportClient({ origin:"http://relay.test", token:"fixture", fetch:async (input, init) => {
+    calls.push({url:String(input), request:JSON.parse(String(init?.body))});
+    const response = Response.json(wire);
+    if (carrier === "mux-json") Object.defineProperty(response, MUX_JSON_BODY, {value:async () => ({value:wire})});
+    return response;
+  } });
+  const registry = createCommandRegistry(client);
+  let failure: unknown;
+  try { await dispatchCommand(registry, "mesh_remote_tab_action", { ...remoteTransportCall("restart_agent_tab", {tabId:"mesh:peer/tab"})! }); }
+  catch (error) { failure = error; }
+  expect(failure).toBeInstanceOf(PeerTabRelayError);
+  expect(failure).toMatchObject({status:400, code:data.code, message:wire.error, body:JSON.stringify(data)});
+  expect(remoteChatFailure(failure).neverWritten).toBe(false);
+  expect(calls).toEqual([{ url:"http://relay.test/api/mesh/relay-to", request:{
+    target_instance_id:"peer", method:"POST", path:"/api/tabs/tab/agent/restart", body:{fresh:false},
+  } }]);
+  const previous = getLocale(), dictionary = getLocaleDictionary();
+  try {
+    for (const locale of ["en", "ru"] as const) {
+      setLocaleRuntime(locale, locale === "ru" ? ru : null);
+      const notice = tabActionFailureNotice({ error:failure, operation:"restarting this tab", id:"refusal", tabId:"mesh:peer/tab" });
+      expect(notice.title).toBe(locale === "ru" ? "Пока нет разговора, который можно перезапустить." : "There is no conversation to restart yet.");
+      expect(notice.detail).toBe(locale === "ru" ? "Войдите или начните новый сеанс." : "Sign in, or start a new session.");
+      expect(`${notice.title} ${notice.detail}`).not.toMatch(/--fresh|Runtime thread identity|HTTP 400/);
+      expect(notice.actions?.some(action => action.label === (locale === "ru" ? "Открыть чат" : "Open chat"))).toBe(true);
+    }
+  } finally { setLocaleRuntime(previous, dictionary); }
+});
+
+it.each(["tab", "peer", "listing"])("keeps general root/nested codes and explicit delivery evidence on %s relay failures", async target => {
+  for (const nested of [false, true]) for (const written of [undefined, false, true]) {
+    const detail = {code:"opaque_refusal", message:"opaque peer reason", ...(written === undefined ? {} : {bytes_written:written})};
+    const data = nested ? {error:detail} : detail;
+    const {transport} = fixture([{ok:false, status:409, error:"HTTP 409: opaque peer reason", data}]);
+    let failure: unknown;
+    try {
+      if (target === "tab") await transport.mesh_remote_tab_action({peerId:"peer", ordinaryTabId:"mesh:peer/tab", method:"POST", suffix:"/agent/restart", body:{fresh:false}});
+      else if (target === "listing") await transport.mesh_peer_tabs_list({peerId:"peer"});
+      else await transport.mesh_peer_mux_state({peerId:"peer"});
+    } catch (error) { failure = error; }
+    expect(failure).toBeInstanceOf(PeerTabRelayError);
+    expect(failure).toMatchObject({status:409, code:detail.code, body:JSON.stringify(data), bytesWritten:written});
+    expect(remoteChatFailure(failure).neverWritten).toBe(written === false);
+    expect(JSON.parse((failure as PeerTabRelayError).body)).toEqual(data);
+  }
+});
+
+it("keeps already-redacted peer data intact and presents untyped refusals without HTTP framing", async () => {
+  const data = {error:"HTTP 400: opaque peer reason", authAuthority:{accountLabel:null, credentialFingerprint:null},
+    backing:{plugin_id:"opaque", surface_id:"surface"}};
+  const {transport} = fixture([{ok:false, status:400, error:data.error, data}]);
+  let failure: unknown;
+  try { await transport.mesh_remote_tab_action({peerId:"peer", ordinaryTabId:"mesh:peer/tab", method:"POST", suffix:"/agent/restart"}); }
+  catch (error) { failure = error; }
+  expect(failure).toBeInstanceOf(PeerTabRelayError);
+  expect(JSON.parse((failure as PeerTabRelayError).body)).toEqual(data);
+  expect(failure).toMatchObject({code:undefined, bytesWritten:undefined});
+  expect(remoteChatFailure(failure).neverWritten).toBe(false);
+  const notice = tabActionFailureNotice({error:failure, operation:"restarting this tab", id:"refusal", tabId:"mesh:peer/tab"});
+  expect(notice.detail).toBe("opaque peer reason");
+  expect(notice.title).not.toContain("HTTP");
+});
 
 it("sends checklist review snapshot and amendment through the authenticated tab transport", async () => {
   const { transport, calls } = fixture();

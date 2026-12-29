@@ -105,6 +105,14 @@ assert.deepEqual(unavailableSourceKeys({}), []);
 console.log("restart line, quiet source outage indicator and failed source keys: passed");
 
 const blocker = { tab_id: "shell-1", title: "Build", workspace: "Project", command: "node long-task.js" };
+const changedTab = 'Update paused: the tab "Build" in workspace "Art Engine" changed. Review it, then try the update again.';
+assert.equal(classifyUpdateFailure(`installer launch cancelled because the server did not stop: ${changedTab}`).message, changedTab);
+assert.equal(classifyUpdateFailure(JSON.stringify({ kind: "install_handoff_failed", message: changedTab })).message, changedTab);
+assert.equal(classifyUpdateFailure(JSON.stringify({ kind: "install_handoff_failed", message: `installer launch cancelled because the server did not stop: ${changedTab}` })).message, changedTab);
+const macRefusal = "Domios cannot replace itself in Applications on this Mac. Ask an administrator to update Domios there. The current version will keep running.";
+assert.equal(classifyUpdateFailure(macRefusal).message, macRefusal);
+assert.equal(classifyUpdateFailure(JSON.stringify({ kind: "install_handoff_failed", message: macRefusal })).message, macRefusal);
+assert.equal(classifyUpdateFailure(macRefusal).recovery, undefined);
 const refusal = `Update blocked by busy tabs: Build in Project: node long-task.js\n[update-blocking-tabs]${JSON.stringify([blocker, blocker])}`;
 assert.deepEqual(blockingUpdateTabs(refusal), [blocker]);
 assert.equal(classifyUpdateFailure(refusal).message, "Update blocked by busy tabs: Build in Project: node long-task.js");

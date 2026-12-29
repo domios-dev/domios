@@ -4124,6 +4124,7 @@ function runtimeReduce(ctx, raw, frames) {
             systemSubtype: "api_error",
             toolInput: {
               class: billing ? "billing" : kind,
+              ...!billing && (kind === "authentication" || kind === "auth_expiry") ? { apiError: kind } : {},
               ...billing ? {
                 apiError: "billing",
                 ...billing.action_url ? { actionUrl: billing.action_url } : {},

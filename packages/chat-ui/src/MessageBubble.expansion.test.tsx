@@ -2,10 +2,12 @@ import { Window } from "happy-dom";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 
-import { reduceToolEvents, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { formatAttachmentMarker, reduceToolEvents, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { framePrefix } from "../../../src/lib/chatPrefixes";
 import { MessageBubble } from "./MessageBubble";
 import { ChatBlockHostProvider } from "./blocks/ChatBlockHost";
+import { choiceRepliesByMessage, choiceReplyText, createChoiceBlockHost } from "../../../src/lib/chatBlocks/choiceBlockHost";
+import { createValueFeed } from "../../../src/lib/chatBlocks/valueFeed";
 
 const windowInstance = new Window({ url: "http://localhost/chat-ui-expansion-tests" });
 const testWindow = windowInstance as unknown as Window & typeof globalThis;
@@ -144,19 +146,23 @@ async function run() {
   for (const fragment of handoffFragments) assert(handoffDetails.querySelector("pre")?.textContent?.includes(fragment), "all original fragments are readable in Details");
 
   const cards = Array.from(host.querySelectorAll<HTMLElement>('[data-testid="chat-tool-call"], [data-testid="chat-sent-to-card"]'));
-  const send = cards.find((card) => card.textContent?.includes("Sent to"));
-  const list = cards.find((card) => card.textContent?.includes("tab list"));
+  const send = host.querySelector<HTMLElement>('[data-testid="chat-sent-to-card"]');
+  const list = host.querySelector<HTMLElement>('[data-tool-id="collapsed-tab-list"]');
   const read = cards.find((card) => card.textContent?.includes("Read") && card.textContent.includes("coordination.ts"));
-  const completedCommandCard = cards.find((card) => card.textContent?.includes("git status --short"));
+  const completedCommandCard = host.querySelector<HTMLElement>('[data-tool-id="collapsed-command"]');
   const edit = cards.find((card) => card.querySelector('[data-testid="toolcard-edit-summary"]'));
-  assert(send?.querySelector('[data-testid="chat-sent-message"]'), "outbound message body renders as the primary content");
+  const sendToggle = send?.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+  assert(sendToggle, "outbound agent correspondence arrives collapsed");
+  assert(!send?.querySelector('[data-testid="chat-sent-message"]'), "outbound body waits for explicit opening");
+  await act(async () => sendToggle.click());
+  assert(send?.querySelector('[data-testid="chat-sent-message"]'), "outbound message body is reachable after opening");
   assert(send?.textContent?.includes("Please review the change"), "short outbound message body is visible in the Sent-to card");
   assert(!send?.querySelector('[data-testid="chat-sent-expand"]'), "short outbound message body needs no expand control");
   assert(!send?.querySelector('[data-testid="raw-command-disclosure"]')?.hasAttribute("open"), "outbound raw command starts collapsed in technical details");
-  assert(list?.querySelector('[aria-label="Show full command"]'), "ordinary operational command should start collapsed");
+  assert(list?.querySelector('button[aria-expanded="false"]') && list.querySelector('[role="region"][hidden]'), "ordinary operational command should start collapsed with its body hidden");
   assert(read?.querySelector('[aria-label="Expand tool details"]'), "completed read-only inspection should start collapsed");
   assert(!read?.textContent?.includes("private inspection output"), "collapsed read-only inspection should hide output");
-  assert(completedCommandCard?.querySelector('[aria-label="Show full command"]'), "completed shell command should start collapsed");
+  assert(completedCommandCard?.querySelector('button[aria-expanded="false"]') && completedCommandCard.querySelector('[role="region"][hidden]'), "completed shell command should start collapsed with its body hidden");
   const editToggle = edit?.querySelector<HTMLButtonElement>('button[aria-expanded]');
   assert(editToggle?.getAttribute("aria-expanded") === "false", "historical code edit starts collapsed");
   await act(async () => editToggle.click());
@@ -243,6 +249,78 @@ async function run() {
   await act(async () => commandRaw?.click());
   assert(commandView?.querySelector('[data-testid="message-raw-content"]')?.textContent === "git status --short", "raw command disclosure preserves the full invocation");
   assert(commandView?.textContent?.includes("clean"), "expanded raw command keeps the result visible");
+
+  const pictureMessage: NormalizedChatMessage = { id: "picture-question", type: "user", inboundKind: "tab", content: "Can you inspect this?\n![opaque](file:///opaque.png)" };
+  const renderPicture = (withNewMessage = false) => <><MessageBubble key="picture" message={pictureMessage} origin={tabPrefix.origin} />{withNewMessage && <MessageBubble key="later" message={{ id: "later", type: "assistant", content: "Opaque later response" }} />}</>;
+  await act(async () => root.render(renderPicture()));
+  const pictureToggle = () => host.querySelector<HTMLElement>('[data-testid="chat-inbound-message"] summary')!;
+  assert(pictureToggle().getAttribute("aria-expanded") === "false", "pictures and questions arrive collapsed");
+  await act(async () => pictureToggle().click());
+  assert(pictureToggle().getAttribute("aria-expanded") === "true", "person can open picture correspondence");
+  await act(async () => pictureToggle().click());
+  await act(async () => root.render(renderPicture(true)));
+  assert(pictureToggle().getAttribute("aria-expanded") === "false", "new messages do not reopen closed correspondence");
+  await act(async () => pictureToggle().click());
+  await act(async () => root.render(null));
+  await act(async () => root.render(renderPicture(true)));
+  assert(pictureToggle().getAttribute("aria-expanded") === "true", "manual expansion survives page remounts");
+  await act(async () => pictureToggle().click());
+  assert(pictureToggle().getAttribute("aria-expanded") === "false", "restored expansion can always be closed");
+  const choiceMessage: NormalizedChatMessage = { id: "agent-choice", type: "user", inboundKind: "tab", content: 'Opaque request\n<ds-choice options=\'["Accept","Decline"]\' />' };
+  const secondChoice = { ...choiceMessage, id: "second-agent-choice" };
+  const requests = [choiceMessage, secondChoice];
+  const writeQuote = async (request: { ref: string; label: string; excerpt: string }, answer: string) => `${formatAttachmentMarker("/tmp/quote.md", "quote", request.label, request)}\n${answer}`;
+  const replies = createValueFeed<ReadonlyMap<string, string>>(new Map());
+  const answer = { id: "own-answer", type: "user", content: await choiceReplyText(requests, choiceMessage.id, "Accept", writeQuote) };
+  const choice = createChoiceBlockHost(replies, async (label, sourceId) => {
+    replies.set(choiceRepliesByMessage([...requests, { ...answer, content: await choiceReplyText(requests, sourceId, label, writeQuote) }]));
+  });
+  const choiceRows = () => [...host.querySelectorAll<HTMLElement>('[data-testid="chat-inbound-message"]')];
+  const needsAnswer = (row: HTMLElement) => {
+    const summary = row.querySelector("summary")!;
+    const description = summary.getAttribute("aria-describedby")?.split(" ").map(id => document.getElementById(id)?.textContent).join(" ") ?? "";
+    const marker = row.querySelector<HTMLButtonElement>("[data-message-menu-trigger]");
+    return description.includes("Needs your answer") && Boolean(marker?.getAttribute("aria-label")?.includes("Needs your answer"));
+  };
+  const renderChoices = (bound: typeof choice) => <ChatBlockHostProvider value={{ choice: bound }}>{requests.map(message => <MessageBubble key={message.id} message={message} origin={tabPrefix.origin} />)}</ChatBlockHostProvider>;
+  await act(async () => root.render(renderChoices(choice)));
+  const choiceSummary = () => host.querySelector<HTMLElement>('[data-testid="chat-inbound-message"] summary')!;
+  assert(choiceSummary().getAttribute("aria-expanded") === "false", "actionable agent messages still arrive closed");
+  assert(needsAnswer(choiceRows()[0]), "an unanswered choice has an accessible marker and description without opening");
+  await act(async () => replies.set(choiceRepliesByMessage([...requests, { id: "unrelated", type: "user", content: "Unrelated own text" }])));
+  assert(choiceRows().every(row => needsAnswer(row)), "unrelated own text leaves both incoming requests waiting");
+  await act(async () => choiceSummary().click());
+  const accept = host.querySelector<HTMLButtonElement>('[data-choice-option="Accept"]');
+  assert(accept && !accept.disabled, "opening reaches the existing choice action");
+  await act(async () => accept.click());
+  await act(async () => choiceSummary().click());
+  assert(choiceSummary().getAttribute("aria-expanded") === "false", "answering does not prevent closing the row");
+  assert(!needsAnswer(choiceRows()[0]), "the answer clears the closed-row mark through the live binding");
+  assert(needsAnswer(choiceRows()[1]), "answer A leaves B waiting");
+  const restored = createValueFeed(choiceRepliesByMessage([...requests, answer]));
+  const restoredChoice = createChoiceBlockHost(restored, async (label, sourceId) => {
+    restored.set(choiceRepliesByMessage([...requests, answer, { id: "answer-B", type: "user", content: await choiceReplyText(requests, sourceId, label, writeQuote) }]));
+  });
+  await act(async () => root.render(null));
+  await act(async () => root.render(renderChoices(restoredChoice)));
+  assert(!needsAnswer(choiceRows()[0]) && needsAnswer(choiceRows()[1]), "reload keeps A answered and B waiting from transcript references");
+  await act(async () => choiceRows()[1].querySelector<HTMLElement>("summary")!.click());
+  const decline = choiceRows()[1].querySelector<HTMLButtonElement>('[data-choice-option="Decline"]');
+  assert(decline && !decline.disabled, "B's own buttons remain live after reload");
+  await act(async () => decline.click());
+  await act(async () => choiceRows()[1].querySelector<HTMLElement>("summary")!.click());
+  assert(!needsAnswer(choiceRows()[1]), "B clears only after its own action");
+
+  const interactiveMessage: NormalizedChatMessage = { id: "agent-approval", type: "user", inboundKind: "tab", content: "Opaque approval", interactive: [{ type: "question", id: "approval-widget", toolUseId: "approval-call", prompt: "Opaque prompt", options: [{ label: "Accept", value: "accept" }], multiSelect: false }] };
+  const renderInteractive = (active: boolean) => <ChatBlockHostProvider value={{ activeQuestionIds: new Set(active ? ["approval-call"] : []) }}><MessageBubble message={interactiveMessage} origin={tabPrefix.origin} /></ChatBlockHostProvider>;
+  await act(async () => root.render(renderInteractive(true)));
+  assert(needsAnswer(choiceRows()[0]), "native interactive actions also mark the closed row");
+  await act(async () => root.render(renderInteractive(false)));
+  assert(!needsAnswer(choiceRows()[0]), "resolved native actions clear the mark without opening");
+  for (const content of ["An ordinary question?", '{"choices":["Accept","Decline"]}']) {
+    await act(async () => root.render(<MessageBubble message={{ id: `plain-${content}`, type: "user", inboundKind: "tab", content }} origin={tabPrefix.origin} />));
+    assert(!needsAnswer(choiceRows()[0]), "prose questions and JSON are not actions");
+  }
 
   await act(async () => root.unmount());
   host.remove();

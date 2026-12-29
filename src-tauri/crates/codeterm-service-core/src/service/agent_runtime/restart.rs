@@ -6,6 +6,9 @@ use crate::service::MuxEmitCause;
 use crate::{multiplexer::types::TabBacking, service::ServiceContext};
 use std::sync::{atomic::Ordering, Arc};
 
+mod selection;
+pub use selection::{restart_with_selection, ModelSelection, RestartSelection};
+
 pub async fn restart(
     svc: &ServiceContext,
     tab: &str,
@@ -27,22 +30,6 @@ pub async fn restart(
     .session
 }
 
-#[derive(PartialEq, Eq)]
-pub struct ModelSelection {
-    pub provider: String,
-    pub binding_nonce: String,
-    pub thread_id: Option<String>,
-    pub model: String,
-    pub effort: Option<String>,
-}
-
-pub enum RestartSelection<'a> {
-    Account(&'a crate::service::agent_lifecycle::AccountRestartTarget),
-    Model(&'a ModelSelection),
-    /// Names the conversation to leave, so a second window cannot clear the one that follows it.
-    Clear(Option<&'a str>),
-}
-
 pub struct AccountRestartResult {
     pub session: Result<Arc<Session>, RuntimeFailure>,
     pub target_refusal: Option<String>,
@@ -50,7 +37,7 @@ pub struct AccountRestartResult {
     pub account_refusal_nonce: Option<String>,
 }
 
-pub async fn restart_with_selection(
+async fn restart_with_selection_inner(
     svc: &ServiceContext,
     tab: &str,
     provider: &str,

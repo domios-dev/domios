@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { MessageMarkerGlyph, MessageMarkerReason, type MessageMarkerState, type ChatCardMenuItem } from "@codeterm/chat-ui";
 import { describeError, isAuthoredCause, parseMissingFolderFailure } from "../../lib/describeError";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import {
@@ -67,11 +68,6 @@ const RAW_TOKEN_PATTERN = /\b(?:sk-ant-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{16,}|B
 const RAW_INTERNAL_ERROR_PATTERN = /\r|\n|\b(?:ENOENT|EACCES|EPERM|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EPIPE|panicked at|stack backtrace|jsonrpc|method_not_found|invalid_params|internal_error)\b|\b(?:TypeError|ReferenceError|SyntaxError|RangeError):|\bOs\s*\{|\bRuntimeFailure::|^\s*at\s+\S+\s*\(/i;
 const FAILED_REFUSAL_MARKERS = ["runtime_rejected_before_write:", "runtime_preflight_before_write:", "expired_not_delivered:"];
 
-function stripFailedRefusalMarker(reason: string): string {
-  const marker = FAILED_REFUSAL_MARKERS.find(prefix => reason.includes(prefix));
-  return marker ? reason.slice(reason.indexOf(marker) + marker.length).trim() : reason;
-}
-
 function isSafeVisibleReason(detail: string): boolean {
   return Boolean(detail)
     && detail.length <= 240
@@ -101,49 +97,11 @@ function sanitizeFailureReason(trimmedError: string, agentName?: string): string
   return trimmedError;
 }
 
-function visibleNotSentText(reason: string): string {
-  if (parseMissingFolderFailure(reason)) return t("Not sent — the folder of this chat is gone.");
-  if (FAILURE_COPY[reason]) return t(FAILURE_COPY[reason]);
-  const authored = formatAuthoredFailure(reason);
-  if (authored) return authored;
-  if (reason === "expired_not_delivered" || reason === "wake_deadline_exceeded") return t(EXPIRED_NOT_DELIVERED);
-  if (isProvenZeroWriteRefusal(reason)) return formatProvenZeroWriteRefusal(reason);
-  const detail = stripFailedRefusalMarker(reason);
-  if (!isSafeVisibleReason(detail)) return t("Not sent");
-  if (/^(?:not sent|not delivered)\b/i.test(detail)) return detail;
-  return t("Not sent — {detail}", { detail });
-}
-
-/** Says under the bubble why a message may be unread, with its one way to send it again; nothing goes out by itself.
- *  Only a message proven unread is resent in one click: any other may arrive twice, so it returns to the composer. */
-export function UnreadMessageNotice({ state, error, onResend, onRetry, onEdit, quietFailure = false, agentName }: {
-  state?: DeliveryState; error?: string | null; onResend?: () => void; onRetry?: () => void; onEdit?: () => void; quietFailure?: boolean; agentName?: string;
-}) {
-  const reason = error?.trim() ?? "";
-  const withdrawn = state === "failed" && reason === WITHDRAWN_UNREAD;
-  const provenNotSent = state === "failed" && !quietFailure && !withdrawn && Boolean(reason);
-  // Without a reason the message may simply be waiting for the agent's next step.
-  if (!withdrawn && !provenNotSent && (state !== "uncertain" || !reason)) return null;
-  if (provenNotSent) {
-    return <div className="flex flex-wrap items-center gap-x-2 text-xs text-[var(--ct-muted-fg)]">
-      <span>{visibleNotSentText(reason)}</span>
-      {onRetry && <button type="button" className="underline hover:text-[var(--ct-fg)]" onClick={onRetry}>{t("Retry")}</button>}
-    </div>;
-  }
-  const kept = reason.startsWith(KEPT_BY_AGENT);
-  const unproven = reason.startsWith(MAY_HAVE_READ);
-  const text = withdrawn ? withdrawnNoticeText(agentName) : kept ? t("Not read yet; the agent may still read it")
-    : unproven ? reason.slice(MAY_HAVE_READ.length).trim() : reason.startsWith(REFUSED_WHILE_BUSY) ? t("Not read; the agent was busy") : t(LABEL.uncertain);
-  const action = withdrawn ? { label: t("Resend"), run: onResend } : { label: kept || unproven ? t(RESEND_MAY_REPEAT) : t(EDIT_AND_RESEND), run: onEdit };
-  return <div className="flex flex-wrap items-center gap-x-2 text-xs text-[var(--ct-muted-fg)]">
-    <span>{text}</span>
-    {action.run && <button type="button" className="underline hover:text-[var(--ct-fg)]" onClick={action.run}>{action.label}</button>}
-  </div>;
-}
-
-export function ChatDeliveryState({ state, error, pendingReason, systemSend = false, onRetry, onRemove, onEdit, resendWithCli = false, queuedBehindTurn = false, inline = false, quietFailure = false, agentName }: {
+interface DeliveryPresentationProps {
   state: DeliveryState; error?: string | null; pendingReason?: string | null; systemSend?: boolean; onRetry?: () => void; onRemove?: () => void; onEdit?: () => void; resendWithCli?: boolean; queuedBehindTurn?: boolean; inline?: boolean; quietFailure?: boolean; agentName?: string;
-}) {
+}
+
+export function chatDeliveryPresentation({ state, error, pendingReason, systemSend = false, onRetry, onRemove, onEdit, resendWithCli = false, queuedBehindTurn = false, quietFailure = false, agentName }: DeliveryPresentationProps): { marker: MessageMarkerState; actions: ChatCardMenuItem[] } | null {
   if (state === "delivered" || (state === "queued" && pendingReason?.startsWith("provider_limit_until:"))) return null;
   const trimmedError = error?.trim() ?? "";
   const refusalMarker = state === "failed" ? FAILED_REFUSAL_MARKERS.find(marker => trimmedError.includes(marker))
@@ -167,37 +125,47 @@ export function ChatDeliveryState({ state, error, pendingReason, systemSend = fa
       : state === "queued" && queuedBehindTurn
         ? t(QUEUED_BEHIND_TURN)
         : null);
-  const reason = refusal || failure || (unanswered && `${t(LABEL.uncertain)}. ${unanswered}`) || waitingLabel || t(LABEL[state]);
+  const uncertaintyDetail = refusalMarker === KEPT_BY_AGENT ? t("Not read yet; the agent may still read it")
+    : refusalMarker === REFUSED_WHILE_BUSY ? t("Not read; the agent was busy") : "";
+  const detail = refusal || failure || waitingLabel || t(LABEL[state]);
+  const knownNotSent = /^not (?:sent|delivered)\b/i.test(detail) || detail.startsWith(t("Not sent")) || detail.startsWith(t("Not delivered"));
+  const reason = state === "uncertain"
+    ? [t(LABEL.uncertain), uncertaintyDetail, refusal || unanswered].filter(Boolean).join(". ")
+    : state === "failed" && trimmedError !== WITHDRAWN_UNREAD && !knownNotSent ? t("Not sent — {detail}", { detail }) : detail;
   const label = resendHint ? `${reason} ${t(RESEND_WITH_CLI)}` : reason;
-  const actions = state === "failed" || state === "uncertain"
-    ? [{ label: t("Retry"), run: state === "failed" ? onRetry : undefined },
+  const actions = state === "failed" || state === "uncertain" || state === "queued"
+    ? [{ label: trimmedError === WITHDRAWN_UNREAD ? t("Resend") : t("Retry"), run: state === "failed" ? onRetry : undefined },
       { label: refusalMarker === KEPT_BY_AGENT || refusalMarker === MAY_HAVE_READ ? t(RESEND_MAY_REPEAT) : t(EDIT_AND_RESEND), run: state === "uncertain" ? onEdit : undefined },
-      { label: t("Remove"), run: onRemove }].filter(action => action.run)
+      { label: t("Edit"), run: state === "queued" ? onEdit : undefined },
+      { label: t("Remove"), run: onRemove }].flatMap(action => action.run ? [{ label: action.label, onSelect: action.run, ...(action.label === t("Remove") ? { kind: "delete" as const } : {}) }] : [])
     : [];
-  return <span role="status" aria-live="polite" aria-label={label}
-    className={inline ? "ct-delivery ct-delivery--inline" : "ct-delivery"} data-state={state} title={label}>
-    {/* Every state is just the dot, with the reason in its tooltip; when something needs the person (failed /
-        uncertain) the dot opens a small menu with the actions, inline in a notice header as well as under a bubble. */}
-    {actions.length > 0 ? <DeliveryActions key={state} label={label} actions={actions} />
-      : <span className="ct-delivery__dot" aria-hidden="true" />}
+  return { marker: { state: state === "failed" ? "failed" : state === "uncertain" ? "uncertain" : "waiting", label }, actions };
+}
+
+export function ChatDeliveryState(props: DeliveryPresentationProps) {
+  const presentation = chatDeliveryPresentation(props);
+  if (!presentation) return null;
+  const { marker, actions } = presentation;
+  return <span role="status" aria-live="polite" aria-label={marker.label}
+    className={props.inline ? "ct-delivery ct-delivery--inline" : "ct-delivery"} data-state={props.state} title={marker.label}>
+    <DeliveryActions marker={marker} actions={actions} />
   </span>;
 }
 
-function DeliveryActions({ label, actions }: { label: string; actions: { label: string; run?: () => void }[] }) {
+function DeliveryActions({ marker, actions }: { marker: MessageMarkerState; actions: ChatCardMenuItem[] }) {
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   return <>
-    <button ref={anchor} type="button" className="ct-delivery__trigger" aria-label={label} title={label}
+    <button ref={anchor} type="button" className="ct-delivery__trigger" aria-label={marker.label} title={marker.label}
       aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-      <span className="ct-delivery__dot" aria-hidden="true" />
+      <MessageMarkerGlyph marker={marker} />
     </button>
-    <AnchoredPopover open={open} anchor={anchor} onClose={() => setOpen(false)}>
-      <div role="dialog" aria-label="Delivery actions" className="ct-menu" onBlur={event => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null) && event.relatedTarget !== anchor.current) setOpen(false);
-      }}>
+    <AnchoredPopover open={open} anchor={anchor} margin={12} onClose={() => setOpen(false)}>
+      <div role="dialog" aria-label="Delivery actions" className="ct-menu" onKeyDown={event => { if (event.code === "Tab") setOpen(false); }}>
+        <MessageMarkerReason marker={marker} />
         {actions.map((action, index) => <button key={action.label} type="button" className="ct-menu-row"
           ref={index === 0 ? button => { button?.focus({ preventScroll: true }); } : undefined}
-          onClick={() => { setOpen(false); anchor.current?.focus({ preventScroll: true }); action.run?.(); }}>{action.label}</button>)}
+          onClick={() => { setOpen(false); anchor.current?.focus({ preventScroll: true }); action.onSelect(); }}>{action.label}</button>)}
       </div>
     </AnchoredPopover>
   </>;

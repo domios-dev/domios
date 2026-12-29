@@ -92,7 +92,7 @@ it("keeps one visible report before and after paging past a later receipt", asyn
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
-it("a rejected transition with a later receipt remains open outside its folded run at an older window edge", async () => {
+it("a rejected transition with a later receipt keeps its failure marker outside its folded run and its reason one tap away", async () => {
   const report = command("rejected-call", "domios agent report --from-pad result.md", JSON.stringify({
     report_id: "rejected-owner", target_tab_id: "target",
     task_report: { persisted: false, transition_rejected: true, cause: "opaque refusal", report_outcome: "transition_rejected" },
@@ -102,12 +102,18 @@ it("a rejected transition with a later receipt remains open outside its folded r
   const run: ToolEvent = { ...other, toolRun: { toolName: "Bash", kind: "command", members: [other, report],
     entries: [{ kind: "action", event: other }, { kind: "action", event: report }],
     runningCount: 0, failedCount: 0, latestStatus: "success", errors: [] } };
-  await mounted(run, host => {
+  await mounted(run, async host => {
     expect(host.querySelectorAll('[data-testid="chat-outbound-report"]').length).toBe(1);
     expect(host.querySelector('[data-testid="chat-report-call"]')).toBeNull();
     const owner = host.querySelector('[data-report-call-id="rejected-call"]')!;
-    expect(owner.querySelector("details[open]")).not.toBeNull();
-    expect(owner.textContent).toContain("opaque refusal");
+    expect(owner.querySelector("details[open]")).toBeNull();
+    expect(owner.querySelector('summary [data-state="failed"]')).not.toBeNull();
+    const marker = owner.querySelector<HTMLButtonElement>('summary button[aria-haspopup="menu"]')!;
+    expect(marker.getAttribute("aria-label")).toContain("Needs attention");
+    await act(async () => marker.click());
+    expect(document.querySelector('[role="note"]')?.textContent).toContain("opaque refusal");
+    expect(owner.querySelector('summary[aria-expanded]')?.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => marker.click());
     expect(owner.closest("[data-message-id]")).toBeNull();
     expect(host.querySelector('[data-testid="chat-tool-run"]')?.getAttribute("data-expanded")).toBe("false");
   }, { hiddenAfter: true, live: [{ targetTabId: "target", at: Date.parse("2026-01-02T03:04:06Z"), position: null,

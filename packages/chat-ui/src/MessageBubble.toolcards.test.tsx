@@ -1,5 +1,6 @@
 
 import { act } from "react";
+import { openMessageMenu, closeMessageMenu } from "./messageMenu.testSupport";
 
 import { MessageBubble } from "./MessageBubble";
 import { parseInboundReport } from "./codeterm/InboundReportCard";
@@ -17,7 +18,7 @@ import {
   createSuite,
   expandToolCard,
   mermaidSources,
-  renderMessages,
+  renderMessages as renderFixtureMessages,
   renderTranscript,
   textOf,
   toolCall,
@@ -25,6 +26,7 @@ import {
   waitForEffects,
   windowAny,
 } from "./MessageBubble.providers.testkit";
+const renderMessages = (...args: Parameters<typeof renderFixtureMessages>) => renderFixtureMessages(args[0], args[1], { ...args[2], actualMenus: true });
 
 const { test, run } = createSuite("MessageBubble tool card");
 
@@ -56,7 +58,7 @@ test("chatBackend exec tool_call renders command card and attached result", asyn
     assert(host.querySelector('[data-testid="chat-tool-call"]'), "expected command card");
     const commandCard = host.querySelector('[data-testid="chat-tool-call"]') as HTMLElement;
     assert(commandCard.querySelector("svg"), "command card should render its glyph");
-    assert(commandCard.textContent?.includes("command"), "command card should render its label");
+    assert(commandCard.querySelector('[data-testid="toolcard-summary"]')?.textContent === "npm test -- --runInBand", "command card should render its own command as the visible subject");
     assertIncludes(host, "npm test -- --runInBand", "exec card command");
     assert(!commandCard.querySelector('[data-testid="toolcard-result"]'), "collapsed exec card hides result body");
     const expandDetails = commandCard.querySelector<HTMLButtonElement>('[aria-label="Show full command"]');
@@ -67,7 +69,7 @@ test("chatBackend exec tool_call renders command card and attached result", asyn
     await waitForEffects();
     assert(!host.querySelector('[data-testid="message-raw-content"]'), "formatted exec card should hide the full invocation");
     assertIncludes(host, "Tests passed", "expanded exec card result");
-    const rawView = buttons(commandCard).find((button) => button.textContent === "Details");
+    const rawView = buttons(await openMessageMenu(commandCard)).find((button) => button.textContent === "Details");
     assert(rawView, "expanded exec card should expose the raw command disclosure");
     await act(async () => rawView.dispatchEvent(new windowAny.MouseEvent("click", { bubbles: true })));
     assertIncludes(host, "cwd /repo/app", "raw exec card command");
@@ -127,6 +129,7 @@ test("shell transcript exposes stable tool-call markers while hiding attached re
       toolInput: { command: "exit 1" },
       toolId: "call-old",
       toolError: true,
+      toolExitCode: 1,
       toolKind: "command",
       toolSummary: "exit 1",
       toolDetail: "exit 1",
@@ -141,6 +144,7 @@ test("shell transcript exposes stable tool-call markers while hiding attached re
       toolInput: { command: "exit 2" },
       toolId: "call-latest",
       toolError: true,
+      toolExitCode: 2,
       toolKind: "command",
       toolSummary: "exit 2",
       toolDetail: "exit 2",
@@ -150,8 +154,11 @@ test("shell transcript exposes stable tool-call markers while hiding attached re
     const run = host.querySelector('[data-testid="chat-tool-run"]');
     assert(run !== null, "consecutive shell tool_calls collapse into a chat-tool-run card");
     assert(host.querySelectorAll('[data-testid="chat-tool-run"]').length === 1, "expected one folded run for consecutive shell tool_calls");
-    assertIncludes(host, "command", "folded shell tool run title");
-    assertIncludes(host, "2 failed", "folded run surfaces failed call count");
+    assert(run!.querySelector('[data-testid="chat-tool-run-title"]')?.textContent === "echo ok", "folded shell tool run keeps its first command as the visible subject");
+    const runMenu = await openMessageMenu(run!);
+    assertIncludes(runMenu, "2 failed", "folded run surfaces the exact failed call count one tap away");
+    assert(run!.querySelector('[data-message-menu-trigger]')?.getAttribute("aria-label")?.includes("2 failed"), "folded failure count stays accessible without opening");
+    await closeMessageMenu(run!);
     assert(host.querySelectorAll('[data-testid="chat-tool-run-member"]').length === 0, "collapsed run keeps failed shell calls inside the group");
     assertIncludes(host, "run a command", "user message");
     assert(!host.querySelector('[data-message-role="tool_result"]'), "attached tool_result should not render as a separate row");
@@ -162,6 +169,7 @@ test("shell transcript exposes stable tool-call markers while hiding attached re
     });
     const members = host.querySelectorAll('[data-testid="chat-tool-run-member"]');
     assert(members.length === 3, "expanding the folded run exposes all three shell tool calls");
+    for (const [index, code] of [[1, 1], [2, 2]]) assert(members[index].querySelector(`[title="Failed, exit code ${code}"]`)?.textContent === `exit ${code}`, "failed member exit code is visible before opening its output");
     assertIncludes(host, "exit 1", "older failed command summary");
     assertIncludes(host, "exit 2", "latest failed command summary");
     const firstMemberToggle = members[0].querySelector<HTMLButtonElement>("button");
@@ -260,7 +268,7 @@ test("failed tool card uses dashed neutral border and muted glyph", async () => 
   try {
     const card = host.querySelector('[data-testid="chat-tool-call"]') as HTMLElement | null;
     assert(card, "expected failed exec card");
-    const failedGlyph = card!.querySelector('[data-testid="toolcard-status"][aria-label="error"] svg');
+    const failedGlyph = card!.querySelector('[data-message-menu-trigger] svg[data-state="failed"]');
     assert(failedGlyph, "expected failed glyph");
   } finally {
     await act(async () => root.unmount());
@@ -429,7 +437,8 @@ test("codex sparse tool_call rows between exec commands do not render ghost butt
   try {
     const runs = Array.from(host.querySelectorAll('[data-testid="chat-tool-run"]'));
     assert(runs.length === 1, `only the two real codex exec rows should fold into one command run (${runs.length})`);
-    assertIncludes(host, "command", "folded codex exec run label");
+    assert(runs[0].querySelector('[data-testid="chat-tool-run-title"]')?.textContent === "npm test", "folded codex exec run keeps its first command as the visible subject");
+    assert(runs[0].getAttribute("aria-label") === "2 commands", "folded codex exec run exposes its exact command count");
     assertIncludes(host, "npm test", "first codex exec command");
     assertIncludes(host, "npm run build", "second codex exec command");
     const members = Array.from(host.querySelectorAll('[data-testid="chat-tool-run-member"]'));
@@ -513,7 +522,8 @@ test("read_file renders inline row with pending muted spinner", async () => {
   try {
     const inline = host.querySelector('[data-testid="chat-tool-call"]');
     assert(inline, "read_file should render read tool card");
-    assert(inline.querySelector('[data-testid="toolcard-status"][aria-label="pending"] .ct-motion-spinner'), "pending spinner glyph");
+    assert(inline.querySelector('[data-message-menu-trigger] svg[data-state="waiting"]'), "pending marker is still and visible");
+    assertIncludes(await openMessageMenu(inline), "pending", "pending state remains readable in the marker");
   } finally {
     await act(async () => root.unmount());
     host.remove();

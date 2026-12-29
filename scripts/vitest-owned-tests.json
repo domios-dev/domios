@@ -40,6 +40,7 @@
   "src/lib/pluginViewChannel.test.ts",
   "src/lib/pluginViewConsent.test.ts",
   "src/components/Sidebar/TabItem.activity.test.tsx",
+  "src/components/Sidebar/TabItem.actionFailure.test.tsx",
   "src/components/Sidebar/curatorIconState.test.ts",
   "src/components/Terminal/ChatWindowRow.streamingTools.test.tsx",
   "src/components/Sidebar/Sidebar.neighbors.test.tsx",
@@ -127,8 +128,6 @@
   "src/components/Terminal/ComposerContextHeader.backgroundWork.test.tsx",
   "src/components/Sidebar/sidebarDrawerLayout.test.ts",
   "src/components/Sidebar/SidebarDrawer.test.tsx",
-  "src/components/Terminal/useMessageActionHint.test.tsx",
-  "src/components/Terminal/messageActionHint.hover.test.ts",
   "src/components/AgentRun/codexStructuredTools.test.tsx",
   "src/components/Terminal/ManagedTabBar.test.tsx",
   "src/lib/providerCli.test.ts",
@@ -191,6 +190,7 @@
   "src/components/Terminal/transcriptStore.held.test.tsx",
   "src/components/Terminal/ChatDeliveryState.notice.test.tsx",
   "src/components/Terminal/ChatQueue.test.tsx",
+  "src/components/Terminal/ChatStatusStrip.test.tsx",
   "src/components/Terminal/ownerStopQueue.test.ts",
   "src/components/Terminal/useChatSession.optimisticIdentity.test.ts",
   "src/components/Canvas/teamTaskSegment.test.tsx",
@@ -402,6 +402,8 @@
   "src/components/Terminal/RuntimeQuestionCard.test.tsx",
   "src/lib/modelSwitchFailure.test.ts",
   "src/components/Terminal/RuntimeLoginActions.test.tsx",
+  "src/components/Terminal/RuntimeLoginActions.escape.test.tsx",
+  "src/components/Terminal/RuntimeLoginActions.reconnect.test.tsx",
   "src/components/Terminal/chatTime.wiring.test.tsx",
   "src/components/Terminal/ChatSendDelete.test.tsx",
   "src/components/Terminal/TabTopBar.toast.test.tsx",
@@ -695,5 +697,6 @@
   "src/components/Terminal/reportPresentation.test.tsx",
   "src/components/Terminal/useChatScroll.communicationReveal.test.tsx",
   "src/store/multiplexer/remoteChatOpenNotice.test.ts",
-  "src/components/Usage/usageHistorySummary.test.ts"
+  "src/components/Usage/usageHistorySummary.test.ts",
+  "src/components/Terminal/useTabChoiceHost.test.tsx"
 ]

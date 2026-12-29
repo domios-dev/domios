@@ -1,6 +1,56 @@
 use super::*;
-use codeterm_blueprint_types::blueprint_github::GithubResource;
 use codeterm_blueprint_types::blueprint_source::SourceReading;
+
+pub(crate) const QUERY_FAILED: &str = "source_query_failed";
+
+fn query_failure(detail: &str) -> StepResult {
+    let mut result = failed_input_step(QUERY_FAILED);
+    result.summary = format!("source query failed: {detail}");
+    result.source = Some(Default::default());
+    result
+}
+
+pub(super) fn record_observation(
+    ctx: &RunCtx<'_>,
+    result: &StepResult,
+) -> Result<(), JournalReason> {
+    if result.source.is_none() {
+        return Ok(());
+    }
+    let written = storage::commit(&ctx.handle.store, |store| {
+        let Some(mut job) = store.get(&ctx.lease.job.id).cloned() else {
+            return storage::Staged::ready(Ok(false));
+        };
+        if !job.same_owner(&ctx.lease.job)
+            || job.definition_version != ctx.lease.job.definition_version
+            || job.revision != ctx.lease.job.revision
+        {
+            return storage::Staged::ready(Ok(false));
+        }
+        let state = if result.state == JournalState::Failed {
+            "error"
+        } else {
+            result.stored_outcome.as_str()
+        };
+        job.progress
+            .record(store.clock.now_ms(), Some(state), false);
+        job.last_reason = Some(
+            result
+                .reason
+                .as_ref()
+                .map_or_else(|| result.stored_outcome.as_str(), |reason| reason.as_str())
+                .into(),
+        );
+        store.stage_finish(&job)
+    })
+    .map_err(|_| JournalReason::JournalWriteFailed)?;
+    required_journal(written)
+}
+
+pub(super) fn has_final_state(step: &Step) -> bool {
+    use codeterm_blueprint_types::blueprint_github::GithubResource;
+    matches!(&step.kind, StepKind::Github { probe } if matches!(probe.resource, GithubResource::Run | GithubResource::Jobs | GithubResource::PrChecks))
+}
 
 pub(super) fn run(
     handle: &Handle,
@@ -16,6 +66,10 @@ pub(super) fn run(
         input,
         limit,
         |command, limit, runtime, input| {
+            #[cfg(test)]
+            let command_text = crate::probe_env::command_text(command);
+            #[cfg(test)]
+            let command = command_text.as_str();
             let environment = crate::probe_env::command();
             if matches!(step.kind, StepKind::Command { .. }) {
                 let plain = step.execution.as_ref().is_some_and(|contract| {
@@ -81,7 +135,7 @@ fn run_with_probe(
     let previous = input.payload_text();
     if let StepKind::Http { probe } = &step.kind {
         if let Err(reason) = probe.validate() {
-            return failed_input_step(&reason);
+            return query_failure(&reason);
         }
         let remaining = lease
             .job
@@ -89,7 +143,7 @@ fn run_with_probe(
             .map(|at| at.saturating_sub(now(handle)))
             .unwrap_or(probe.timeout_ms);
         if remaining == 0 {
-            return failed_input_step("HTTP deadline expired");
+            return query_failure("HTTP deadline expired");
         }
         let timeout = Duration::from_millis(remaining.min(probe.timeout_ms)).min(limit);
         let client = match reqwest::blocking::Client::builder()
@@ -98,7 +152,7 @@ fn run_with_probe(
             .build()
         {
             Ok(client) => client,
-            Err(_) => return failed_input_step("HTTP client unavailable"),
+            Err(_) => return query_failure("HTTP client unavailable"),
         };
         let code = client
             .get(&probe.url)
@@ -114,7 +168,7 @@ fn run_with_probe(
         } => (command.clone(), Duration::from_millis(*timeout_ms)),
         StepKind::Github { probe } => match probe.command() {
             Ok(command) => (command, Duration::from_millis(probe.timeout_ms)),
-            Err(reason) => return failed_input_step(&reason),
+            Err(reason) => return query_failure(&reason),
         },
         _ => unreachable!(),
     };
@@ -125,6 +179,8 @@ fn run_with_probe(
         .unwrap_or(Duration::MAX)
         .min(limit);
     let result = probe(&command, remaining, runtime, input);
+    #[cfg(test)]
+    crate::probe_env::record_output(&result);
     match result {
         Ok(output) => {
             #[cfg(any(test, feature = "test-support"))]
@@ -154,21 +210,20 @@ fn run_with_probe(
             }
             if output.success {
                 if let StepKind::Github { probe } = &step.kind {
-                    if probe.resource != GithubResource::PrChecks {
-                        let parsed = serde_json::from_str(&output.stdout_text())
-                            .map_err(|_| "invalid GitHub JSON".to_string())
-                            .and_then(|value| {
-                                codeterm_blueprint_types::blueprint_source::github_reading(
-                                    probe, value,
-                                )
-                            });
-                        match parsed {
-                            Ok(Some(reading)) => return reading_result(step, reading),
-                            Ok(None) => {}
-                            Err(reason) => return failed_input_step(&reason),
-                        }
+                    let parsed = serde_json::from_str(&output.stdout_text())
+                        .map_err(|_| "invalid GitHub JSON".to_string())
+                        .and_then(|value| {
+                            codeterm_blueprint_types::blueprint_source::github_reading(probe, value)
+                        });
+                    match parsed {
+                        Ok(Some(reading)) => return reading_result(step, reading),
+                        Ok(None) => {}
+                        Err(reason) => return query_failure(&reason),
                     }
                 }
+            }
+            if !output.success && !matches!(step.kind, StepKind::Command { .. }) {
+                return query_failure(&format!("query exited with {:?}", output.exit_code));
             }
             let success = output.success;
             let summary = if success {
@@ -195,6 +250,7 @@ fn run_with_probe(
                     .trim_end_matches(&['\n', '\r'][..])
                     .to_string(),
                 decision: None,
+                source: None,
                 uncertain: false,
             }
         }
@@ -204,7 +260,14 @@ fn run_with_probe(
                 "command_probe reason={} stderr_tail={:?}",
                 failure.primary, failure.stderr_tail
             ));
-            command_failure(failure, &previous)
+            if !matches!(step.kind, StepKind::Command { .. })
+                && !failure.is_unconfirmed()
+                && failure.reason() != "probe_owner_capacity"
+            {
+                query_failure(&failure.reason())
+            } else {
+                command_failure(failure, &previous)
+            }
         }
     }
 }
@@ -223,6 +286,7 @@ fn reading_result(_step: &Step, reading: SourceReading) -> StepResult {
         reason: None,
         next_text: reading.output.to_string(),
         decision: None,
+        source: Some(reading.lifecycle.unwrap_or_default()),
         uncertain: false,
     }
 }

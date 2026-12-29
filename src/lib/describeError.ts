@@ -29,6 +29,16 @@ export function isAuthoredCause(input: unknown): boolean {
 
 export const MISSING_CONVERSATION_TITLE = msg("The agent no longer has this conversation, so it can't continue.");
 
+export function isRestartConversationMissing(input: unknown): boolean {
+  return unpack(input).code === "restart_conversation_missing";
+}
+
+export function reportedErrorReason(input: unknown): string | null {
+  const { errorText, reported } = unpack(input);
+  const reason = errorText ?? reported ?? (typeof input === "string" ? input : null);
+  return reason?.replace(/^(?:Error:\s*)?(?:[^\n]*?\s(?:→|->)\s*)?HTTP\s+\d{3}(?:\s+[^:\n]+)?(?::\s*|$)/i, "").trim() || null;
+}
+
 export function isMissingRuntimeConversation(input: unknown): boolean {
   const {raw, code} = unpack(input);
   // Transport errors prefix the daemon's message with the route and status, e.g. "... HTTP 409: ConversationMissing: ...".
@@ -293,6 +303,7 @@ export function findMissingFolderFailure(inputs: readonly unknown[], fallbackPat
 }
 
 export function describeRuntimeConnectionError(input: unknown): ErrorDescription {
+  if (isRestartConversationMissing(input)) return describeError(input);
   const {raw, code, reported: message} = unpack(input);
   const agent = raw.match(NODE_NOT_DOWNLOADED)?.[1];
   if (agent) return { title: t("{agent} needs Node.js, and it could not be downloaded. Check your internet connection, then try again.", { agent }), cause: "", actions: ["retry"], raw };
@@ -336,6 +347,11 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   const details = switching ? message.replace(/^Error:\s*/, "").slice(0, 2048) : raw;
   const result = (title: string, causeText: string, actions: ErrorAction[], pending = false): ErrorDescription => ({ title, cause: causeText, actions, raw: details, ...(pending ? { pending: true } : {}) });
   const kind = code.toLowerCase();
+  if (kind === "restart_conversation_missing") {
+    const title = t("There is no conversation to restart yet.");
+    const cause = t("Sign in, or start a new session.");
+    return { title, cause, actions: ["sign-in", "start-new-conversation"], raw: `${title}\n${cause}` };
+  }
   if (kind === "workspace_close_failed" || /close_scope_busy|close_inventory_busy|close_inventory_timeout|workspace Team cleanup failed/.test(raw)) {
     const reason = /close_scope_busy|close_inventory_busy|Workspace is closing/.test(raw)
       ? t("Another close is still in progress. Wait for it to finish, then try again.")

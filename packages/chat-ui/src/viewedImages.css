@@ -23,6 +23,5 @@
   height: 144px; border-radius: var(--ct-radius-md); font: 16px/24px var(--ct-font-mono);
   color: var(--ct-muted-fg); background: color-mix(in srgb, var(--ct-fg) 5%, transparent);
 }
-.ct-viewed-more:focus-visible, .ct-viewed-image-error:focus-visible { outline: 2px solid var(--ct-accent); outline-offset: 2px; }
-.ct-viewed-image-error { display: block; margin-top: 6px; text-align: left; overflow-wrap: anywhere; font: 12px/20px var(--ct-font-ui); color: var(--ct-red); }
+.ct-viewed-more:focus-visible { outline: 2px solid var(--ct-accent); outline-offset: 2px; }
 @media (max-width: 480px) { .ct-tool-image-result__images { margin-top: 6px; } }

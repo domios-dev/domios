@@ -201,6 +201,7 @@ pub(super) async fn sign_in_with_key(
 fn restart_reason(error: crate::service::agent_lifecycle::AgentRestartError) -> String {
     use crate::service::agent_lifecycle::AgentRestartError;
     match error {
+        error @ AgentRestartError::RuntimeThreadIdentityMissing => error.command_error(),
         AgentRestartError::BadRequest(reason)
         | AgentRestartError::NotFound(reason)
         | AgentRestartError::Internal(reason) => format!("Runtime restart refused: {reason}"),

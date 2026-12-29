@@ -7,6 +7,7 @@ use std::sync::Arc;
 #[derive(Clone, Copy)]
 pub(super) enum PublishOrigin<'a> {
     RuntimeReply,
+    GuardedReply(&'a crate::service::agent_runtime::rpc::PrewriteGuard),
     TurnReply {
         request: &'a PendingTurn,
         settles: bool,
@@ -16,6 +17,25 @@ pub(super) enum PublishOrigin<'a> {
 }
 
 impl<'a> PublishOrigin<'a> {
+    pub(super) fn check_event(
+        self,
+        session: &Session,
+        event: &RuntimeEvent,
+    ) -> Result<(), RuntimeFailure> {
+        self.check()?;
+        if !matches!(self, Self::GuardedReply(_)) {
+            crate::service::agent_runtime::capacity_retry::invalidate_auth_check(session, event);
+        }
+        Ok(())
+    }
+
+    pub(super) fn check(self) -> Result<(), RuntimeFailure> {
+        match self {
+            Self::GuardedReply(guard) => guard(),
+            _ => Ok(()),
+        }
+    }
+
     pub(super) fn reply_claim<'context>(
         self,
         context: &'context RuntimeContext,
@@ -99,13 +119,24 @@ pub(in crate::service::agent_runtime) async fn publish_events(
     events: Vec<AgentRuntimeEvent>,
     at: u64,
 ) -> Result<(), RuntimeFailure> {
+    publish_guarded_events(svc, session, epoch, events, at, None).await
+}
+
+pub(in crate::service::agent_runtime) async fn publish_guarded_events(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    epoch: u64,
+    events: Vec<AgentRuntimeEvent>,
+    at: u64,
+    guard: Option<&crate::service::agent_runtime::rpc::PrewriteGuard>,
+) -> Result<(), RuntimeFailure> {
     Box::pin(publish_with_origin(
         svc,
         session,
         epoch,
         events,
         at,
-        PublishOrigin::RuntimeReply,
+        guard.map_or(PublishOrigin::RuntimeReply, PublishOrigin::GuardedReply),
     ))
     .await
 }

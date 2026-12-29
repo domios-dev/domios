@@ -52,7 +52,7 @@ const testWindow = setupDom();
 
 const { RichMarkdown } = await import("./MarkdownBody");
 const { sanitizeStyleValue, containsHtmlMarkup, normalizeMultilineHtmlBlocks } = await import("./htmlSanitize");
-const { buildHtmlPreviewDocument, clampHtmlPreviewHeight, HTML_PREVIEW_MAX_HEIGHT, HTML_PREVIEW_MIN_HEIGHT, sanitizeLocalHtml } = await import("./HtmlPreviewBlock");
+const { buildHtmlPreviewDocument, htmlPreviewIdentity, sanitizeLocalHtml } = await import("./HtmlPreviewBlock");
 const { configureHtmlFileLoader } = await import("./htmlFileLoader");
 const { configureLocalArtifactLoader } = await import("./localArtifactLoader");
 const { parseLocalArtifactDirective } = await import("./LocalArtifactBlock");
@@ -298,18 +298,23 @@ test("ds-page loads and sanitizes its single local source", async () => {
     assert(requested === path, "loader receives the exact absolute path");
     return "<main class='p-4'>From file</main><script>steal()</script>";
   });
-  const { host } = await render(<RichMarkdown text={`<ds-page src="${path}" />`} />);
-  await act(async () => {
-    await Promise.resolve();
-  });
-  const frame = host.querySelector("iframe[data-testid='chat-html-preview-frame']");
-  assert(frame, "file-backed preview iframe rendered");
-  const srcdoc = frame.getAttribute("srcdoc") ?? "";
-  assert(srcdoc.includes("From file"), "loaded file is the rendered source");
-  assert(!srcdoc.includes("steal()"), "file scripts are removed before rendering");
-  assert(host.textContent?.includes("Local file"), "file provenance is visible");
-  assert(reads === 1, "file is loaded once on mount");
-  configureHtmlFileLoader(null);
+  const { host, root } = await render(<RichMarkdown text={`<ds-page src="${path}" />`} />);
+  try {
+    const frame = host.querySelector("iframe[data-testid='chat-html-preview-frame']");
+    assert(frame, "file-backed preview iframe rendered");
+    const srcdoc = frame.getAttribute("srcdoc") ?? "";
+    assert(srcdoc.includes("From file"), "loaded file is the rendered source");
+    assert(!srcdoc.includes("steal()"), "file scripts are removed before rendering");
+    const filename = host.querySelector<HTMLElement>('[data-preview-header] [title]');
+    assert(filename?.getAttribute("title") === path && filename.tabIndex === 0, "file provenance is available on hover and focus");
+    assert(filename.textContent === "design-system.html", "the compact header shows the filename");
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Fullscreen"]')!.click());
+    const reader = host.querySelector('[role="dialog"][aria-label="Fullscreen HTML page"]')!;
+    assert(reader.textContent?.includes(path), "the reader retains the exact file provenance");
+    assert(reads === 1, "opening the reader does not reload the file");
+  } finally {
+    await act(async () => root.unmount()); host.remove(); configureHtmlFileLoader(null);
+  }
 });
 
 test("multi-image directives load each path in scope and render one gallery", async () => {
@@ -448,13 +453,16 @@ test("local embeds retain DOM and scroll across focus, visibility, and identical
     configureLocalArtifactLoader(async (_path, kind) => kind === "image"
       ? { data: "data:image/png;base64,AQ==", media_type: "image/png" }
       : { data: "# Changed document", media_type: "text/markdown" });
-    const pageReload = Array.from(host.querySelectorAll<HTMLButtonElement>("button"))
-      .find((button) => button.getAttribute("aria-label")?.startsWith("Reload ") || button.textContent === "Reload");
-    assert(pageReload, "page preview exposes a reload control");
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="chat-html-block"] [aria-label="Fullscreen"]')!.click());
+    const pageReader = host.querySelector('[role="dialog"][aria-label="Fullscreen HTML page"]')!;
+    const pageReload = pageReader.querySelector<HTMLButtonElement>('[aria-label="Reload"]');
+    assert(pageReload, "the page reader exposes its reload control");
     await act(async () => {
       pageReload.dispatchEvent(new testWindow.MouseEvent("click", { bubbles: true }));
     });
+    await act(async () => pageReader.querySelector<HTMLButtonElement>('[aria-label="Close fullscreen viewer"]')!.click());
     for (const label of ["preview.png", "preview.md"]) {
+      if (label === "preview.md") await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Fullscreen preview.md"]')!.click());
       const menuTrigger = host.querySelector<HTMLButtonElement>(`button[aria-label="Actions for ${label}"]`);
       assert(menuTrigger, `${label} exposes an actions menu`);
       await act(async () => {
@@ -465,6 +473,7 @@ test("local embeds retain DOM and scroll across focus, visibility, and identical
       await act(async () => {
         reloadItem.dispatchEvent(new testWindow.MouseEvent("click", { bubbles: true }));
       });
+      if (label === "preview.md") await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close fullscreen viewer"]')!.click());
     }
     assert(host.querySelector("iframe")?.getAttribute("srcdoc")?.includes("Changed page"), "reload renders changed page");
     assert(host.querySelector("img")?.getAttribute("src") === "data:image/png;base64,AQ==", "reload renders changed image");
@@ -512,17 +521,20 @@ test("ct directives inside code fences remain inert code", async () => {
 test("html fullscreen survives a markdown parent rerender", async () => {
   const text = "<ds-html><b>stable fullscreen</b></ds-html>";
   const { host, root } = await render(<RichMarkdown text={text} fontScale={1} />);
-  const openButton = host.querySelector<HTMLButtonElement>("button[title='Open in fullscreen']");
-  assert(openButton, "fullscreen button rendered");
-  await act(async () => {
-    openButton.dispatchEvent(new testWindow.MouseEvent("click", { bubbles: true }));
-  });
-  assert(testWindow.document.querySelector("[role='dialog'][aria-label='Fullscreen HTML page']"), "fullscreen opened");
+  try {
+    const openButton = host.querySelector<HTMLButtonElement>("button[title='Open in fullscreen']");
+    assert(openButton, "fullscreen button rendered");
+    await act(async () => {
+      openButton.dispatchEvent(new testWindow.MouseEvent("click", { bubbles: true }));
+    });
+    const reader = host.querySelector("[role='dialog'][aria-label='Fullscreen HTML page']");
+    assert(reader, "fullscreen opened");
 
-  await act(async () => {
-    root.render(<RichMarkdown text={text} fontScale={1.25} />);
-  });
-  assert(testWindow.document.querySelector("[role='dialog'][aria-label='Fullscreen HTML page']"), "fullscreen survives a parent rerender");
+    await act(async () => {
+      root.render(<RichMarkdown text={text} fontScale={1.25} />);
+    });
+    assert(host.querySelector("[role='dialog'][aria-label='Fullscreen HTML page']") === reader, "the same fullscreen survives a parent rerender");
+  } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
 test("preview document CSP blocks network egress", () => {
@@ -616,13 +628,53 @@ test("sanitizeLocalHtml remains self-contained when serialized into iframe runti
   assert(!result.html.includes("evil.test") && !result.html.includes("bad()"), "serialized sanitizer strips external CSS and scripts");
 });
 
-test("clampHtmlPreviewHeight fits measured heights within min and max bounds", () => {
-  assert(clampHtmlPreviewHeight(0) === HTML_PREVIEW_MIN_HEIGHT, "zero falls back to min height");
-  assert(clampHtmlPreviewHeight(-50) === HTML_PREVIEW_MIN_HEIGHT, "negative falls back to min height");
-  assert(clampHtmlPreviewHeight(Number.NaN) === HTML_PREVIEW_MIN_HEIGHT, "NaN falls back to min height");
-  assert(clampHtmlPreviewHeight(42) === HTML_PREVIEW_MIN_HEIGHT, "small content clamps to min height");
-  assert(clampHtmlPreviewHeight(318.2) === 319, "in-range height rounds up");
-  assert(clampHtmlPreviewHeight(1800) === HTML_PREVIEW_MAX_HEIGHT, "tall content clamps to max height");
+test("late HTML size reports keep the existing preview viewport and sandbox", async () => {
+  const view = await render(<RichMarkdown text={"<ds-html><main>opaque page</main></ds-html>"} />);
+  try {
+    const frame = view.host.querySelector<HTMLIFrameElement>("iframe")!;
+    const viewport = view.host.querySelector<HTMLElement>('[data-testid="chat-html-block"]')!;
+    const reserved = viewport.style.height;
+    assert(reserved === "320px", "the whole page card retains its HTML cap from first paint");
+    for (const height of [1, 318.2, 1800, 100000]) {
+      const event = new testWindow.Event("message");
+      Object.defineProperties(event, { source: { value: frame.contentWindow }, data: { value: { source: "ct-html-preview", action: "size", token: htmlPreviewIdentity("<main>opaque page</main>"), width: 0, height } } });
+      await act(async () => { testWindow.dispatchEvent(event); });
+      assert(view.host.querySelector("iframe") === frame, "a size report does not replace the sandbox");
+      assert(viewport.style.height === reserved, "size reports do not resize the shown card");
+    }
+  } finally { await act(async () => view.root.unmount()); view.host.remove(); }
+});
+
+test("only this sandbox and content token can supply a future HTML first-paint size", async () => {
+  const { HtmlPreviewBlock } = await import("./HtmlPreviewBlock");
+  const { ChatRowUiScopeProvider } = await import("./chatRowUiState");
+  const source = "<p>unique cached HTML frame</p>";
+  const views: Array<{ host: HTMLDivElement; root: Root }> = [];
+  const open = async (row: string) => {
+    const view = await render(<ChatRowUiScopeProvider rowKey={row}><HtmlPreviewBlock text={source} /></ChatRowUiScopeProvider>);
+    views.push(view);
+    return view;
+  };
+  try {
+    const a = await open("html-reservation-A");
+    const iframe = a.host.querySelector<HTMLIFrameElement>("iframe")!;
+    const card = a.host.querySelector<HTMLElement>('[data-testid="chat-html-block"]')!;
+    const send = async (sender: unknown, token: string) => {
+      const event = new testWindow.Event("message");
+      Object.defineProperties(event, { source: { value: sender }, data: { value: { source: "ct-html-preview", action: "size", token, width: 0, height: 40 } } });
+      await act(async () => testWindow.dispatchEvent(event));
+    };
+    await send(null, htmlPreviewIdentity(source));
+    await send(iframe.contentWindow, "other-content-token");
+    const b = await open("html-reservation-B");
+    assert(b.host.querySelector<HTMLElement>('[data-testid="chat-html-block"]')!.style.height === "320px", "unrelated reports do not warm the size cache");
+    await send(iframe.contentWindow, htmlPreviewIdentity(source));
+    assert(card.style.height === "320px", "the measured sandbox keeps its existing reservation");
+    const c = await open("html-reservation-C");
+    assert(c.host.querySelector<HTMLElement>('[data-testid="chat-html-block"]')!.style.height === "80px", "a future row can choose its already known size before paint");
+  } finally {
+    for (const view of views) { await act(async () => view.root.unmount()); view.host.remove(); }
+  }
 });
 
 test("ds-page Code view displays loaded HTML source rather than directive tag", async () => {
@@ -636,10 +688,13 @@ test("ds-page Code view displays loaded HTML source rather than directive tag", 
     const srcdoc = frame?.getAttribute("srcdoc") ?? "";
     assert(srcdoc.includes(".title{color:#fff}") && srcdoc.includes("Explainer"), "ds-page renders preserved CSS and content");
     assert(!srcdoc.includes("fonts.googleapis.com"), "external font import is stripped");
-    const codeButton = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.includes("Code"));
+    const opener = host.querySelector<HTMLButtonElement>('button[aria-label="Fullscreen"]')!;
+    await act(async () => opener.click());
+    const reader = host.querySelector('[role="dialog"][aria-label="Fullscreen HTML page"]')!;
+    const codeButton = Array.from(reader.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.includes("Code"));
     assert(codeButton, "Code toggle button is rendered");
     await act(async () => { codeButton.dispatchEvent(new testWindow.MouseEvent("click", { bubbles: true })); });
-    assert(host.textContent?.includes("<!doctype html>"), "Code view renders the loaded HTML file source");
+    assert(reader.textContent?.includes("<!doctype html>"), "the reader's Code view renders the loaded HTML file source");
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -653,58 +708,103 @@ test("non-html fences still render as code, not previews", async () => {
   assert(host.querySelector("[data-testid='chat-code-block']"), "ts fence renders a code block");
 });
 
-test("markdown images hold zero height until load and reserve cached dimensions on remount", async () => {
+test("markdown images reserve a frame through load, failure, src swaps and page remount", async () => {
   const { clearRememberedChatImageSizes, lockPendingChatImage } = await import("./MarkdownImage");
   const { LocalArtifactScope } = await import("./LocalArtifactScope");
+  const { ChatRowUiScopeProvider } = await import("./chatRowUiState");
   clearRememberedChatImageSizes();
   const src = "/qa-stress-assets/126.png";
-  const first = await render(<LocalArtifactScope tabId="owner"><RichMarkdown text={`![fixture](${src})`} /></LocalArtifactScope>);
+  const card = (rowKey = "same-message") => <LocalArtifactScope tabId="owner"><ChatRowUiScopeProvider rowKey={rowKey}><RichMarkdown text={`![fixture](${src})`} /></ChatRowUiScopeProvider></LocalArtifactScope>;
+  let reserved: string | null = null;
+  const first = await render(card());
   try {
     const img = first.host.querySelector<HTMLImageElement>("img")!;
-    assert(img, "markdown image renders");
-    assert(img.dataset.chatImgPending === "pending" && img.style.height === "0px", "unloaded image is held at 0px until load");
-    Object.defineProperties(img, {
-      naturalWidth: { configurable: true, value: 2200 },
-      naturalHeight: { configurable: true, value: 1200 },
-      complete: { configurable: true, value: true },
-    });
+    const frame = img.parentElement!;
+    reserved = frame.getAttribute("style");
+    assert(frame.style.width !== "" && frame.style.aspectRatio !== "", "both axes are reserved before loading");
+    Object.defineProperties(img, { naturalWidth: { configurable: true, value: 2200 }, naturalHeight: { configurable: true, value: 1200 } });
     await act(async () => { img.dispatchEvent(new testWindow.Event("load")); });
-    assert(img.dataset.chatImgPending === undefined && img.style.height === "", "load releases the height hold");
-
-    // Direct DOM src mutation (e.g. dynamic image swap) locks rendered height and never corrupts the original src cache.
-    img.getBoundingClientRect = () => ({ width: 768, height: 418.9, top: 0, left: 0, bottom: 418.9, right: 768, x: 0, y: 0, toJSON() {} });
-    Object.defineProperties(img, {
-      naturalWidth: { configurable: true, value: 0 },
-      naturalHeight: { configurable: true, value: 0 },
-      complete: { configurable: true, value: false },
-    });
+    assert(frame.getAttribute("style") === reserved, "natural dimensions do not resize the frame");
     img.setAttribute("src", "/qa-stress-assets/126-resize.png?v=1");
-    assert(lockPendingChatImage(img) === true, "direct src mutation locks current rendered height");
-    assert(img.dataset.chatImgPending === "pending" && img.style.height === "418.9px", "locked height preserves prior size");
-    Object.defineProperties(img, {
-      naturalWidth: { configurable: true, value: 370 },
-      naturalHeight: { configurable: true, value: 800 },
-      complete: { configurable: true, value: true },
-    });
-    await act(async () => { img.dispatchEvent(new testWindow.Event("load")); });
-    assert(img.dataset.chatImgPending === undefined && img.style.height === "", "load unlocks mutated image");
-  } finally {
-    await act(async () => first.root.unmount());
-    first.host.remove();
-  }
-
-  const second = await render(<LocalArtifactScope tabId="owner"><RichMarkdown text={`![fixture](${src})`} /></LocalArtifactScope>);
+    assert(lockPendingChatImage(img) === false, "the viewport does not replace an owned frame with a temporary image lock");
+    await act(async () => { img.dispatchEvent(new testWindow.Event("error")); });
+    assert(frame.getAttribute("style") === reserved, "failure stays in the same frame");
+    assert(first.host.querySelector('[aria-label="fixture not available"]'), "failure stays reachable");
+    const retry = Array.from(first.host.querySelectorAll("button")).find(button => button.textContent === "Try again")!;
+    assert(retry, "retry is available inside the failed frame");
+    await act(async () => { retry.click(); });
+    assert(frame.getAttribute("style") === reserved, "retry does not resize the frame");
+  } finally { await act(async () => first.root.unmount()); first.host.remove(); }
+  const second = await render(card());
   try {
     const img = second.host.querySelector<HTMLImageElement>("img")!;
-    assert(img.dataset.chatImgPending === "cached", "remounted image reuses original cached dimensions");
-    assert(img.style.width === "2200px" && img.style.aspectRatio === "2200 / 1200", "remount reserves aspect ratio");
-    await act(async () => { img.dispatchEvent(new testWindow.Event("error")); });
-    assert(img.dataset.chatImgPending === undefined && img.style.width === "" && img.style.aspectRatio === "", "error clears reservation");
-  } finally {
-    await act(async () => second.root.unmount());
-    second.host.remove();
-    clearRememberedChatImageSizes();
-  }
+    assert(img.parentElement!.getAttribute("style") === reserved, "the same row retains its reservation across page remount");
+  } finally { await act(async () => second.root.unmount()); second.host.remove(); }
+  const fresh = await render(card("another-message"));
+  try {
+    assert(fresh.host.querySelector<HTMLImageElement>("img")!.parentElement!.style.width === "587px", "a fresh row can use dimensions already known at first paint");
+  } finally { await act(async () => fresh.root.unmount()); fresh.host.remove(); clearRememberedChatImageSizes(); }
+});
+
+test("repeated markdown image sources keep each authored size, including a single given side", async () => {
+  const { MarkdownImage, clearRememberedChatImageSizes, rememberChatImageSize } = await import("./MarkdownImage");
+  const { ChatRowUiScopeProvider } = await import("./chatRowUiState");
+  clearRememberedChatImageSizes();
+  const src = "/same-picture.png";
+  rememberChatImageSize(src, 640, 480);
+  const view = await render(<ChatRowUiScopeProvider rowKey="authored-sizes">
+    <MarkdownImage src={src} alt="small" width={16} height={16} />
+    <MarkdownImage src={src} alt="large" width={640} height={480} />
+    <MarkdownImage src={src} alt="width only" width={32} />
+    <MarkdownImage src={src} alt="height only" height={24} />
+    <MarkdownImage src={src} alt="styled" style={{ width: 20, height: 10 }} />
+  </ChatRowUiScopeProvider>);
+  try {
+    const frames = Array.from(view.host.querySelectorAll<HTMLImageElement>("img"), image => image.parentElement!);
+    assert(frames[0].style.width === "16px" && frames[0].style.height === "16px", "a small authored image keeps both dimensions");
+    assert(frames[1].style.width === "640px" && frames[1].style.height === "480px", "the repeated source does not inherit the first reservation");
+    assert(frames[2].style.width === "32px" && frames[2].style.aspectRatio !== "", "one given width uses a first-paint aspect ratio");
+    assert(frames[3].style.height === "24px" && frames[3].style.width === "32px", "one given height determines its own frame");
+    assert(frames[4].style.width === "20px" && frames[4].style.height === "10px", "authored CSS dimensions are preserved too");
+    assert(frames.every(frame => frame.style.minHeight === ""), "authored sizes have no generic preview minimum height");
+    const before = frames.map(frame => frame.getAttribute("style"));
+    await act(async () => {
+      for (const image of view.host.querySelectorAll("img")) image.dispatchEvent(new testWindow.Event("error"));
+    });
+    assert(frames.every((frame, index) => frame.getAttribute("style") === before[index]), "failure keeps each authored frame");
+  } finally { await act(async () => view.root.unmount()); view.host.remove(); clearRememberedChatImageSizes(); }
+});
+
+test("one-sided image frames retain their first unknown ratio after decoding and paging", async () => {
+  const { MarkdownImage, clearRememberedChatImageSizes } = await import("./MarkdownImage");
+  const { ChatRowUiScopeProvider } = await import("./chatRowUiState");
+  clearRememberedChatImageSizes();
+  const src = "/one-sided-unknown.png";
+  const card = () => <ChatRowUiScopeProvider rowKey="one-sided-unknown">
+    <MarkdownImage src={src} alt="width" width={120} />
+    <MarkdownImage src={src} alt="height" height={120} />
+    <MarkdownImage src={src} alt="other width" width={240} />
+  </ChatRowUiScopeProvider>;
+  const first = await render(card());
+  let reserved: (string | null)[] = [];
+  try {
+    const images = Array.from(first.host.querySelectorAll<HTMLImageElement>("img"));
+    reserved = images.map(image => image.parentElement!.getAttribute("style"));
+    assert(images[0].parentElement!.style.width === "120px", "the given width is used without a prefilled size");
+    assert(images[1].parentElement!.style.height === "120px", "the given height is used without a prefilled size");
+    assert(images[2].parentElement!.style.width === "240px", "different given geometry retains its own width");
+    await act(async () => {
+      for (const image of images) {
+        Object.defineProperties(image, { naturalWidth: { configurable: true, value: 120 }, naturalHeight: { configurable: true, value: 240 } });
+        image.dispatchEvent(new testWindow.Event("load"));
+      }
+    });
+    assert(images.every((image, index) => image.parentElement!.getAttribute("style") === reserved[index]), "late portrait dimensions do not alter any mounted frame");
+  } finally { await act(async () => first.root.unmount()); first.host.remove(); }
+  const remounted = await render(card());
+  try {
+    assert(Array.from(remounted.host.querySelectorAll("img")).every((image, index) => image.parentElement!.getAttribute("style") === reserved[index]), "paging back keeps the original ratio for each given geometry");
+  } finally { await act(async () => remounted.root.unmount()); remounted.host.remove(); clearRememberedChatImageSizes(); }
 });
 
 let failures = 0;

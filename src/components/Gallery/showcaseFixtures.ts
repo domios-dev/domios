@@ -251,7 +251,7 @@ Key checks covered in this pass:
 
 export const ASSISTANT_LONG_CONTENT = `## Comprehensive v24 Chat Surface Architecture & Visual Walkthrough
 
-This intentionally long assistant message exceeds **1100px** of rendered height so you can visually verify the \`CollapsibleMessageBody\` auto-collapse gradient fade, the \`Full view\` / \`Collapse\` toggle, scroll-anchor stability on collapse, and the live **Simulate streaming** mode (which reveals the \`Generating…\` indicator and live character counter).
+This intentionally long assistant message exceeds **1100px** of rendered height so you can visually verify the \`CollapsibleMessageBody\` auto-collapse gradient fade, the \`Full view\` / \`Collapse\` toggle, scroll-anchor stability on collapse, and the live **Simulate streaming** mode.
 
 ### 1. Transparent Fade Mask Over Wallpapers
 
@@ -261,13 +261,11 @@ When a chat wallpaper pattern (such as **Domios**, **Geometry**, or **Botanical*
 - Switching between **Dark** and **Light** themes updates all \`--ct-*\` tokens immediately, keeping contrast above WCAG AA across prose, chips, borders, and pill buttons.
 - Clicking **Full view** expands the full document in place; clicking **Collapse** restores the viewport anchor around the toggle button so the reader never loses their place in the transcript.
 
-### 2. Streaming Lifecycle & Live Character Counter
+### 2. Streaming Lifecycle & Stable Disclosure
 
-During an active assistant turn (\`streaming={true}\`), \`CollapsibleMessageBody\` keeps long outputs bounded to \`1100px\` while showing:
+During an active assistant turn, \`CollapsibleMessageBody\` keeps long outputs bounded to \`1100px\`. Work and elapsed time belong to the chat's fixed bottom strip.
 
-1. The three animated accent activity dots (\`.ct-collapsible-message__dots\`).
-2. The \`Generating…\` status label with \`role="status"\` and \`aria-live="polite"\`.
-3. A tabular-numeric character count that increments smoothly as new chunks arrive.
+The disclosure control stays in the same place while the answer streams and after it completes. Expanding or collapsing remains an explicit reader action.
 
 Try clicking **Simulate streaming** in the top bar right now to watch this exact message switch into live streaming mode and append incremental diagnostics in real time.
 

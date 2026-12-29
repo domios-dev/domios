@@ -154,7 +154,11 @@ async fn blueprint_result_closed_or_failed_target_finishes_with_typed_failure() 
         .await;
         assert_eq!(
             result.as_ref().map_err(String::as_str),
-            Err("result_target_unavailable")
+            Err(if close {
+                "result_delivery_unconfirmed"
+            } else {
+                "result_target_unavailable"
+            })
         );
     }
 }
