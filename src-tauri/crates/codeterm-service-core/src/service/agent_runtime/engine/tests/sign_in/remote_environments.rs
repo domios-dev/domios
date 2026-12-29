@@ -13,7 +13,7 @@ pub(super) fn register(fixture: &ServiceFixture, outcome: &str) -> Arc<PluginVm>
             "availability":{"status":"unavailable","reason":"Sign in"},
             "environments":[],"followUp":false,"cancel":false,"applyDiff":false
         }},
-        "permissions":{"subprocess":{"allow":["fixture-cli"]}}
+        "permissions":{"subprocess":{"allow":["fixture-cli",std::env::current_exe().unwrap()]}}
     }).to_string();
     let manifest = PluginManifest::from_json_str(&manifest_json).unwrap();
     let source = format!(

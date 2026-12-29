@@ -9,6 +9,32 @@ type Factory = Arc<dyn Fn() -> Process + Send + Sync>;
 static FACTORIES: LazyLock<Mutex<HashMap<String, Factory>>> = LazyLock::new(Default::default);
 type Spawn = (HashMap<String, String>, Vec<String>, String);
 static SPAWNED: LazyLock<Mutex<HashMap<String, Spawn>>> = LazyLock::new(Default::default);
+static CLEANUP: LazyLock<Mutex<HashMap<usize, tokio::sync::watch::Receiver<bool>>>> =
+    LazyLock::new(Default::default);
+
+pub struct CleanupRegistration(usize);
+
+pub fn retain_child(
+    process: &Arc<Process>,
+) -> (CleanupRegistration, tokio::sync::watch::Sender<bool>) {
+    let key = Arc::as_ptr(process) as usize;
+    let (ended, pending) = tokio::sync::watch::channel(false);
+    assert!(CLEANUP.lock().insert(key, pending).is_none());
+    (CleanupRegistration(key), ended)
+}
+
+pub(super) fn owned_cleanup(process: &Process) -> Option<tokio::sync::watch::Receiver<bool>> {
+    CLEANUP
+        .lock()
+        .get(&(std::ptr::from_ref(process) as usize))
+        .cloned()
+}
+
+impl Drop for CleanupRegistration {
+    fn drop(&mut self) {
+        CLEANUP.lock().remove(&self.0);
+    }
+}
 
 pub(super) fn record_spawn_with_removals(
     tab: &str,

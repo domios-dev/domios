@@ -275,12 +275,22 @@ fn publishing_a_login_view_drops_its_login_guard_before_retirement_takes_auth() 
 
 #[tokio::test]
 async fn a_login_exit_after_the_stop_deadline_keeps_its_proof_and_the_next_signin_starts() {
+    retained_login_exit(false).await;
+}
+
+#[tokio::test]
+async fn an_unconfirmed_owned_child_keeps_the_login_fenced_until_its_exit_then_signin_starts() {
+    retained_login_exit(true).await;
+}
+
+async fn retained_login_exit(retained_child: bool) {
     use super::super::super::{model::RuntimeFailure, process::test_ports};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     const SOURCE: &str = r#"module.exports = {
       runtimePlan(ctx,op) {const method={initialize:'fixture/initialize',control:'fixture/control',openThread:'fixture/open',resumeThread:'fixture/resume',readHistory:'fixture/history'}[op.kind]; return {action:{kind:'request',call:{method,params:op}},state:null};},
       runtimeResponse(ctx,op) {
         if(op.kind==='initialize') return {kind:'complete',result:{kind:'initialized'},events:[{kind:'auth',state:'signedOut'}]};
+        if(op.kind==='control' && op.action==='auth') return {kind:'complete',result:{kind:'done'},events:[{kind:'auth',state:'signedOut'}]};
         if(op.kind==='control') return {kind:'complete',result:{kind:'done'},events:[{kind:'authLogin',login:{status:'pending',method:'device',loginId:'new-provider-attempt'}}]};
         return {kind:'complete',result:{kind:'historyPage',threadId:op.threadId,items:[],openItems:[],order:op.order}};
       }, runtimeReduce(){return {state:null,events:[]};}
@@ -289,41 +299,86 @@ async fn a_login_exit_after_the_stop_deadline_keeps_its_proof_and_the_next_signi
         engine::test_support::runtime_fixture_for_login(SOURCE, false);
     let session = engine::for_tab(&tab).unwrap();
     pending(&session, "old-provider-attempt");
-    fixture
-        .service
-        .ext_or_init(|| engine::LoginStopDeadline(Mutex::new(Some(Duration::ZERO))));
+    if !retained_child {
+        fixture
+            .service
+            .ext_or_init(|| engine::LoginStopDeadline(Mutex::new(Some(Duration::ZERO))));
+    }
     let (process, _wire, mut stopping, ended) = test_ports::controlled();
     let process = Arc::new(process);
+    let child = retained_child.then(|| test_ports::retain_child(&process));
     *session.process.lock() = Some(process.clone());
     let owner = fixture.service.clone();
     let old = session.clone();
     let closing = tokio::spawn(async move { retire(&owner, &old).await });
     stopping.changed().await.unwrap();
-    tokio::time::pause();
-    tokio::time::advance(super::super::super::process::STOP_TIMEOUT + Duration::from_secs(1)).await;
-    assert!(closing
-        .await
-        .unwrap()
-        .unwrap_err()
-        .contains("still closing"));
-    tokio::time::resume();
-    let mut completed = accounts(&fixture.service)
-        .retirements
-        .lock()
-        .get(&(Arc::as_ptr(&session) as usize))
-        .unwrap()
-        .clone();
-    assert!(completed.borrow().is_none());
     let reason = RuntimeFailure::ProcessExited {
         code: Some(0),
         signal: None,
         stderr: String::new(),
         requested: true,
     };
-    process.client.close(reason.clone());
-    ended.send_replace(Some(reason));
+    if retained_child {
+        process.client.close(reason.clone());
+        ended.send_replace(Some(reason.clone()));
+        assert!(closing
+            .await
+            .unwrap()
+            .unwrap_err()
+            .contains("Restart this tab"));
+        assert!(Arc::ptr_eq(&session, &engine::for_tab(&tab).unwrap()));
+        assert!(session.gate.is_closed());
+        assert!(!super::super::super::authority::verifies(
+            &fixture.service,
+            &tab,
+            &session.provider,
+            &session.context.lock().binding_nonce
+        ));
+        let empty = super::super::show(&fixture.service, &tab).unwrap();
+        let refused = super::super::operate(
+            &fixture.service,
+            &tab,
+            serde_json::from_value(json!({"method":"device","binding":empty["loginBinding"]}))
+                .unwrap(),
+        )
+        .await
+        .unwrap_err();
+        assert!(refused.contains("Restart this tab"));
+        assert_eq!(
+            super::super::show(&fixture.service, &tab).unwrap()["failure"]["kind"],
+            "cleanup"
+        );
+    } else {
+        tokio::time::pause();
+        tokio::time::advance(super::super::super::process::STOP_TIMEOUT + Duration::from_secs(1))
+            .await;
+        assert!(closing
+            .await
+            .unwrap()
+            .unwrap_err()
+            .contains("still closing"));
+        tokio::time::resume();
+    }
+    let mut completed = accounts(&fixture.service)
+        .retirements
+        .lock()
+        .get(&(Arc::as_ptr(&session) as usize))
+        .unwrap()
+        .clone();
+    if let Some((_, child_ended)) = child.as_ref() {
+        assert!(completed.borrow().as_ref().unwrap().is_err());
+        child_ended.send_replace(true);
+    } else {
+        assert!(completed.borrow().is_none());
+        process.client.close(reason.clone());
+        ended.send_replace(Some(reason));
+    }
     tokio::time::timeout(Duration::from_secs(5), async {
-        while completed.borrow_and_update().is_none() {
+        while completed
+            .borrow_and_update()
+            .as_ref()
+            .is_none_or(|result| result.is_err())
+        {
             completed.changed().await.unwrap();
         }
     })
@@ -339,9 +394,12 @@ async fn a_login_exit_after_the_stop_deadline_keeps_its_proof_and_the_next_signi
     ));
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let observed = calls.clone();
+    let wire = Arc::new(Mutex::new(Vec::new()));
+    let captured = wire.clone();
     let _ports = test_ports::register(&tab, move || {
         let (process, peer) = test_ports::connected();
         let observed = observed.clone();
+        let captured = captured.clone();
         crate::async_runtime::spawn(async move {
             let mut peer = BufReader::new(peer);
             loop {
@@ -350,6 +408,10 @@ async fn a_login_exit_after_the_stop_deadline_keeps_its_proof_and_the_next_signi
                     break;
                 }
                 let request: Value = serde_json::from_str(&line).unwrap();
+                captured.lock().push(format!(
+                    "{}:{}",
+                    request["method"], request["params"]["action"]
+                ));
                 if request["params"]["action"] == "login" {
                     observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 }
@@ -372,8 +434,22 @@ async fn a_login_exit_after_the_stop_deadline_keeps_its_proof_and_the_next_signi
         &tab,
         serde_json::from_value(json!({"method":"device","binding":empty["loginBinding"]})).unwrap(),
     )
-    .await
-    .unwrap();
+    .await;
+    assert!(
+        next.is_ok(),
+        "{next:?}; wire={:?}; runtime={:?}",
+        wire.lock(),
+        engine::for_tab(&tab).map(|session| (
+            engine::snapshot(&session),
+            session.gate.is_closed(),
+            session
+                .process
+                .lock()
+                .as_ref()
+                .map(|process| process.ended.borrow().clone())
+        ))
+    );
+    let next = next.unwrap();
     assert_eq!(next["login"]["loginId"], "new-provider-attempt");
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     super::super::operate(
