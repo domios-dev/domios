@@ -113,7 +113,7 @@
 .ct-runtime-sign-in__hint { margin: 0; color: var(--ct-muted-fg); font-size: 12px; line-height: 16px; }
 .ct-runtime-sign-in__footer { display: grid; grid-template-columns: 112px 80px; gap: 8px; height: 40px; }
 .ct-runtime-sign-in__footer > button,
-.ct-runtime-sign-in .ct-runtime-sign-in__other-trigger { border: 0; padding-inline: 8px; background: transparent; color: var(--ct-muted-fg); font-size: 12px; justify-content: flex-start; white-space: nowrap; }
+.ct-runtime-sign-in .ct-runtime-sign-in__other-trigger { position: relative; inset-inline-start: -8px; border: 0; padding-inline: 8px; background: transparent; color: var(--ct-muted-fg); font-size: 12px; justify-content: flex-start; white-space: nowrap; }
 .ct-runtime-sign-in .ct-runtime-sign-in__other-trigger { align-self: flex-start; height: 32px; }
 .ct-runtime-sign-in__alternatives { max-height: min(320px, calc(var(--ct-visual-height, 100dvh) - 24px)); overflow: auto; padding: 12px; font: 12px/18px var(--ct-font-ui); }
 .ct-runtime-sign-in__alternatives button { min-height: 40px; border-radius: 7px; }
