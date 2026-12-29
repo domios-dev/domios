@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createTranscriptState, projectTranscript, reduceTranscript, type NormalizedChatMessage, type ToolEvent } from "@codeterm/chat-core";
+import { createTranscriptState, pendingSendPosition, projectTranscript, reduceTranscript, type NormalizedChatMessage, type ToolEvent } from "@codeterm/chat-core";
 import { applyDeliveryStatus, deliveryProjectionSends, type DeliverySend } from "./chatDeliveryModel";
 import { decodeChatSend, encodeChatSend } from "./chatSendDurableModel";
 import { createDeliveryProjectionMemory, stableDeliveryEntries } from "./chatDeliveryProjection";
@@ -46,13 +46,13 @@ test("a later receipt without placement keeps the known one, and one that brings
   assert.deepEqual(learned.status?.system_send?.placement, placement);
 });
 
-test("a receipt sent again in a new session follows its new placement, not the record it once matched", () => {
+test("a bubble sent again in a new session is placed by its new placement, not by the record it once matched", () => {
   const send = receipt(2);
   const old = { source: { source_session_id: "old-session",
     record: { kind: "structured" as const, thread_id: "old-session", item_id: send.id } }, ordinal: 1 };
-  const again: DeliverySend = { ...send, matchedRow: old, status: { ...send.status!, state: "written", matched_row: undefined } };
-  const result = projectTranscript(state(rows), deliveryProjectionSends([again]));
-  assert.deepEqual(result.rows.map(row => row.id), ["tool-1", "answer-1", send.id, "tool-2", "answer-2", "tool-3", "answer-3"]);
+  const [again] = deliveryProjectionSends([{ ...send, matchedRow: old, status: { ...send.status!, matched_row: undefined } }]);
+  const loaded = projectTranscript(state(rows)).rows;
+  assert.equal(pendingSendPosition(loaded, again), loaded.findIndex(row => row.id === "tool-2"));
 });
 
 test("held receipts ignore stale placement and wait after the loaded transcript", () => {
