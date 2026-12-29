@@ -331,11 +331,11 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
   };
   const hasDetails = Boolean(failure && !/https?:\/\//i.test(failure) || login?.instructions || state.requiredSecrets?.length
     || !credentialRecovery && login?.loginId && credentialOwnerFailure(login.error));
-  const hasAlternatives = hasDetails || Boolean(!failed && (customActions || !pending && !credentialRecovery
-    || pending && (login.url || state.loginChoices?.some(choice => choice.id !== login.choice))) || !activeFooter && onCancel);
+  const hasAlternatives = hasDetails || Boolean(customActions || !pending && !credentialRecovery
+    || pending && (login.url || state.loginChoices?.some(choice => choice.id !== login.choice)) || !activeFooter && onCancel);
   const alternatives = <>
-    {!failed && customActions}
-    {!failed && !pending && !credentialRecovery && <>
+    {customActions}
+    {!pending && !credentialRecovery && <>
       {state.authentication?.methods.map(entry => {
         const needsKey = entry.input === "apiKey" || Boolean(state.apiKeyMethods?.includes(entry.id));
         const takesKey = !remote && needsKey;
@@ -360,7 +360,7 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
     {pending && login.url && <button className={quiet} type="button" disabled={busy || sentLogin === login.loginId}
       onClick={() => { void operate({ action: "notify" }).then(sent => { if (sent) setSentLogin(login.loginId); }); }}>
       {sentLogin === login.loginId ? t("Notification requested") : t("Send to my phone")}</button>}
-    {!failed && !pending && !credentialRecovery && <>
+    {!pending && !credentialRecovery && <>
       {onCheck && <button className={quiet} type="button" disabled={busy}
         onClick={state.loginChoices?.length ? () => { void operate({ action: "check" }); } : onCheck}>{t("Already signed in?")}</button>}
       <button className={quiet} type="button" disabled={helper.launching} onClick={askGeneral}>{helper.launching ? t("Opening…") : t("Ask the General agent")}</button>
@@ -443,7 +443,7 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
         else cancel();
       }}>{t("Cancel")}</button>
     </> : undefined}
-    alternatives={hasAlternatives ? alternatives : undefined} alternativesLabel={failed ? t("Details") : undefined}
+    alternatives={hasAlternatives ? alternatives : undefined}
     question={pending && replacement ? {
       description: t("Replace the open sign-in?"),
       primary: <button type="button" className="ct-runtime-sign-in__primary" disabled={busy} onClick={() => {
