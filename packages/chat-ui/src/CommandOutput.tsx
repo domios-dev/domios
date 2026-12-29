@@ -18,8 +18,6 @@ export function CommandOutput({ text, fontScale, sourceIdentity }: {
     <div className="ct-chat-message-row ct-chat-message-row--agent mb-3 w-full min-w-0">
       <div className="ct-chat-message-column relative w-full min-w-0" role="group" aria-label="Command output">
         <CollapsibleMessageBody
-          streaming={false}
-          contentLength={text.length}
           resetKey={sourceIdentity}
           className={`min-w-0 max-w-full text-sm leading-relaxed select-text cursor-text ${TEXT_WRAP_CLASS}`}
           style={{ color: "var(--ct-muted-fg)" }}

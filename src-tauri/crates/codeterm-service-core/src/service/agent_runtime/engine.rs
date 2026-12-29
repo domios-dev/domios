@@ -23,6 +23,10 @@ use std::{
 };
 
 mod account_check;
+mod login_start;
+pub mod stack_budget;
+pub(super) use login_start::{ensure_for_login, wake_for_login};
+pub use login_start::{retry_login_retirement, with_login_initialization};
 #[cfg(any(test, feature = "test-support"))]
 pub use recovery::ensure_locked;
 mod accounts;
@@ -130,7 +134,6 @@ fn stop_blocking_with(
             return Err(RuntimeFailure::Superseded.to_string());
         }
     }
-    super::login::close_cli(tab);
     if expected.is_none() && for_tab(tab).is_none() {
         return Ok(());
     }
@@ -229,16 +232,46 @@ pub async fn stop(svc: &ServiceContext, tab: &str) -> Result<(), String> {
     stop_session(svc, tab, session).await
 }
 
+pub(super) async fn stop_owned_login(
+    svc: &ServiceContext,
+    tab: &str,
+    session: Arc<Session>,
+    progress: &tokio::sync::watch::Sender<Option<Result<(), String>>>,
+) -> Result<(), String> {
+    let process = session.process.lock().clone();
+    #[cfg(test)]
+    let deadline = svc
+        .try_ext::<LoginStopDeadline>()
+        .and_then(|bound| bound.0.lock().take())
+        .map(|bound| tokio::time::Instant::now() + bound);
+    #[cfg(not(test))]
+    let deadline = None;
+    let result = retirement::stop_login_by(svc, tab, session.clone(), deadline).await;
+    if result.is_err() {
+        if let Some(process) = process {
+            return retirement::finish_login_retirement(svc, tab, session, process, progress).await;
+        }
+        if for_tab(tab).is_none() {
+            return Ok(());
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+pub(super) struct LoginStopDeadline(pub Mutex<Option<std::time::Duration>>);
+
 fn cancel_stop_retry(svc: &ServiceContext, tab: &str) {
     if let Err(error) = super::capacity_retry::cancel(svc, tab) {
         log::warn!("[runtime-retry] queued retry cleanup failed for {tab}: {error}");
     }
 }
 
+pub(in crate::service::agent_runtime) use accounts::account_authority_matches;
 pub(in crate::service::agent_runtime) use accounts::{ensure_addressed, ensure_for_stop};
 
 pub async fn ensure(svc: &ServiceContext, tab: &str) -> Result<Arc<Session>, RuntimeFailure> {
-    accounts::ensure(svc, tab, None).await
+    Box::pin(accounts::ensure(svc, tab, None)).await
 }
 
 pub(crate) async fn ensure_if_not_stopped(
@@ -271,7 +304,7 @@ pub(super) async fn ensure_fork(
     .await
 }
 
-async fn ensure_scoped(
+async fn ensure_scoped_inner(
     svc: &ServiceContext,
     tab: &str,
     fork: Option<(String, String)>,
@@ -507,7 +540,7 @@ fn check_expected_nonce(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn start_locked(
+async fn start_locked_inner(
     svc: &ServiceContext,
     tab: &str,
     provider: &str,
@@ -842,6 +875,9 @@ async fn start_locked(
         crate::startup::boot_timing::mark(tab, None, "runtime_initialized");
         let initialized_ms = started.elapsed().as_millis();
         super::login::account::settle_lost(&mut session.login.lock());
+        if login_start::initializing(tab) {
+            return Err(RuntimeFailure::SignInRequired);
+        }
         if matches!(*session.auth.lock(), RuntimeAuthState::SignedOut) {
             let thread_id = session.context.lock().thread_id.clone();
             run(
@@ -1125,11 +1161,11 @@ async fn start_locked(
 mod operation;
 pub(super) use operation::plan;
 pub use operation::run;
-pub(super) use operation::run_auth_probe;
 #[cfg(test)]
 pub(crate) use operation::run_submit;
 pub(super) use operation::run_submit_with_guard;
 pub(crate) use operation::run_submit_with_origin;
+pub(super) use operation::{run_auth_probe, run_auth_probe_guarded};
 
 pub(crate) fn record_completed_turn(session: &Session, thread: &str, turn: Option<&str>) {
     if let Some(turn) = turn {

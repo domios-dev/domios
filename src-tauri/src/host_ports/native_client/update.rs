@@ -466,6 +466,12 @@ struct UpdateServerStop {
 
 #[async_trait::async_trait]
 impl ServerStop for UpdateServerStop {
+    async fn inspect_install_job(
+        &self,
+        query: codeterm_update::holders::HolderJobQuery,
+    ) -> Result<Vec<codeterm_update::holders::JobMembership>, String> {
+        self.inner.inspect_install_job(query).await
+    }
     async fn reserve_install_shutdown(
         &self,
         request: codeterm_update::holders::ReserveHolders,

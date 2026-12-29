@@ -42,6 +42,8 @@ export function CoordinationReportCard({ descriptor, message, sender, expanded, 
       peerName={sender}
       previewText={t(descriptor.event)}
       status={failed ? "error" : "success"}
+      statusLabel={t(descriptor.state)}
+      statusDetail={descriptor.reason}
       statusSlot={statusSlot}
       primaryContent={waitingNotice}
       expanded={expanded}

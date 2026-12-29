@@ -22,7 +22,7 @@ export function useAttachmentUploads(onAttach: (paths: string[]) => unknown) {
     store: async (blob: Blob, name: string) => (await controller().add(blob, name, false)) ?? "",
     addFiles: async (files: Iterable<File>) => { await Promise.all(Array.from(files, (file) => controller().add(file, file.name || "file.bin"))); },
   }), [controller]);
-  const status = useMemo(() => uploads.filter(upload => upload.state === "failed").map(upload => <RecoveryNotice key={upload.id}
+  const status = useMemo(() => uploads.filter(upload => upload.state === "failed").map(upload => <RecoveryNotice needsAttention key={upload.id}
       cause={`upload:${uploadOwnerId}:${upload.id}`} severity="grey" testId="attachment-upload-notice" title={t("{name} wasn't attached", { name: upload.name })}
       detail={upload.failure?.message} details={upload.failure?.message}
       primary={canRetryUpload(upload) ? { label: t("Try again"), ariaLabel: t("Retry attachment {name}", { name: upload.name }), run: () => { void controller().retry(upload.id); } } : undefined}

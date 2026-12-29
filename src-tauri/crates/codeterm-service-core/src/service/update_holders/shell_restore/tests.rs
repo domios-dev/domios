@@ -40,6 +40,7 @@ fn idle_only_update_admits_and_restores_busy_shell_stopped_with_one_rerun() {
 
     svc.reserve_update_shutdown(ReserveHolders {
         tabs: vec![],
+        jobs: vec![],
         initiating_tab: Some(caller.clone()),
     })
     .unwrap();

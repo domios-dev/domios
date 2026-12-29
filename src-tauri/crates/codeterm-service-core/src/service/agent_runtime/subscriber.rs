@@ -16,7 +16,9 @@ pub(super) use compaction::CompactionState;
 mod apply;
 #[cfg(test)]
 pub(super) use apply::publish_live_events;
-pub(super) use apply::{publish_events, publish_host_rows, publish_turn_reply};
+pub(super) use apply::{
+    publish_events, publish_guarded_events, publish_host_rows, publish_turn_reply,
+};
 
 #[path = "subscriber/turn_lifecycle.rs"]
 mod turn_lifecycle;
@@ -166,6 +168,9 @@ pub fn start(
                 process.stop_requested(),
             );
             let unexpected = unexpected_exit(observed.as_ref());
+            if unexpected {
+                super::login::record_login_exit(&svc, &session);
+            }
             let was_ready = matches!(session.state.lock().phase, RuntimePhase::Ready);
             let before_exit = session.context.lock().clone();
             let idle = engine::recovery::idle(&svc, &session, &before_exit);

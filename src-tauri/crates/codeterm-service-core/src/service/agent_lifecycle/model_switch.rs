@@ -164,6 +164,9 @@ impl From<AgentRestartError> for ModelSwitchError {
         match error {
             AgentRestartError::BackgroundWork { items } => Self::BackgroundWork { items },
             AgentRestartError::NotFound(message) => Self::NotFound(message),
+            error @ AgentRestartError::RuntimeThreadIdentityMissing => {
+                Self::NotSwitchable(error.command_error())
+            }
             AgentRestartError::BadRequest(message) | AgentRestartError::Internal(message) => {
                 Self::NotSwitchable(message)
             }

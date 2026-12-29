@@ -3,11 +3,11 @@ import { SessionGoalDetails } from "./SessionGoalDetails";
 import { ComposerContextChip } from "./ComposerContextChip";
 import { RemovedChatPlugin } from "./RemovedChatPlugin";
 import { removedChatPluginId } from "./removedChatPluginError";
-import { SYSTEM_ORIGIN_LABEL, type ChatSessionIntent } from "@codeterm/chat-core";
+import type { ChatSessionIntent } from "@codeterm/chat-core";
 import { useRuntimeStatusPopover } from "./useRuntimeStatusPopover";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { memo, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
-import { Activity, Bot, ChevronUp, ListTodo, Clock3, HeartPulse, TriangleAlert, Infinity as InfinityIcon, Map, Plus, SquareTerminal, Timer, Target, Workflow, X } from "lucide-react";
+import { Activity, Bot, ListTodo, Clock3, HeartPulse, TriangleAlert, Infinity as InfinityIcon, Map, Plus, SquareTerminal, Timer, Target, Workflow, X } from "lucide-react";
 import type { AutomationGraphAdapter } from "../Automation/types";
 import { JobConfirmationDialog } from "../Jobs/JobConfirmationDialog";
 import { deleteJobConfirmation, deleteMergedJob, stopMergedJob, type JobsActionAdapter } from "../Jobs/jobActions";
@@ -19,7 +19,7 @@ import { composerDelayedModel } from "./composerDelayedModel";
 import { presentSystemReminder } from "./systemReminderModel";
 import { SystemHeartbeatDetail } from "./SystemHeartbeatDetail";
 import { useResolvedTabActivity, useTabHasPlan } from "./useTabPlanActivity";
-import { usePhoneViewport } from "../../hooks/useSidebarViewport";
+import { usePlanTargetNavigation } from "../Canvas/teamViewNavigation";
 import { useMuxSelector } from "../../store/multiplexer/hooks";
 import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
 import { requestChatMessageReveal } from "../../lib/chatMessageReveal";
@@ -33,6 +33,7 @@ import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { ComposerQueueTray } from "./ComposerQueueTray";
 import type { QueuedSendItem } from "./composerQueueModel";
 import { msg, t, tp } from "../../i18n";
+import { ChatStatusContent } from "./ChatStatusScope";
 
 export type ContextKind = "blueprints" | "crons" | "delayed" | "goal" | "background";
 
@@ -223,9 +224,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
   const [confirming, setConfirming] = useState<MergedJob | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const phone = usePhoneViewport();
   const linkedGroupId = useId();
-  const [unfolded, setUnfolded] = useState(false);
 
   useEffect(() => {
     if (!active || requested !== "goal") return;
@@ -241,7 +240,6 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
   useEffect(() => {
     if (!draftActive) return;
     setRequested(null);
-    setUnfolded(false);
   }, [draftActive]);
 
   const blueprintChips = chips.filter((chip) => chip.kind !== "cron");
@@ -268,13 +266,11 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
   const open = requested && kinds.includes(requested) ? requested : null;
 
   const hasPluginError = removedChatPluginId(pluginError ?? null) !== null;
-  const hasNarrowActiveControls = kinds.includes("background") || kinds.includes("delayed") || Boolean(backgroundWork.stopWarning);
   const hasContext = hasGoal || hasPluginError || plan !== null || kinds.length > 0 || heartbeats.length > 0 || queueItems.length > 0;
   if (!hasContext && !backgroundWork.stopWarning) return null;
 
   const toggle = (kind: ContextKind) => {
     setRequested(open === kind ? null : kind);
-    setUnfolded(true);
   };
 
   const confirmDelete = async () => {
@@ -384,33 +380,6 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
     return next ? <ContextTitle kind="delayed" prefix={t("Next:")} primary={delayedWhen(next)} secondary={next.text} /> : null;
   };
 
-  const total = kinds.reduce((sum, kind) => sum + counts[kind], 0) + Number(hasPluginError);
-  const workingTask = plan?.activity?.kind === "working" ? plan.activity : null;
-  const PillIcon = workingTask ? ListTodo : plan ? Map : kinds.length > 0 ? KIND_ICON[kinds[0]] : heartbeats.length > 0 ? HeartPulse : hasGoal ? Target : TriangleAlert;
-  const pillTitle = workingTask?.taskTitle ?? plan?.activity?.planTitle ?? (kinds[0] ? t(KIND_LABEL[kinds[0]]) : undefined) ?? (heartbeats.length > 0 ? SYSTEM_ORIGIN_LABEL : hasGoal ? t("Session goal") : hasPluginError ? t("Plugin removed") : t("Subagents"));
-  const pill = phone && (
-    <button
-      type="button"
-      className="ct-ctx-pill"
-      data-testid="composer-context-pill"
-      aria-controls={total > 0 ? linkedGroupId : undefined}
-      aria-expanded={unfolded}
-      aria-label={unfolded ? t("Hide plan and linked items") : t("Show plan and linked items")}
-      title={workingTask ? t("Task: {taskTitle} · Plan: {planTitle}", { taskTitle: workingTask.taskTitle, planTitle: workingTask.planTitle }) : undefined}
-      onMouseDown={keepComposerFocus}
-      onClick={() => {
-        setUnfolded(!unfolded);
-        if (unfolded) setRequested(null);
-      }}
-    >
-      <PillIcon size={workingTask ? 14 : 12} aria-hidden="true" className="ct-ctx-pill__icon" data-kind={workingTask ? "task" : plan ? "plan" : kinds[0]} />
-      <span className="ct-ctx-pill__title">{pillTitle}</span>
-      {total > 0 && <span className="ct-ctx-pill__count">+{total}</span>}
-      {total > 0 && <ChevronUp size={12} aria-hidden="true" className="ct-ctx-pill__chev" />}
-      {Object.values(alerts).some(Boolean) && <span className="ct-ctx-kind__alert" aria-hidden="true" />}
-    </button>
-  );
-
   const body = open && (
     <>
       <div className="ct-ctx__reveal" data-open={open !== null || undefined}>
@@ -426,7 +395,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
 
   const linkedChips = (
     (hasGoal || hasPluginError || kinds.length > 0 || heartbeats.length > 0) && (
-      <div id={linkedGroupId} hidden={phone && !unfolded} className="ct-ctx__kinds" role="group" aria-label="Linked to this tab">
+      <div id={linkedGroupId} className="ct-ctx__kinds" role="group" aria-label="Linked to this tab">
         {hasPluginError && pluginError && <RemovedPluginBubble error={pluginError} />}
         {kinds.map((kind) => {
           if (kind === "background") {
@@ -459,8 +428,8 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
               onClick={() => toggle(kind)}
             >
               <Icon size={13} aria-hidden="true" />
-              {!phone && label && <span className="ct-ctx-kind__label">{label}</span>}
-              {(phone || kind === "delayed" || (!label && counts[kind] > 1)) && <span className="ct-ctx-kind__count">{counts[kind]}</span>}
+              {label && <span className="ct-ctx-kind__label">{label}</span>}
+              {(kind === "delayed" || (!label && counts[kind] > 1)) && <span className="ct-ctx-kind__count">{counts[kind]}</span>}
               {alerts[kind] && <span className="ct-ctx-kind__alert" aria-hidden="true" />}
             </ComposerContextChip>
           );
@@ -470,21 +439,17 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
   );
 
   return (
-    <div className="ct-ctx" data-testid="composer-context-header" data-open-kind={open ?? undefined} data-phone={phone || undefined} data-narrow-active={hasNarrowActiveControls || undefined}>
-      {hasContext && <div className="ct-ctx__head ct-ctx__compact" data-queue-only={!(hasGoal || hasPluginError || plan !== null || kinds.length > 0 || heartbeats.length > 0) || undefined} data-queue-portaled={Boolean(queueTarget) || undefined}>
+    <ChatStatusContent attention={hasPluginError || Object.values(alerts).some(Boolean) || Boolean(backgroundWork.stopWarning || error)} queued={queueItems.length}>
+    <div className="ct-ctx" data-testid="composer-context-header" data-open-kind={open ?? undefined}>
+      {hasContext && <div className="ct-ctx__head ct-ctx__compact">
         {queueItems.length > 0 && !(hasGoal || hasPluginError || plan !== null || kinds.length > 0 || heartbeats.length > 0)
           ? null
-          : phone ? pill : plan ? <PlanTitle plan={plan} /> : fallbackTitle()}
-        {!phone && linkedChips}
+          : plan ? <PlanTitle plan={plan} workspaceId={workspaceId} tabId={tabId} /> : fallbackTitle()}
+        {linkedChips}
         {queueItems.length > 0 && <ComposerQueueTray key={tabId} tabId={tabId} items={queueItems} editable={queueEditable} target={queueTarget} inline />}
       </div>}
-      {phone && linkedChips}
       {heartbeat && <SystemHeartbeatDetail message={heartbeat} busy={false} onClose={() => setHeartbeatId(null)} />}
-      {open && (phone ? (
-        <div className="ct-ctx__reveal" data-open={unfolded || undefined}>
-          <div className="ct-ctx__reveal-inner">{body}</div>
-        </div>
-      ) : body)}
+      {body}
       {backgroundWork.stopWarning && <InlineErrorNotice
         description={{ title: t("Background stop unconfirmed"), cause: backgroundWork.stopWarning, actions: [], raw: "" }}
         role="alert"
@@ -506,6 +471,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
         );
       })()}
     </div>
+    </ChatStatusContent>
   );
 }
 
@@ -535,10 +501,15 @@ function ContextTitle({ kind, prefix, primary, secondary, extra, onOpen }: {
   );
 }
 
-function PlanTitle({ plan: { activity, onOpen } }: { plan: ResolvedPlan }) {
+function PlanTitle({ plan: { activity, onOpen }, workspaceId, tabId }: { plan: ResolvedPlan; workspaceId: string | null; tabId: string }) {
+  const openPlan = usePlanTargetNavigation();
   if (!activity) return null;
   if (activity.kind === "working") {
-    return <ContextTitle kind="task" prefix={t("Task:")} primary={activity.taskTitle} secondary={t("Plan: {planTitle}", { planTitle: activity.planTitle })} onOpen={onOpen} />;
+    return <>
+      <ContextTitle kind="plan" prefix={t("Plan:")} primary={activity.planTitle}
+        onOpen={() => openPlan({ planId: activity.planId, returnTo: workspaceId ? { workspaceId, tabId } : undefined })} />
+      <ContextTitle kind="task" prefix={t("Task:")} primary={activity.taskTitle} onOpen={onOpen} />
+    </>;
   }
   return (
     <ContextTitle

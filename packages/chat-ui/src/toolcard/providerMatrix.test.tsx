@@ -1,7 +1,9 @@
 import React from "react";
 import type { ToolEvent } from "@codeterm/chat-core";
 import { ToolCallBubble } from "../ToolCallBubble";
-import { act, event, render } from "./cardTestSetup";
+import { act, event, render as renderFixture } from "./cardTestSetup";
+
+const render = (node: React.ReactElement) => renderFixture(node, true);
 
 function command(detail: string, result?: string): ToolEvent {
   return event({ kind: "command", status: "success", summary: detail.split(/\r?\n/).at(-1) ?? detail, detail, result });

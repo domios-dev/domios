@@ -34,7 +34,7 @@ export function CommandCard({ event, expanded, onToggle, children, primaryConten
   const expandable = status === "pending" || event.exitCode !== undefined || event.durationMs !== undefined || Boolean(event.result) || Boolean(event.fileDiffs?.length) || toolCommandShape(event).kind !== "single";
   // i18n-ignore: askAbout label sent to an agent and must stay English
   const askLabel = event.title || toolKindVisual[event.kind].label;
-  return <ToolCardFrame event={event} expandable={expandable} minHeight={32} primaryContent={preview ? <>{primaryContent}{preview}</> : primaryContent} expanded={expanded} onToggle={onToggle} title={event.title || t(toolKindVisual[event.kind].label)} askLabel={askLabel} summary={event.description || toolCommandLabel(event)} disclosureLabel={t("full command")}>
+  return <ToolCardFrame event={event} expandable={expandable} minHeight={32} showPrimaryContentCollapsed={Boolean(preview || primaryContent)} primaryContent={preview ? <>{primaryContent}{preview}</> : primaryContent} expanded={expanded} onToggle={onToggle} title={event.title || t(toolKindVisual[event.kind].label)} askLabel={askLabel} summary={event.description || toolCommandLabel(event)} disclosureLabel={t("full command")}>
     {children ?? <CommandOutputBody event={event} />}
   </ToolCardFrame>;
 }

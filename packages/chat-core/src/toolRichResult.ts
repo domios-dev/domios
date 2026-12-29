@@ -36,12 +36,12 @@ export function normalizeToolRichResult(value: unknown): ToolRichResult | undefi
   return result;
 }
 
-function fileUriPath(value: string): string | null {
+function localImagePath(value: string): string | null {
   const match = /^file:\/\/([^/]*)(\/.*)$/i.exec(value);
-  if (!match || (match[1] && match[1].toLowerCase() !== "localhost")) return null;
+  if (/^file:/i.test(value) && (!match || (match[1] && match[1].toLowerCase() !== "localhost"))) return null;
   try {
-    const path = decodeURIComponent(match[2]);
-    return /^\/[a-z]:[\\/]/i.test(path) ? path.slice(1) : path;
+    const path = match ? decodeURIComponent(match[2]) : value;
+    return path;
   } catch {
     return null;
   }
@@ -51,7 +51,7 @@ function fileUriPath(value: string): string | null {
 export function localThumbnailSource(path: string | undefined): ThumbnailSource {
   const trimmed = path?.trim() ?? "";
   if (!trimmed) return { kind: "none", reason: "missing" };
-  const value = /^file:/i.test(trimmed) ? fileUriPath(trimmed) : trimmed;
+  const value = localImagePath(trimmed);
   if (value === null || /^[a-z][a-z0-9+.-]+:/i.test(value) || /^(?:\\\\|\/\/)/.test(value)) return { kind: "none", reason: "remote" };
   if (!/^\//.test(value) && !/^[a-z]:[\\/]/i.test(value)) return { kind: "none", reason: "relative" };
   if (!isImagePath(value)) return { kind: "none", reason: "unsupported" };

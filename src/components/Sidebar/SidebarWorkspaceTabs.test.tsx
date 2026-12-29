@@ -219,9 +219,9 @@ test("team header renders the live compact status tally", async () => {
   const tally = host.querySelector('[data-testid="team-status-tally"]');
   assert(!host.querySelector('[data-testid="team-open-effort"]'), "superseded effort row is absent");
   const items = Array.from(tally?.querySelectorAll<HTMLElement>("[data-status]") ?? []);
-  assert(items.map(item => item.getAttribute("title")).join(",") === "1 blocked,1 review,3 todo,3 done", "each nonzero count has its status name on hover, with trouble first");
-  assert(items.every(item => item.getAttribute("aria-label") === item.getAttribute("title")), "status names are also available to assistive technology");
-  assert(items.map(item => item.textContent?.trim()).join(",") === "1,1,3,3", "the compact tally shows only the count beside each state dot");
+  assert(items.map(item => item.getAttribute("data-status")).join(",") === "todo,in_progress,blocked,review,done", "the five disjoint stages follow the approved order");
+  assert(items.map(item => item.getAttribute("aria-label")).join(";") === "To do · 2 tasks;In progress · 1 task;Blocked · 1 task;In review · 1 task;Done · 3 tasks", "every stage retains its full status name for the tooltip and assistive technology");
+  assert(items.map(item => item.textContent?.trim()).join(",") === "2,1,1,1,3", "the compact tally keeps in-progress tasks separate from to do");
   assert(!tally?.querySelector('[data-status="paused"]'), "zero-count paused bucket is absent");
   const managers = host.querySelector('[data-testid="managers-section"]');
   const disclosure = host.querySelector('[data-testid="team-collapse-toggle"]');
@@ -259,7 +259,7 @@ test("team header renders the live compact status tally", async () => {
   ));
   await rerender([updatedPlan]);
   assert(
-    Array.from(host.querySelector('[data-testid="team-status-tally"]')?.querySelectorAll("[data-status]") ?? []).map(item => item.getAttribute("title")).join(",") === "1 review,3 todo,4 done",
+    Array.from(host.querySelector('[data-testid="team-status-tally"]')?.querySelectorAll("[data-status]") ?? []).map(item => item.getAttribute("aria-label")).join(";") === "To do · 2 tasks;In progress · 1 task;Blocked · 0 tasks;In review · 1 task;Done · 4 tasks",
     "live plan updates replace the tally counts",
   );
   await act(async () => root.unmount());

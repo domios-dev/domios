@@ -91,6 +91,7 @@ fn completed(output: probe::Output, bound: u64, body_sha256: &str) -> StepResult
         reason: None,
         next_text: String::from_utf8(envelope.encode().unwrap_or_default()).unwrap_or_default(),
         decision: None,
+        source: None,
         uncertain: false,
     }
 }

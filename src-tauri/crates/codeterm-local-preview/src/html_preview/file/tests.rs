@@ -18,9 +18,51 @@ fn rejects_traversal_network_device_and_ads_paths() {
         "/tmp/COM1.md",
         "/tmp/CONIN$.md",
         "/tmp/COM\u{00b9}.md",
+        "file://server/share/x.md",
+        "file:////server/share/x.md",
+        "file:///%2Fserver/share/x.md",
+        "file:///tmp/%2e%2e/x.md",
+        "file:///tmp/%00x.md",
+        "file:///tmp/%zz.md",
+        "/B:/rendom-lane-results/../private.md",
     ] {
         assert!(checked_path(raw).is_err(), "{raw}");
     }
+}
+
+#[test]
+fn normalizes_local_file_urls_before_validating_disk_paths() {
+    #[cfg(windows)]
+    for (raw, expected) in [
+        ("/B:/report%20final.png", "B:/report%20final.png"),
+        ("B:/100%.png", "B:/100%.png"),
+    ] {
+        assert_eq!(checked_path(raw).unwrap(), PathBuf::from(expected));
+    }
+    #[cfg(windows)]
+    for raw in [
+        "/B:/rendom-lane-results/compare ink.png",
+        "file:///B:/rendom-lane-results/compare%20ink.png",
+        "file://localhost/B:/rendom-lane-results/compare%20ink.png",
+    ] {
+        assert_eq!(
+            checked_path(raw).unwrap(),
+            PathBuf::from("B:/rendom-lane-results/compare ink.png")
+        );
+    }
+    #[cfg(not(windows))]
+    assert_eq!(
+        checked_path("file:///tmp/compare%20ink.png").unwrap(),
+        checked_path("/tmp/compare ink.png").unwrap()
+    );
+    #[cfg(windows)]
+    let escaped = "file:///B:/tmp/compare%2520ink.png";
+    #[cfg(not(windows))]
+    let escaped = "file:///tmp/compare%2520ink.png";
+    assert!(checked_path(escaped)
+        .unwrap()
+        .to_string_lossy()
+        .contains("compare%20ink.png"));
 }
 
 #[test]
@@ -103,8 +145,21 @@ fn an_opened_handle_is_compared_with_the_path_that_was_checked() {
         std::fs::write(path, "opaque").unwrap();
     }
     let file = File::open(&checked).unwrap();
-    assert!(opened_at(&file, &checked.canonicalize().unwrap()).unwrap());
-    assert!(!opened_at(&file, &swapped.canonicalize().unwrap()).unwrap());
+    assert_eq!(opened_path(&file).unwrap(), checked.canonicalize().unwrap());
+    assert_ne!(opened_path(&file).unwrap(), swapped.canonicalize().unwrap());
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_drive_shaped_unix_directory_stays_on_the_file_hosts_filesystem() {
+    assert_eq!(
+        checked_path("/B:/report%20final.png").unwrap(),
+        PathBuf::from("/B:/report%20final.png")
+    );
+    assert_eq!(
+        checked_path("file:///B:/report%20final.png").unwrap(),
+        PathBuf::from("/B:/report final.png")
+    );
 }
 
 #[cfg(windows)]

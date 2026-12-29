@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { FloatingPlacement } from "./floatingPosition";
 import { useAnchoredPopoverPosition, type PopoverAnchor } from "./useAnchoredPopoverPosition";
@@ -6,17 +6,26 @@ import { dismissOnEscape } from "./useEscapeDismissal";
 import { useChatBlockActivity } from "./blocks/liveBinding";
 import { useFullscreenViewer } from "./FullscreenOverlay";
 
+const PopoverVisibilityContext = createContext(true);
+
+export function AnchoredPopoverVisibility({ visible, children }: { visible: boolean; children: ReactNode }) {
+  const parentVisible = useContext(PopoverVisibilityContext);
+  return <PopoverVisibilityContext.Provider value={parentVisible && visible}>{children}</PopoverVisibilityContext.Provider>;
+}
+
 export interface AnchoredPopoverProps {
   open: boolean;
   /** The trigger element, or a viewport point for context menus and selections. */
   anchor: PopoverAnchor;
   positionAnchor?: PopoverAnchor;
   placement?: FloatingPlacement;
+  margin?: number;
   /** Space between anchor and popover; hover popovers pass 0 so the pointer never crosses a gap. */
   gap?: number;
   keepSide?: boolean;
   /** Shift vertically within the viewport when neither side alone fits the full height. */
   shift?: boolean;
+  boundarySelector?: string;
   bottomSheet?: boolean;
   children: ReactNode;
   className?: string;
@@ -51,9 +60,11 @@ export function AnchoredPopover({
   anchor,
   positionAnchor,
   placement = "bottom-start",
+  margin,
   gap,
   keepSide,
   shift,
+  boundarySelector,
   bottomSheet = false,
   children,
   className = "",
@@ -67,11 +78,12 @@ export function AnchoredPopover({
   inline = false,
 }: AnchoredPopoverProps) {
   const active = useChatBlockActivity();
-  open = open && active;
+  const visible = useContext(PopoverVisibilityContext);
+  open = open && active && visible;
   const viewer = useFullscreenViewer();
   const ownRef = useRef<HTMLDivElement>(null);
   const contentRef = floatingRef ?? ownRef;
-  const position = useAnchoredPopoverPosition(open && !bottomSheet, positionAnchor ?? anchor, contentRef, placement, { gap, keepSide, shift });
+  const position = useAnchoredPopoverPosition(open && !bottomSheet, positionAnchor ?? anchor, contentRef, placement, { margin, gap, keepSide, shift, boundarySelector });
   const anchorElement = "current" in anchor ? anchor : null;
   const probeRef = useRef<HTMLSpanElement>(null);
   const [origin, setOrigin] = useState({ x: 0, y: 0 });

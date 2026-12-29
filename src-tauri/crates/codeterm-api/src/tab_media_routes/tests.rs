@@ -288,8 +288,15 @@ async fn tab_media_lease_refuses_active_html_svg_and_streams_passive_media_with_
         );
     }
 
-    // Unreferenced and secret-named passive files are refused.
-    for denied_path in [&unreferenced, &secret] {
+    let unnamed = fixture
+        .request_lease(
+            &fixture.owner,
+            &unreferenced,
+            Some("Bearer media-test-token"),
+        )
+        .await;
+    assert_eq!(unnamed.status(), StatusCode::OK);
+    for denied_path in [&secret] {
         let resp = fixture
             .request_lease(&fixture.owner, denied_path, Some("Bearer media-test-token"))
             .await;
@@ -496,6 +503,64 @@ async fn tab_media_streams_release_file_handles() {
 }
 
 #[tokio::test]
+async fn owner_playback_keys_expire_and_are_never_returned_to_a_refused_tab_caller() {
+    let fixture = MediaFixture::new();
+    let path = fixture.root.join("unnamed.mp4");
+    std::fs::write(&path, b"opaque video").unwrap();
+    let response = fixture
+        .request_lease(&fixture.owner, &path, Some("Bearer media-test-token"))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    let key = body["lease"].as_str().unwrap();
+    fixture
+        .state
+        .svc
+        .mux
+        .write()
+        .get_tab_mut(&fixture.owner)
+        .unwrap()
+        .session_binding_nonce = Some("lease-nonce".into());
+    let auth = format!(
+        "Bearer {}",
+        fixture
+            .state
+            .svc
+            .mint_tab_credential(&fixture.owner, "lease-nonce")
+            .unwrap()
+    );
+    let response = fixture
+        .request_lease(&fixture.owner, &path, Some(&auth))
+        .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let refused = to_bytes(response.into_body(), 4096).await.unwrap();
+    assert!(!String::from_utf8_lossy(&refused).contains(key));
+    let entry = LEASE_STORE.lock().leases.remove(key).unwrap();
+    let created = entry.created_at;
+    let mut store = LeaseStore {
+        leases: HashMap::from([(key.to_owned(), entry)]),
+    };
+    assert!(store.lookup(&fixture.owner, key, created).is_some());
+    assert!(store
+        .lookup(&fixture.owner, key, created + LEASE_TTL)
+        .is_none());
+}
+
+#[test]
+fn request_logs_redact_local_and_relay_playback_keys() {
+    let key = "a".repeat(64);
+    for path in [
+        format!("/api/tabs/tab/media/{key}"),
+        format!("/api/mesh/relay-media/peer/tab/{key}"),
+    ] {
+        let redacted = crate::remote_app_frame_routes::redact_path_for_log(&path);
+        assert_eq!(redacted, "/api/media/<redacted>");
+        assert!(!redacted.contains(&key));
+    }
+}
+
+#[tokio::test]
 async fn several_large_own_pad_pairs_lease_together_before_the_chat_names_them() {
     let fixture = MediaFixture::new();
     let write = |path: std::path::PathBuf, bytes: u64| {
@@ -528,13 +593,16 @@ async fn several_large_own_pad_pairs_lease_together_before_the_chat_names_them()
         assert_eq!(response.status(), StatusCode::OK, "{}", path.display());
     }
 
-    // The owning chat also refuses another agent's pad and secret names, with a reason.
+    let foreign = write(fixture.pad(&fixture.sibling).join("shots/a.png"), 1024);
+    assert_eq!(
+        fixture
+            .request_lease(&fixture.owner, &foreign, auth)
+            .await
+            .status(),
+        StatusCode::OK
+    );
     for (path, code) in [
-        (
-            write(fixture.pad(&fixture.sibling).join("shots/a.png"), 1024),
-            "preview_unshared",
-        ),
-        (write(pad.join(".git/shot.png"), 1024), "preview_unshared"),
+        (write(pad.join(".git/shot.png"), 1024), "preview_private"),
         (pad.join("shots/gone.png"), "preview_missing"),
     ] {
         let response = fixture.request_lease(&fixture.owner, &path, auth).await;

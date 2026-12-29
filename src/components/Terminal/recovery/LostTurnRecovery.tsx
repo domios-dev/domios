@@ -23,7 +23,7 @@ export function LostTurnRecovery({ tab, messages, working, providerName, onResen
   const close = () => { dismissLostTurn(lost.id); setClosed(lost.id); };
   const { resend } = card;
   const dismiss = { label: t("Dismiss"), run: close };
-  return <RecoveryNotice cause="answer-lost" severity="yellow" testId="answer-lost-recovery"
+  return <RecoveryNotice needsAttention cause="answer-lost" severity="yellow" testId="answer-lost-recovery"
     title={t("{providerName} restarted while answering. Your last message was not answered.", { providerName })}
     primary={resend !== null && onResend ? { label: t("Resend"), run: () => { close(); onResend(resend); } } : dismiss}
     secondary={resend !== null && onResend ? dismiss : undefined} />;

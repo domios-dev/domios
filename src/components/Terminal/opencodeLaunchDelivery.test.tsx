@@ -1,5 +1,6 @@
 import { beforeEach, expect, test } from "vitest";
-import { renderToStaticMarkup } from "react-dom/server";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { tabActivity } from "../../lib/tabActivity";
 import { ChatDeliveryState } from "./ChatDeliveryState";
 import { deliveryState } from "./chatDeliveryModel";
@@ -8,7 +9,10 @@ import { observeDeliveryStatus, readChatSends, beginChatSendRetry, forgetChatSen
 import type { ChatSendStatus } from "./chatSendStatus";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 
-beforeEach(() => __setChatSendRepositoryForTest(new MemoryChatSendRepository()));
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  __setChatSendRepositoryForTest(new MemoryChatSendRepository());
+});
 
 test("a lazy provider's ready composer ends Starting before a session exists", () => {
   const tab = {
@@ -47,10 +51,25 @@ test("continuation status hydrates one bubble and never enables retry of uncerta
   expect(deliveryState(sends[0])).toBe("uncertain");
   expect(beginChatSendRetry(status.tab_id, sends[0].id)).toBeUndefined();
   const host = document.createElement("div");
-  host.innerHTML = renderToStaticMarkup(<ChatDeliveryState state={deliveryState(sends[0])} />);
-  expect(host.querySelector('[role="status"]')).not.toBeNull();
-  expect(host.querySelector("button")).toBeNull();
-  observeDeliveryStatus({ ...status, state: "delivered", sequence: 3 });
-  expect(readChatSends(status.tab_id)).toHaveLength(1);
-  expect(deliveryState(readChatSends(status.tab_id)[0])).toBe("delivered");
+  document.body.append(host);
+  const root = createRoot(host);
+  let retries = 0;
+  try {
+    await act(async () => root.render(<ChatDeliveryState state={deliveryState(sends[0])} onRetry={() => { retries++; }} />));
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+    expect(trigger.getAttribute("aria-label")).toBe("Delivery unconfirmed; may have reached the agent");
+    await act(async () => trigger.click());
+    const details = document.querySelector('[role="dialog"][aria-label="Delivery actions"]')!;
+    expect(details.textContent).toContain("Delivery unconfirmed; may have reached the agent");
+    expect([...details.querySelectorAll("button")].some(button => button.textContent === "Retry")).toBe(false);
+    expect(retries).toBe(0);
+    await act(async () => {
+      await observeDeliveryStatus({ ...status, state: "delivered", sequence: 3 });
+      root.render(<ChatDeliveryState state={deliveryState(readChatSends(status.tab_id)[0])} />);
+    });
+    expect(readChatSends(status.tab_id)).toHaveLength(1);
+    expect(deliveryState(readChatSends(status.tab_id)[0])).toBe("delivered");
+    expect(host.querySelector('[role="status"]')).toBeNull();
+    expect(document.querySelector('[role="dialog"][aria-label="Delivery actions"]')).toBeNull();
+  } finally { await act(async () => root.unmount()); host.remove(); }
 });

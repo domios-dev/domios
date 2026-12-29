@@ -8,7 +8,7 @@ import type { Tab, Workspace } from "../../lib/types";
 import { MultiplexerActionsContext, MuxStateStoreContext, type MultiplexerActionsContextType } from "../../store/multiplexer/context";
 import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import type { ExtendedState } from "../../store/multiplexer/tree";
-import { ChatDeliveryState, UnreadMessageNotice } from "./ChatDeliveryState";
+import { ChatDeliveryState } from "./ChatDeliveryState";
 import { ChatSetupState } from "./ChatSetupState";
 import { SessionResumeRecovery } from "./recovery/SessionResumeRecovery";
 import { restartRecovery } from "./recovery/restartRecovery";
@@ -294,7 +294,6 @@ describe("D3: proven zero-write 409 refusal says not sent and preserves text wit
       root.render(
         <div>
           <ChatDeliveryState state={deliveryState(send)} error={err} onRetry={() => {}} onRemove={() => {}} />
-          <UnreadMessageNotice state={deliveryState(send)} error={err} onResend={() => {}} onEdit={() => {}} />
         </div>,
       );
     });
@@ -303,11 +302,10 @@ describe("D3: proven zero-write 409 refusal says not sent and preserves text wit
     expect(status?.dataset.state).toBe("failed");
     expect(status?.getAttribute("aria-label")).not.toContain("Delivery unconfirmed");
     expect(status?.getAttribute("aria-label")).not.toMatch(/\/api\/|HTTP 409|\{/);
-    expect(host.textContent).toMatch(/not sent/i);
+    expect(status?.getAttribute("aria-label")).toMatch(/not sent/i);
     expect(host.textContent).not.toContain("Delivery unconfirmed");
     expect(host.textContent).not.toMatch(/\/api\/|HTTP 409|\{/);
-    // One visible line under the bubble and one way to resend (via the dot actions, not a second inline button).
-    expect(host.querySelectorAll("span")).toHaveLength(3);
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
     expect(host.querySelectorAll("button")).toHaveLength(1);
 
     expect(beginChatSendRetry(tabId, "bubble-1")).toBeTruthy();

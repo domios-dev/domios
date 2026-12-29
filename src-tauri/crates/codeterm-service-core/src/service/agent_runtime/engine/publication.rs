@@ -78,7 +78,15 @@ struct CapturedSnapshot {
     value: Value,
 }
 
-fn capture_snapshot(svc: &ServiceContext, tab: &str, session: &Session) -> CapturedSnapshot {
+#[inline(never)]
+fn capture_snapshot(svc: &ServiceContext, tab: &str, session: &Session) -> Box<CapturedSnapshot> {
+    super::stack_budget::record(tab, "publication.capture.construct");
+    Box::new(capture_snapshot_inner(svc, tab, session))
+}
+
+#[inline(never)]
+fn capture_snapshot_inner(svc: &ServiceContext, tab: &str, session: &Session) -> CapturedSnapshot {
+    super::stack_budget::record(tab, "publication.capture");
     let switch_launch = crate::service::messenger::switch_handoff::launch_authority(svc, tab);
     let conversation_account = super::super::login::account::remembered(&session.login.lock());
     let context = session.context.lock().clone();
@@ -213,6 +221,8 @@ fn capture_snapshot(svc: &ServiceContext, tab: &str, session: &Session) -> Captu
             }
         }
     }
+    super::super::login::project_account_login(svc, tab, &mut value);
+    super::super::login::public_login_state(&mut value);
     CapturedSnapshot {
         switch_launch,
         conversation_account,
@@ -227,6 +237,7 @@ fn capture_snapshot(svc: &ServiceContext, tab: &str, session: &Session) -> Captu
 /// (rank 10) and any `session.*` lock taken during a final lifecycle refresh, dropped before
 /// `release_lost_turn`, and never held across `.await`.
 fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: bool) {
+    super::stack_budget::record(tab, "publication.enter");
     let mut seq = session
         .publication_seq
         .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
@@ -269,6 +280,24 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
             {
                 return;
             }
+            if session.gate.is_closed()
+                && target
+                    .agent_runtime_state
+                    .as_ref()
+                    .and_then(|state| state["epoch"].as_u64())
+                    .is_some_and(|epoch| epoch > captured.context.epoch)
+            {
+                return;
+            }
+            crate::multiplexer::types::retain_runtime_signin_requirement(
+                target.agent_runtime_state.as_ref(),
+                &mut captured.value,
+                &session.provider,
+                &captured.account,
+                target.restorable_launch.account_namespace.as_deref(),
+                true,
+            );
+            super::super::login::merge_public_login(target, &mut captured.value);
             if ["active_turn_started_at_ms", "last_turn_duration_ms"]
                 .iter()
                 .any(|field| {
@@ -355,7 +384,8 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
             }
             target.agent_runtime_state = Some(captured.value.clone());
             if captured.conversation_account.is_some() {
-                target.restorable_launch.conversation_account = captured.conversation_account;
+                target.restorable_launch.conversation_account =
+                    captured.conversation_account.take();
             }
             if lifecycle {
                 target.agent_booting = captured.value["state"] == "loading";
@@ -403,6 +433,7 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
         svc.request_curator_reconcile_for_tab(tab);
     }
     crate::service::provider_accounts::login_changed(svc, tab);
+    super::super::login::publish_account_views(svc, tab);
 }
 
 #[cfg(any(test, feature = "test-support"))]

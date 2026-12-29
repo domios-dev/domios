@@ -278,6 +278,7 @@ export type { LocalArtifactDirective, LocalArtifactKind } from "./localArtifactD
 export { inlineArtifactParts, inlineArtifactBlockBoundary, type InlineArtifactPart } from "./inlineArtifactParts";
 
 export { splitExactSendTexts, projectMessageParts, projectTranscriptParts, type ExactSendText } from "./messageParts";
+export { transcriptProseTailChange } from "./transcriptTailCache";
 
 export { emptyQuestionSelection, questionOptionValue, selectQuestionOption, selectQuestionFreeText, questionAnswerSelection, questionAnswerText } from "./questionSelection";
 

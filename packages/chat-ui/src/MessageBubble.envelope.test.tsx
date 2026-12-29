@@ -162,7 +162,9 @@ test("routed card renders Rust attachment segments beside its body", async () =>
   const root = createRoot(host);
   try {
     await act(async () => root.render(<MessageBubble message={rows[0].msg} origin={rows[0].origin} />));
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Expand tool details"]')?.click());
+    const disclosure = host.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+    expect(disclosure).not.toBeNull();
+    await act(async () => disclosure!.click());
     expect(host.querySelector('button[aria-label="Open image image.png"]')).not.toBeNull();
     expect(host.textContent).toContain("note");
     expect(host.textContent).toContain("done");
@@ -214,15 +216,26 @@ for (const structured of [false, true]) {
     document.body.append(host);
     const root = createRoot(host);
     try {
-      await act(async () => root.render(<MessageBubble message={{ id: "inline-relayed", type: "user", content, segments }} origin={{ kind: "tab", title: "Elgar", tabIdShort: "elgar" }} />));
+      const message = { id: `inline-relayed-${structured ? "segments" : "markers"}`, type: "user" as const, content, segments };
+      const renderMessage = () => <MessageBubble message={message} origin={{ kind: "tab", title: "Elgar", tabIdShort: "elgar" }} />;
+      await act(async () => root.render(renderMessage()));
       const card = host.querySelector('[role="group"][aria-label="Received from Elgar"]')!;
       expect(card).not.toBeNull();
+      const disclosure = card.querySelector<HTMLElement>('summary[aria-expanded="false"]');
+      expect(disclosure).not.toBeNull();
+      await act(async () => disclosure!.click());
       const paragraph = card.querySelector('[data-testid="chat-inline-attachment-text"]')!;
       expect(paragraph).not.toBeNull();
       expect(paragraph.querySelectorAll("button")).toHaveLength(2);
       expect(paragraph.querySelector("strong")?.textContent).toBe("these files");
       expect(paragraph.textContent).toBe("Review these files: config.json alongside typography.md before sending.");
       expect(paragraph.querySelectorAll("p, div, pre")).toHaveLength(0);
+      await act(async () => disclosure!.click());
+      expect(disclosure!.getAttribute("aria-expanded")).toBe("false");
+      expect(card.querySelector('[data-testid="chat-inline-attachment-text"]')).toBeNull();
+      await act(async () => root.render(null));
+      await act(async () => root.render(renderMessage()));
+      expect(host.querySelector('summary[aria-expanded="false"]')).not.toBeNull();
     } finally {
       await act(async () => root.unmount());
       host.remove();

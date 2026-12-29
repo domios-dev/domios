@@ -1,162 +1,17 @@
-.ct-delivery {
-  position: absolute;
-  right: calc(100% + 8px);
-  bottom: 10px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  width: max-content;
-  max-width: var(--ct-delivery-space);
-  flex-direction: row-reverse;
-  flex-wrap: wrap;
-  color: var(--ct-muted-fg);
-  font-size: 11px;
-}
-
-.ct-chat-message-row--user .ct-chat-message-column {
-  container-type: inline-size;
-}
-
-.ct-user-bubble-row {
-  --ct-bubble-max: 100%;
-  --ct-delivery-space: 7px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  max-width: var(--ct-bubble-max);
-}
-
-.ct-user-bubble-row:has(> .ct-delivery:not(.ct-delivery--inline)) {
-  max-width: min(var(--ct-bubble-max), calc(100% - var(--ct-delivery-space) - 8px));
-}
-
-@container (max-width: 479px) {
-  .ct-user-bubble { --ct-bubble-pad-x: 14px; }
-}
-
-.ct-user-bubble-row > .ct-delivery {
-  grid-area: 1 / 1 / 2 / 2;
-}
-
-/* Pending delivery dot shares the 12 fps APNG pulse mask; settled/failed states stay static. */
-.ct-delivery__dot {
-  --ct-delivery-fill: var(--ct-accent);
-  position: relative;
-  flex-shrink: 0;
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--ct-delivery-fill);
-  -webkit-mask-image: var(--ct-motion-dots-1);
-  mask-image: var(--ct-motion-dots-1);
-  -webkit-mask-size: contain;
-  mask-size: contain;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-  -webkit-mask-position: center;
-  mask-position: center;
-}
-
-.ct-delivery__trigger {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 23px;
-  height: 23px;
-  margin: -8px;
-  padding: 8px;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-}
-
-.ct-delivery__trigger:focus-visible {
-  outline: 1px solid var(--ct-accent);
-  outline-offset: 1px;
-  border-radius: 999px;
-}
-
-.ct-delivery[data-state="queued"] .ct-delivery__dot {
-  --ct-delivery-fill: var(--ct-muted-fg);
-}
-
-/* Turn evidence normally lands within a second, so the uncertain dot only appears if it lingers. */
-.ct-delivery[data-state="uncertain"] .ct-delivery__trigger {
-  animation: ct-delivery-reveal 0.2s ease 1.5s both;
-}
-
-.ct-delivery[data-state="uncertain"] .ct-delivery__dot {
-  --ct-delivery-fill: var(--ct-muted-fg);
-  -webkit-mask-image: var(--ct-motion-dots-1-still);
-  mask-image: var(--ct-motion-dots-1-still);
-  animation: ct-delivery-reveal 0.2s ease 1.5s both;
-}
-
-.ct-delivery[data-state="failed"] .ct-delivery__dot {
-  --ct-delivery-fill: var(--ct-err);
-  -webkit-mask-image: var(--ct-motion-dots-1-still);
-  mask-image: var(--ct-motion-dots-1-still);
-  animation: none;
-}
-
-/* Inside a card header the state reads as text after its dot. */
-.ct-delivery--inline {
-  position: static;
-  width: auto;
-  margin-top: 6px;
-  flex-direction: row;
-  flex-shrink: 0;
-  max-width: 100%;
-}
-
-.ct-delivery--inline .ct-delivery__label {
-  white-space: normal;
-  color: var(--ct-muted-fg);
-  font-size: 11px;
-}
-
-.ct-delivery__label--short {
-  white-space: nowrap;
-  color: var(--ct-muted-fg);
-  font-size: 11px;
-  line-height: 1;
-}
-
-.ct-delivery__retry {
-  flex-shrink: 0;
-  white-space: nowrap;
-  border: 1px solid color-mix(in srgb, var(--ct-err) 35%, transparent);
-  border-radius: 999px;
-  padding: 1px 8px;
-  background: color-mix(in srgb, var(--ct-err) 8%, transparent);
-  color: var(--ct-fg);
-  font: inherit;
-  font-size: 11px;
-  line-height: 18px;
-  cursor: pointer;
-  transition: background-color var(--ct-duration-fast) ease;
-}
-
-.ct-delivery__retry:hover,
-.ct-delivery__retry:focus-visible {
-  background: color-mix(in srgb, var(--ct-err) 16%, transparent);
-  outline: none;
-}
-
-@keyframes ct-delivery-reveal {
-  from { opacity: 0; visibility: hidden; }
-  to { opacity: 1; visibility: visible; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ct-delivery__dot { opacity: 0.8; }
-}
+.ct-delivery { position: absolute; right: 4px; top: 4px; width: 14px; height: 18px; display: inline-flex; color: var(--ct-muted-fg); }
+.ct-user-bubble-row { --ct-bubble-max: 100%; display: grid; grid-template-columns: minmax(0, 1fr); max-width: var(--ct-bubble-max); }
+.ct-chat-message-row--user .ct-chat-message-column { container-type: inline-size; }
+@container (max-width: 479px) { .ct-user-bubble { --ct-bubble-pad-x: 14px; } }
+.ct-delivery--inline { position: static; flex: none; }
+.ct-delivery__trigger { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 18px; cursor: pointer; }
+.ct-delivery__trigger:focus-visible { outline: 1px solid var(--ct-accent); }
 
 .ct-chat-queue-divider {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  max-width: 56rem;
+  max-width: var(--ct-chat-readable-width);
   margin: 6px auto 8px;
 }
 .ct-chat-queue-toggle {
@@ -164,12 +19,14 @@
   align-items: center;
   gap: 8px;
   min-height: 32px;
-  padding: 6px 12px;
+  padding: 6px 0;
   border-radius: 6px;
   color: var(--ct-fg);
-  font: 12px/20px var(--ct-font-ui);
+  font: 13px/20px var(--ct-font-ui);
 }
-.ct-chat-queue-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--ct-yellow); }
+.ct-chat-queue-clock { width: 16px; height: 16px; flex: none; color: var(--ct-yellow); }
+@media (max-width: 480px), (pointer: coarse) { .ct-chat-queue-toggle { min-height: 44px; padding-block: 12px; } }
+@container ct-chat (max-width: 480px) { .ct-chat-queue-toggle { min-height: 44px; padding-block: 12px; } }
 .ct-chat-queue-fold { display: inline-flex; align-items: center; justify-content: center; width: 32px; min-height: 32px; border-radius: 6px; color: var(--ct-muted-fg); }
 button.ct-chat-queue-toggle:hover, .ct-chat-queue-fold:hover, .ct-queue-tray-action:hover { background: color-mix(in srgb, var(--ct-fg) 3%, transparent); }
 .ct-chat-queue-toggle:focus-visible, .ct-chat-queue-fold:focus-visible, .ct-queue-tray-action:focus-visible { outline: 2px solid var(--ct-accent); outline-offset: 2px; }
@@ -181,25 +38,4 @@ button.ct-chat-queue-toggle:hover, .ct-chat-queue-fold:hover, .ct-queue-tray-act
 .ct-queue-tray-action { min-height: 28px; padding: 4px 8px; border-radius: 4px; color: var(--ct-accent); font-size: 12px; line-height: 18px; }
 .ct-queue-tray-action:disabled { opacity: 0.5; }
 @media (max-width: 480px) { .ct-queue-tray-actions { flex-basis: 100%; padding-left: 16px; } }
-.ct-chat-queued .ct-delivery[data-state="queued"],
-.ct-chat-queued .ct-tool-status-icon { visibility: hidden; }
-.ct-chat-queued[data-fresh] { animation: ct-queue-drop 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-.ct-chat-queue-count { display: inline-block; animation: ct-queue-roll 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-
-/* Joining the queue: the card settles into place from just above, as if dropped onto the stack. */
-@keyframes ct-queue-drop {
-  from { opacity: 0; transform: translateY(-8px); }
-  to { opacity: 1; transform: none; }
-}
-/* A count change: the new number rolls down into place and settles from full brightness to the quiet tone. */
-@keyframes ct-queue-roll {
-  from { opacity: 0; transform: translateY(-0.6em); color: var(--ct-fg); }
-  60% { opacity: 1; transform: none; color: var(--ct-fg); }
-  to { opacity: 1; transform: none; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ct-chat-queued[data-fresh], .ct-chat-queue-count { animation: none; }
-}
-
 .ct-chat-queue-slot:has(> [data-queue-controls]) > .ct-chat-queue-fallback { display: none; }

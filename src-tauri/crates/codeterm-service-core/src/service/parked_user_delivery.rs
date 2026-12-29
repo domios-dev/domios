@@ -858,6 +858,7 @@ impl super::ServiceContext {
                     break;
                 }
             }
+            super::agent_runtime::capacity_retry::resume_after_owner_idle(&service, &tab_id);
             #[cfg(any(test, feature = "test-support"))]
             test_support::notify_owner_idle(&tab_id);
         });

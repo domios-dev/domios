@@ -516,6 +516,97 @@ fn a_limited_peer_never_receives_the_account_in_a_live_event() {
 }
 
 #[test]
+fn a_read_output_peer_receives_sibling_login_status_without_the_owner_challenge() {
+    use codeterm_service_core::{
+        mesh::types::Permission,
+        service::agent_runtime::{engine, login},
+    };
+    let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
+    let session = engine::for_tab(&tab).unwrap();
+    let other = {
+        let mut mux = fixture.service.mux.write();
+        let other = mux.create_tab_record();
+        let target = mux.get_tab_mut(&other).unwrap();
+        target.agent_type = Some(session.provider.clone());
+        target.session_binding_nonce = Some("sibling-nonce".into());
+        other
+    };
+    let mut events = fixture.service.events.subscribe();
+    let epoch = session.context.lock().epoch;
+    login::apply(
+        &fixture.service,
+        &session,
+        epoch,
+        serde_json::from_value(serde_json::json!({
+            "status":"pending", "loginId":"owner-login", "method":"device",
+            "url":"https://example.test/secret-owner-link", "userCode":"secret-device-code",
+            "instructions":"secret-instructions", "codeInput":false
+        }))
+        .unwrap(),
+    );
+    let data = std::iter::from_fn(|| events.try_recv().ok())
+        .find_map(|event| match event.event {
+            SystemEvent::Generic { event_type, data }
+                if event_type == "agent-runtime-state" && data["tab_id"] == other =>
+            {
+                Some(data)
+            }
+            _ => None,
+        })
+        .expect("the sibling receives its public login status");
+    let event = SystemEvent::Generic {
+        event_type: "agent-runtime-state".into(),
+        data: data.clone(),
+    };
+    assert!(!topic_allowed(
+        &AccessLevel::Custom(vec![Permission::ReadOutput]),
+        &event,
+        |_| false
+    ));
+    assert!(tab_topic(&event, &other)
+        .unwrap()
+        .allowed_with_owner(&AccessLevel::Custom(vec![Permission::ReadOutput]), |_| {
+            false
+        }));
+    let bytes =
+        serde_json::json!({"seq":8, "event_type":"agent-runtime-state", "data":data}).to_string();
+    let event = SeqEvent {
+        seq: 8,
+        event,
+        frame: Arc::new(crate::events::EncodedFrame {
+            seq: 8,
+            event_type: "agent-runtime-state".into(),
+            size: bytes.len(),
+            bytes: Arc::new(bytes),
+        }),
+        public: true,
+    };
+    let limited = shown(&event, true);
+    assert!(limited.frame.bytes.contains("owner-login"));
+    let stored = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&other)
+        .unwrap()
+        .agent_runtime_state
+        .clone()
+        .unwrap();
+    for secret in [
+        "secret-owner-link",
+        "secret-device-code",
+        "secret-instructions",
+    ] {
+        assert!(!limited.frame.bytes.contains(secret));
+        assert!(!format!("{:?}", limited.event).contains(secret));
+        assert!(!stored.to_string().contains(secret));
+    }
+    let private = login::show(&fixture.service, &other).unwrap();
+    assert_eq!(private["login"]["userCode"], "secret-device-code");
+    assert_eq!(private["loginBinding"]["tabId"], other);
+}
+
+#[test]
 fn mux_tab_delta_event_hides_account_only_for_limited_peers() {
     let data = serde_json::json!({
         "generation": 12,

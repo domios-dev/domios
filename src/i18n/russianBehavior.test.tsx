@@ -7,7 +7,7 @@ import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { SentMessageBubble } from "../../packages/chat-ui/src/codeterm/SentMessageBubble";
 import { recognize } from "../../packages/chat-ui/src/codeterm/recognize";
 import { AgentRuntimeBanner } from "../components/Terminal/AgentRuntimeBanner";
-import { ChatDeliveryState, UnreadMessageNotice } from "../components/Terminal/ChatDeliveryState";
+import { ChatDeliveryState } from "../components/Terminal/ChatDeliveryState";
 import {
   __setChatSendRepositoryForTest,
   addChatSend,
@@ -141,18 +141,20 @@ describe("Russian-active behavior invariants (no translated strings treated as E
 
     const countNotSent = (text: string) =>
       (text.match(/Not sent|Не отправлено/gi) ?? []).length;
+    const deliveryDialog = () => [...document.querySelectorAll('[role="dialog"]')].find(dialog => dialog.getAttribute("aria-label") === t("Delivery actions"));
 
     // Renders in Russian when locale is ru, with exactly one "not sent" statement
     act(() => {
       root.render(
         <>
           <ChatDeliveryState state={deliveryState(stored)} error={deliveryError(stored)} onRetry={() => {}} />
-          <UnreadMessageNotice state={deliveryState(stored)} error={deliveryError(stored)} />
         </>,
       );
     });
     const ruStatus = container.querySelector('[role="status"]')?.getAttribute("aria-label") ?? "";
-    const ruNotice = container.textContent?.trim() ?? "";
+    act(() => container.querySelector<HTMLButtonElement>(".ct-delivery__trigger")!.click());
+    expect(deliveryDialog()).toBeDefined();
+    const ruNotice = deliveryDialog()!.textContent?.trim() ?? "";
     expect(ruStatus).not.toContain("{");
     expect(/[А-Яа-яЁё]/.test(ruStatus)).toBe(true);
     expect(/[А-Яа-яЁё]/.test(ruNotice)).toBe(true);
@@ -165,12 +167,12 @@ describe("Russian-active behavior invariants (no translated strings treated as E
       root.render(
         <>
           <ChatDeliveryState state={deliveryState(stored)} error={deliveryError(stored)} onRetry={() => {}} />
-          <UnreadMessageNotice state={deliveryState(stored)} error={deliveryError(stored)} />
         </>,
       );
     });
     const enStatus = container.querySelector('[role="status"]')?.getAttribute("aria-label") ?? "";
-    const enNotice = container.textContent?.trim() ?? "";
+    expect(deliveryDialog()).toBeDefined();
+    const enNotice = deliveryDialog()!.textContent?.trim() ?? "";
     expect(enStatus).not.toBe(ruStatus);
     expect(/[А-Яа-яЁё]/.test(enStatus)).toBe(false);
     expect(countNotSent(enStatus)).toBe(1);
@@ -192,12 +194,14 @@ describe("Russian-active behavior invariants (no translated strings treated as E
           root.render(
             <>
               <ChatDeliveryState state={deliveryState(item)} error={err} onRetry={() => {}} />
-              <UnreadMessageNotice state={deliveryState(item)} error={err} />
             </>,
           );
         });
         const statusText = container.querySelector('[role="status"]')?.getAttribute("aria-label") ?? "";
-        const noticeText = container.textContent?.trim() ?? "";
+        const trigger = container.querySelector<HTMLButtonElement>(".ct-delivery__trigger")!;
+        if (trigger.getAttribute("aria-expanded") !== "true") act(() => trigger.click());
+        expect(deliveryDialog()).toBeDefined();
+        const noticeText = deliveryDialog()!.textContent?.trim() ?? "";
         expect(countNotSent(statusText)).toBe(1);
         expect(countNotSent(noticeText)).toBe(1);
       }
@@ -218,7 +222,8 @@ describe("Russian-active behavior invariants (no translated strings treated as E
         />,
       );
     });
-    const failedAlert = container.querySelector('[role="alert"]');
+    act(() => container.querySelector<HTMLButtonElement>("[data-message-menu-trigger]")!.click());
+    const failedAlert = document.querySelector('[role="alert"]');
     expect(failedAlert?.textContent).toContain("target tab closed");
     expect(container.querySelector('[data-testid="chat-sent-to-card"]')?.getAttribute("data-tool-status")).toBe("error");
 

@@ -1,3 +1,4 @@
+import { MessageMarkerReason } from "../MessageMarker";
 import React from "react";
 import { describe, expect, it } from "vitest";
 import { materializeToolEvent, reduceToolEvents } from "@codeterm/chat-core";
@@ -38,7 +39,7 @@ function reducedEvent(messages: NormalizedChatMessage[]) {
 
 async function renderMessages(messages: NormalizedChatMessage[], expanded = false) {
   const event = reducedEvent(messages);
-  return render(<ChatBlockHostProvider value={{ renderMenu: ({ items }) => <>{items.map(item => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</> }}><ToolCallBubble event={event} expanded={expanded} onToggle={() => {}} /></ChatBlockHostProvider>);
+  return render(<ChatBlockHostProvider value={{ renderMenu: ({ items, marker }) => <><MessageMarkerReason marker={marker} />{items.map(item => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</> }}><ToolCallBubble event={event} expanded={expanded} onToggle={() => {}} /></ChatBlockHostProvider>);
 }
 
 const cases: Array<[string, () => Promise<void>]> = [
@@ -48,7 +49,7 @@ const cases: Array<[string, () => Promise<void>]> = [
       result("timed-failure-result", { toolDurationMs: 2800, toolError: true }),
     ], true);
     expect(host.querySelector('[role="timer"]')?.textContent).toBe("failed");
-    expect(host.querySelectorAll('[data-testid="toolcard-duration"]')).toHaveLength(1);
+    expect(host.querySelectorAll('[role="region"] [data-testid="toolcard-duration"]')).toHaveLength(1);
     expect(host.querySelector('[data-testid="toolcard-duration"]')?.textContent).toBe("2.8s");
   }],
   ["Claude Bash outcome facts stay exact on the command row", async () => {
@@ -69,8 +70,10 @@ const cases: Array<[string, () => Promise<void>]> = [
     const host = await renderMessages([
       call("claude-failed", { toolId: "call-tool" }),
       result("claude-failed-result", { toolExitCode: 7 }),
-    ], true);
+    ]);
     if (!host.querySelector('[data-tool-status="error"]')) throw new Error("nonzero exit did not mark the command error");
+    expect(host.querySelector('.ct-tool-heading__fact')?.textContent).toBe("exit 7");
+    expect(host.querySelector('.ct-tool-heading__fact')?.getAttribute("title")).toBe("Failed, exit code 7");
     if (!host.querySelector('[data-testid="toolcard-exit-code"]')?.textContent?.includes("exit 7")) throw new Error("nonzero exit fact was not rendered");
   }],
   ["interrupted commands are static and background commands show a chip", async () => {

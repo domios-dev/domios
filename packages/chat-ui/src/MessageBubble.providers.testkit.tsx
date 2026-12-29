@@ -134,7 +134,7 @@ export async function renderTranscript(fixture: ProviderTranscriptFixture): Prom
 export async function renderMessages(
   messages: NormalizedChatMessage[],
   latestFailedToolCallId?: string,
-  originOptions?: { origin?: ChatOrigin; originAvatar?: ReactNode },
+  originOptions?: { origin?: ChatOrigin; originAvatar?: ReactNode; actualMenus?: boolean },
 ): Promise<{
   host: HTMLElement;
   root: Root;
@@ -144,7 +144,7 @@ export async function renderMessages(
   const root = createRoot(host);
   await act(async () => {
     root.render(
-      <ChatBlockHostProvider value={{ renderMenu: ({ items }) => <>{items.map(item => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</> }}><div>
+      <ChatBlockHostProvider value={originOptions?.actualMenus ? {} : { renderMenu: ({ items }) => <>{items.map(item => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</> }}><div>
         {reduceToolEvents(messages).map((item) => {
           const message = item.kind === "message" ? item.message : item.event.message;
           return (

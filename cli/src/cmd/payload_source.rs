@@ -2,6 +2,52 @@ use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
+pub(crate) fn read_text(reader: &mut impl Read) -> std::io::Result<String> {
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes)?;
+    decode_text(&bytes)
+}
+
+pub(crate) fn read_file(path: impl AsRef<Path>) -> std::io::Result<String> {
+    crate::local_admission::open_local_file(path).and_then(|mut file| read_text(&mut file))
+}
+
+fn decode_text(bytes: &[u8]) -> std::io::Result<String> {
+    let mut text = if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
+        if bytes.len() % 2 != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "incomplete UTF-16 code unit",
+            ));
+        }
+        let little = bytes[0] == 0xff;
+        let units: Vec<_> = bytes[2..]
+            .chunks_exact(2)
+            .map(|pair| {
+                let pair = [pair[0], pair[1]];
+                if little {
+                    u16::from_le_bytes(pair)
+                } else {
+                    u16::from_be_bytes(pair)
+                }
+            })
+            .collect();
+        String::from_utf16(&units)
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?
+    } else {
+        std::str::from_utf8(bytes)
+            .map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "stream did not contain valid UTF-8",
+                )
+            })?
+            .to_owned()
+    };
+    text.retain(|character| character != '\0');
+    Ok(text)
+}
+
 pub fn current_pad() -> Result<PathBuf, String> {
     let tab_id = crate::nonempty_env("CODETERM_TAB_ID")
         .ok_or("AgentPad requires CODETERM_TAB_ID; focused-tab fallback is not allowed")?;
@@ -62,20 +108,16 @@ fn read_file_or_stdin_with(
     stdin: &mut impl Read,
 ) -> Result<String, String> {
     if path == "-" {
-        let mut body = String::new();
-        stdin
-            .read_to_string(&mut body)
-            .map_err(|e| format!("failed to read {option} from stdin: {e}"))?;
-        Ok(body)
+        read_text(stdin).map_err(|e| format!("failed to read {option} from stdin: {e}"))
     } else {
-        crate::local_admission::read_local_text(path)
-            .map_err(|e| format!("failed to read {option} {path}: {e}"))
+        read_file(path).map_err(|e| format!("failed to read {option} {path}: {e}"))
     }
 }
 
 pub(crate) fn read_from_pad_root(root: &Path, relative: &str) -> Result<String, String> {
-    fs::read_to_string(pad_file(root, relative)?)
-        .map_err(|e| format!("read --from-pad as UTF-8: {e}"))
+    fs::File::open(pad_file(root, relative)?)
+        .and_then(|mut file| read_text(&mut file))
+        .map_err(|e| format!("read --from-pad text: {e}"))
 }
 
 pub(crate) fn read_bounded_from_pad(relative: &str, limit: usize) -> Result<String, String> {
@@ -98,7 +140,7 @@ pub(crate) fn read_bounded_from_pad(relative: &str, limit: usize) -> Result<Stri
     if bytes.len() > limit {
         return Err(format!("--from-pad content exceeds {limit} bytes"));
     }
-    String::from_utf8(bytes).map_err(|e| format!("read --from-pad as UTF-8: {e}"))
+    decode_text(&bytes).map_err(|e| format!("read --from-pad text: {e}"))
 }
 
 fn pad_file(root: &Path, relative: &str) -> Result<PathBuf, String> {

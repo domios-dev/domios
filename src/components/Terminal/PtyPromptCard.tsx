@@ -264,7 +264,7 @@ export function PtyStartupTimeoutCard({
     processLine,
   ].join("\n\n");
 
-  return <RecoveryNotice cause="runtime" severity="red" rank={4} testId="pty-startup-timeout-card" busy={retrying}
+  return <RecoveryNotice needsAttention={!retrying} cause="runtime" severity="red" rank={4} testId="pty-startup-timeout-card" busy={retrying}
     title={t("{provider} didn't start", { provider: providerName })} detail={t("It hasn't responded for 90 seconds. Its terminal may show why.")} details={detailsBody}
     primary={onRetry ? { label: t("Try again"), loading: retrying, testId: "pty-timeout-retry", run: onRetry } : undefined}
     secondary={onOpenTerminal ? { label: t("Open terminal"), testId: "pty-timeout-open-terminal", run: onOpenTerminal } : undefined}

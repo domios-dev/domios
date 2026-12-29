@@ -1,6 +1,29 @@
 use super::*;
 
 impl UserSendStore {
+    pub(crate) fn has_waiting_owner_work(&self, tab_id: &str) -> bool {
+        let Some(tab) = self.tabs.lock().get(tab_id).cloned() else {
+            return false;
+        };
+        let admissions = tab.admissions.lock();
+        if !admissions.pending.is_empty() {
+            return true;
+        }
+        drop(admissions);
+        let data = tab.data.lock();
+        data.as_ref().map_or_else(
+            || tab.unsettled.load(Ordering::Acquire) > 0,
+            |loaded| {
+                loaded.index.records.iter().any(|record| {
+                    !record.held_after_stop
+                        && (record.state == UserSendState::Queued
+                            || (record.state == UserSendState::Claimed
+                                && record.owner_epoch == self.epoch))
+                })
+            },
+        )
+    }
+
     pub(crate) fn admission_generation(&self, tab_id: &str) -> u64 {
         let tab = self.tabs.lock().get(tab_id).cloned();
         tab.map_or(0, |tab| tab.admissions.lock().next)

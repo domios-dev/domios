@@ -31,8 +31,34 @@ module.exports = {
 };
 "#;
 
+fn login_peer(
+    peer: tokio::io::DuplexStream,
+    account: Arc<AtomicBool>,
+) -> tokio::task::JoinHandle<()> {
+    crate::async_runtime::spawn(async move {
+        let mut peer = BufReader::new(peer);
+        loop {
+            let mut line = String::new();
+            match peer.read_line(&mut line).await {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            let request: Value = serde_json::from_str(&line).unwrap();
+            let response = json!({"id":request["id"],"result":{"auth":if account.load(Ordering::Acquire) { "signedIn" } else { "signedOut" }}});
+            if peer
+                .get_mut()
+                .write_all(format!("{response}\n").as_bytes())
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    })
+}
+
 #[test]
-fn signed_out_launch_attaches_cancellation_stays_pending_and_login_resumes_same_epoch() {
+fn signed_out_launch_attaches_cancel_retires_and_login_resumes_current_epoch() {
     for method in [
         RuntimeLoginMethod::Browser,
         RuntimeLoginMethod::Device,
@@ -48,9 +74,9 @@ fn signed_out_launch_attaches_cancellation_stays_pending_and_login_resumes_same_
 }
 
 fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>) {
-    let (fixture, id, peer, _cleanup) = runtime_fixture_with(SOURCE);
+    let (fixture, id, peer, _cleanup) = test_support::runtime_fixture_for_login(SOURCE, false);
     let remote = outcome.map(|outcome| remote_environments::register(&fixture, outcome));
-    let session = for_tab(&id).unwrap();
+    let mut session = for_tab(&id).unwrap();
     session.state.lock().phase = RuntimePhase::Loading;
     session.thread_loaded.store(false, Ordering::Release);
     if fresh {
@@ -66,24 +92,19 @@ fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>
     }
     fixture.install_seeded_storage_desk();
     let signed_in = Arc::new(AtomicBool::new(false));
+    let servers = Arc::new(parking_lot::Mutex::new(vec![login_peer(
+        peer,
+        signed_in.clone(),
+    )]));
+    let restarted = servers.clone();
     let account = signed_in.clone();
-    let server = crate::async_runtime::spawn(async move {
-        let mut peer = BufReader::new(peer);
-        loop {
-            let mut line = String::new();
-            if peer.read_line(&mut line).await.unwrap() == 0 {
-                break;
-            }
-            let request: Value = serde_json::from_str(&line).unwrap();
-            let response = json!({"id":request["id"],"result":{"auth":if account.load(Ordering::Acquire) { "signedIn" } else { "signedOut" }}});
-            peer.get_mut()
-                .write_all(format!("{response}\n").as_bytes())
-                .await
-                .unwrap();
-        }
+    let _ports = crate::service::agent_runtime::process::test_ports::register(&id, move || {
+        let (process, peer) = crate::service::agent_runtime::process::test_ports::connected();
+        restarted.lock().push(login_peer(peer, account.clone()));
+        process
     });
     transport::launch(&fixture.service, &session.provider, &id, json!({})).unwrap();
-    let epoch = session.context.lock().epoch;
+    let mut epoch = session.context.lock().epoch;
     assert_eq!(session.state.lock().snapshot().state, "loginPending");
     assert!(session.state.lock().snapshot().reason.is_none());
     assert_ne!(
@@ -95,6 +116,8 @@ fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>
     assert!(items.is_empty());
     crate::async_runtime::block_on(async {
         let start = || login::LoginRequest {
+            start_id: None,
+            replaces_start_id: None,
             owner_confirmed: false,
             binding: None,
             login_id: None,
@@ -120,7 +143,12 @@ fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>
                 .unwrap()
                 .session_binding_nonce
                 .replace("foreign-nonce".into());
-            assert!(login::show(&fixture.service, &id).is_err());
+            let stale = login::show(&fixture.service, &id).unwrap();
+            assert!(stale["login"].is_null());
+            assert!(stale["codeSubmission"].is_null());
+            assert!(stale["startId"].is_null());
+            assert!(!stale.to_string().contains("https://example.invalid/opaque"));
+            assert!(!stale.to_string().contains("opaque-code"));
             fixture
                 .service
                 .mux
@@ -134,6 +162,8 @@ fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>
                 &fixture.service,
                 &id,
                 login::LoginRequest {
+                    start_id: None,
+                    replaces_start_id: None,
                     owner_confirmed: false,
                     binding: None,
                     login_id: None,
@@ -160,6 +190,8 @@ fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>
                 &fixture.service,
                 &id,
                 login::LoginRequest {
+                    start_id: None,
+                    replaces_start_id: None,
                     owner_confirmed: false,
                     binding: None,
                     login_id: None,
@@ -177,11 +209,24 @@ fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>
             let canceled = login::show(&fixture.service, &id).unwrap();
             assert!(canceled["login"].get("url").is_none());
             assert!(canceled["login"].get("userCode").is_none());
-            assert_eq!(session.state.lock().snapshot().state, "loginPending");
+            assert!(for_tab(&id).is_none());
+            assert!(session.gate.is_closed());
             assert_eq!(
                 session.login.lock().login.as_ref().unwrap().status,
                 RuntimeLoginStatus::Canceled
             );
+            let retired = session.clone();
+            let resumed = ensure(&fixture.service, &id).await;
+            assert!(
+                matches!(resumed, Err(RuntimeFailure::SignInRequired)),
+                "the canceled sign-in must retain authority for the next launch: {:?}",
+                resumed.err()
+            );
+            session = for_tab(&id).unwrap();
+            assert!(!Arc::ptr_eq(&retired, &session));
+            assert!(session.context.lock().epoch > epoch);
+            epoch = session.context.lock().epoch;
+            assert_eq!(session.state.lock().snapshot().state, "loginPending");
             if let Some(remote) = &remote {
                 remote_environments::assert_calls(remote, 0);
                 login::operate(&fixture.service, &id, start())
@@ -207,11 +252,15 @@ fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>
             }
         }
         signed_in.store(true, Ordering::Release);
-        let mut changes = session.control_changes.subscribe();
-        login::operate(&fixture.service, &id, start())
+        let started = login::operate(&fixture.service, &id, start())
             .await
             .unwrap();
+        session = for_tab(&id).expect("the current sign-in owns a live runtime");
+        epoch = session.context.lock().epoch;
+        let mut changes = session.control_changes.subscribe();
         if method != RuntimeLoginMethod::ApiKey {
+            assert_eq!(started["login"]["status"], "pending");
+            assert_eq!(started["loginBinding"]["epoch"], epoch);
             let mut completion = session.login.lock().login.clone().unwrap();
             completion.status = RuntimeLoginStatus::Completed;
             login::apply(&fixture.service, &session, epoch, completion);
@@ -252,17 +301,80 @@ fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>
     crate::async_runtime::block_on(ensure(&fixture.service, &id)).unwrap();
     assert_eq!(session.context.lock().epoch, epoch);
     assert_eq!(session.state.lock().snapshot().state, "loaded");
-    server.abort();
+    for server in servers.lock().drain(..) {
+        server.abort();
+    }
 }
 
 #[test]
 fn cold_and_slept_envelopes_hold_without_access_then_write_once_when_credentials_appear() {
     for asleep in [false, true] {
-        exercise_cold_envelope(asleep);
+        exercise_cold_envelope(asleep, false);
     }
 }
 
-fn exercise_cold_envelope(asleep: bool) {
+#[test]
+fn explicit_cli_signin_wakes_the_sleeping_runtime_before_starting_its_helper() {
+    use std::sync::atomic::AtomicUsize;
+    let (fixture, tab, _peer, _cleanup) = test_support::runtime_fixture_for_login(SOURCE, true);
+    fixture.install_seeded_storage_desk();
+    crate::async_runtime::block_on(stop(&fixture.service, &tab)).unwrap();
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .frozen = true;
+    let spawns = Arc::new(AtomicUsize::new(0));
+    let observed = spawns.clone();
+    let servers = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let restarted = servers.clone();
+    let _ports = crate::service::agent_runtime::process::test_ports::register(&tab, move || {
+        observed.fetch_add(1, Ordering::SeqCst);
+        let (process, peer) = crate::service::agent_runtime::process::test_ports::connected();
+        restarted
+            .lock()
+            .push(login_peer(peer, Arc::new(AtomicBool::new(false))));
+        process
+    });
+    let (started, release) = login::test_support::controlled_cli(&fixture.service);
+    let empty = login::show(&fixture.service, &tab).unwrap();
+    assert_eq!(empty["loginBinding"]["epoch"], 0);
+    assert!(fixture.service.mux.read().get_tab(&tab).unwrap().frozen);
+    let pending = crate::async_runtime::block_on(login::operate(&fixture.service, &tab,
+        serde_json::from_value(json!({"method":"browser","ownerConfirmed":true,"binding":empty["loginBinding"],"startId":uuid::Uuid::new_v4().to_string()})).unwrap()
+    )).unwrap();
+    let (target, id) = started.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(target, tab);
+    assert_eq!(pending["login"]["loginId"], id);
+    assert_eq!(pending["login"]["status"], "pending");
+    assert!(!fixture.service.mux.read().get_tab(&tab).unwrap().frozen);
+    assert_eq!(spawns.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        pending["loginBinding"]["epoch"],
+        for_tab(&tab).unwrap().context.lock().epoch
+    );
+    crate::async_runtime::block_on(login::operate(&fixture.service, &tab,
+        serde_json::from_value(json!({"action":"cancel","startId":pending["startId"],"loginId":pending["login"]["loginId"]})).unwrap()
+    )).unwrap();
+    release.send(()).unwrap();
+    fixture
+        .service
+        .ready_user_send_tasks
+        .wait(&tab, Duration::from_secs(10));
+    crate::async_runtime::block_on(stop(&fixture.service, &tab)).unwrap();
+    for server in servers.lock().drain(..) {
+        server.abort();
+    }
+}
+
+#[test]
+fn completed_cli_history_cannot_block_a_woken_siblings_first_signin_or_replay_its_held_message() {
+    exercise_cold_envelope(true, true);
+}
+
+fn exercise_cold_envelope(asleep: bool, cli_history: bool) {
     use crate::multiplexer::{state::MultiplexerState, types::TabBacking};
     use crate::service::{
         message_gateway::DeliveryClass,
@@ -291,7 +403,7 @@ module.exports = {
       return {
         kind: 'complete',
         result: { kind: 'initialized' },
-        events: [{ kind: 'auth', state: reply.value.auth }],
+        events: [{ kind: 'auth', state: reply.value.auth, ...(reply.value.authDetail ? {detail:JSON.stringify(reply.value.authDetail)} : {}) }],
       };
     }
     if (op.kind === 'control') {
@@ -368,6 +480,10 @@ module.exports = {
             "id": PROVIDER,
             "version": "1.0.0",
             "displayName": "Stale Auth Fixture",
+            "cliLogin": cli_history.then(|| json!({
+                "methods":[{"id":"api","label":"Account","args":["auth","login"]}],
+                "urlPattern":"(https://example\\.test/[^\\s]+)\\s", "timeoutMs":60000,"codeInput":true
+            })),
             "accounts": {
                 "homeEnvironment": "FIXTURE_STALE_AUTH_HOME",
                 "defaultHome": home.path().to_string_lossy(),
@@ -434,7 +550,10 @@ module.exports = {
                     ));
                     json!({ "turnId": "accepted-turn" })
                 } else {
-                    json!({ "auth": if cached_signed_in { "signedIn" } else { "signedOut" } })
+                    json!({ "auth": if cached_signed_in { "signedIn" } else { "signedOut" },
+                        "authDetail": cli_history.then(|| json!({"kind":"auth_authority","version":1,
+                            "cliAuth":if cached_signed_in {"authenticated"} else {"signed_out"},
+                            "sdkAuth":if cached_signed_in {"authorized"} else {"missing"},"billingMode":"api"})) })
                 };
                 let response = json!({ "id": request["id"], "result": result });
                 if peer
@@ -450,6 +569,9 @@ module.exports = {
         process
     });
     let _stop = Stop(tab_id.clone());
+    let history =
+        cli_history.then(|| login::test_support::completed_history(&fixture.service, PROVIDER));
+    let cli = cli_history.then(|| login::test_support::controlled_cli(&fixture.service));
 
     fixture
         .service
@@ -510,50 +632,92 @@ module.exports = {
     );
     assert_eq!(spawns.load(Ordering::SeqCst), 1);
 
-    crate::async_runtime::block_on(login::operate(
-        &fixture.service,
-        &tab_id,
-        login::LoginRequest {
-            owner_confirmed: false,
-            binding: None,
-            login_id: None,
-            method_id: None,
-            provider_id: None,
-            account: None,
-            code: None,
-            action: None,
-            method: Some(RuntimeLoginMethod::Device),
-            api_key: None,
-        },
-    ))
-    .unwrap();
-    std::fs::write(home.path().join("auth.json"), b"opaque-credential").unwrap();
+    if let Some((started, release)) = cli.as_ref() {
+        let shown = login::show(&fixture.service, &tab_id).unwrap();
+        assert!(shown["login"].is_null());
+        assert!(shown["startId"].is_null());
+        assert_eq!(shown["loginBinding"]["epoch"], initial_epoch);
+        let mut stale = shown["loginBinding"].clone();
+        stale["epoch"] = json!(3);
+        let signed_in = crate::async_runtime::block_on(login::operate(
+            &fixture.service,
+            &tab_id,
+            serde_json::from_value(json!({"method":"browser","ownerConfirmed":true,
+                "startId":uuid::Uuid::new_v4().to_string(),"binding":stale}))
+            .unwrap(),
+        ))
+        .unwrap();
+        let (target, id) = started
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        assert_eq!(target, tab_id);
+        assert_eq!(signed_in["loginBinding"]["epoch"], initial_epoch);
+        std::fs::write(home.path().join("auth.json"), b"opaque-credential").unwrap();
+        fixture
+            .service
+            .pending_delivery_payloads
+            .user_sends
+            .tab(&tab_id)
+            .running
+            .store(false, Ordering::Release);
+        login::test_support::complete(&fixture.service, &tab_id, &id);
+        release.send(()).unwrap();
+        fixture
+            .service
+            .ready_user_send_tasks
+            .wait(&tab_id, std::time::Duration::from_secs(10));
+        crate::service::parked_user_delivery::test_support::await_owner_idle(&fixture, &tab_id);
+        assert_eq!(writes.lock().len(), 1);
+    } else {
+        crate::async_runtime::block_on(login::operate(
+            &fixture.service,
+            &tab_id,
+            login::LoginRequest {
+                start_id: None,
+                replaces_start_id: None,
+                owner_confirmed: false,
+                binding: None,
+                login_id: None,
+                method_id: None,
+                provider_id: None,
+                account: None,
+                code: None,
+                action: None,
+                method: Some(RuntimeLoginMethod::Device),
+                api_key: None,
+            },
+        ))
+        .unwrap();
+        std::fs::write(home.path().join("auth.json"), b"opaque-credential").unwrap();
 
-    assert!(matches!(
-        crate::async_runtime::block_on(ensure(&fixture.service, &tab_id)),
-        Err(RuntimeFailure::SignInRequired)
-    ));
-    assert_eq!(spawns.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            crate::async_runtime::block_on(ensure(&fixture.service, &tab_id)),
+            Err(RuntimeFailure::SignInRequired)
+        ));
+        assert_eq!(spawns.load(Ordering::SeqCst), 1);
 
-    crate::async_runtime::block_on(login::operate(
-        &fixture.service,
-        &tab_id,
-        login::LoginRequest {
-            owner_confirmed: false,
-            binding: None,
-            login_id: None,
-            method_id: None,
-            provider_id: None,
-            account: None,
-            code: None,
-            action: Some("cancel".into()),
-            method: None,
-            api_key: None,
-        },
-    ))
-    .unwrap();
+        crate::async_runtime::block_on(login::operate(
+            &fixture.service,
+            &tab_id,
+            login::LoginRequest {
+                start_id: None,
+                replaces_start_id: None,
+                owner_confirmed: false,
+                binding: None,
+                login_id: None,
+                method_id: None,
+                provider_id: None,
+                account: None,
+                code: None,
+                action: Some("cancel".into()),
+                method: None,
+                api_key: None,
+            },
+        ))
+        .unwrap();
 
-    fixture.service.drain_user_owner(&tab_id).unwrap();
+        fixture.service.drain_user_owner(&tab_id).unwrap();
+    }
     assert_eq!(
         fixture
             .service
@@ -580,8 +744,45 @@ module.exports = {
         .unwrap()
         .is_empty());
     assert_eq!(spawns.load(Ordering::SeqCst), 2);
-    assert!(session.context.lock().epoch > initial_epoch);
-    assert_eq!(session.state.lock().snapshot().state, "loaded");
+    let resumed = for_tab(&tab_id).unwrap();
+    assert_eq!(Arc::ptr_eq(&session, &resumed), cli_history);
+    assert_eq!(session.gate.is_closed(), !cli_history);
+    assert!(resumed.context.lock().epoch > initial_epoch);
+    assert_eq!(
+        resumed.context.lock().thread_id.as_deref(),
+        Some("opaque-thread")
+    );
+    assert_eq!(resumed.state.lock().snapshot().state, "loaded");
+    drop(observed);
+    if let (Some(history), Some((started, release))) = (history, cli) {
+        let old = login::show(&fixture.service, &history).unwrap();
+        assert!(old["login"].is_null());
+        let mut binding = old["loginBinding"].clone();
+        binding["epoch"] = json!(3);
+        crate::async_runtime::block_on(login::operate(
+            &fixture.service,
+            &history,
+            serde_json::from_value(json!({"method":"browser","ownerConfirmed":true,
+                "startId":uuid::Uuid::new_v4().to_string(),"binding":binding}))
+            .unwrap(),
+        ))
+        .unwrap();
+        let (target, id) = started
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        assert_eq!(target, history);
+        let pending = login::show(&fixture.service, &history).unwrap();
+        assert_eq!(pending["loginBinding"]["epoch"], 0);
+        assert_ne!(id, "own-login");
+        release.send(()).unwrap();
+        fixture
+            .service
+            .ready_user_send_tasks
+            .wait(&history, std::time::Duration::from_secs(10));
+        login::test_support::close_history(&history);
+        login::test_support::close_history(&tab_id);
+        assert_eq!(writes.lock().len(), 1);
+    }
 }
 
 #[test]

@@ -5869,7 +5869,7 @@ function runtimeError(value, willRetry = false, limits) {
   const kind = runtimeClass(code, status);
   const retry = limited ? { retryableKind: "output_limit" } : retrySignal(code, status, limits);
   const accountQuota = !willRetry && !limited && (code === "usageLimitExceeded" && kind === "usage_limit" || code === "rateLimitExceeded" && retry.retryableKind === "rate_limited_until");
-  return { message, metadata: { ...code ? { code } : {}, class: kind, retryable: willRetry, ...retry, ...accountQuota ? { accountLimit: { ...retry.retryAtMs == null ? {} : { resetsAtMs: retry.retryAtMs } } } : {} } };
+  return { message, metadata: { ...code ? { code } : {}, class: kind, ...kind === "authentication" || kind === "auth_expiry" ? { apiError: kind } : {}, retryable: willRetry, ...retry, ...accountQuota ? { accountLimit: { ...retry.retryAtMs == null ? {} : { resetsAtMs: retry.retryAtMs } } } : {} } };
 }
 function retrySignal(code, status, limits) {
   if (status === 401 || status === 403) return {};

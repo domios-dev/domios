@@ -28,7 +28,7 @@ import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { WorkingIndicator } from "../shared/WorkingIndicator";
 import { KebabGlyph } from "../shared/RowMenuButton";
 import { SegmentedDonut } from "../shared/SegmentedDonut";
-import { TeamStatusTally } from "./TeamStatusTally";
+import { TeamStatusTally, TeamStatusTooltip, teamStagePhrase, teamStageSummary } from "./TeamStatusTally";
 import { LockBadge } from "../billing/LockBadge";
 import { openLockedPlans } from "../billing/freeLimitGate";
 import { lockedDimClass, lockedView } from "../billing/freeLimitModel";
@@ -565,6 +565,8 @@ export function TeamUnit({
   );
   const buckets = planStatus.state === "unavailable" ? EMPTY_BUCKETS : planStatus.buckets;
   const planMotion = useTeamPlanMotion(buckets, planStatus.state === "verified");
+  const statusSummary = planStatus.state === "unavailable" ? t("Plan counts unavailable")
+    : planStatus.state === "absent" ? t("No tasks yet") : `${planStatus.stale ? `${t("Last known")}\n` : ""}${teamStageSummary(planStatus.counts)}`;
 
   useEffect(() => setName(team.name?.trim() || defaultTeamTitle), [team.name, defaultTeamTitle]);
 
@@ -679,6 +681,7 @@ export function TeamUnit({
       ) : (
         <span className="sidebar-team-title-row">
           <span data-testid="team-name" className={`sidebar-team-name ${lockedDimClass(lock)}`.trim()}>{displayTitle}</span>
+          {planStatus.state === "verified" && planStatus.counts.paused > 0 && <TeamStatusTooltip label={teamStagePhrase("paused", planStatus.counts.paused)} className="ct-team-paused"><span aria-hidden>Ⅱ {planStatus.counts.paused}</span></TeamStatusTooltip>}
           {machine.identity && <TeamMachinePill id={machineId} {...machine} />}
           <LockBadge view={lock} />
           {closing && <span role="status" aria-label={t("Closing {displayTitle}", { displayTitle })} aria-busy="true">Closing…</span>}
@@ -798,21 +801,21 @@ export function TeamUnit({
             data-team-card-hit-target="team-card-activation"
             className="sidebar-team-card-visual"
           >
-            <button
+            <TeamStatusTooltip label={statusSummary} className="ct-team-ring-target" focusable={false}><button
               type="button"
               className="sidebar-team-status-trigger"
-              disabled={!openEffort}
-              aria-label={t("Open task status for {displayTitle}", { displayTitle })}
-              onClick={() => onOpenEffort({ teamId: team.id, managerTabId: null, planId: plan?.id })}
+              aria-disabled={!openEffort || undefined}
+              aria-label={`${t("Open task status for {displayTitle}", { displayTitle })}, ${statusSummary}`}
+              onClick={() => { if (openEffort) onOpenEffort({ teamId: team.id, managerTabId: null, planId: plan?.id }); }}
             >
               <SegmentedDonut
                 data-testid="team-donut"
                 className="sidebar-team-status-donut"
-                segments={buckets}
-                size={27}
+                segments={planStatus.state === "verified" && planStatus.stale ? buckets.map(bucket => ({ ...bucket, color: "var(--ct-muted-fg)" })) : buckets}
+                size={28}
                 aria-hidden="true"
               />
-            </button>
+            </button></TeamStatusTooltip>
             {cardContents}
           </div>
         ) : (

@@ -502,7 +502,7 @@ function TabSessionChatBody({
     showLatest();
     rawFollowSentMessage();
   }, [tabId]);
-  const { choiceHost, awaitingFirstRunChoice } = useTabChoiceHost(tabId, { messages: allMessages, addOptimistic, followSentMessage, observeChatSendStatus });
+  const { choiceHost, awaitingFirstRunChoice } = useTabChoiceHost(tabId, { messages: allMessages, sends: deliverySends, ready: sendHydration === "ready", addOptimistic, followSentMessage, observeChatSendStatus, replyCapabilities: tabProvider ? descriptor?.attachments : undefined });
   const appEmbedHost = useTabAppEmbedHost({ tabId, teamId: tab?.team_id ?? null, workspaceId, isActive, userScrolling: gestureOwned, readOnly, scrollRef, addOptimistic, followSentMessage, observeChatSendStatus });
   const willSendMessage = useLatestCallback(() => { composerErrorNotice.cancelTemporaryAccess(); followSentMessage(); }, [composerErrorNotice, followSentMessage]);
   const resendRecovery = useLatestCallback((text: string) => { if (!closedChatReadOnly) submitUserText(tabId, text, followSentMessage, addOptimistic, observeChatSendStatus, showComposerError); }, [tabId]);
@@ -1173,13 +1173,13 @@ function TabSessionChatBody({
         </div>
       )}
       </div>
-      {signInState && !tabLock.locked && <AccountRuntimeLoginActions tab={tab} key={`${tabId}:${signInState.epoch}`} variant="dock" tabId={tabId} state={signInState}
+      {signInState && !tabLock.locked && <AccountRuntimeLoginActions tab={tab} isActive={isActive} key={`${tabId}:${signInState.epoch}`} variant="dock" tabId={tabId} state={signInState}
         iconSvg={provider?.iconSvg} providerId={tabProvider ?? undefined} onCheck={() => { void runtime.retry(); }} />}
-      {authBlockedState && !tabLock.locked && <RuntimeLoginActions key={`${tabId}:auth:${authBlockedState.epoch}`} variant="dock" tabId={tabId} state={authBlockedState}
+      {authBlockedState && !tabLock.locked && <RuntimeLoginActions isActive={isActive} key={`${tabId}:auth:${authBlockedState.epoch}`} variant="dock" tabId={tabId} state={authBlockedState}
         isGeneralAgent={isGeneralAgent(tab)} neighborFriendshipId={tab?.neighbor_authority?.friendship_id} providerDisplayName={authProviderName}
         iconSvg={provider?.iconSvg} providerId={tabProvider ?? undefined} onCheck={() => { void runtime.retry(); }} />}
       {tab && !signInState && <AccountTransitionActions tab={tab} />}
-      <ChatTabRecovery tabId={tabId} tab={tab} activity={composerActivity} restartable={!showRemoteState && (!readOnly || isConciergeTab(tab)) && !launchedFailure}
+      <ChatTabRecovery isActive={isActive} tabId={tabId} tab={tab} activity={composerActivity} restartable={!showRemoteState && (!readOnly || isConciergeTab(tab)) && !launchedFailure}
         composerError={staleRecheck || authBlocked ? null : composerError} onDismissError={composerErrorNotice.dismiss} canRepair={sessionBindingSurface.showRecoveryAction}
         accountRecovery={accessRecovery && tabProvider && runtime.state ? { providerId: tabProvider, state: runtime.state, active: isActive } : undefined}
         bindingSessionId={sessionBindingSurface.rebindSessionId} heldElsewhere={unownedHeld} messages={allMessages} providerName={tabProviderPlainName(tab, provider)}

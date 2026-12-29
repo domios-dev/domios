@@ -1,0 +1,22 @@
+.sidebar-team-unit { min-width: 244px; }
+.sidebar-team-unit .sidebar-team-header { padding: 12px; }
+.sidebar-team-unit .sidebar-team-card-visual { grid-template-columns: 28px minmax(0, 1fr); gap: 4px 8px; }
+.sidebar-team-unit .sidebar-team-title-block { display: contents; }
+.sidebar-team-unit .sidebar-team-title-row { grid-column: 2; grid-row: 1; min-height: 28px; }
+.sidebar-team-unit .sidebar-team-title-row .sidebar-team-name { font: 600 13px/20px var(--ct-font-ui); }
+.sidebar-team-unit .sidebar-team-readout { grid-column: 1 / -1; grid-row: 2; width: calc(100% + var(--team-controls-width) + var(--team-controls-gap)); }
+.sidebar-team-unit .ct-team-ring-target { display: grid; grid-column: 1; grid-row: 1; }
+.sidebar-team-unit .sidebar-team-status-trigger { width: 28px; min-height: 28px; }
+.sidebar-team-unit .sidebar-team-status-donut > .ct-segmented-donut-hole { width: 16px; height: 16px; }
+.ct-team-stages.sidebar-team-status-fit { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; }
+.ct-team-stage-target { display: flex; position: relative; z-index: 2; pointer-events: auto; min-width: 0; min-height: 28px; align-items: center; border-radius: 4px; cursor: pointer; }
+.ct-team-stage:focus-visible, .ct-team-paused:focus-visible { outline: 2px solid var(--ct-accent); outline-offset: -2px; }
+.ct-team-stage { display: inline-flex; width: 100%; min-width: 0; min-height: inherit; padding: 0; border: 0; border-radius: 4px; background: transparent; align-items: center; gap: 4px; color: var(--ct-fg); font: 12px/16px var(--ct-font-ui); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+.ct-team-stage svg { flex: 0 0 10px; color: var(--ct-team-stage-color); }
+.ct-team-stage[data-empty] { color: var(--ct-muted-fg); }
+.ct-team-stage[data-empty] svg { color: var(--ct-muted-fg); }
+.ct-team-paused { display: inline-flex; flex: 0 0 auto; align-items: center; min-height: 28px; color: var(--ct-muted-fg); font: 12px/16px var(--ct-font-ui); white-space: nowrap; }
+.ct-team-stage-tooltip { border: 1px solid var(--ct-panel-edge); }
+@media (pointer: coarse) {
+  .ct-team-stage-target, .ct-team-paused, .sidebar-team-unit .sidebar-team-status-trigger { min-height: 44px; }
+}

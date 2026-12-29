@@ -25,14 +25,67 @@ async fn tab_credentials_cannot_reserve_or_release_update_shutdown() {
         headers(),
         Json(codeterm_update::holders::ReserveHolders {
             tabs: Vec::new(),
+            jobs: Vec::new(),
             initiating_tab: None,
         }),
     )
     .await;
     assert_eq!(reserved.unwrap_err().0, axum::http::StatusCode::FORBIDDEN);
+    let inspected = super::inspect_job(
+        State(state.clone()),
+        headers(),
+        Json(codeterm_update::holders::HolderJobQuery {
+            tab_id: "build".into(),
+            pty_id: "shell".into(),
+            pty_generation: 1,
+            shell: codeterm_update::holders::HolderProcess {
+                pid: 7,
+                created: 100,
+            },
+            processes: Vec::new(),
+        }),
+    )
+    .await;
+    assert_eq!(inspected.unwrap_err().0, axum::http::StatusCode::FORBIDDEN);
     let released =
         super::release_shutdown(State(state), headers(), Json("other-operation".to_string())).await;
     assert_eq!(released.unwrap_err().0, axum::http::StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn live_job_inspection_rejects_unbounded_questions_before_os_access() {
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+    let (mux, _) = codeterm_service_core::multiplexer::state::MultiplexerState::new();
+    let fixture = codeterm_neighbors_service::test_support::fixture(mux);
+    let state = crate::transport_tabs::fixture::app_state(&fixture);
+    let query = codeterm_update::holders::HolderJobQuery {
+        tab_id: "build".into(),
+        pty_id: "shell".into(),
+        pty_generation: 1,
+        shell: codeterm_update::holders::HolderProcess {
+            pid: 7,
+            created: 100,
+        },
+        processes: vec![
+            codeterm_update::holders::HolderProcess {
+                pid: 8,
+                created: 200
+            };
+            65
+        ],
+    };
+    let response = crate::routes::create_router(state)
+        .oneshot(
+            Request::post("/api/update/job")
+                .header("authorization", "Bearer preview-test-token")
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::to_vec(&query).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -371,6 +424,12 @@ fn auto_install_outcome_mapping_never_reports_success_for_failed_handoff() {
         InstallFailureCode::ServerAttachmentUnavailable
     );
     assert!(failure.recovery.contains("Relaunch"));
+    let mac = "Domios cannot replace itself in Applications on this Mac. Ask an administrator to update Domios there. The current version will keep running.";
+    let (status, failure) = super::map_auto_install_outcome(Err(mac.into())).unwrap_err();
+    assert!(!status.is_success());
+    assert_eq!(failure.message, mac);
+    assert!(failure.recovery.contains("administrator"));
+    assert!(!failure.recovery.contains("Relaunch"));
 }
 
 #[tokio::test]

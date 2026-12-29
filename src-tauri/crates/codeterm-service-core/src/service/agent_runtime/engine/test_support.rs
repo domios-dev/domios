@@ -1,10 +1,23 @@
 pub use super::sync_fixture::{
-    runtime_fixture, runtime_fixture_host_approvals, runtime_fixture_host_approvals_with,
-    runtime_fixture_turn_scoped, runtime_fixture_with, runtime_fixture_with_capabilities,
-    FixtureCapabilities,
+    runtime_fixture, runtime_fixture_for_login, runtime_fixture_host_approvals,
+    runtime_fixture_host_approvals_with, runtime_fixture_turn_scoped, runtime_fixture_with,
+    runtime_fixture_with_capabilities, FixtureCapabilities,
 };
 use super::*;
 use crate::multiplexer::types::Tab;
+
+pub fn observe_login_account_gate(svc: &ServiceContext) -> tokio::sync::oneshot::Receiver<()> {
+    let (reached, waiting) = tokio::sync::oneshot::channel();
+    assert!(svc
+        .set_ext(ExpectedLaunchCommit {
+            stage: "login_account_gate",
+            callback: Mutex::new(Some(Box::new(move |_| {
+                let _ = reached.send(());
+            }))),
+        })
+        .is_ok());
+    waiting
+}
 
 pub struct RegisteredSession(String);
 

@@ -1,5 +1,6 @@
 export const CHAT_DISCLOSURE_READY = "ct-chat-disclosure-ready";
 export const CHAT_DISCLOSURE_REMOVED = "ct-chat-disclosure-removed";
+export const CHAT_DISCLOSURE_REVEAL = "ct-chat-disclosure-reveal";
 export const CHAT_IMAGE_REVEAL = "ct-chat-image-reveal";
 
 export function signalChatDisclosure(disclosure: HTMLDetailsElement, event: string): void {
@@ -49,6 +50,10 @@ export function revealChatDisclosures(element: HTMLElement, onReady: (available:
   }
   for (const disclosure of disclosures) {
     if (disclosure.open) continue;
+    if (disclosure.hasAttribute("data-chat-disclosure-managed")) {
+      signalChatDisclosure(disclosure, CHAT_DISCLOSURE_REVEAL);
+      continue;
+    }
     disclosure.open = true;
     signalChatDisclosure(disclosure, "toggle");
   }

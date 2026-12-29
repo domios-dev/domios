@@ -13,12 +13,20 @@ use std::{
     time::Duration,
 };
 use zeroize::{Zeroize, Zeroizing};
-
 mod account_context;
+mod account_pending;
+pub(super) use account_pending::retry_retirement;
 mod cli;
 mod credential_recovery;
 mod declared;
+mod failure;
+pub(super) use failure::record_exit as record_login_exit;
+mod identity;
+mod publication;
 mod relay;
+pub(in crate::service::agent_runtime) mod required;
+mod starts;
+mod view;
 pub(crate) use account_context::OpenedContext;
 pub(crate) use account_context::{close as close_account_context, open as open_account_context};
 pub(crate) use cli::send_scope::OWNER_SUBSCRIPTION_SCOPE;
@@ -28,15 +36,40 @@ pub(in crate::service::agent_runtime) use cli::send_scope::{
     AUTH_REFUSED_BEFORE_WRITE,
 };
 pub use cli::send_scope::{preflight_chat_send_auth_authority, refuse_unconfirmed_paid_access};
-
+#[cfg(test)]
+pub(in crate::service::agent_runtime) use cli::test_support;
 struct Completion(tokio::sync::watch::Sender<bool>);
 impl Completion {
     fn complete(self) {
         self.0.send_replace(true);
     }
 }
-pub(crate) fn close_cli(tab: &str) {
-    cli::close(tab);
+pub(crate) fn close_cli(svc: &ServiceContext, tab: &str) {
+    cli::shared::tab_closed(svc, tab);
+    account_pending::tab_closed(svc, tab);
+}
+
+pub(in crate::service::agent_runtime) fn project_account_login(
+    svc: &ServiceContext,
+    tab: &str,
+    state: &mut Value,
+) {
+    account_pending::project(svc, tab, state);
+}
+pub(in crate::service::agent_runtime) fn publish_account_views(svc: &ServiceContext, tab: &str) {
+    account_pending::publish_views(svc, tab);
+}
+pub(super) fn resume_account_waiters(svc: &ServiceContext, session: &Session) {
+    account_pending::resume_waiting(svc, session);
+}
+pub(in crate::service::agent_runtime) fn public_login_state(state: &mut Value) {
+    publication::redact(state);
+}
+pub(in crate::service::agent_runtime) fn merge_public_login(
+    target: &crate::multiplexer::types::Tab,
+    state: &mut Value,
+) {
+    publication::merge_latest(target, state);
 }
 #[path = "login/terminal.rs"]
 mod terminal;
@@ -98,8 +131,7 @@ impl<'de> Deserialize<'de> for SecretString {
     }
 }
 
-/// Zeroizes any string values stored under `code` or `apiKey` keys in a JSON object
-/// before the value is dropped.
+/// Zeroizes `code` and `apiKey` strings before the JSON value is dropped.
 pub fn zeroize_login_json_value(value: &mut Value) {
     if let Value::Object(map) = value {
         for key in ["code", "apiKey"] {
@@ -113,6 +145,10 @@ pub fn zeroize_login_json_value(value: &mut Value) {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LoginRequest {
+    #[serde(default)]
+    pub start_id: Option<String>,
+    #[serde(default)]
+    pub replaces_start_id: Option<String>,
     #[serde(default)]
     pub binding: Option<LoginBinding>,
     #[serde(default)]
@@ -173,6 +209,10 @@ pub struct CodeSubmissionRecord {
 #[derive(Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct LoginState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_id: Option<String>,
+    #[serde(skip)]
+    selected_method: Option<String>,
     pub login: Option<RuntimeLoginState>,
     #[serde(skip)]
     pub phone_notification: Option<String>,
@@ -197,6 +237,8 @@ pub(super) struct LoginState {
     #[serde(skip)]
     pub temporary_subscription_scope: Option<Value>,
 }
+
+pub(super) use account_pending::{begin_declared_login, end_declared_login};
 
 /// The account this conversation used before its agent slept, forked or restarted.
 pub(super) fn account_before_restart(svc: &ServiceContext, tab: &str) -> Option<Value> {
@@ -410,6 +452,17 @@ fn validate_request(
     session: &Session,
     request: &LoginRequest,
 ) -> Result<(), String> {
+    starts::validate()?;
+    if matches!(
+        request.action.as_deref(),
+        Some("code" | "cancel" | "notify")
+    ) && request
+        .start_id
+        .as_deref()
+        .is_some_and(|id| session.login.lock().start_id.as_deref() != Some(id))
+    {
+        return Err("This sign-in has ended. Start again.".into());
+    }
     if let Some(binding) = request.binding.as_ref() {
         let expected = session_login_binding(svc, tab, session);
         validate_binding_fields(&expected, binding, false)?;
@@ -550,47 +603,14 @@ fn run_failure_reason(failure: &RuntimeFailure) -> String {
         format!("Sign-in failed: {reason}")
     }
 }
-fn sanitize_log_label(raw: &str) -> String {
-    raw.chars().filter(|c| !c.is_control()).take(64).collect()
-}
-
-fn request_label(request: &LoginRequest) -> String {
-    let method = request
-        .method_id
-        .as_deref()
-        .map(sanitize_log_label)
-        .or_else(|| {
-            request.method.as_ref().map(|method| {
-                serde_json::to_value(method)
-                    .ok()
-                    .and_then(|value| value.as_str().map(str::to_owned))
-                    .unwrap_or_default()
-            })
-        })
-        .unwrap_or_default();
-    let action = sanitize_log_label(request.action.as_deref().unwrap_or("start"));
-    format!(
-        "{action}{}{method}",
-        if method.is_empty() { "" } else { ":" }
-    )
-}
-fn matching_completion(pending: Option<&RuntimeLoginState>, event: &RuntimeLoginState) -> bool {
-    pending.is_some_and(|pending| {
-        pending.status == RuntimeLoginStatus::Pending
-            && match (&pending.login_id, &event.login_id) {
-                (Some(expected), Some(actual)) => expected == actual,
-                (None, None) => pending.method == Some(RuntimeLoginMethod::ApiKey),
-                _ => false,
-            }
-    })
-}
+use identity::matching_completion;
 
 pub async fn operate(
     svc: &ServiceContext,
     tab: &str,
     request: LoginRequest,
 ) -> Result<Value, String> {
-    operate_with_expected_scope(svc, tab, request, None).await
+    starts::operate_scoped(svc, tab, request, None).await
 }
 
 pub fn requires_local_credential_recovery(
@@ -604,8 +624,7 @@ pub fn requires_local_credential_recovery(
     ) || cli::has_credential_recovery(svc, tab)
 }
 
-/// Runs `operate` pinned to an exact owner-authorized `(account, profile)` scope, verifying the
-/// bound tab before resolving its credential invocation and again inside `cli::operate_scoped`.
+/// Pins sign-in to the owner-authorized account and profile through credential resolution.
 pub async fn operate_for_exact_scope(
     svc: &ServiceContext,
     tab: &str,
@@ -613,7 +632,7 @@ pub async fn operate_for_exact_scope(
     expected_profile: Option<&str>,
     request: LoginRequest,
 ) -> Result<Value, String> {
-    operate_with_expected_scope(
+    starts::operate_scoped(
         svc,
         tab,
         request,
@@ -622,13 +641,12 @@ pub async fn operate_for_exact_scope(
     .await
 }
 
-async fn operate_with_expected_scope(
+async fn operate_scoped_inner(
     svc: &ServiceContext,
     tab: &str,
     request: LoginRequest,
     expected_scope: Option<(&str, Option<&str>)>,
 ) -> Result<Value, String> {
-    let label = request_label(&request);
     let secret = request
         .api_key
         .as_ref()
@@ -700,7 +718,7 @@ async fn operate_with_expected_scope(
     .await
     .map_err(|reason| {
         let reason = safe_reason(&reason, secret.as_deref().map(String::as_str));
-        log::warn!("[agent_runtime.login] tab={tab} request={label} refused: {reason}");
+        log::warn!("[agent_runtime.login] tab={tab} class=request_refused");
         reason
     })
 }
@@ -718,9 +736,14 @@ async fn operate_unlogged(
     if request.action.as_deref() == Some("accept_account") {
         return cli::send_scope::accept_account(svc, tab, request).await;
     }
-    if cli::supported(svc, tab, request.provider_id.as_deref()) {
-        return cli::operate_scoped(svc, tab, request, expected_scope).await;
-    }
+    account_pending::operate_scoped(svc, tab, request, expected_scope).await
+}
+
+async fn operate_native_local(
+    svc: &ServiceContext,
+    tab: &str,
+    request: LoginRequest,
+) -> Result<Value, String> {
     if request.account.is_some() {
         return Err("This provider does not support CLI account sign-in".into());
     }
@@ -871,6 +894,9 @@ async fn operate_unlogged(
         },
     )
     .await;
+    if session.gate.is_closed() {
+        return Err("This sign-in has ended. Start again.".into());
+    }
     if let Err(failure) = result {
         if cancel {
             return Err(format!("Cancel failed: {failure}. Try Cancel again."));
@@ -900,12 +926,18 @@ pub fn apply(
     epoch: u64,
     mut login: RuntimeLoginState,
 ) {
-    if session.context.lock().epoch != epoch {
+    if session.gate.is_closed() || session.context.lock().epoch != epoch {
+        return;
+    }
+    let start_id = session.login.lock().start_id.clone();
+    let account = session.account.lock().clone();
+    if !starts::active(svc, &session.provider, &account, start_id.as_deref()) {
         return;
     }
     if !declared::accepts(session, &login) {
         return;
     }
+    account_pending::observe(svc, session);
     if login.status == RuntimeLoginStatus::Pending {
         let now = now_ms();
         let mut expiry = login
@@ -941,7 +973,13 @@ pub fn apply(
             session.login.lock().code_submission = None;
             forget(session);
         }
-        session.login.lock().login = Some(login);
+        {
+            let context = session.context.lock();
+            if context.epoch != epoch || session.gate.is_closed() {
+                return;
+            }
+            session.login.lock().login = Some(login);
+        }
         let tab = session.context.lock().tab_id.clone();
         engine::publish(svc, &tab, session);
         declared::start_callback(svc, session);
@@ -954,7 +992,13 @@ pub fn apply(
             let result = finish(&owner, &session, epoch, login).await;
             if let Err(reason) = result {
                 if session.context.lock().epoch == epoch {
-                    session.state.lock().degrade(epoch, &reason);
+                    if let Some(login) = session.login.lock().login.as_mut() {
+                        login.error = Some(safe_reason(&reason.to_string(), None));
+                    }
+                    session
+                        .state
+                        .lock()
+                        .degrade(epoch, &RuntimeFailure::SignInRequired);
                     let tab = session.context.lock().tab_id.clone();
                     engine::publish(&owner, &tab, &session);
                 }
@@ -1019,13 +1063,15 @@ async fn finish(
         return Err(RuntimeFailure::SignInRequired);
     }
     drop(permit);
-    if let Err(error) = svc
+    if svc
         .refresh_remote_task_environments(&session.provider)
         .await
+        .is_err()
     {
-        log::warn!("[agent_runtime.login] {error}");
+        log::warn!("[agent_runtime.login] class=environment_refresh_failed");
     }
     engine::ensure(svc, &context.tab_id).await?;
+    account_pending::resume_waiting(svc, session);
     Ok(())
 }
 
@@ -1036,30 +1082,7 @@ pub fn show(svc: &ServiceContext, tab: &str) -> Result<Value, String> {
     if cli::has(tab) || cli::supported(svc, tab, None) {
         return cli::show(svc, tab);
     }
-    let session = engine::for_tab(tab).ok_or("Runtime binding unavailable")?;
-    engine::validate_binding(svc, &session).map_err(|error| error.to_string())?;
-    let (login, code_submission) = {
-        let state = session.login.lock();
-        (
-            project(state.login.as_ref(), now_ms()),
-            state.code_submission.clone(),
-        )
-    };
-    let authentication = session.maps.lock().authentication.clone();
-    let api_key_methods = super::auth_env::selected_profile(svc, tab, &session)
-        .map(|profile| super::auth_env::api_key_methods(&profile))
-        .unwrap_or_default();
-    let binding = session_login_binding(svc, tab, &session);
-    let mut payload = json!({
-        "login": login,
-        "authentication": authentication,
-        "apiKeyMethods": api_key_methods,
-        "loginBinding": binding,
-    });
-    if let Some(submission) = code_submission {
-        payload["codeSubmission"] = serde_json::to_value(submission).unwrap_or(Value::Null);
-    }
-    Ok(payload)
+    account_pending::show(svc, tab).ok_or_else(|| "Runtime binding unavailable".into())
 }
 
 pub(super) fn now_ms() -> u64 {

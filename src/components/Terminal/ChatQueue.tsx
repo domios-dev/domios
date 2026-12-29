@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Clock3 } from "lucide-react";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { deliveryPresentation, deliverySendForRow, waitsOnHost, type DeliverySend, type HostSendLedger } from "./chatDeliveryModel";
 import { t, tp } from "../../i18n";
+import { ChatStatusContent } from "./ChatStatusScope";
 
 export interface ChatQueueHead {
   reason?: string;
@@ -53,24 +54,19 @@ export function queuedRowIds(
   return ids;
 }
 
-/** A count that rolls in when it changes, so a message joining the queue is noticed without the line blinking. */
-function RollingCount({ value }: { value: number }) {
-  return <span key={value} className="ct-chat-queue-count">{value}</span>;
-}
-
 export function QueueLabel({ count }: { count: number }) {
-  return <><span className="ct-chat-queue-dot" aria-hidden="true" /><span>{t("Queued")} · <RollingCount value={count} /></span></>;
+  return <><Clock3 size={16} className="ct-chat-queue-clock" aria-hidden="true" /><span>{t("Queued · {count}", { count })}</span></>;
 }
 
 export function ChatQueueDivider({ count, open = false, onToggle, tray, reason }: { count: number; open?: boolean; onToggle?: () => void; tray?: ReactNode; reason?: string }) {
   const label = t("Queued · {count}", { count });
   const foldLabel = open ? tp("Fold {count} queued", "Fold {count} queued", count - 1) : tp("{count} more queued", "{count} more queued", count - 1);
-  return <div data-testid="chat-queue-divider" className="ct-chat-queue-divider flex-wrap" role="group" aria-label={label}>
+  return <ChatStatusContent queued={count}><div data-testid="chat-queue-divider" className="ct-chat-queue-divider flex-wrap" role="group" aria-label={label}>
     {tray ?? <span role="status" className="ct-chat-queue-toggle"><QueueLabel count={count} /></span>}
     {reason && <span className="min-w-0 text-xs text-[var(--ct-muted-fg)]">· {reason}</span>}
     {count > 1 && onToggle && <button type="button" data-testid="chat-queue-toggle" className="ct-chat-queue-fold"
       aria-label={foldLabel} aria-expanded={open} onClick={onToggle}>
       <ChevronRight size={14} aria-hidden="true" className={open ? "rotate-90" : undefined} />
     </button>}
-  </div>;
+  </div></ChatStatusContent>;
 }

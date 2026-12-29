@@ -2,12 +2,79 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use super::{below, denial_key, is_domios_instance_dir, within};
-use crate::html_preview::checked_path;
+use crate::html_preview::{checked_path, resolve_local_path};
 
 mod names;
 use names::{
     is_agent_checkout_home, is_sensitive, secret_folder, SecretFolder, PRIVATE_HOME_FOLDERS,
 };
+
+pub(super) fn owner_sensitive(path: &str) -> bool {
+    let path = format!("/{}/", path.trim_matches('/').to_ascii_lowercase());
+    is_sensitive(path.trim_matches('/'), None)
+        || PRIVATE_HOME_FOLDERS
+            .iter()
+            .any(|folder| path.contains(&format!("/{}/", folder.to_ascii_lowercase())))
+        || OWNER_PROFILE_FOLDERS.iter().any(|folder| {
+            if let Some(prefix) = folder.strip_suffix('*') {
+                path.contains(&format!("/{prefix}"))
+            } else {
+                path.contains(&format!("/{folder}/"))
+            }
+        })
+}
+
+const OWNER_PROFILE_FOLDERS: &[&str] = &[
+    "appdata/roaming/mozilla",
+    "appdata/local/mozilla",
+    "appdata/roaming/thunderbird",
+    "appdata/local/chromium",
+    "appdata/local/bravesoftware",
+    "appdata/roaming/bravesoftware",
+    "appdata/roaming/opera software",
+    "appdata/local/opera software",
+    "appdata/local/vivaldi",
+    "appdata/local/thebrowsercompany",
+    "appdata/local/packages/thebrowsercompany.arc*",
+    "appdata/roaming/apple computer/safari",
+    "appdata/roaming/bitwarden",
+    "appdata/roaming/keepass",
+    "appdata/roaming/keepassxc",
+    "appdata/local/1password",
+    "appdata/roaming/1password",
+    "appdata/roaming/enpass",
+    "appdata/roaming/dashlane",
+    "appdata/local/nordpass",
+    "appdata/roaming/proton pass",
+    "appdata/local/roboform",
+    "library/application support/chromium",
+    "library/application support/microsoft edge",
+    "library/application support/firefox",
+    "library/application support/bravesoftware",
+    "library/application support/opera",
+    "library/application support/com.operasoftware.opera",
+    "library/application support/vivaldi",
+    "library/application support/arc",
+    "library/application support/thunderbird",
+    "library/safari",
+    "library/containers/com.apple.safari",
+    "library/application support/bitwarden",
+    "library/containers/com.bitwarden.desktop",
+    "library/application support/1password",
+    "library/group containers/2bua8c4s2c.com.1password",
+    "library/application support/keepassxc",
+    "library/application support/enpass",
+    "library/application support/dashlane",
+    "library/application support/nordpass",
+    "library/application support/proton pass",
+    ".local/share/kwalletd",
+    ".local/share/keepassxc",
+    ".local/share/bitwarden",
+    ".local/share/enpass",
+    ".local/share/1password",
+    ".var/app/com.bitwarden.desktop",
+    ".var/app/org.keepassxc.keepassxc",
+];
 
 /// A folder whose files open without a chat reference.
 pub(super) struct OwnFolder {
@@ -20,6 +87,17 @@ pub(super) struct OwnFolder {
 }
 
 impl OwnFolder {
+    pub fn admits_owner(&self, requested: &Path, canonical: Option<&Path>) -> bool {
+        self.admits(requested, canonical)
+            && std::iter::once(requested).chain(canonical).all(|path| {
+                let key = denial_key(path);
+                std::iter::once(&self.root_key)
+                    .chain(&self.spelled)
+                    .filter_map(|root| below(&key, root))
+                    .any(|relative| !owner_sensitive(relative))
+            })
+    }
+
     pub fn new(root: PathBuf, spellings: &[&Path], denied: Vec<String>) -> Self {
         let root_key = denial_key(&root);
         Self {
@@ -47,7 +125,7 @@ impl OwnFolder {
         if let Some(path) = canonical {
             return self.holds(path);
         }
-        match requested.canonicalize() {
+        match resolve_local_path(requested) {
             Ok(path) => self.holds(&path),
             Err(error) => error.kind() == ErrorKind::NotFound && self.lacks(requested),
         }
@@ -83,7 +161,7 @@ impl OwnFolder {
     /// Lets the open report a missing file, but only where its absence reveals nothing private.
     fn lacks(&self, requested: &Path) -> bool {
         for ancestor in requested.ancestors().skip(1) {
-            let resolved = match ancestor.canonicalize() {
+            let resolved = match resolve_local_path(ancestor) {
                 Ok(resolved) => resolved,
                 Err(error) if error.kind() == ErrorKind::NotFound => continue,
                 Err(_) => return false,

@@ -263,6 +263,7 @@ fn result(record: OperationRecord) -> Result<StepResult, JournalReason> {
                 next_text: String::from_utf8(bytes)
                     .map_err(|_| JournalReason::ContractViolation)?,
                 decision: None,
+                source: None,
                 uncertain: false,
             })
         }
@@ -274,6 +275,7 @@ fn result(record: OperationRecord) -> Result<StepResult, JournalReason> {
             reason: Some("plugin_step_failed".into()),
             next_text: String::new(),
             decision: None,
+            source: None,
             uncertain: false,
         }),
         OperationState::Queued => Ok(held("plugin_step_queued")),
@@ -292,6 +294,7 @@ fn held(reason: &str) -> StepResult {
         reason: Some(reason.to_string().into()),
         next_text: String::new(),
         decision: None,
+        source: None,
         uncertain: false,
     }
 }

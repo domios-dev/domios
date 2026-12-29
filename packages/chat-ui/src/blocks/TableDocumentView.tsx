@@ -11,6 +11,7 @@ export interface TableDocumentViewProps {
   table: ParsedTable;
   rawText: string;
   bare?: boolean;
+  compact?: boolean;
   pageSize?: number;
   renderRaw?: (rawText: string) => React.ReactNode;
 }
@@ -19,10 +20,12 @@ export function TableDocumentView({
   table,
   rawText,
   bare = false,
+  compact = false,
   pageSize = DEFAULT_PAGE_SIZE,
   renderRaw,
 }: TableDocumentViewProps) {
   const inFullscreen = Boolean(useFullscreenViewer());
+  const preview = compact && !inFullscreen;
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<{ column: number | null; direction: SortDirection | null }>({
     column: null,
@@ -36,7 +39,7 @@ export function TableDocumentView({
     [table, search, sort.column, sort.direction],
   );
 
-  const visibleRows = result.rows.slice(0, visibleLimit);
+  const visibleRows = result.rows.slice(0, preview ? 12 : visibleLimit);
   const remaining = Math.max(0, result.filteredRows - visibleRows.length);
   const colCount = table.headers.length;
   const locale = getLocale();
@@ -59,9 +62,9 @@ export function TableDocumentView({
   return (
     <div
       data-testid="table-document-view"
-      className={`ct-table-doc${bare ? " ct-table-doc--bare" : ""}${inFullscreen ? " ct-table-doc--fullscreen" : ""}`}
+      className={`ct-table-doc${bare ? " ct-table-doc--bare" : ""}${inFullscreen ? " ct-table-doc--fullscreen" : ""}${preview ? " ct-table-doc--compact" : ""}`}
     >
-      <div className="ct-table-doc__toolbar">
+      {!preview && <div className="ct-table-doc__toolbar">
         {!showRaw && (
           <div className="ct-table-doc__search-wrap">
             <Search size={12} aria-hidden className="ct-table-doc__search-icon" />
@@ -105,9 +108,9 @@ export function TableDocumentView({
             <span>{showRaw ? t("Table") : t("Raw")}</span>
           </button>
         </div>
-      </div>
+      </div>}
 
-      {showRaw ? (
+      {showRaw && !preview ? (
         <div className="ct-table-doc__scroll p-3">
           {renderRaw ? renderRaw(rawText) : <pre className="m-0 whitespace-pre-wrap break-words font-mono text-xs">{rawText}</pre>}
         </div>
@@ -177,7 +180,7 @@ export function TableDocumentView({
               </tbody>
             </table>
           </div>
-          {remaining > 0 && (
+          {!preview && remaining > 0 && (
             <div className="ct-table-doc__footer">
               <span>
                 {t("Showing {shown} of {total} rows", {

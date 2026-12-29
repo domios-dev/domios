@@ -133,7 +133,8 @@ type PendingFocus = { kind: "submenu" } | { kind: "parent"; key: string };
 interface DropdownMenuProps {
   placement?: AnchoredPopoverProps["placement"];
   maxWidth?: number;
-  items: DropdownMenuEntry[];
+  margin?: AnchoredPopoverProps["margin"];
+  items: DropdownMenuEntry[] | (() => DropdownMenuEntry[]);
   trigger: ReactNode;
   /** Extra class on the trigger wrapper */
   className?: string;
@@ -158,7 +159,8 @@ interface DropdownMenuProps {
 export function DropdownMenu({
   placement,
   maxWidth,
-  items,
+  margin,
+  items: sourceItems,
   trigger,
   className,
   header,
@@ -173,6 +175,7 @@ export function DropdownMenu({
 }: DropdownMenuProps) {
   menuLabel = menuLabel ?? t("Actions");
   const [open, setOpen] = useState(false);
+  const items = typeof sourceItems === "function" ? open ? sourceItems() : [] : sourceItems;
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set<string>());
   const focusOnOpenRef = useRef<"first" | "last" | false>(false);
   const pendingFocusRef = useRef<PendingFocus | null>(null);
@@ -425,7 +428,7 @@ export function DropdownMenu({
         {triggerWithPopup}
       </div>
       {!open && <div id={menuId} role="menu" aria-label={menuLabel} hidden />}
-      <AnchoredPopover open={open} anchor={contextPoint ?? triggerRef} placement={placement} width={maxWidth} gap={contextPoint ? 0 : 2} shift portalContainer={triggerRef.current?.closest('[aria-modal="true"]')}>
+      <AnchoredPopover open={open} anchor={contextPoint ?? triggerRef} placement={placement} width={maxWidth} margin={margin} gap={contextPoint ? 0 : 2} shift portalContainer={triggerRef.current?.closest('[aria-modal="true"]')}>
           <div
             ref={menuRef}
             id={menuId}

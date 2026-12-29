@@ -1,3 +1,4 @@
+import { MessageMarkerReason } from "../MessageMarker";
 import React, { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { reduceToolEvents, type NormalizedChatMessage, type ToolEvent } from "@codeterm/chat-core";
@@ -100,7 +101,7 @@ describe("compound command group", () => {
     const closed = await render(<CommandGroupCard event={event} rows={shape.rows} expanded={false} onToggle={() => {}} />);
     expect(closed.querySelector('[aria-label="Command output"]')?.hasAttribute("hidden")).toBe(true);
     expect(closed.textContent).not.toContain(event.result);
-    const open = await render(<ChatBlockHostProvider value={{ renderMenu: ({items}) => <>{items.map(item =>
+    const open = await render(<ChatBlockHostProvider value={{ renderMenu: ({items, marker}) => <><MessageMarkerReason marker={marker} />{items.map(item =>
       <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</> }}>
       <CommandGroupCard event={event} rows={shape.rows} expanded onToggle={() => {}} />
     </ChatBlockHostProvider>);
@@ -126,8 +127,8 @@ describe("compound command group", () => {
     expect(codetermLine.querySelector(".lucide-brain")).not.toBeNull();
     expect(codetermLine.textContent).toContain("mem");
 
-    expect(host.querySelector('[data-testid="toolcard-exit-code"]')).toBeNull();
-    expect(host.querySelector('[data-testid="toolcard-duration"]')).toBeNull();
+    expect(host.querySelector('[data-testid="chat-command-group-toggle"] [data-testid="toolcard-exit-code"]')).toBeNull();
+    expect(host.querySelector('[data-testid="chat-command-group-toggle"] [data-testid="toolcard-duration"]')).toBeNull();
     expect(group.querySelector('[data-testid="chat-command-group-status"]')?.getAttribute("aria-label")).toBe("success");
   });
 
@@ -158,7 +159,7 @@ describe("compound command group", () => {
     const group = host.querySelector('[data-testid="chat-command-group"]');
     expect(group?.querySelector('[data-testid="chat-command-group-title"]')?.textContent).toBe("Count open work");
     expect(lines(host).map((line) => line.dataset.rowRole)).toEqual(["command", "command", "command", "command"]);
-    expect(host.querySelectorAll('[data-testid="toolcard-exit-code"]')).toHaveLength(1);
+    expect(host.querySelectorAll('[aria-label="Tool details"] [data-testid="toolcard-exit-code"]')).toHaveLength(1);
   });
 
   it("reads a Claude heredoc as a script line", async () => {
@@ -253,7 +254,7 @@ describe("compact command tree", () => {
     expect(title).not.toContain(";");
     expect(title).toBe("domios plan doctor +3");
     expect(host.querySelectorAll('[data-testid="toolcard-exit-code"]')).toHaveLength(1);
-    expect(host.querySelectorAll('[data-testid="toolcard-duration"]')).toHaveLength(1);
+    expect(host.querySelectorAll('[aria-label="Tool details"] [data-testid="toolcard-duration"]')).toHaveLength(1);
     expect(host.querySelector('[data-testid="raw-command-disclosure"]')).toBeNull();
     expect(lines(host)).toHaveLength(4);
   });
@@ -410,10 +411,10 @@ describe("mixed command batch reconciliation across mobile reconnect", () => {
     expect(beforeCard?.getAttribute("data-tool-status")).toBe("pending");
     expect(beforeCard?.getAttribute("data-live")).toBe("true");
     expect(beforeCard?.querySelector('[data-testid="chat-command-group-title"]')?.textContent).toBe("3 commands");
-    expect(beforeCard?.querySelector('[data-testid="chat-command-group-count"]')).toBeNull();
+    expect(beforeCard?.querySelector('[data-testid="chat-command-group-count"]')?.textContent).toBe("3");
     expect(beforeCard?.querySelector('[data-testid="chat-command-group-status"]')?.getAttribute("aria-label")).toBe("pending");
-    expect(beforeCard?.querySelectorAll('[role="timer"]')).toHaveLength(1);
-    expect(beforeCard?.querySelector('[role="timer"]')?.textContent).toContain("Running");
+    expect(beforeCard?.querySelectorAll('[role="timer"]')).toHaveLength(2);
+    expect(beforeCard?.querySelector('[role="timer"]')?.textContent).toMatch(/^\d+:\d{2}$/);
     expect(lines(beforeHost)).toHaveLength(3);
     expect(lines(beforeHost).map((line) => line.dataset.rowStatus)).toEqual(["success", "error", "pending"]);
     expect(lines(beforeHost).map((line) => line.querySelector('[data-testid="chat-command-tree-status"]')?.getAttribute("aria-label")))
@@ -444,7 +445,7 @@ describe("mixed command batch reconciliation across mobile reconnect", () => {
     expect(afterCard?.hasAttribute("data-live")).toBe(false);
     expect(afterCard?.querySelector('[role="timer"]')).toBeNull();
     expect(afterCard?.querySelector('[data-testid="chat-command-group-title"]')?.textContent).toBe("3 commands");
-    expect(afterCard?.querySelector('[data-testid="chat-command-group-count"]')).toBeNull();
+    expect(afterCard?.querySelector('[data-testid="chat-command-group-count"]')?.textContent).toBe("3");
     expect(afterCard?.querySelector('[data-testid="chat-command-group-status"]')?.getAttribute("aria-label")).toBe("error");
     expect(afterCard?.querySelector('[data-testid="chat-command-group-toggle"] [data-testid="toolcard-exit-code"]')).toBeNull();
     expect(afterCard?.querySelector('[data-testid="toolcard-batch-failed"]')?.textContent).toBe("1 failed");
@@ -477,15 +478,15 @@ describe("mixed command batch reconciliation across mobile reconnect", () => {
     const fourGroup = fourItems[0].kind === "tool" ? fourItems[0].event : null;
     expect(fourGroup).not.toBeNull();
     const host = await render(
-      <ChatBlockHostProvider value={{ renderMenu: ({ label, items }) => (
-        <div data-testid="batch-menu" aria-label={label}>{items.map(item => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</div>
+      <ChatBlockHostProvider value={{ renderMenu: ({ label, items, marker }) => (
+        <div data-testid="batch-menu" aria-label={label}><MessageMarkerReason marker={marker} />{items.map(item => <button key={item.label} onClick={item.onSelect}>{item.label}</button>)}</div>
       ) }}>
         <ToolCallBubble event={fourGroup!} expanded onToggle={() => {}} />
       </ChatBlockHostProvider>,
     );
     const card = host.querySelector('[data-testid="chat-command-group"]');
     expect(card?.querySelector('[data-testid="chat-command-group-title"]')?.textContent).toBe("4 commands");
-    expect(card?.querySelector('[data-testid="chat-command-group-count"]')).toBeNull();
+    expect(card?.querySelector('[data-testid="chat-command-group-count"]')?.textContent).toBe("4");
     expect(card?.querySelector('[data-testid="toolcard-batch-failed"]')?.textContent).toBe("1 failed");
     expect(card?.querySelector('[data-testid="chat-command-group-toggle"] [data-testid="toolcard-exit-code"]')).toBeNull();
     expect(card?.querySelector('[data-testid="batch-menu"]')?.getAttribute("aria-label")).toBe("Actions for 4 commands");
@@ -503,11 +504,15 @@ describe("mixed command batch reconciliation across mobile reconnect", () => {
     const describedEvent = described[0]?.kind === "tool" ? described[0].event : null;
     const describedHost = await render(<Stateful event={describedEvent!} initiallyExpanded />);
     expect(describedHost.querySelector('[data-testid="chat-command-group-title"]')?.textContent).toBe("Inspect run logs");
-    expect(describedHost.querySelector('[data-testid="chat-command-group-count"]')?.textContent).toBe("2 commands");
+    expect(describedHost.querySelector('[data-testid="chat-command-group-count"]')?.textContent).toBe("2");
     expect(describedHost.querySelector('[data-testid="chat-command-group-toggle"] [data-testid="toolcard-outcome-facts"]')).toBeNull();
     expect(describedHost.querySelector('[data-testid="toolcard-exit-code"]')?.textContent).toBe("exit 0");
     await click(describedHost.querySelector('[data-testid="chat-command-group-toggle"]'));
-    expect(describedHost.querySelector('[data-testid="toolcard-outcome-facts"]')).toBeNull();
+    const closedOutcome = describedHost.querySelector('[data-testid="toolcard-outcome-facts"]');
+    expect(closedOutcome).not.toBeNull();
+    expect(closedOutcome!.closest('[role="note"]')).not.toBeNull();
+    expect(describedHost.querySelectorAll('[data-testid="toolcard-exit-code"]')).toHaveLength(1);
+    expect(describedHost.querySelector('[data-testid="toolcard-exit-code"]')?.textContent).toBe("exit 0");
 
     // Interrupted and unknown/unresolved batches never invent failure or hide interrupted/unknown status.
     const interruptedBatch = reduceToolEvents([

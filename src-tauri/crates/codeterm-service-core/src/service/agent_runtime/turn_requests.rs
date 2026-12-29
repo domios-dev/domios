@@ -728,6 +728,9 @@ async fn await_reply(
     } = &step
     {
         if !pending.input_only {
+            if reason.code == RuntimeFailureCode::AuthenticationRequired {
+                super::capacity_retry::submit_refused(svc, session, &pending.turn);
+            }
             if refusal::proven_unwritten(
                 &capability,
                 &reply,

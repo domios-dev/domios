@@ -3,6 +3,7 @@ use super::*;
 fn failing_observation_uses_its_distinct_route() {
     let mut step: Step = serde_json::from_value(serde_json::json!({"name":"CI", "input":"text","kind":{"kind":"github","probe":{"repo":"owner/repo","resource":"run","id":42}}})).unwrap();
     let reading = || SourceReading {
+        lifecycle: None,
         state: "failing".into(),
         summary: "failing · Linux".into(),
         output: serde_json::json!({"source_state":"failing", "failed_jobs":["Linux"]}),
@@ -23,6 +24,7 @@ fn health_observation_routes_down_and_retains_status_output() {
     let result = reading_result(
         &step,
         SourceReading {
+            lifecycle: None,
             state: "down".into(),
             summary: "down · 503".into(),
             output: serde_json::json!({"state":"down","code":503}),
@@ -72,6 +74,7 @@ fn blueprint_pipeline_run_receives_previous_source_json_on_stdin() {
     let source = reading_result(
         &step,
         SourceReading {
+            lifecycle: None,
             state: "done".into(),
             summary: "opaque".into(),
             output: serde_json::json!({"count":7,"items":["opaque $(exit 17) `exit 19`"]}),

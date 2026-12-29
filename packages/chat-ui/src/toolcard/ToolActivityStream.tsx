@@ -1,6 +1,7 @@
 import { ExpandableReader } from "../ExpandableReader";
 import { t, toolStreamDisplayLabel, toolStreamLabel, tp, type ToolEvent } from "@codeterm/chat-core";
-import { CardChevron } from "../CompactCard";
+import { ToolHeadingCount, ToolHeadingTime, toolMessageMarker } from "./ToolHeading";
+import { ChatCardMenu } from "../ChatCardMenu";
 import { RowMenuIsolate } from "../messageMenu";
 import { useId, useState, type ReactNode } from "react";
 import { toolCommandShape, type CommandRow } from "../codeterm/commandShape";
@@ -9,9 +10,9 @@ import { MemberBranches } from "./MemberBranches";
 import { ThoughtLine } from "./ThoughtLine";
 import { effectiveToolStatus, ToolOutcomeFacts } from "./ToolOutcomeFacts";
 import { shellFileOperationPreview } from "./ShellFileOperations";
-import { MotionSpinner } from "../motion/MotionSpinner";
+import { MessageMarkerGlyph } from "../MessageMarker";
 
-import { toolStepVisual, toolOutcomeVisual } from "./toolVisualModel";
+import { toolOutcomeVisual } from "./toolVisualModel";
 
 const MINI_VIEW_MAX_PX = 200;
 const MINI_VIEW_ROWS = 6;
@@ -29,15 +30,8 @@ export function statusName(status: ToolEvent["status"]): string {
 
 export function StatusGlyph({ status, event }: { status: ToolEvent["status"]; event?: ToolEvent }) {
   status = event ? effectiveToolStatus(event) : status;
-  const visual = event ? toolStepVisual({ ...event, status }) : toolOutcomeVisual[status];
-  const Glyph = visual.glyph;
-  const testId = status === "pending" ? "chat-tool-stream-spinner"
-    : status === "unresolved" ? "chat-tool-stream-no-result"
-    : status === "interrupted" ? "chat-tool-stream-interrupted" : undefined;
-  return <span role={event ? "img" : undefined} aria-label={event ? visual.label : undefined} className={status === "success" ? "sr-only" : "flex shrink-0"}>
-    {status !== "success" && (status === "pending"
-      ? <MotionSpinner size={12} data-testid={testId} style={{ color: "var(--ct-muted-fg)" }} />
-      : <Glyph data-testid={testId} aria-hidden="true" size={12} className="shrink-0" style={{ color: visual.color }} />)}
+  return <span role={event ? "img" : undefined} aria-label={event ? statusName(status) : undefined} className={status === "success" ? "sr-only" : "flex shrink-0"}>
+    {status !== "success" && <MessageMarkerGlyph marker={{ state: status === "error" ? "failed" : status === "pending" ? "waiting" : "uncertain", label: statusName(status) }} />}
   </span>;
 }
 
@@ -95,8 +89,9 @@ export function ToolActivityStream({ event, expanded, onToggle, renderAction }: 
                 style={{ color: "var(--ct-fg)" }}
               >
                 <StatusGlyph status={member.status} event={member} />
-                <span className={`min-w-0 truncate${!member.description && (member.kind === "command" || member.kind === "read") ? " font-mono" : ""}`}>{actionLabel(member)}</span>
+                <span className={`min-w-0 flex-1 truncate${!member.description && (member.kind === "command" || member.kind === "read") ? " font-mono" : ""}`}>{actionLabel(member)}</span>
                 <ToolOutcomeFacts event={member} />
+                <span style={{ width: 56, flex: "0 0 56px" }}>{effectiveToolStatus(member) === "error" && <ToolHeadingTime event={member} />}</span>
               </button>
               {shellFileOperationPreview(member)}
               {!rows && <MemberBranches member={member} label={t("Details of {label}", { label: actionLabel(member) })} />}
@@ -119,68 +114,54 @@ export function ToolActivityStream({ event, expanded, onToggle, renderAction }: 
   };
 
   return (
-    <RowMenuIsolate><ExpandableReader label={t("Tool activity")} openerPlacement="header">{(fullscreen, opener) => (
+    <ExpandableReader label={t("Tool activity")} openerPlacement="header" ownsMenu>{(fullscreen, _opener, _openReader, readerItems) => (
     <section
       data-testid="chat-tool-stream"
       data-flow-active={stream.active ? "true" : "false"}
       data-tool-status={event.status}
       aria-label={t("Tool activity, {countLabel}", { countLabel })}
-      className="ct-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md"
+      className="ct-card ct-tool-heading-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md"
       style={{
         maxHeight: miniView && !fullscreen ? MINI_VIEW_MAX_PX : undefined,
       }}
     >
-      <div className="ct-reader-row ct-command-inline__head flex min-w-0 items-center gap-2">
-      <button
-        type="button"
-        aria-expanded={expanded}
-        aria-controls={regionId}
-        aria-label={expanded ? t("Collapse {label}", { label: countLabel }) : t("Expand {label}", { label: countLabel })}
-        onClick={() => onToggle(!expanded)}
-        className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs"
-      >
-        <span data-testid="chat-tool-stream-status" aria-label={statusName(event.status)} className="flex shrink-0">
-          <StatusGlyph status={event.status} />
-        </span>
-        <span
-          data-testid="chat-tool-stream-title"
-          aria-live="polite"
-          className={`min-w-0 flex-1 truncate text-[12px] motion-safe:transition-opacity motion-reduce:transition-none${latest && !latest.description && (latest.kind === "command" || latest.kind === "read") ? " font-mono" : ""}`}
-          style={{ color: "var(--ct-fg)" }}
-        >
-          {headSummary}
-        </span>
-        {running > 0 && (
-          <span data-testid="chat-tool-stream-running" className="shrink-0 text-[10.5px]" style={{ color: "var(--ct-yellow)" }}>{t("{count} running", { count: running })}</span>
-        )}
-        <span className="shrink-0 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{countLabel}</span>
-      </button>
-      {opener}
-      <CardChevron expanded={expanded} label={expanded ? t("Collapse tool activity") : t("Expand tool activity")} controls={regionId} onToggle={() => onToggle(!expanded)} />
+      <div className="ct-command-inline__head ct-tool-heading">
+        <button type="button" className="ct-tool-heading__subject" aria-expanded={expanded} aria-controls={regionId}
+          aria-label={expanded ? t("Collapse {label}", { label: countLabel }) : t("Expand {label}", { label: countLabel })}
+          onClick={() => onToggle(!expanded)}>
+          <span aria-hidden style={{ width: 16, height: 16 }} />
+          <span data-testid="chat-tool-stream-title" className="ct-tool-heading__name">{headSummary}</span>
+        </button>
+        <ToolHeadingTime event={event} />
+        <ToolHeadingCount label={countLabel}>{count}</ToolHeadingCount>
+        <span className="ct-tool-heading__menu"><ChatCardMenu joinRow fallback label={t("Actions for {title}", { title: headSummary })}
+          marker={toolMessageMarker(event, <><div>{countLabel}</div>{running > 0 && <span data-testid="chat-tool-stream-running">{t("{count} running", { count: running })}</span>}</>, false)}
+          items={readerItems} /></span>
       </div>
       {miniView && !fullscreen && (
         <ol data-testid="chat-tool-stream-mini" aria-label="Recent actions" className="m-0 list-none px-3 pb-1.5 pl-8">
           {stream.members.slice(-MINI_VIEW_ROWS).map((member) => (
             <li key={member.id} className="flex min-w-0 items-center gap-1.5 text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>
               <StatusGlyph status={member.status} event={member} />
-              <span className={`min-w-0 truncate${!member.description && (member.kind === "command" || member.kind === "read") ? " font-mono" : ""}`}>{actionLabel(member)}</span>
+              <span className={`min-w-0 flex-1 truncate${!member.description && (member.kind === "command" || member.kind === "read") ? " font-mono" : ""}`}>{actionLabel(member)}</span>
               <ToolOutcomeFacts event={member} />
+              <span style={{ width: 56, flex: "0 0 56px" }}>{effectiveToolStatus(member) === "error" && <ToolHeadingTime event={member} />}</span>
             </li>
           ))}
         </ol>
       )}
       <div id={regionId} role="region" aria-label="Tool actions" hidden={!expanded && !fullscreen} className="px-2 pb-1.5">
         {(expanded || fullscreen) && (
-          <ul className="m-0 list-none p-0">
+          <RowMenuIsolate><ul className="m-0 list-none p-0">
             {stream.entries.map((entry) => entry.kind === "action" ? renderMember(entry.event) : (
               <li key={entry.id} data-testid="chat-tool-stream-thought">
                 <ThoughtLine text={entry.text} />
               </li>
             ))}
-          </ul>
+          </ul></RowMenuIsolate>
         )}
       </div>
     </section>
-    )}</ExpandableReader></RowMenuIsolate>
+    )}</ExpandableReader>
   );
 }

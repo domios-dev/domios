@@ -1,6 +1,6 @@
 import { createNoticePublisher } from "../../lib/notices";
 import { useInflowPass } from "../../lib/useInflowPass";
-import { describeError } from "../../lib/describeError";
+import { tabActionFailureNotice, tabMenuActionOperation } from "../Terminal/tabActionFailure";
 import { idleBackgroundLabel, tabActivity } from "../../lib/tabActivity";
 import { isFirstRunGeneralTab } from "../AgentPicker/constants";
 import { ShellPurposeIcon } from "../shared/ShellStatus";
@@ -37,6 +37,8 @@ import { restoreFailurePresentation } from "../../lib/restoreFailurePresentation
 import { SidebarDisclosure } from "./SidebarDisclosure";
 import { RoleBadge } from "./RoleBadge";
 import { managedByLabel } from "./remoteOwnership";
+import { publishNotice } from "../../lib/notices";
+import { remoteChatOpenNotice } from "../../store/multiplexer/remoteChatOpenNotice";
 import { remoteObservedTabAllowedMenuIds, remoteTabCloseAction } from "./remoteSidebarActionsModel";
 import { RemoteMachineSummary, RemoteTabIcon, RemoteTabMachineGlyph, useRemoteTabPresentation, type ObservedTabMachine } from "./RemoteTabPresentation";
 import { matchesSidebarMachine, SidebarWholeTeam, SidebarWholeWorkspace, useSidebarMachineFilter } from "./sidebarMachineFilter";
@@ -305,7 +307,11 @@ function TabItemInner({
   const inGeneralList = useContext(GeneralListContext);
   const lock = useTabLock(tab);
   const activate = () => {
-    if (!observedMachine?.cached && !openLockedPlans(lock)) onClick();
+    if (observedMachine?.cached || observedMachine?.availability === "offline") {
+      publishNotice(remoteChatOpenNotice(tab.id, observedMachine.availability === "offline" ? "offline" : "cached"));
+      return;
+    }
+    if (!openLockedPlans(lock)) onClick();
   };
   const attachment = variant === "attachment";
   // A surface chip takes each agent call as a drop into its icon.
@@ -463,31 +469,29 @@ function TabItemInner({
 
   const runMenuAction = (action: TabMenuAction) => {
     if (action.type === "close" && remoteClose?.disabled) return;
-    if (action.type === "openLiveTranscript") {
-      onClick();
-      liveTranscript?.open(tab.id);
-      return;
-    }
-    performTabMenuAction(tab.id, action, {
-      sessionBindingNonce: tab.session_binding_nonce,
-      switchProvider: openProviderSwitch,
-      rename: () => { setEditName(canonicalTitle); setEditing(true); },
-      close: onClose,
-      floatTab: () => floatWorkspaceTab(tab.id, workspaceId),
-      dockRight: () => dockWorkspaceTabRight(tab.id, workspaceId),
-      returnToFull: () => {
-        returnWorkspaceTabToFull(tab.id, workspaceId);
+    void (async () => {
+      if (action.type === "openLiveTranscript") {
         onClick();
-      },
-      moveDocked: (direction) => moveDockedWorkspaceTab(tab.id, direction),
-      split: (edge) => splitBesideMainIfRoom(tabSurface(tab.id), workspaceId, edge),
-    }).catch((error) => {
-      if ((action.type !== "compact" && action.type !== "sleep") || !muxActions) { console.warn("Tab action failed:", error); return; }
-      // i18n-ignore: matched by describeError.ts and translated via KNOWN_OPERATIONS
-      const operation = action.type === "sleep" ? "putting this tab to sleep" : "compacting this conversation";
-      const description = describeError(error, { operation });
-      createNoticePublisher({ upsertToast: muxActions.upsertToast })({ kind: "toast", id: `tab-${action.type}-failure-${tab.id}`,
-        title: description.title, detail: description.cause, severity: "Warning", tabId: tab.id, workspaceId });
+        return liveTranscript?.open(tab.id);
+      }
+      await performTabMenuAction(tab.id, action, {
+        sessionBindingNonce: tab.session_binding_nonce,
+        switchProvider: openProviderSwitch,
+        rename: () => { setEditName(canonicalTitle); setEditing(true); },
+        close: onClose,
+        floatTab: () => floatWorkspaceTab(tab.id, workspaceId),
+        dockRight: () => dockWorkspaceTabRight(tab.id, workspaceId),
+        returnToFull: () => {
+          returnWorkspaceTabToFull(tab.id, workspaceId);
+          onClick();
+        },
+        moveDocked: (direction) => moveDockedWorkspaceTab(tab.id, direction),
+        split: (edge) => splitBesideMainIfRoom(tabSurface(tab.id), workspaceId, edge),
+      });
+    })().catch((error) => {
+      const publish = muxActions ? createNoticePublisher({ upsertToast: muxActions.upsertToast }) : publishNotice;
+      publish(tabActionFailureNotice({ error, operation: tabMenuActionOperation(action),
+        id: `tab-${action.type}-failure-${tab.id}`, tabId: tab.id, workspaceId, openChat: onClick }));
     });
   };
 
@@ -606,7 +610,7 @@ function TabItemInner({
         type="button"
         data-first-run-allowed={isFirstRunGeneralTab(tab) || undefined}
         data-first-run-home={isFirstRunGeneralTab(tab) || undefined}
-        aria-disabled={observedMachine?.cached || (isFirstRunGeneralTab(tab) ? false : undefined)}
+        aria-disabled={isFirstRunGeneralTab(tab) ? false : undefined}
         aria-label={`${remoteLabel ?? (isGeneralAgent ? accessibleTitle : t("Open tab {title}", { title: accessibleTitle }))}${managedBy ? `, ${managedBy}` : ""}${restoreFailure.showFailureBadge ? `, ${t("launch failed")}` : ""}`}
         aria-description={isGeneralAgent ? t("General Agent") : undefined}
         aria-current={isActive ? "page" : undefined}

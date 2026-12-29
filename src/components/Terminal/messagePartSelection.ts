@@ -56,7 +56,7 @@ export function indexMessageParts(clips: readonly ClipMessage[], streamingMessag
       return clip ? partsOf(clip) : [];
     },
     clipFor: (id) => {
-      const clip = clipById.get(id);
+      const clip = lookupPreviewClip(id, messageId => clipById.get(messageId), partsOf, knownParts);
       if (clip) return clip;
       const owner = owners().get(id);
       return owner && { ...owner.clip, source: owner.clip.source.slice(owner.part.start, owner.part.end) };
@@ -137,7 +137,7 @@ export function indexLazyMessageParts<Row extends { msg: { id: string; sourceMes
         if (!whole) { whole = clipRow(group); wholeClips.set(id, whole); }
         return whole;
       }
-      const clip = clipForMessage(id);
+      const clip = lookupPreviewClip(id, clipForMessage, partsOf, knownParts);
       if (clip) return clip;
       const owner = owners().get(id);
       return owner && { ...owner.clip, source: owner.clip.source.slice(owner.part.start, owner.part.end) };

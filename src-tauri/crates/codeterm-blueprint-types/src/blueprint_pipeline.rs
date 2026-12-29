@@ -274,19 +274,14 @@ impl StepKind {
             {
                 Ok(["online".into(), "offline".into(), "failed".into()].into())
             }
-            Self::Github { probe }
-                if probe.resource != crate::blueprint_github::GithubResource::PrChecks =>
-            {
-                Ok([
-                    "done".into(),
-                    "failed".into(),
-                    "failing".into(),
-                    "pending".into(),
-                ]
-                .into())
-            }
-            Self::Github { .. }
-            | Self::Command { .. }
+            Self::Github { .. } => Ok([
+                "done".into(),
+                "failed".into(),
+                "failing".into(),
+                "pending".into(),
+            ]
+            .into()),
+            Self::Command { .. }
             | Self::Call { .. }
             | Self::Effect { .. }
             | Self::Code { .. }

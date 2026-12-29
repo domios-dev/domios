@@ -11,7 +11,7 @@ export function ModelUnavailableCard({ tab, model, detail }: {
   detail?: string | null;
 }) {
   const choose = tab && !isReadOnlyTab(tab);
-  return <RecoveryNotice cause="model" severity="yellow" testId="model-unavailable-notice"
+  return <RecoveryNotice needsAttention cause="model" severity="yellow" testId="model-unavailable-notice"
     title={model ? t("{model} is unavailable for this account", { model }) : t("This model is unavailable for this account")}
     detail="Choose another model to continue." details={detail}
     body={choose ? <div className="flex flex-wrap items-center gap-2">

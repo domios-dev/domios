@@ -48,6 +48,13 @@ pub(crate) fn is_app_frame_path(path: &str) -> bool {
 pub(crate) fn redact_path_for_log(path: &str) -> Cow<'_, str> {
     if is_app_frame_path(path) {
         Cow::Borrowed("/app-frames/<redacted>")
+    } else if path.starts_with("/api/mesh/relay-media/")
+        || (path.contains("/media/")
+            && path
+                .split('/')
+                .any(crate::tab_media_routes::valid_lease_token))
+    {
+        Cow::Borrowed("/api/media/<redacted>")
     } else {
         Cow::Borrowed(path)
     }

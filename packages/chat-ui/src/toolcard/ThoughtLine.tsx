@@ -53,11 +53,11 @@ export function ThoughtLine({ text, expanded, onToggle, label, testId = "chat-th
   const caption = <span className="ct-thought-caption inline-flex items-center gap-2 text-[11px] leading-[16px]" data-streaming={streaming || undefined}>
     <span className="ct-thought-label">{displayLabel}</span>
   </span>;
-  return <ExpandableReader label={displayLabel} enabled={canExpand} openerPlacement="header">{(fullscreen, opener) => <div data-testid={testId} className="min-w-0 py-1">
+  return <ExpandableReader label={displayLabel} enabled={canExpand} openerPlacement="header">{(fullscreen, opener) => <div data-testid={testId} className="ct-chat-thought min-w-0">
     <div className="ct-reader-row ct-thought-row flex items-center justify-between">
     {canExpand ? <button type="button" aria-expanded={open} aria-controls={regionId}
-      onClick={() => toggle(!open)} className="flex w-fit items-center gap-1 rounded text-left hover:brightness-125">
-      {caption}<ChevronRight aria-hidden size={11} className={open ? "rotate-90" : ""} style={{ color: "var(--ct-muted-fg)" }} />
+      onClick={() => toggle(!open)} className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded text-left hover:brightness-125">
+      {caption}<ChevronRight aria-hidden size={16} className={open ? "rotate-90" : ""} style={{ color: "var(--ct-muted-fg)" }} />
     </button> : caption}
     {opener}
     </div>

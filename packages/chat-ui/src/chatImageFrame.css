@@ -3,3 +3,14 @@
   outline-offset: -1px;
   border-radius: var(--ct-radius-md);
 }
+
+.ct-markdown-image-frame {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  vertical-align: middle;
+  margin: 4px 0;
+  border-radius: var(--ct-radius-md);
+  background: color-mix(in srgb, var(--ct-fg) 4%, transparent);
+}

@@ -258,14 +258,19 @@ fn declared_key_sign_in_stores_the_key_injects_it_and_authenticates_before_loadi
     );
     assert_eq!(state()["state"], "loginPending");
 
-    let signed_in = crate::async_runtime::block_on(agent_runtime::login::operate(
+    let signing_in = agent_runtime::login::operate(
         &fixture.service,
         &fixture.tab,
         serde_json::from_value(
             json!({"methodId":"opaque-key-method","apiKey":" opaque-test-key\n"}),
         )
         .unwrap(),
-    ));
+    );
+    assert!(
+        std::mem::size_of_val(&signing_in) <= 64 * 1024,
+        "the public sign-in future must not inline runtime launch and retirement state"
+    );
+    let signed_in = crate::async_runtime::block_on(signing_in);
     assert!(signed_in.is_ok(), "{signed_in:?}");
     let stored = crate::async_runtime::block_on(async {
         let store = fixture.service.secrets.read().await.clone();
@@ -301,20 +306,138 @@ fn bound_runtime_with_missing_tab_identity_keeps_normal_restart_refusal_without_
         .get_tab_mut(&fixture.tab)
         .unwrap()
         .agent_session_id = None;
+    let request_count = fixture.requests().len();
     for _ in 0..2 {
         let error = fixture
             .service
             .agent_restart(&fixture.tab, false, 0)
             .unwrap_err();
         assert!(
-            matches!(error, AgentRestartError::BadRequest(ref reason) if reason.contains("Runtime thread identity missing")),
+            matches!(error, AgentRestartError::RuntimeThreadIdentityMissing),
             "{error:?}"
         );
+        assert_eq!(
+            error.to_string(),
+            "Runtime thread identity missing; an explicit --fresh action is required"
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&error.command_error()).unwrap()["code"],
+            "restart_conversation_missing"
+        );
     }
+    assert_eq!(fixture.requests().len(), request_count);
     assert!(!fixture
         .service
         .ext::<crate::service::agent_restart::RestartTracker>()
         .lock()
         .last_restart
         .contains_key(&fixture.tab));
+}
+
+#[test]
+fn explicit_restart_rechecks_a_fenced_unbound_login_child_before_starting_another_agent() {
+    const LOGIN: &str = r#"module.exports = {
+      runtimePlan(ctx,op){return {action:{kind:'request',call:{method:op.kind,params:op}},state:null};},
+      runtimeResponse(ctx,op){
+        if(op.kind==='initialize') return {kind:'complete',result:{kind:'initialized'},events:[{kind:'auth',state:'signedOut'}]};
+        if(op.kind==='control' && op.action==='login') return {kind:'complete',result:{kind:'done'},events:[{kind:'authLogin',login:{status:'pending',method:'browser',loginId:'owned-login'}}]};
+        return {kind:'complete',result:{kind:'done'},events:[{kind:'auth',state:'signedOut'}]};
+      },runtimeReduce(){return {state:null,events:[]};}
+    };"#;
+    let fixture = RuntimeFixture::prepared(LOGIN, true);
+    let stack = agent_runtime::engine::stack_budget::Observation::install(&fixture.tab);
+    agent_runtime::engine::stack_budget::record(&fixture.tab, "restart.fixture.enter");
+    {
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&fixture.tab).unwrap();
+        tab.agent_session_id = None;
+        tab.reported_session_binding_nonce = None;
+        if let TabBacking::ChatBackend { session_id, .. } = &mut tab.backing {
+            session_id.clear();
+        }
+    }
+    let fixture = fixture.launch();
+    let session = agent_runtime::engine::for_tab(&fixture.tab).unwrap();
+    let process = session.process.lock().clone().unwrap();
+    let (child, exited) = agent_runtime::process::test_ports::retain_child(&process);
+    crate::async_runtime::block_on(async {
+        let started = agent_runtime::login::operate(
+            &fixture.service,
+            &fixture.tab,
+            serde_json::from_value(json!({"method":"browser"})).unwrap(),
+        )
+        .await
+        .unwrap();
+        let canceled = agent_runtime::login::operate(
+            &fixture.service,
+            &fixture.tab,
+            serde_json::from_value(json!({"action":"cancel","startId":started["startId"],
+                "loginId":started["login"]["loginId"],"binding":started["loginBinding"]}))
+            .unwrap(),
+        )
+        .await;
+        assert!(canceled.unwrap_err().contains("Restart this tab"));
+    });
+    assert!(!*exited.borrow());
+    assert!(session.gate.is_closed());
+    assert!(Arc::ptr_eq(
+        &session,
+        &agent_runtime::engine::for_tab(&fixture.tab).unwrap()
+    ));
+    assert!(!agent_runtime::authority::verifies(
+        &fixture.service,
+        &fixture.tab,
+        PROVIDER,
+        "own-nonce"
+    ));
+    let epoch = session.context.lock().epoch;
+    session.state.lock().degrade(
+        epoch,
+        &agent_runtime::model::RuntimeFailure::OwnedCleanupPending("retained child".into()),
+    );
+    agent_runtime::engine::publish(&fixture.service, &fixture.tab, &session);
+    child.end_on_next_recheck();
+    let restarted = fixture
+        .service
+        .agent_restart(&fixture.tab, false, 0)
+        .unwrap();
+    assert!(
+        *exited.borrow(),
+        "Restart must reach the owned cleanup before its new launch"
+    );
+    assert!(restarted.restart_accepted);
+    assert!(!restarted.agent_ready);
+    let current = agent_runtime::engine::for_tab(&fixture.tab).unwrap();
+    assert!(!Arc::ptr_eq(&current, &session));
+    assert!(!current.gate.is_closed());
+    assert_eq!(current.state.lock().snapshot().state, "loginPending");
+    crate::async_runtime::block_on(async {
+        let next = agent_runtime::login::operate(
+            &fixture.service,
+            &fixture.tab,
+            serde_json::from_value(json!({"method":"browser"})).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(next["login"]["loginId"], "owned-login");
+    });
+    assert!(!fixture
+        .requests()
+        .iter()
+        .any(|request| request["method"] == "submitTurn"));
+    let samples = stack.samples();
+    eprintln!("fenced sign-in Restart stack: {samples:?}");
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        assert!(
+            samples
+                .iter()
+                .any(|sample| sample.stage == "ensure.recovery"),
+            "{samples:?}"
+        );
+        assert!(
+            samples.iter().all(|sample| sample.used < 1024 * 1024),
+            "{samples:?}"
+        );
+    }
 }

@@ -11,6 +11,8 @@ use codeterm_service_core::service::agent_runtime::login::{
 };
 use codeterm_service_core::service::background_work::{self, BackgroundWorkTarget};
 
+pub(crate) mod tasks;
+
 pub(super) async fn tab_usage(
     State(state): State<AppState>,
     _headers: HeaderMap,
@@ -201,8 +203,10 @@ pub(super) async fn login(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(tab): Path<String>,
+    fence: tasks::RuntimeTaskFence,
     Json(request): Json<LoginRequest>,
 ) -> Result<(HeaderMap, Json<serde_json::Value>), (StatusCode, String)> {
+    codeterm_service_core::service::agent_runtime::engine::stack_budget::record(&tab, "login.http");
     if requires_local_credential_recovery(&state.svc, &tab, &request)
         && !matches!(
             crate::auth::authenticated_request(&state, &headers)?,
@@ -278,22 +282,30 @@ pub(super) async fn login(
             "API keys must be entered on the provider's own machine".into(),
         ));
     }
-    operate(&state.svc, &tab, request)
-        .await
-        .map(|mut value| {
-            stamp_binding_installation_id(&mut value, &installation_id);
-            login_response(value)
-        })
-        .map_err(|reason| {
-            if is_code_request {
-                (
-                    StatusCode::CONFLICT,
-                    typed_login_refusal("login_refused", &reason),
-                )
-            } else {
-                (StatusCode::CONFLICT, reason)
-            }
-        })
+    let owner = state.svc.clone();
+    let control = matches!(
+        request.action.as_deref(),
+        Some("cancel" | "code" | "replace")
+    ) || is_code_request;
+    tasks::run(&state.svc, control, fence, async move {
+        codeterm_service_core::service::agent_runtime::engine::stack_budget::record(
+            &tab,
+            "login.task",
+        );
+        operate(&owner, &tab, request).await
+    })
+    .await
+    .map(|mut value| {
+        stamp_binding_installation_id(&mut value, &installation_id);
+        login_response(value)
+    })
+    .map_err(|(status, reason)| {
+        if is_code_request && status == StatusCode::CONFLICT {
+            (status, typed_login_refusal("login_refused", &reason))
+        } else {
+            (status, reason)
+        }
+    })
 }
 
 pub(super) async fn reset_credits(
@@ -452,6 +464,16 @@ fn stamp_binding_installation_id(value: &mut serde_json::Value, installation_id:
         binding
             .entry("installationId".to_string())
             .or_insert_with(|| serde_json::Value::String(installation_id.to_owned()));
+    }
+    for path in ["/loginIdentity/binding", "/state/loginIdentity/binding"] {
+        if let Some(binding) = value
+            .pointer_mut(path)
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            binding
+                .entry("installationId".to_string())
+                .or_insert_with(|| serde_json::Value::String(installation_id.to_owned()));
+        }
     }
 }
 

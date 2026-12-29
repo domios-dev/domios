@@ -1,12 +1,21 @@
 import { describe, expect, it } from "vitest";
 import {
   buildRemoteRuntimeLoginState,
+  mergeRemoteRuntimeLoginReply,
   isWarmConsoleReady,
   partitionProviderCards,
   resolveRemoteLoginTabId,
   summarizeCreatePhases,
 } from "./model";
 import type { CloudBootstrapSnapshot, ProviderSignInCardStatus } from "./types";
+
+it("completed account login preserves an explicit signed-out SDK observation", () => {
+  const state = mergeRemoteRuntimeLoginReply({state:"loginPending",epoch:1,auth:"signedOut"}, {
+    state:{state:"loaded",auth:"signedOut"}, login:{status:"completed",loginId:"account-flow"},
+  });
+  expect(state.auth).toBe("signedOut");
+  expect(state.login?.status).toBe("completed");
+});
 
 function makeSnapshot(
   overrides: Partial<NonNullable<CloudBootstrapSnapshot["warm_bootstrap"]>>,
@@ -92,9 +101,13 @@ describe("cloudBootstrap pure model", () => {
     expect(grouped.unsupported.map((p) => p.provider_id)).toEqual(["legacy-cli"]);
 
     const loginState = buildRemoteRuntimeLoginState(providers[0]);
+    expect(loginState.state).toBe("unloaded");
     expect(loginState.auth).toBe("signedOut");
+    expect(loginState.login).toBeUndefined();
+    expect(loginState.loginProviderName).toBe("Claude");
     expect(loginState.loginCodeInput).toBe(true);
     expect(loginState.loginMethods).toEqual(["browser"]);
+    expect(buildRemoteRuntimeLoginState(providers[1])).toEqual({ state: "loaded", epoch: 0, auth: "signedIn", loginProviderName: "Codex" });
     expect(resolveRemoteLoginTabId("peer-1", providers[0])).toBe("mesh:peer-1/tab-c");
   });
 

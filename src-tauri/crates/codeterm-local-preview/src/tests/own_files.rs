@@ -60,6 +60,58 @@ impl Layout {
     }
 }
 
+#[test]
+fn owner_reads_ordinary_files_everywhere_but_never_secret_stores_or_new_writes() {
+    let layout = Layout::new();
+    let owner = layout.policy(&[]).with_owner_files();
+    let tab = layout.policy(&[]).with_own_files();
+    for relative in [
+        "elsewhere/report.md",
+        "another-folder/picture.png",
+        "other-disk/report.pdf",
+        ".domios/runtime/agent-pads/other/report.md",
+    ] {
+        let path = layout.write(layout.home.join(relative));
+        let canonical = path.canonicalize().unwrap();
+        owner.authorize(&path, Some(&canonical)).unwrap();
+        assert!(
+            tab.authorize(&path, Some(&canonical)).is_err(),
+            "{relative}"
+        );
+        assert!(
+            owner.authorize_write(&path, Some(&canonical)).is_err(),
+            "{relative}"
+        );
+    }
+    for relative in [
+        ".ssh/config",
+        ".env.local",
+        "keys/store.p12",
+        "vault.kdbx",
+        ".domios/secrets/store.json",
+        ".domios/runtime/agent-pads/other/vault.kdbx",
+        "Library/Keychains/login.txt",
+        "AppData/Local/Google/Chrome/User Data/Default/Login Data",
+    ] {
+        let path = layout.write(layout.home.join(relative));
+        let canonical = path.canonicalize().unwrap();
+        assert_eq!(
+            owner.authorize(&path, Some(&canonical)).unwrap_err(),
+            "Preview path is private",
+            "{relative}"
+        );
+    }
+    #[cfg(windows)]
+    for path in [
+        "B:/unmentioned/picture.png",
+        "D:/unmentioned/report.pdf",
+        "E:/unmentioned/report.md",
+    ] {
+        owner.authorize(Path::new(path), None).unwrap();
+        assert!(tab.authorize(Path::new(path), None).is_err());
+    }
+}
+
 fn read(policy: &PreviewPolicy, path: &Path) -> Result<(), String> {
     let picture = path.extension().is_some_and(|extension| extension == "png");
     let kind = if picture { "image" } else { "document" };
@@ -131,9 +183,11 @@ fn refusals_tell_a_missing_own_file_from_an_unsettled_or_foreign_one() {
         .policy(&[])
         .with_own_files()
         .with_unsettled_inventory(Some("indexing".into()));
-    assert!(read(&policy, &layout.own_pad.join("gone.png"))
-        .unwrap_err()
-        .starts_with("Unable to resolve preview file:"));
+    let missing = read(&policy, &layout.own_pad.join("gone.png")).unwrap_err();
+    assert!(
+        missing.starts_with("Unable to open preview file:"),
+        "{missing}"
+    );
     assert_eq!(read(&policy, &outside).unwrap_err(), "indexing");
     assert_eq!(
         read(&policy, &layout.pads.join("foreign/gone.png")).unwrap_err(),

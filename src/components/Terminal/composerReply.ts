@@ -1,5 +1,13 @@
 import { formatAttachmentMarker, type QuotePreview } from "@codeterm/chat-core";
 import { getCurrentTabUiMode, setClientTabUiMode } from "../../lib/clientTabUiMode";
+import { contextFileName } from "./composerInsertion";
+import { storeBlob } from "./voice/audio";
+import { t } from "../../i18n";
+import type { ProviderAttachmentCapabilities } from "../../lib/types";
+
+export function replyNeedsInline(capabilities: ProviderAttachmentCapabilities | undefined): boolean {
+  return Boolean(capabilities && !capabilities.filePaths && capabilities.inlineText);
+}
 
 /** A quote the composer will send as a reply; `content` is stored to a temp file the agent reads. */
 export interface ReplyRequest {
@@ -19,6 +27,13 @@ export interface ComposerReply {
   ref: string;
   path: string;
   content?: string;
+}
+
+/** Both Reply and a choice answer store the same supported, file-backed quote. */
+export async function storeReplyQuote(request: ReplyRequest): Promise<ComposerReply> {
+  const path = await storeBlob(new Blob([request.content], { type: "text/plain" }), contextFileName({ kind: "quote", detail: request.label }));
+  if (!path.trim()) throw new Error(t("Could not save the quote. Please try again."));
+  return { ...request, path };
 }
 
 const pending = new Map<string, ReplyRequest>();

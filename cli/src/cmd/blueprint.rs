@@ -74,10 +74,11 @@ fn render(job: &Value) {
             .map(|index| format!(" current_step={index}"))
             .unwrap_or_default();
         println!(
-            "{} [pipeline] trigger={}{}",
+            "{} [pipeline] trigger={}{} {}",
             job["id"].as_str().unwrap_or("?"),
             pipeline["trigger"]["type"].as_str().unwrap_or("?"),
-            current_step
+            current_step,
+            pipeline_status(job)
         );
         if let Some(steps) = job["steps"].as_array() {
             for step in steps {
@@ -96,6 +97,52 @@ fn render(job: &Value) {
         return;
     }
     println!("{}", watch_summary(job));
+}
+
+fn pipeline_status(job: &Value) -> String {
+    let state = if job.pointer("/machine/stopped").and_then(Value::as_bool) == Some(true) {
+        "stopped"
+    } else if job
+        .pointer("/machine/held")
+        .and_then(Value::as_str)
+        .is_some()
+        || job
+            .pointer("/admission/held_reason")
+            .and_then(Value::as_str)
+            .is_some()
+    {
+        "held"
+    } else if job.pointer("/machine/paused").and_then(Value::as_bool) == Some(true) {
+        "paused"
+    } else {
+        "active"
+    };
+    let reason = job
+        .pointer("/admission/held_reason")
+        .and_then(Value::as_str)
+        .or_else(|| job["last_reason"].as_str());
+    format!(
+        "state={state}{}{}",
+        reason
+            .map(|reason| format!(" reason={reason}"))
+            .unwrap_or_default(),
+        job["last_probe_at"]
+            .as_u64()
+            .map(|at| format!(" last_probe_at={at}"))
+            .unwrap_or_default()
+    )
+}
+
+fn compact_blueprint_list(result: &Value) -> String {
+    let mut result = result.clone();
+    if let Some(jobs) = result.as_array_mut() {
+        for job in jobs {
+            if job["pipeline"].is_object() {
+                job["summary"] = Value::String(pipeline_status(job));
+            }
+        }
+    }
+    crate::cmd::output::compact_list(&result, None)
 }
 
 fn quarantine_summary(job: &Value) -> String {
@@ -552,7 +599,7 @@ pub fn handle_blueprint(client: &mut SocketClient, json_mode: bool, action: Blue
         return;
     }
     if method == "blueprint.list" && !crate::cmd::output::verbose() {
-        print!("{}", crate::cmd::output::compact_list(&result, None));
+        print!("{}", compact_blueprint_list(&result));
         return;
     }
     if let Some(jobs) = result.as_array() {

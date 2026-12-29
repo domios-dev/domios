@@ -20,6 +20,7 @@ import { reconcileTrackedChatMessages, sendTrackedChatMessage, type ChatSendStat
 import type { ComposerSendQueue } from "./composerQueueModel";
 import { CHAT_TOOL_SHOW_DELAY_MS } from "./chatTranscriptActivity";
 import { withChatToolClock } from "./chatTranscriptActivity.testSupport";
+import { deliveryMarker, heldSendBeforeDegrade, openChatStatus, openDeliveryActions } from "./chatStatus.testSupport";
 
 type TestFn = () => void | Promise<void>;
 const tests: Array<[string, TestFn]> = [];
@@ -43,18 +44,9 @@ test("a local preparation failure exposes its retained reason under the original
       failChatSendRequest(tabId, "local-image", new Error("Image upload could not be read"));
     });
     const bubble = host.querySelector('[data-testid="user-bubble-row"]');
-    assert(bubble?.querySelector('[role="status"]')?.getAttribute("aria-label")?.includes("Image upload could not be read"), "local reason reaches the dot");
+    assert(deliveryMarker(bubble)?.getAttribute("aria-label")?.includes("Image upload could not be read"), "local reason reaches the accessible marker");
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
-
-async function openDeliveryActions(bubble: Element) {
-  const status = bubble.querySelector('[role="status"]');
-  assert(status?.textContent === "", "recovery stays hidden beside the bubble");
-  const trigger = status.querySelector<HTMLButtonElement>("button");
-  assert(trigger && trigger.getAttribute("aria-label"), "the dot is an accessible button");
-  await act(async () => trigger.click());
-  assert(document.querySelector('[role="dialog"]'), "activating the dot opens recovery");
-}
 
 function setupDom() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -151,6 +143,7 @@ async function renderChat(tabId = "delivery-tab", runtimeState?: AgentRuntimeSta
   calls: string[];
   setWorking: (working: boolean) => void;
   setManaged: (managed: Tab["managed"]) => void;
+  setRuntime: (runtime: AgentRuntimeState) => void;
   setTabAccess: (patch: Pick<Tab, "locked" | "remote_peer_id">) => void;
 }> {
   setAgentDescriptors([{ id: "lmstudio", available_models: [], agent_runtime: { goals: { actions: ["read"] } } }] as unknown as ProviderDescriptor[]);
@@ -216,6 +209,10 @@ async function renderChat(tabId = "delivery-tab", runtimeState?: AgentRuntimeSta
     host,
     root,
     calls,
+    setRuntime: runtime => {
+      state = { ...state, tabs: { ...state.tabs, [tabId]: { ...state.tabs[tabId], agent_runtime_state: runtime } } };
+      store.notify();
+    },
     setWorking: working => {
       state = { ...state, tabs: { ...state.tabs, [tabId]: { ...state.tabs[tabId], agent_state: { state: working ? "working" : "idle" } } },
         tabStatuses: { ...state.tabStatuses, [tabId]: working ? "Working" : "Idle" } };
@@ -251,19 +248,20 @@ test("composer feedback follows the durable queue and the written receipt until 
     await act(async () => { await reconcileTrackedChatMessages(tabId); });
     // The live status sits in the composer toolbar, which remounts when management hands the composer back.
     const status = () => host.querySelector('[data-testid="agent-state"]')!;
-    const queueChip = () => host.querySelector<HTMLButtonElement>('button[aria-label="Queued · 1"]');
-    assert(queueChip()?.getAttribute("aria-haspopup") === "dialog", "the durable queue supplies the edit control");
+    const surface = await openChatStatus(host);
+    const append = () => surface.querySelector<HTMLButtonElement>('button[aria-label="Append to queued message 1"]');
+    assert(append() && !append()!.disabled, "the durable queue supplies the edit control through status");
     assert(!status().textContent?.includes("Last turn"), "held input suppresses stale timing");
     await act(async () => setManaged({ manager_tab_id: "manager", manager_name: "Manager", manager_closed: false }));
     assert(!host.querySelector('[data-testid="chat-composer"]'), "management hides the composer");
-    assert(queueChip()?.disabled, "management preserves the held count and disables editing");
+    assert(append()?.disabled, "management preserves the held count and disables editing");
     await act(async () => setManaged(undefined));
-    assert(host.querySelectorAll('button[aria-label="Queued · 1"]').length === 1, "the restored composer shows one queue control");
+    assert(surface.querySelectorAll('button[aria-label="Append to queued message 1"]').length === 1, "the restored composer shows one queue editor");
     seed.queue = { ...seed.queue, items: [], claimed: [held.send_id] };
     await act(async () => dispatch("chat-send-queue-changed", { tab_id: tabId }));
     assert(!status().textContent?.includes("Sending…"), "composer does not render a Sending row above the input");
     assert(!status().textContent?.includes("Last turn"), "claimed input suppresses stale timing");
-    assert(!queueChip(), "a claim removes the edit controls");
+    assert(!append(), "a claim removes the edit controls");
     seed.queue = { ...seed.queue, claimed: [] };
     seed.statuses = [{ ...held, state: "written", pending_reason: undefined }];
     await act(async () => dispatch("chat-send-status", seed.statuses[0]));
@@ -298,22 +296,14 @@ for (const [kind, authority, editable] of [
     });
     try {
       await act(async () => { await reconcileTrackedChatMessages(tabId); });
-      const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Queued · 1"]');
-      assert(trigger, "the queue count stays visible");
-      if (editable) {
-        assert(!trigger.disabled && trigger.getAttribute("aria-haspopup") === "dialog", "the count opens the queue editor");
-      } else {
-        assert(trigger.disabled && !trigger.hasAttribute("aria-haspopup"), "the count has no edit action");
-      }
-      await act(async () => trigger.click());
-      const dialog = document.querySelector('[role="dialog"][aria-label="Queued messages"]');
-      if (editable) {
-        assert(dialog, "the queue editor opens");
-        assert(dialog.querySelector('button[aria-label="Append to queued message 1"]'), "Append is available");
-        assert(dialog.querySelector('button[aria-label="Cancel queued message 1"]'), "Cancel is available");
-      } else {
-        assert(!dialog, "the queue editor is unavailable");
-      }
+      const surface = await openChatStatus(host);
+      assert((host.textContent + surface.textContent).includes("Queued · 1"), "the queue count stays available when live work owns the strip text");
+      const dialog = surface.querySelector('[role="group"][aria-label="Queued messages"]');
+      assert(dialog, "the queue remains inspectable through status");
+      const append = dialog.querySelector<HTMLButtonElement>('button[aria-label="Append to queued message 1"]');
+      const cancel = dialog.querySelector<HTMLButtonElement>('button[aria-label="Cancel queued message 1"]');
+      assert(append && cancel, "the queue exposes both named actions");
+      assert(append.disabled === !editable && cancel.disabled === !editable, "both queue actions retain the tab's edit authority");
     } finally {
       await act(async () => root.unmount());
       host.remove();
@@ -332,17 +322,18 @@ for (const narrow of [false, true]) {
     const intent = { title: "fixture-title", goal: "fixture-goal" };
     const { host, root } = await renderChat("delivery-tab", undefined, intent);
     try {
-      const composer = host.querySelector('[data-testid="composer-context-header"]');
+      const surface = await openChatStatus(host);
+      const composer = surface.querySelector('[data-testid="composer-context-header"]');
       const goal = composer?.querySelector<HTMLButtonElement>('button[aria-label="Session goal"]');
       assert(goal, "composer exposes the session goal control");
       assert(goal.closest('[role="group"][aria-label="Linked to this tab"]'), "goal shares the linked controls row");
       assert(!host.querySelector('[role="group"][aria-label="Session intent"]'), "chat has no intent strip");
       assert(!host.querySelector('[role="log"] [aria-label="Session goal"]'), "goal is outside the transcript");
       await act(async () => { goal.click(); });
-      const details = host.querySelector('[role="dialog"][aria-label="Session goal"]');
+      const details = surface.querySelector('[role="dialog"][aria-label="Session goal"]');
       assert(details?.textContent?.includes(intent.title) && details.textContent.includes(intent.goal), "opening the goal reveals both supplied values");
       await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", bubbles: true })); });
-      assert(!host.querySelector('[role="dialog"][aria-label="Session goal"]'), "Escape dismisses the goal");
+      assert(!document.querySelector('[role="dialog"][aria-label="Session goal"]'), "Escape closes the containing status surface");
     } finally {
       await act(async () => { root.unmount(); });
       host.remove();
@@ -355,11 +346,12 @@ test("removed plugin details are reachable from the composer status bubble", asy
   const error = JSON.stringify({ code: "chat_backend_plugin_removed", plugin_id: "fixture-plugin" });
   const { host, root } = await renderChat("delivery-tab", undefined, undefined, error);
   try {
-    const composer = host.querySelector('[data-testid="composer-context-header"]');
+    const surface = await openChatStatus(host);
+    const composer = surface.querySelector('[data-testid="composer-context-header"]');
     const status = composer?.querySelector<HTMLButtonElement>('button[aria-label="Plugin removed"]');
     assert(status, "composer exposes the removed plugin status");
     assert(status.textContent === "", "plugin status trigger is icon-only");
-    assert(host.querySelectorAll('[aria-label="Plugin removed"]').length === 1, "no persistent removed plugin notice exists outside the bubble");
+    assert(surface.querySelectorAll('[aria-label="Plugin removed"]').length === 1, "there is one removed-plugin opener in status");
     await act(async () => { status.click(); });
     const details = document.querySelector('[role="dialog"][aria-label="Plugin removed"]');
     assert(details?.querySelector('[aria-label="Plugin removed"]'), "status opens the existing error notice with its details and actions");
@@ -382,7 +374,8 @@ for (const touch of [false, true]) {
       const tabId = `runtime-${state}-${touch}`;
       const { host, root, calls, dispatch } = await renderChat(tabId, { state, epoch: 2, reason: "opaque-overflow" });
       try {
-        const card = host.querySelector('[data-testid="runtime-chat-notice"]');
+        const surface = await openChatStatus(host);
+        const card = surface.querySelector('[data-testid="runtime-chat-notice"]');
         assert(host.querySelector('textarea'), "composer remains available during runtime recovery");
         if (state === "loading") {
           assert(!card, "transient loading has no recovery card");
@@ -400,7 +393,7 @@ for (const touch of [false, true]) {
             tab_id: tabId, session_binding_nonce: "nonce-1", state: { state: "loaded", epoch: 3 },
           }));
         }
-        assert(!host.querySelector('[data-testid="runtime-chat-notice"]'), "loaded runtime clears the recovery card");
+        assert(!surface.querySelector('[data-testid="runtime-chat-notice"]'), "loaded runtime clears the recovery card");
         assert(host.querySelector('textarea'), "loaded runtime restores the shared composer");
       } finally {
         await act(async () => root.unmount()); host.remove();
@@ -433,7 +426,7 @@ test("mobile held and written sends retain one bubble beside runtime recovery", 
       assert(bubble()[0]?.querySelector('[role="status"]'), "shared delivery model reaches the bubble");
       assert(![...(bubble()[0]?.querySelectorAll("button") ?? [])].some(button => button.textContent === "Retry"
         || button.textContent === "Edit and resend"), "held and written sends never offer replay");
-      assert(host.querySelector('[data-testid="runtime-chat-notice"]'), "runtime recovery remains available beside the log");
+      assert((await openChatStatus(host)).querySelector('[data-testid="runtime-chat-notice"]'), "runtime recovery remains available through status beside the log");
     }
   } finally {
     await act(async () => root.unmount()); host.remove();
@@ -454,7 +447,8 @@ test("mobile runtime sign-in uses the shared account card", async () => {
     const card = host.querySelector('[role="group"][aria-label="Sign in to Fixture"]');
     assert(card, "provider account card is mounted");
     assert(host.querySelector('textarea'), "sign-in keeps composer available");
-    const keyButton = Array.from(card.querySelectorAll("button")).find(button => button.textContent?.includes("API key"));
+    await act(async () => Array.from(card.querySelectorAll("button")).find(button => button.textContent === "Other ways")!.click());
+    const keyButton = Array.from(document.querySelectorAll('[role="dialog"][aria-label="Other ways"] button')).find(button => button.textContent?.includes("API key")) as HTMLButtonElement | undefined;
     assert(keyButton, "provider method is available");
     await act(async () => keyButton.click());
     assert(card.querySelector('input[type="password"][aria-label="API key"]'), "API key stays masked");
@@ -661,7 +655,7 @@ test("runtime image capability refusal is visible inside its retained bubble", a
     await act(async () => dispatch("chat-send-status", { tab_id: tabId, send_id: "refused-image", correlationId: "refused-image",
       state: "failed", error: `tab_busy_refused: Tab ${tabId} refused delivery (nothing written): runtime_rejected_before_write: ${reason}`, sequence: 1, ledger_id: "ledger", retained_from: 1 }));
     const bubble = host.querySelector('[data-testid="chat-message"][data-message-role="user"]');
-    assert(bubble?.querySelector('[role="status"]')?.getAttribute("aria-label")?.includes(reason), "the refusal reason reaches the accessible status");
+    assert(deliveryMarker(bubble)?.getAttribute("aria-label")?.includes(reason), "the refusal reason reaches the accessible marker");
     assert(bubble?.querySelector('[aria-label="Open image image.png"]'), "refused input retains its attachment chip");
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
@@ -676,11 +670,12 @@ test("a written prompt the agent refused while busy says so without offering Ret
     await act(async () => dispatch("chat-send-status", { tab_id: tabId, send_id: "busy-refused", correlationId: "busy-refused",
       state: "submit_unconfirmed", error: `agent_refused_while_busy: ${reason}`, sequence: 1, ledger_id: "ledger", retained_from: 1 }));
     const bubble = host.querySelector('[data-testid="chat-message"][data-message-role="user"]');
-    const status = bubble?.querySelector('[role="status"]');
-    assert(status?.getAttribute("data-state") === "uncertain", "the refused written prompt stays unconfirmed");
+    const status = deliveryMarker(bubble);
+    assert(status?.getAttribute("aria-label")?.includes("Delivery unconfirmed"), "the refused written prompt stays unconfirmed");
     assert(status?.getAttribute("aria-label")?.includes(reason), "the refusal reason reaches the accessible status");
     assert(status?.textContent === "", "the refused send has no visible label");
-    assert(![...(bubble?.querySelectorAll("button") ?? [])].some((button) => button.textContent === "Retry"),
+    await openDeliveryActions(bubble!);
+    assert(![...document.querySelectorAll('[role="menu"][aria-label="Message actions"] button')].some((button) => button.textContent === "Retry"),
       "written input never offers Retry");
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
@@ -770,17 +765,6 @@ for (const pty of [true, false]) {
 const degradedRuntime: AgentRuntimeState = { state: "degraded", epoch: 2, failureCode: "provider_refused",
   reason: "opaque deadline exceeded; runtime recovery required" };
 
-async function heldSendBeforeDegrade(tabId: string, repository: MemoryChatSendRepository) {
-  __setChatSendRepositoryForTest(repository);
-  await ensureChatSendTabHydrated(tabId);
-  const held = { tab_id: tabId, send_id: "held-tx", correlationId: "held-send", state: "held" as const, sequence: 1,
-    ledger_id: "ledger", retained_from: 1, error: null, pending_reason: "held_active_turn" };
-  await act(async () => {
-    addChatSend(tabId, { id: "held-send", correlationId: "held-send", content: "йо", sentAtMs: Date.now() });
-    observeDeliveryStatus(held);
-  });
-  return held;
-}
 const heldBubble = (host: ParentNode) => host.querySelector('[data-testid="chat-message"][data-message-id="held-send"]');
 
 test("a held send stays one Queued bubble across a degraded runtime and a reload", async () => {
@@ -789,8 +773,11 @@ test("a held send stays one Queued bubble across a degraded runtime and a reload
   await heldSendBeforeDegrade(tabId, repository);
   const first = await renderChat(tabId, { state: "loaded", epoch: 1 }, undefined, undefined, { messages: [{ id: "row", type: "assistant", content: "opaque" }] });
   try {
-    await act(async () => first.dispatch("agent-runtime-state", { tab_id: tabId, session_binding_nonce: "nonce-1", state: degradedRuntime }));
-    assert(heldBubble(first.host)?.querySelector('[role="status"][data-state="queued"]'), "the degrade keeps the Queued bubble");
+    await act(async () => {
+      first.setRuntime(degradedRuntime);
+      first.dispatch("agent-runtime-state", { tab_id: tabId, session_binding_nonce: "nonce-1", state: degradedRuntime });
+    });
+    assert(deliveryMarker(heldBubble(first.host))?.getAttribute("aria-label")?.includes("Queued"), "the degrade keeps the Queued bubble");
   } finally {
     await act(async () => first.root.unmount()); first.host.remove();
   }
@@ -800,9 +787,9 @@ test("a held send stays one Queued bubble across a degraded runtime and a reload
     await act(async () => { await ensureChatSendTabHydrated(tabId); });
     const bubbles = reloaded.host.querySelectorAll('[data-message-id="held-send"]');
     assert(bubbles.length === 1, "the reload restores one bubble");
-    const queued = bubbles[0]?.querySelector('[role="status"][data-state="queued"]');
+    const queued = deliveryMarker(bubbles[0] ?? null);
     assert(queued, "the reloaded bubble still says Queued");
-    assert(queued.getAttribute("aria-label") === "Queued for the agent", "a failed runtime is not described as a running turn");
+    assert(queued.getAttribute("aria-label")?.endsWith("Queued for the agent"), "a failed runtime is not described as a running turn");
     const rows = Array.from(reloaded.host.querySelectorAll("[data-chat-window-row]"));
     assert(rows[rows.length - 1]?.contains(bubbles[0]), "the held send is still the tail row");
   } finally {
@@ -839,9 +826,9 @@ test("a never-written send settled by a degrade offers Retry across a reload and
   try {
     await act(async () => { await ensureChatSendTabHydrated(tabId); });
     const bubble = heldBubble(host);
-    assert(bubble?.querySelector('[role="status"][data-state="failed"]'), "the reloaded bubble says it was not delivered");
+    assert(deliveryMarker(bubble)?.getAttribute("aria-label")?.includes("Not delivered: the agent did not start."), "the reloaded bubble explains the proven launch failure");
     await openDeliveryActions(bubble!);
-    assert(document.querySelector('[role="dialog"]')?.textContent?.includes("Retry"), "never-written input offers Retry");
+    assert(document.querySelector('[role="menu"][aria-label="Message actions"]')?.textContent?.includes("Retry"), "never-written input offers Retry");
     await act(async () => observeChatSendDismissal(tabId, { send_id: "held-tx", send: { id: "held-send", correlationId: "held-send", content: "йо", sentAtMs: 1 } }));
     assert(!heldBubble(host), "dismissal is what removes it");
   } finally {
@@ -858,14 +845,14 @@ test("a chat that cannot attach keeps undelivered bubbles beside its error and h
   try {
     await act(async () => { await Promise.resolve(); });
     // The attach failure and the degraded runtime share one cause, so the dock shows one card for both.
-    const cards = host.querySelectorAll('[data-agent-id="chat-recovery"] section');
+    const cards = (await openChatStatus(host)).querySelectorAll('section');
     assert(cards.length === 1 && cards[0].getAttribute("role") === "alert", "the failure is shown once");
     const error = cards[0];
     const bubble = heldBubble(host);
-    assert(bubble?.querySelector('[role="status"][data-state="queued"]'), "the Queued bubble survives the failed attach");
+    assert(deliveryMarker(bubble)?.getAttribute("aria-label")?.includes("Queued"), "the Queued bubble survives the failed attach");
     const log = host.querySelector('[role="log"]');
     assert(log?.contains(bubble) && !log.contains(error), "the bubble stays in the log and the error docks outside it, so neither covers the other");
-    assert(bubble!.compareDocumentPosition(error) & Node.DOCUMENT_POSITION_FOLLOWING, "the error follows the bubble");
+    assert(document.body.contains(error), "the failure is reachable above the chat through status");
   } finally {
     await act(async () => root.unmount()); host.remove();
     __setChatSendRepositoryForTest(null);
@@ -878,12 +865,14 @@ test("a held send from another window is at least counted", async () => {
   __setChatSendRepositoryForTest(repository);
   await ensureChatSendTabHydrated(tabId);
   const { host, root } = await renderChat(tabId);
-  const notice = () => host.querySelector('[data-testid="chat-unowned-held"]');
+  let surface: Element = host;
+  const notice = () => surface.querySelector('[data-testid="chat-unowned-held"]');
   try {
     assert(!notice(), "nothing is queued yet");
     const held = { tab_id: tabId, send_id: "other-tx", correlationId: "other-token", state: "held" as const, sequence: 1,
       ledger_id: "ledger", retained_from: 1, error: null };
     await act(async () => observeDeliveryStatus(held));
+    surface = await openChatStatus(host);
     assert(notice()?.getAttribute("role") === "status", "the owner can see something is pending");
     await act(async () => observeDeliveryStatus({ ...held, state: "written", sequence: 2 }));
     assert(!notice(), "the notice ends with the hold");
@@ -927,7 +916,7 @@ test("one bubble follows event state and Retry reuses it", async () => {
     assert(bubble()[0]?.getAttribute("data-message-id") === "bubble-one", "Retry retains bubble identity");
     latest = status("delivered", 6, "tx-two");
     await act(async () => { dispatch("chat-send-status", latest); });
-    assert(!Array.from(host.querySelectorAll("button")).some((button) => button.textContent === "Retry"), "delivery removes Retry");
+    assert(!Array.from(document.querySelectorAll('[role="menu"][aria-label="Message actions"] button')).some((button) => button.textContent === "Retry"), "delivery removes Retry");
     await act(async () => dispatch(`tab-chat-msg-${tabId}`, {
       tab_id: tabId, source_session_id: "session-1", session_binding_nonce: "nonce-1",
       messages: [{ id: "provider-echo", type: "user", content: "opaque-message", timestamp: String(Date.now()), correlationId: latest.correlationId }],
@@ -978,22 +967,22 @@ for (const reducedMotion of [false, true]) {
           .then(() => { throw new Error("transcription should fail"); }, () => {});
       });
       assert(!bubble.querySelector('[aria-busy="true"]'), "failure removes progress from the same bubble");
-      const statuses = [...bubble.querySelectorAll('[role="status"]')];
-      const buttons = [...bubble.querySelectorAll("button")];
+      const marker = await openDeliveryActions(bubble);
+      const menu = document.querySelector('[role="menu"][aria-label="Message actions"]')!;
+      const buttons = [...menu.querySelectorAll("button")];
       assert(buttons.some(button => button.textContent === "Set up transcriber"), "transcription failure retains setup action");
-      assert(statuses.some(status => status.textContent?.includes("transcriber is unavailable")), "transcription reason remains visible");
-      await openDeliveryActions(bubble);
-      assert([...document.querySelectorAll('[role="dialog"] button')].some(button => button.textContent === "Retry"),
+      assert(menu.textContent?.includes("transcriber is unavailable"), "transcription reason remains available in the marker");
+      assert([...menu.querySelectorAll('button')].some(button => button.textContent === "Retry"),
         "transcription failure retains a retry action");
-      await act(async () => statuses[0]?.querySelector("button")?.click());
       await act(async () => buttons.find(button => button.textContent === "Set up transcriber")!.click());
+      if (marker.getAttribute("aria-expanded") === "true") await act(async () => marker.click());
       assert(sends.length === 1 && sends[0].tabId === "general" && sends[0].text.includes("transcriber"), "setup sends one request to General");
       assert((focused as { tabId: string; workspaceId: string })?.tabId === "general"
         && (focused as { workspaceId: string })?.workspaceId === "general-workspace", "setup brings General forward");
       assert(readChatSends(tabId).find(send => send.id === "voice")?.requestFailed, "setup leaves original failure unreplayed");
       await act(async () => failChatSendRequest(tabId, "voice", "Transport unavailable"));
       await openDeliveryActions(bubble);
-      const transportControls = [...document.querySelectorAll('[role="dialog"] button')].map(button => button.textContent);
+      const transportControls = [...document.querySelectorAll('[role="menu"][aria-label="Message actions"] button')].map(button => button.textContent);
       assert(transportControls.includes("Retry") && transportControls.includes("Remove")
         && !transportControls.includes("Set up transcriber"), "ordinary voice send failures retain delivery recovery");
     } finally {
@@ -1020,9 +1009,9 @@ test("hydrated tokenless input exposes recovery and stays removed after reload",
   try {
     await act(async () => { await ensureChatSendTabHydrated(tabId); });
     const bubble = host.querySelector('[data-message-id="tokenless"]');
-    assert(bubble && bubble.querySelector('[role="status"][data-state="uncertain"]'), "restored input has a reason");
+    assert(bubble && deliveryMarker(bubble)?.getAttribute("aria-label")?.includes("Delivery unconfirmed"), "restored input has a reason");
     await openDeliveryActions(bubble);
-    const buttons = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')];
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"][aria-label="Message actions"] button')];
     assert(buttons.some(button => button.textContent === "Edit and resend"), "restored input is editable");
     assert(!buttons.some(button => button.textContent === "Retry"), "restored input never offers replay");
     const remove = buttons.find(button => button.textContent === "Remove");
@@ -1055,7 +1044,7 @@ test("failed image send with an early runtime row renders one bubble with visibl
     const bubbles = host.querySelectorAll('[data-testid="chat-message"][data-message-role="user"]');
     assert(bubbles.length === 1, "same identity stays one bubble after failure");
     await openDeliveryActions(bubbles[0]);
-    const controls = [...document.querySelectorAll('[role="dialog"] button')].map(button => button.textContent);
+    const controls = [...document.querySelectorAll('[role="menu"][aria-label="Message actions"] button')].map(button => button.textContent);
     assert(controls.includes("Retry") && controls.includes("Remove"), "failure offers both visible exits");
     assert(bubbles[0].querySelector('[aria-label="Open image first.png"]'), "first image remains");
     assert(bubbles[0].querySelector('[aria-label="Open image second.png"]'), "second image remains");
@@ -1116,6 +1105,7 @@ test("credential loss offers explicit in-chat sign-in while preserving the draft
     const draft = "opaque draft";
     let sendCount = 0;
     let loginCount = 0;
+    let firstStart: string | undefined;
     let missing = true;
     let receipt: ChatSendStatus | undefined;
     __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
@@ -1128,9 +1118,11 @@ test("credential loss offers explicit in-chat sign-in while preserving the draft
       }
       if (command === "agent_runtime_login") {
         loginCount++;
-        const request = args?.request as { action?: string; providerId?: string; binding?: unknown };
-        assert(args?.tabId === tabId && request.action === "recover_send_login" && request.providerId === binding.providerId,
+        const request = args?.request as { action?: string; providerId?: string; binding?: unknown; startId?: string; replacesStartId?: string; ownerConfirmed?: boolean };
+        assert(args?.tabId === tabId && request.action === (loginCount === 1 ? "recover_send_login" : "replace") && request.providerId === binding.providerId,
           "only explicit sign-in targets the current local tab and provider");
+        assert(request.startId && (loginCount === 1 || request.ownerConfirmed && request.replacesStartId === firstStart && request.startId !== firstStart), "manual retry replaces only its failed attempt with a fresh start");
+        if (loginCount === 1) firstStart = request.startId;
         assert(JSON.stringify(request.binding) === JSON.stringify(binding), "sign-in passes the complete current session binding");
         if (missing) throw new Error("Account sign-in did not finish.");
         dispatch("agent-runtime-state", { tab_id: tabId, session_binding_nonce: binding.nonce,
@@ -1152,7 +1144,11 @@ test("credential loss offers explicit in-chat sign-in while preserving the draft
         assert(!host.querySelector('[data-testid="user-bubble-row"]') && host.textContent?.includes("Opaque earlier reply"), "late refusal removes the optimistic tail and leaves the earlier reply");
       }
       assert(sendCount === 1 && editor.value === draft, "zero-write refusal restores the original draft");
-      assert(loginCount === 0 && actions().length === Number(delivery !== "unrelated"), "only credential loss offers sign-in, with no automatic request");
+      assert(loginCount === 0, "credential loss never starts sign-in automatically");
+      assert(actions().length === Number(delivery !== "unrelated"), `only credential loss offers one Sign in button (${delivery}: ${actions().length})`);
+      assert(host.querySelectorAll('[data-testid="chat-sign-in"]').length === Number(delivery !== "unrelated"), "only credential loss mounts one sign-in card");
+      assert(host.querySelector('textarea[aria-label="Message composer"]') === editor, "the restored draft stays in the original editor under the card");
+      assert(Boolean(editor.closest("[inert]")) === (delivery !== "unrelated"), "only the sign-in card covers and disables the editor");
       if (delivery !== "unrelated") {
         await act(async () => setTabAccess({ locked: true }));
         assert(actions().length === 0, "locked input offers no sign-in");
@@ -1160,9 +1156,10 @@ test("credential loss offers explicit in-chat sign-in while preserving the draft
         assert(actions().length === 0, "a remote projection offers no direct sign-in");
         await act(async () => setTabAccess({ remote_peer_id: undefined }));
         await act(async () => actions()[0].click());
-        assert(host.textContent?.includes("Account sign-in did not finish"), "failed sign-in leaves actionable feedback");
+        const retry = [...host.querySelectorAll<HTMLButtonElement>("button")].filter(button => button.textContent === "Start again");
+        assert(retry.length === 1 && !retry[0].disabled && host.textContent?.includes("We couldn't sign you in"), "failed sign-in leaves one actionable retry");
         missing = false;
-        await act(async () => actions()[0].click());
+        await act(async () => retry[0].click());
         assert(actions().length === 0 && Number(loginCount) === 2, "successful sign-in dismisses the refusal");
         if (receipt) await act(async () => dispatch("chat-send-status", receipt));
         assert(actions().length === 0, "a duplicate ledger failure cannot reopen the refusal");

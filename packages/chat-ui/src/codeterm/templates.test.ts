@@ -1,5 +1,5 @@
 import { recognize } from "./recognize";
-import { renderTemplate, parseSend, planLink, isHelp, isSend, navigationTarget, describeAction } from "./templates";
+import { renderTemplate, parseSend, planLink, isHelp, isSend, navigationTarget, describeAction, formatCommunicationEndpoint } from "./templates";
 
 let passed = 0;
 let failed = 0;
@@ -21,6 +21,10 @@ function inv(cmd: string) {
 
 const PLAN = "pl_" + "a".repeat(32);
 const TASK = "task_" + "b".repeat(32);
+
+for (const [label, shown] of [["Builder@FORGE @ FORGE", "Builder @ FORGE"], ["Builder@FORGE @ OTHER", "Builder @ FORGE @ OTHER"], ["FORGE @ forge", "FORGE"], ["Builder", "Builder"]]) {
+  assert(formatCommunicationEndpoint(label) === shown, `${label} is shown as ${shown}`);
+}
 
 // --- send detection + parse ---
 {
