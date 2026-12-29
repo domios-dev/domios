@@ -609,7 +609,7 @@ pub async fn operate(
     tab: &str,
     request: LoginRequest,
 ) -> Result<Value, String> {
-    operate_with_expected_scope(svc, tab, request, None).await
+    starts::operate_scoped(svc, tab, request, None).await
 }
 
 pub fn requires_local_credential_recovery(
@@ -631,22 +631,13 @@ pub async fn operate_for_exact_scope(
     expected_profile: Option<&str>,
     request: LoginRequest,
 ) -> Result<Value, String> {
-    operate_with_expected_scope(
+    starts::operate_scoped(
         svc,
         tab,
         request,
         Some((expected_account, expected_profile)),
     )
     .await
-}
-
-async fn operate_with_expected_scope(
-    svc: &ServiceContext,
-    tab: &str,
-    request: LoginRequest,
-    expected_scope: Option<(&str, Option<&str>)>,
-) -> Result<Value, String> {
-    Box::pin(starts::operate(svc, tab, request, expected_scope)).await
 }
 
 async fn operate_scoped_inner(

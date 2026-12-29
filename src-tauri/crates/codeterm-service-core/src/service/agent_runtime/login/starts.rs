@@ -35,6 +35,19 @@ struct Starts(Mutex<HashMap<(String, String, String), Entry>>);
 
 tokio::task_local! { static CURRENT: Arc<Token>; }
 
+type LoginFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
+
+#[inline(never)]
+pub(super) fn operate_scoped<'a>(
+    svc: &'a ServiceContext,
+    tab: &'a str,
+    request: LoginRequest,
+    expected: Option<(&'a str, Option<&'a str>)>,
+) -> LoginFuture<'a> {
+    engine::stack_budget::record(tab, "login.construct");
+    Box::pin(operate(svc, tab, request, expected))
+}
+
 fn scope(svc: &ServiceContext, tab: &str, requested: Option<&str>) -> Result<Scope, String> {
     let mux = svc.mux.read();
     let target = mux.get_tab(tab).ok_or(ENDED)?;

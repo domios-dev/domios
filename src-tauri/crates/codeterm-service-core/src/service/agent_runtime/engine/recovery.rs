@@ -2,6 +2,34 @@ use super::*;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::{sync::watch, time::Instant};
 
+type RecoveryFuture<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), RuntimeFailure>> + Send + 'a>>;
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn start_locked<'a>(
+    svc: &'a ServiceContext,
+    tab: &'a str,
+    provider: &'a str,
+    config: &'a Value,
+    session: &'a Arc<Session>,
+    fork: Option<&'a (String, String)>,
+    exact_resume: bool,
+    check: &'a mut Option<super::account_check::Entry>,
+) -> RecoveryFuture<'a> {
+    super::stack_budget::record(tab, "initialize.construct");
+    Box::pin(super::start_locked_inner(
+        svc,
+        tab,
+        provider,
+        config,
+        session,
+        fork,
+        exact_resume,
+        check,
+    ))
+}
+
 #[cfg(test)]
 pub(crate) struct TestProcessFactory(
     pub Box<dyn Fn() -> Result<Arc<Process>, RuntimeFailure> + Send + Sync>,
@@ -622,7 +650,34 @@ pub async fn ensure_locked(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn ensure(
+#[inline(never)]
+pub(super) fn ensure<'a>(
+    svc: &'a ServiceContext,
+    tab: &'a str,
+    config: &'a Value,
+    session: &'a Arc<Session>,
+    fork: Option<&'a (String, String)>,
+    cancelled: watch::Receiver<bool>,
+    initial_failure: Option<RuntimeFailure>,
+    check: Option<super::account_check::Entry>,
+    start_gen: u64,
+) -> RecoveryFuture<'a> {
+    super::stack_budget::record(tab, "recovery.construct");
+    Box::pin(ensure_inner(
+        svc,
+        tab,
+        config,
+        session,
+        fork,
+        cancelled,
+        initial_failure,
+        check,
+        start_gen,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn ensure_inner(
     svc: &ServiceContext,
     tab: &str,
     config: &Value,

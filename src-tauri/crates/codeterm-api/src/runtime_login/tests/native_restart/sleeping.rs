@@ -334,7 +334,7 @@ async fn exercise_sleeping(
     eprintln!(
         "peer sign-in stack declared={declared} remote={remote} asleep={asleep}: {samples:?}"
     );
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
         assert!(samples.iter().any(|sample| sample.stage == "login.http"));
         assert!(samples
@@ -483,7 +483,7 @@ async fn exercise_cold_peer_send() {
     assert_eq!(writes.lock().len(), 1);
     let samples = stack.samples();
     eprintln!("cold peer send stack: {samples:?}");
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
         assert!(samples
             .iter()

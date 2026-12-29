@@ -168,6 +168,20 @@ fn waiting_owner_work_preempts_an_unanswered_auth_recheck_and_its_late_reply() {
                 answered.unwrap().unwrap();
             }
             assert_eq!(*session.auth.lock(), RuntimeAuthState::SignedIn);
+            (record.send_id, peer)
+        });
+        await_owner_idle(&fixture, &tab);
+        assert_eq!(
+            svc.chat_send_ledger.status(&send_id).unwrap().state,
+            ChatSendState::Written
+        );
+        assert!(svc
+            .pending_delivery_payloads
+            .user_sends
+            .queued(&tab)
+            .unwrap()
+            .is_empty());
+        crate::async_runtime::block_on(async {
             subscriber::publish_events(
                 svc,
                 &session,
@@ -191,19 +205,14 @@ fn waiting_owner_work_preempts_an_unanswered_auth_recheck_and_its_late_reply() {
                 .lock()
                 .authentication_failure_turn
                 .is_none());
-            (record.send_id, peer)
         });
-        await_owner_idle(&fixture, &tab);
-        assert_eq!(
-            svc.chat_send_ledger.status(&send_id).unwrap().state,
-            ChatSendState::Written
-        );
-        assert!(svc
-            .pending_delivery_payloads
-            .user_sends
-            .queued(&tab)
-            .unwrap()
-            .is_empty());
+        let ended = svc.chat_send_ledger.status(&send_id).unwrap();
+        assert_eq!(ended.state, ChatSendState::Unknown);
+        assert!(ended
+            .error
+            .as_deref()
+            .is_some_and(|reason| reason
+                .starts_with(crate::service::chat_send_transaction::RPC_MAY_HAVE_READ)));
         assert!(matches!(
             Pin::new(&mut peer).poll_fill_buf(&mut Context::from_waker(Waker::noop())),
             Poll::Pending

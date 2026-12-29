@@ -925,7 +925,6 @@ async fn operate(
             error: None,
         });
     }
-    drop(_permit);
     let result = Box::pin(operate_native_local(svc, tab, request)).await;
     if let Err(reason) = result.as_ref() {
         let current = gate_is_current(svc, &key.0, &key.1, &gate);
