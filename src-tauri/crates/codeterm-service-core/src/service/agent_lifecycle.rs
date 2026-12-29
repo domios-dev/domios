@@ -90,6 +90,7 @@ pub fn new_restart_tracker() -> RestartTracker {
 pub enum AgentRestartError {
     BackgroundWork { items: Vec<String> },
     RuntimeProviderHandoffUnsupported,
+    RuntimeThreadIdentityMissing,
     NotFound(String),
     BadRequest(String),
     RateLimited { retry_after_secs: u64 },
@@ -107,6 +108,9 @@ impl std::fmt::Display for AgentRestartError {
             Self::RuntimeProviderHandoffUnsupported => {
                 formatter.write_str("this agent cannot restart with another provider")
             }
+            Self::RuntimeThreadIdentityMissing => formatter.write_str(
+                "Runtime thread identity missing; an explicit --fresh action is required",
+            ),
             Self::NotFound(reason) | Self::BadRequest(reason) | Self::Internal(reason) => {
                 formatter.write_str(reason)
             }
@@ -114,6 +118,19 @@ impl std::fmt::Display for AgentRestartError {
                 formatter,
                 "it restarted moments ago; try again in {retry_after_secs} seconds"
             ),
+        }
+    }
+}
+
+impl AgentRestartError {
+    pub fn command_error(&self) -> String {
+        match self {
+            Self::RuntimeThreadIdentityMissing => serde_json::json!({
+                "code": "restart_conversation_missing",
+                "message": self.to_string(),
+            })
+            .to_string(),
+            _ => self.to_string(),
         }
     }
 }

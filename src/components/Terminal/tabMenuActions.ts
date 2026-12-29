@@ -38,32 +38,23 @@ export async function performTabMenuAction(
 ): Promise<void> {
   switch (action.type) {
     case "rename":
-      handlers.rename?.();
-      return;
+      return handlers.rename?.();
     case "floatTab":
-      handlers.floatTab?.();
-      return;
+      return handlers.floatTab?.();
     case "dockRight":
-      handlers.dockRight?.();
-      return;
+      return handlers.dockRight?.();
     case "returnToFull":
-      handlers.returnToFull?.();
-      return;
+      return handlers.returnToFull?.();
     case "moveDocked":
-      handlers.moveDocked?.(action.direction);
-      return;
+      return handlers.moveDocked?.(action.direction);
     case "split":
-      handlers.split?.(action.edge);
-      return;
+      return handlers.split?.(action.edge);
     case "openDocuments":
-      handlers.openDocuments?.();
-      return;
+      return handlers.openDocuments?.();
     case "openChanges":
-      handlers.openChanges?.();
-      return;
+      return handlers.openChanges?.();
     case "close":
-      handlers.close?.();
-      return;
+      return handlers.close?.();
     case "makeOrchestrator":
       await openOnRefusal("teams", () => makeOrchestrator(tabId, handlers.sessionBindingNonce ?? undefined));
       return;
@@ -74,8 +65,7 @@ export async function performTabMenuAction(
       return switchTabModel(action.view, action.modelId);
     case "switchProvider":
       if (!handlers.switchProvider) throw new Error("Harness switching requires the handoff confirmation dialog.");
-      handlers.switchProvider(action.providerId);
-      return;
+      return handlers.switchProvider(action.providerId);
     case "replaceOrchestrator":
       return replaceOrchestrator(action.view, action.providerId);
     case "reconnect":

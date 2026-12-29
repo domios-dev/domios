@@ -619,6 +619,7 @@ pub(super) fn switch_attempt_error(code: &str, error: super::super::RestartAttem
 pub(super) fn switch_restart_error(code: &str, error: super::super::AgentRestartError) -> String {
     use super::super::AgentRestartError;
     match error {
+        error @ AgentRestartError::RuntimeThreadIdentityMissing => error.command_error(),
         AgentRestartError::BackgroundWork { items } => {
             format!("provider_switch_background_work: {}", items.join(", "))
         }

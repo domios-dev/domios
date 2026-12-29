@@ -1,7 +1,49 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { authoredCause, describeError, describeRuntimeConnectionError, isPendingRuntimeDeadline, type ErrorAction } from "./describeError";
+import { authoredCause, describeError, describeRuntimeConnectionError, isPendingRuntimeDeadline, isRestartConversationMissing, type ErrorAction } from "./describeError";
 import { reorderFailureToast } from "../store/multiplexer/reorderFailure";
+import { fullRestartError } from "../components/Terminal/useRestartTab";
+import { restartRecovery } from "../components/Terminal/recovery/restartRecovery";
+import { getLocale, getLocaleDictionary, setLocaleRuntime } from "../i18n";
+import ru from "../i18n/locales/ru.json";
+
+test("restart without a conversation chooses human text by code, including transported and native command errors", () => {
+  const diagnostic = "Runtime thread identity missing; an explicit --fresh action is required";
+  const code = "restart_conversation_missing";
+  const inputs = [
+    { code, message: "opaque diagnostic" },
+    { status: 400, body: JSON.stringify({ code, error: diagnostic }) },
+    new Error(`HTTP 400: ${JSON.stringify({ error: { code, message: diagnostic } })}`),
+    JSON.stringify({ code, message: diagnostic }),
+  ];
+  const previous = getLocale(), dictionary = getLocaleDictionary();
+  try {
+    for (const locale of ["en", "ru"] as const) {
+      setLocaleRuntime(locale, locale === "ru" ? ru : null);
+      const title = locale === "ru" ? "Пока нет разговора, который можно перезапустить." : "There is no conversation to restart yet.";
+      const cause = locale === "ru" ? "Войдите или начните новый сеанс." : "Sign in, or start a new session.";
+      for (const input of inputs) {
+        assert.equal(isRestartConversationMissing(input), true);
+        const view = describeError(input, { operation: "restarting this tab" });
+        assert.equal(view.title, title);
+        assert.equal(view.cause, cause);
+        assert.deepEqual(view.actions, ["sign-in", "start-new-conversation"]);
+        assert.deepEqual(describeRuntimeConnectionError(input), view);
+        const safe = fullRestartError(input);
+        const recovery = restartRecovery("Restart", { title: "ready", details: JSON.stringify({ code, error: diagnostic }) },
+          { error: safe, restarting: false, retryInSeconds: null, restart: async () => false },
+          { actionError: null, startingNewSession: false, onStartNewSession: async () => {} });
+        assert.equal(recovery.title, title);
+        assert.equal(recovery.detail, cause);
+        assert.equal(recovery.primary, undefined);
+        assert.equal(recovery.secondary?.label, locale === "ru" ? "Начать новый сеанс" : "Start new session");
+        assert.doesNotMatch([view.title, view.cause, view.raw, safe, recovery.details].join("\n"), /--fresh|Runtime thread identity|\/api\/|HTTP 400/);
+      }
+      assert.equal(isRestartConversationMissing(diagnostic), false);
+      assert.notEqual(describeError(diagnostic).title, title);
+    }
+  } finally { setLocaleRuntime(previous, dictionary); }
+});
 
 test("reorder failures retain their reason through transport and notification serialization", () => {
   const reason = "opaque-reorder-reason-27";

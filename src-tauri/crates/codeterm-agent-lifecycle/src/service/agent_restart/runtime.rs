@@ -169,10 +169,7 @@ impl RuntimeRestartExt for ServiceContext {
                 && matches!(&tab.backing, TabBacking::ChatBackend {session_id, ..} if session_id.is_empty())
         });
         if !fresh && !unbound_login && tab.agent_session_id.as_deref().is_none_or(str::is_empty) {
-            return Err(AgentRestartError::BadRequest(
-                "Runtime thread identity missing; an explicit --fresh action is required".into(),
-            )
-            .into());
+            return Err(AgentRestartError::RuntimeThreadIdentityMissing.into());
         }
         let snap = TabRestartSnapshot {
             tab_id: tab.id.clone(),

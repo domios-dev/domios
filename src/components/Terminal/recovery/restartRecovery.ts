@@ -1,4 +1,4 @@
-import { describeError } from "../../../lib/describeError";
+import { describeError, isRestartConversationMissing } from "../../../lib/describeError";
 import type { useRestartTab } from "../useRestartTab";
 import type { useStartNewSession } from "../useStartNewSession";
 import type { RecoveryNoticeProps } from "./RecoveryNotice";
@@ -29,16 +29,18 @@ function restartFailureSummary(verb: "Restart" | "Resume", failure: string, star
 export function restartRecovery(verb: "Restart" | "Resume", ready: { title: string; detail?: string | null; details?: string | null },
   restart: Restart, fresh: Fresh): Pick<RecoveryNoticeProps, "title" | "detail" | "details" | "primary" | "secondary" | "busy"> {
   const failure = fresh.actionError ?? restart.error;
+  const missingConversation = failure && isRestartConversationMissing(failure) ? describeError(failure) : null;
   const cooling = restart.retryInSeconds ?? null;
   const running = restart.restarting || cooling !== null;
   return {
     title: cooling !== null ? t("Retry in {seconds} s", { seconds: cooling }) : running ? verb === "Resume" ? t("Resuming the session…") : t("Restarting the agent…")
-      : fresh.actionError ? t("A new session didn't start") : restart.error ? (verb === "Resume" ? t("Resume didn't work") : t("Restart didn't work")) : ready.title,
+      : missingConversation ? missingConversation.title : fresh.actionError ? t("A new session didn't start") : restart.error ? (verb === "Resume" ? t("Resume didn't work") : t("Restart didn't work")) : ready.title,
     detail: cooling !== null ? t("The tab just restarted. Nothing was resent.")
       : failure && !running ? restartFailureSummary(verb, failure, Boolean(fresh.actionError)) : ready.detail,
-    details: [failure, ready.details].filter(Boolean).join("\n\n"),
+    details: [failure, ready.details].filter(Boolean)
+      .map(detail => isRestartConversationMissing(detail) ? describeError(detail).raw : detail).join("\n\n"),
     busy: running || fresh.startingNewSession,
-    primary: { label: failure ? t("Try again") : t(verb), ariaLabel: verb === "Restart" ? t("Restart the agent") : t("Resume this session"), loading: running, run: () => { void restart.restart(); } },
+    primary: missingConversation ? undefined : { label: failure ? t("Try again") : t(verb), ariaLabel: verb === "Restart" ? t("Restart the agent") : t("Resume this session"), loading: running, run: () => { void restart.restart(); } },
     secondary: freshSessionAction(fresh),
   };
 }
