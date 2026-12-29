@@ -6,6 +6,7 @@ type EnsureFuture<'a> = std::pin::Pin<
     Box<dyn std::future::Future<Output = Result<Arc<Session>, RuntimeFailure>> + Send + 'a>,
 >;
 
+#[inline(never)]
 fn ensure_scoped<'a>(
     svc: &'a ServiceContext,
     tab: &'a str,
@@ -15,6 +16,7 @@ fn ensure_scoped<'a>(
     acquisition: Option<Arc<ExpectedAcquisition>>,
     mode: EnsureMode,
 ) -> EnsureFuture<'a> {
+    super::stack_budget::record(tab, "ensure.scoped.construct");
     Box::pin(super::ensure_scoped_inner(
         svc,
         tab,
@@ -254,7 +256,27 @@ pub(crate) async fn ensure_expected_observed(
     }
 }
 
-async fn ensure_account(
+#[inline(never)]
+fn ensure_account<'a>(
+    svc: &'a ServiceContext,
+    tab: &'a str,
+    fork: Option<(String, String)>,
+    expected_nonce: Option<String>,
+    acquisition: Option<Arc<ExpectedAcquisition>>,
+    mode: EnsureMode,
+) -> EnsureFuture<'a> {
+    super::stack_budget::record(tab, "ensure.account.construct");
+    Box::pin(ensure_account_inner(
+        svc,
+        tab,
+        fork,
+        expected_nonce,
+        acquisition,
+        mode,
+    ))
+}
+
+async fn ensure_account_inner(
     svc: &ServiceContext,
     tab: &str,
     fork: Option<(String, String)>,

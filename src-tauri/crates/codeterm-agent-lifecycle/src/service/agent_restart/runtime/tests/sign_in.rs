@@ -335,6 +335,8 @@ fn explicit_restart_rechecks_a_fenced_unbound_login_child_before_starting_anothe
       },runtimeReduce(){return {state:null,events:[]};}
     };"#;
     let fixture = RuntimeFixture::prepared(LOGIN, true);
+    let stack = agent_runtime::engine::stack_budget::Observation::install(&fixture.tab);
+    agent_runtime::engine::stack_budget::record(&fixture.tab, "restart.fixture.enter");
     {
         let mut mux = fixture.service.mux.write();
         let tab = mux.get_tab_mut(&fixture.tab).unwrap();
@@ -413,4 +415,19 @@ fn explicit_restart_rechecks_a_fenced_unbound_login_child_before_starting_anothe
         .requests()
         .iter()
         .any(|request| request["method"] == "submitTurn"));
+    let samples = stack.samples();
+    eprintln!("fenced sign-in Restart stack: {samples:?}");
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        assert!(
+            samples
+                .iter()
+                .any(|sample| sample.stage == "ensure.recovery"),
+            "{samples:?}"
+        );
+        assert!(
+            samples.iter().all(|sample| sample.used < 1024 * 1024),
+            "{samples:?}"
+        );
+    }
 }

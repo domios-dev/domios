@@ -540,7 +540,7 @@ fn check_expected_nonce(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn start_locked(
+async fn start_locked_inner(
     svc: &ServiceContext,
     tab: &str,
     provider: &str,
