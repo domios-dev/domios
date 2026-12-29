@@ -13,9 +13,20 @@ mod restricted_runtime_errors {
     fn claude_bundle_vm() -> PluginVm {
         PluginVm::from_source_with(
             "claude",
-            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../plugins/provider-claude/plugin.js")).into(),
-            Some(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../plugins/provider-claude/plugin.json")).into()),
-        ).unwrap()
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../plugins/provider-claude/plugin.js"
+            ))
+            .into(),
+            Some(
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../plugins/provider-claude/plugin.json"
+                ))
+                .into(),
+            ),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -47,16 +58,24 @@ mod restricted_runtime_errors {
         for model in ["claude-opus-5-6", "unlisted-model"] {
             for method in ["turn/completed", "error"] {
                 let vm = claude_bundle_vm();
-                let reduction = call_runtime_hook::<Value>(&vm, "runtimeReduce", &[
-                    json!({"tabId":"tab","threadId":"thread","settings":{"model":model}}),
-                    Value::Null,
-                    json!([{"kind":"notification","method":method,"params":{
+                let reduction = call_runtime_hook::<Value>(
+                    &vm,
+                    "runtimeReduce",
+                    &[
+                        json!({"tabId":"tab","threadId":"thread","settings":{"model":model}}),
+                        Value::Null,
+                        json!([{"kind":"notification","method":method,"params":{
                         "threadId":"thread","turnId":"turn","status":"failed",
                         "error":"opaque refusal","message":"opaque refusal"}}]),
-                ], Instant::now() + Duration::from_secs(60)).unwrap();
+                    ],
+                    Instant::now() + Duration::from_secs(60),
+                )
+                .unwrap();
                 let events = reduction["events"].as_array().unwrap();
                 assert!(events.iter().any(|event| event["kind"] == "chatItem"
-                    && event["item"]["content"].as_str().is_some_and(|text| text.starts_with("opaque refusal"))));
+                    && event["item"]["content"]
+                        .as_str()
+                        .is_some_and(|text| text.starts_with("opaque refusal"))));
             }
         }
     }

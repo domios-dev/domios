@@ -10,6 +10,7 @@ interface DurableEcho {
 }
 
 interface DurableSystemSend {
+  placement?: ChatSend["placement"];
   body: BodyRef;
   sent_at_ms: number;
   segments?: NonNullable<ChatSendStatus["system_send"]>["segments"];
@@ -534,6 +535,7 @@ function encodeStatus(status: ChatSendStatus, body: (value: string) => BodyRef):
     ...(systemSend !== undefined ? { system_send: {
       body: body(systemSend.content),
       sent_at_ms: systemSend.sent_at_ms,
+      ...(systemSend.placement ? { placement: systemSend.placement } : {}),
       ...(systemSend.segments?.length ? { segments: systemSend.segments } : {}),
       ...(systemSend.segments_version !== undefined ? { segments_version: systemSend.segments_version } : {}),
     } } : {}),
@@ -548,6 +550,7 @@ function decodeStatus(tabId: string, record: ChatSendDurableRecord, status: Dura
     ...(systemSend !== undefined ? { system_send: {
       content: readRequiredBody(record, systemSend.body),
       sent_at_ms: systemSend.sent_at_ms,
+      ...(systemSend.placement ? { placement: systemSend.placement } : {}),
       ...(systemSend.segments?.length ? { segments: systemSend.segments } : {}),
       ...(systemSend.segments_version !== undefined ? { segments_version: systemSend.segments_version } : {}),
     } } : {}),

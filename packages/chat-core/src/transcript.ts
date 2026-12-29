@@ -399,8 +399,8 @@ function placeLiveRows(
       const byPlace = slotAfter(place);
       following = loaded ?? copy ?? Math.min(following, byPlace);
       if (loaded !== undefined) continue;
-      const flowSlot = flowPlacement(row);
-      if (copy === undefined && place == null && flowSlot !== undefined) {
+      const flowSlot = flowPlacement(row, byPlace);
+      if (copy === undefined && flowSlot !== undefined) {
         target.set(row.id, flowSlot);
         continue;
       }
