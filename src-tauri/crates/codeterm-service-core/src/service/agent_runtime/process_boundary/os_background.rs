@@ -679,7 +679,7 @@ impl ExitWaitCancel {
         }
     }
 
-    fn raw_handle(&self) -> windows_sys::Win32::Foundation::HANDLE {
+    pub(super) fn raw_handle(&self) -> windows_sys::Win32::Foundation::HANDLE {
         self.handle as windows_sys::Win32::Foundation::HANDLE
     }
 }

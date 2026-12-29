@@ -57,7 +57,11 @@ pub(super) fn refused(svc: &ServiceContext, tab: &str, start: &str, reason: &str
         };
         entry.fact = Some(
             json!({"startId":start,"reason":"We couldn't sign you in. Start again.",
-            "kind":(reason == "The previous sign-in is still closing. Try again.").then_some("closing"),
+            "kind":match reason {
+                "The previous sign-in is still closing. Try again." => Some("closing"),
+                "The previous agent still has a process running. Restart this tab, then sign in again." => Some("cleanup"),
+                _ => None,
+            },
             "error":reason.chars().take(2048).collect::<String>()}),
         );
     }

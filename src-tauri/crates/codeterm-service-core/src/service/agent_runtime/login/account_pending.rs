@@ -544,7 +544,7 @@ async fn retire(svc: &ServiceContext, session: &Arc<Session>) -> Result<(), Stri
             let retiring = session.clone();
             crate::async_runtime::spawn(async move {
                 engine::publish(&owner, &tab, &retiring);
-                let result = engine::stop_owned_login(&owner, &tab, retiring.clone())
+                let result = engine::stop_owned_login(&owner, &tab, retiring.clone(), &completion)
                     .await
                     .and_then(|()| {
                         super::super::authority::restore_login_restart(&owner, &expected)
@@ -779,7 +779,7 @@ async fn operate(
         Some(session) if !session.gate.is_closed() => session,
         _ => {
             super::view::admit_start(svc, tab, &key.0, &key.1, &mut request)?;
-            let result = engine::ensure(svc, tab).await;
+            let result = engine::ensure_for_login(svc, tab).await;
             match engine::for_tab(tab) {
                 Some(session) if !session.gate.is_closed() => session,
                 _ => {

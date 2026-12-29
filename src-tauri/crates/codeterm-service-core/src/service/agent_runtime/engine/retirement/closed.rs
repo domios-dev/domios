@@ -17,11 +17,19 @@ pub(super) fn retire(
     let (finished, completion) = tokio::sync::watch::channel(None);
     owners.insert(key, completion.clone());
     crate::async_runtime::spawn(async move {
-        let retained = session.clone();
-        let result = cleanup(svc, tab, session, process).await;
+        let result = loop {
+            match cleanup(svc.clone(), tab.clone(), session.clone(), process.clone()).await {
+                Ok(()) => break Ok(()),
+                Err(reason) => {
+                    finished.send_replace(Some(Err(reason.clone())));
+                    if process.wait_owned_cleanup_change().await.is_err() {
+                        break Err(reason);
+                    }
+                }
+            }
+        };
         finished.send_replace(Some(result));
         OWNERS.lock().remove(&key);
-        drop(retained);
     });
     completion
 }
@@ -31,16 +39,21 @@ pub(in crate::service::agent_runtime::engine) async fn finish_login_retirement(
     tab: &str,
     session: Arc<Session>,
     process: Arc<Process>,
+    progress: &tokio::sync::watch::Sender<Option<Result<(), String>>>,
 ) -> Result<(), String> {
     let mut completion = retire(svc.clone(), tab.into(), session, process);
     loop {
         if let Some(result) = completion.borrow_and_update().clone() {
-            return result;
+            if result.is_ok() {
+                return result;
+            }
+            progress.send_replace(Some(result));
         }
-        completion
-            .changed()
-            .await
-            .map_err(|_| "The previous sign-in exit is unconfirmed. Try again.".to_owned())?;
+        if completion.changed().await.is_err() {
+            return completion.borrow().clone().unwrap_or_else(|| {
+                Err("The previous sign-in exit is unconfirmed. Try again.".into())
+            });
+        }
     }
 }
 
@@ -57,7 +70,18 @@ async fn cleanup(
             .await
             .map_err(|_| "The previous sign-in exit is unconfirmed. Try again.".to_owned())?;
     }
-    let _ = process.recheck_owned_cleanup().await;
+    process.recheck_owned_cleanup().await.map_err(|reason| {
+        let sessions = SESSIONS.lock();
+        if sessions
+            .get(&tab)
+            .is_some_and(|current| Arc::ptr_eq(current, &session))
+        {
+            authority::revoke(&tab);
+        }
+        log::debug!("[agent-runtime] retained cleanup incomplete tab={tab}: {reason}");
+        "The previous agent still has a process running. Restart this tab, then sign in again."
+            .to_owned()
+    })?;
     let still_mounted = SESSIONS
         .lock()
         .get(&tab)

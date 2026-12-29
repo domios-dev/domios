@@ -13,7 +13,7 @@ export type CodeSubmissionUiState = {
 };
 
 export type RuntimeLoginReply = {
-  failure?: {loginId?:string|null;startId?:string|null;reason:string;error?:string;kind?:"closing"|"expired"|null}|null;
+  failure?: {loginId?:string|null;startId?:string|null;reason:string;error?:string;kind?:"closing"|"cleanup"|"expired"|null}|null;
   startId?: string | null;
   endedStartId?: string;
   login?: AgentRuntimeState["login"];

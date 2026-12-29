@@ -19,6 +19,8 @@ mod background;
 #[cfg(any(windows, test))]
 mod orphans;
 mod os_background;
+#[cfg(windows)]
+mod owned_exit;
 #[cfg(any(windows, test))]
 mod parent_cache;
 #[cfg(any(windows, test))]
@@ -228,6 +230,27 @@ impl Boundary {
     pub(super) fn recheck_owned_cleanup(&self) -> Result<(), RuntimeFailure> {
         self.settle_orphans(&mut self.retained_orphans.lock())
             .map(|_| ())
+    }
+
+    #[cfg(windows)]
+    pub(super) fn wait_owned_cleanup_change(
+        &self,
+        cancel: std::sync::Arc<ExitWaitCancel>,
+    ) -> Result<(), RuntimeFailure> {
+        let retained: Vec<_> = self.retained_orphans.lock().values().cloned().collect();
+        let mut live = Vec::new();
+        for member in retained {
+            if !member
+                .exited()
+                .map_err(RuntimeFailure::OwnedCleanupPending)?
+            {
+                live.push(member);
+            }
+        }
+        if live.is_empty() {
+            return Ok(());
+        }
+        owned_exit::wait(live, cancel).map_err(RuntimeFailure::OwnedCleanupPending)
     }
 
     #[cfg(windows)]

@@ -23,6 +23,8 @@ use std::{
 };
 
 mod account_check;
+mod login_start;
+pub(super) use login_start::ensure_for_login;
 #[cfg(any(test, feature = "test-support"))]
 pub use recovery::ensure_locked;
 mod accounts;
@@ -232,6 +234,7 @@ pub(super) async fn stop_owned_login(
     svc: &ServiceContext,
     tab: &str,
     session: Arc<Session>,
+    progress: &tokio::sync::watch::Sender<Option<Result<(), String>>>,
 ) -> Result<(), String> {
     let process = session.process.lock().clone();
     #[cfg(test)]
@@ -244,7 +247,7 @@ pub(super) async fn stop_owned_login(
     let result = retirement::stop_login_by(svc, tab, session.clone(), deadline).await;
     if result.is_err() {
         if let Some(process) = process {
-            return retirement::finish_login_retirement(svc, tab, session, process).await;
+            return retirement::finish_login_retirement(svc, tab, session, process, progress).await;
         }
         if for_tab(tab).is_none() {
             return Ok(());
@@ -870,6 +873,9 @@ async fn start_locked(
         crate::startup::boot_timing::mark(tab, None, "runtime_initialized");
         let initialized_ms = started.elapsed().as_millis();
         super::login::account::settle_lost(&mut session.login.lock());
+        if login_start::initializing(tab) {
+            return Err(RuntimeFailure::SignInRequired);
+        }
         if matches!(*session.auth.lock(), RuntimeAuthState::SignedOut) {
             let thread_id = session.context.lock().thread_id.clone();
             run(

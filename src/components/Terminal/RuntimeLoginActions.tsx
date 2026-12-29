@@ -303,6 +303,7 @@ function RuntimeLoginContext({ tabId, state: incoming, isActive = true, onCheck,
   const codeSupported = Boolean(login?.codeInput || state.loginCodeInput);
   const description = expired || loginFailure?.kind === "expired" ? t("This sign-in expired. Start again.")
     : failed && loginFailure?.kind === "closing" ? t("The previous sign-in is still closing. Try again.")
+    : failed && loginFailure?.kind === "cleanup" ? t("The previous agent still has a process running. Restart this tab, then sign in again.")
     : failed ? t("We couldn't sign you in. Start again.")
     : uncertainReason ? t("Still waiting for confirmation. Wait or start again.")
     : checking ? t("Checking your code. This may take a moment.")

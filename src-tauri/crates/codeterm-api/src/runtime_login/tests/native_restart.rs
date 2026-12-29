@@ -24,7 +24,11 @@ const PROVIDER: &str = r#"module.exports = {
   runtimeReduce() {return {state:null,events:[]};}
 };"#;
 
-fn serve(peer: tokio::io::DuplexStream, calls: Arc<AtomicUsize>) -> tokio::task::JoinHandle<()> {
+fn serve(
+    peer: tokio::io::DuplexStream,
+    calls: Arc<AtomicUsize>,
+    wire: Arc<parking_lot::Mutex<Vec<String>>>,
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut peer = BufReader::new(peer);
         loop {
@@ -34,6 +38,10 @@ fn serve(peer: tokio::io::DuplexStream, calls: Arc<AtomicUsize>) -> tokio::task:
                 Ok(_) => {}
             }
             let request: Value = serde_json::from_str(&line).unwrap();
+            wire.lock().push(format!(
+                "{}:{}",
+                request["method"], request["params"]["action"]
+            ));
             if request["params"]["action"] == "login"
                 && request["params"]["value"]["action"] == "start"
             {
@@ -73,8 +81,15 @@ async fn reloaded_unbound_native_signin_replacement_survives_slow_exit_locally_a
 }
 
 async fn exercise(remote: bool, slow: bool, declared: bool) {
+    let source = if declared {
+        PROVIDER
+            .replace("events:[{kind:'auth',state:'signedOut'},", "events:[")
+            .replace("events:[{kind:'auth',state:'signedOut'}]", "events:[]")
+    } else {
+        PROVIDER.to_owned()
+    };
     let (fixture, tab, _original_peer, _cleanup) =
-        engine::test_support::runtime_fixture_for_login(PROVIDER, false);
+        engine::test_support::runtime_fixture_for_login(&source, false);
     let original = engine::for_tab(&tab).unwrap();
     *original.auth.lock() = codeterm_plugin::agent_runtime::RuntimeAuthState::SignedOut;
     original.context.lock().thread_id = None;
@@ -97,12 +112,20 @@ async fn exercise(remote: bool, slow: bool, declared: bool) {
     let process = Arc::new(process);
     *original.process.lock() = Some(process.clone());
     let calls = Arc::new(AtomicUsize::new(0));
-    let servers = Arc::new(parking_lot::Mutex::new(vec![serve(peer, calls.clone())]));
+    let wire = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let servers = Arc::new(parking_lot::Mutex::new(vec![serve(
+        peer,
+        calls.clone(),
+        wire.clone(),
+    )]));
     let restarted = servers.clone();
     let observed = calls.clone();
+    let captured = wire.clone();
     let _ports = test_ports::register(&tab, move || {
         let (process, peer) = test_ports::connected();
-        restarted.lock().push(serve(peer, observed.clone()));
+        restarted
+            .lock()
+            .push(serve(peer, observed.clone(), captured.clone()));
         process
     });
     let mut state = crate::test_support::app_state(&fixture);
@@ -183,6 +206,13 @@ async fn exercise(remote: bool, slow: bool, declared: bool) {
     assert_eq!(reloaded["login"]["loginId"], pending["login"]["loginId"]);
     assert_eq!(reloaded["startId"], first);
     assert_eq!(reloaded["loginBinding"], pending["loginBinding"]);
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .restored_from_snapshot = true;
     let second = uuid::Uuid::new_v4().to_string();
     let replacing = tokio::spawn(request(Some(start_fields(
         json!({"action":"replace","ownerConfirmed":true,"startId":second,
@@ -212,7 +242,21 @@ async fn exercise(remote: bool, slow: bool, declared: bool) {
         awaited_exit,
         "retirement must not abandon its replacement before the process exits"
     );
-    assert_eq!(status, StatusCode::OK, "{replaced}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{replaced}; wire={:?}; runtime={:?}",
+        wire.lock(),
+        engine::for_tab(&tab).map(|session| (
+            engine::snapshot(&session),
+            session.gate.is_closed(),
+            session
+                .process
+                .lock()
+                .as_ref()
+                .map(|process| process.ended.borrow().clone())
+        ))
+    );
     assert_eq!(replaced["startId"], second);
     assert_ne!(replaced["login"]["loginId"], pending["login"]["loginId"]);
     assert_eq!(calls.load(Ordering::SeqCst), 2);
