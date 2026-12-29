@@ -1118,14 +1118,21 @@ pub async fn agent_runtime_retry(
     AxumState(state): AxumState<AppState>,
     _headers: HeaderMap,
     Path(tab_id): Path<String>,
+    fence: crate::runtime_login::tasks::RuntimeTaskFence,
 ) -> Result<
     Json<codeterm_service_core::service::agent_runtime::model::RuntimeSnapshot>,
     (StatusCode, String),
 > {
-    codeterm_service_core::service::agent_runtime::retry(&state.svc, &tab_id)
-        .await
-        .map(Json)
-        .map_err(|reason| (StatusCode::CONFLICT, reason))
+    let owner = state.svc.clone();
+    crate::runtime_login::tasks::run(&state.svc, false, fence, async move {
+        codeterm_service_core::service::agent_runtime::engine::stack_budget::record(
+            &tab_id,
+            "retry.task",
+        );
+        codeterm_service_core::service::agent_runtime::retry(&owner, &tab_id).await
+    })
+    .await
+    .map(Json)
 }
 
 #[derive(serde::Deserialize)]
