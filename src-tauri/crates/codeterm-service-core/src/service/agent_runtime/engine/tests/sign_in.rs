@@ -252,11 +252,15 @@ fn exercise_login(method: RuntimeLoginMethod, fresh: bool, outcome: Option<&str>
             }
         }
         signed_in.store(true, Ordering::Release);
-        let mut changes = session.control_changes.subscribe();
-        login::operate(&fixture.service, &id, start())
+        let started = login::operate(&fixture.service, &id, start())
             .await
             .unwrap();
+        session = for_tab(&id).expect("the current sign-in owns a live runtime");
+        epoch = session.context.lock().epoch;
+        let mut changes = session.control_changes.subscribe();
         if method != RuntimeLoginMethod::ApiKey {
+            assert_eq!(started["login"]["status"], "pending");
+            assert_eq!(started["loginBinding"]["epoch"], epoch);
             let mut completion = session.login.lock().login.clone().unwrap();
             completion.status = RuntimeLoginStatus::Completed;
             login::apply(&fixture.service, &session, epoch, completion);
