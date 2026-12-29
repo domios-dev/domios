@@ -421,10 +421,13 @@ export function deliveryProjectionSends(
     .map((send) => {
       const frame = send.status?.system_send ? parseDomiosMessage(send.content) : null;
       const state = deliveryState(send);
+      const placement = send.status?.system_send?.placement ?? send.placement;
+      const matchedRow = send.status?.matched_row ?? send.matchedRow;
       return {
         ...send,
+        matchedRow: placement && matchedRow?.source.source_session_id !== placement.sourceSessionId ? undefined : matchedRow,
         hostSendId: send.status?.send_id,
-        placement: send.status?.system_send?.placement ?? send.placement,
+        placement,
         routed: send.status?.system_send != null,
         hostTimed: send.status?.system_send?.sent_at_ms != null,
         segments: send.status?.system_send?.segments?.length ? send.status.system_send.segments

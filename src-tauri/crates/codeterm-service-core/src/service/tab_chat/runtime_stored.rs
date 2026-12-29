@@ -21,6 +21,8 @@ pub(crate) mod compact_origin;
 pub(crate) mod handoff_origin;
 pub(super) mod history_window;
 mod projection;
+#[cfg(test)]
+mod relay_projection_tests;
 mod tail_scan;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
