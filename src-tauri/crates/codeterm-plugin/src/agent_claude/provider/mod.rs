@@ -822,10 +822,13 @@ impl AgentProvider for ClaudeProvider {
     }
 
     fn model_catalogue_capability(&self) -> crate::provider::ModelCatalogueCapability {
-        crate::provider::ModelCatalogueCapability {
-            harness_default: true,
-            ..crate::provider::ModelCatalogueCapability::authoritative()
-        }
+        static CAPABILITY: std::sync::OnceLock<crate::provider::ModelCatalogueCapability> =
+            std::sync::OnceLock::new();
+        CAPABILITY.get_or_init(|| {
+            serde_json::from_str::<crate::js_runtime::PluginManifest>(MANIFEST_JSON)
+                .expect("bundled provider manifest parses")
+                .model_catalogue
+        }).clone()
     }
 
     fn default_model(&self) -> Option<String> {

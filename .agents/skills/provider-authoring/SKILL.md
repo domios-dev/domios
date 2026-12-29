@@ -365,6 +365,8 @@ install prerequisites; conditional installers can use an available alternative.
 
 ## Catalogue inputs
 
+`modelCatalogue.identityFamilies` optionally declares `{alias, idPrefix, displayName, undatedAcceptsDated?}`. A declared numeric version ID remains usable when missing from the current catalogue; the CLI owns its refusal. A saved versioned display name resolves to its known exact ID, otherwise to that family's alias. `undatedAcceptsDated` permits an undated pin to confirm its dated release, never the reverse or a different version/date/context suffix. This is data-only identity matching and grants no filesystem, network or process authority; native and JS declarations must share parity fixtures.
+
 Declare model configuration paths in `modelCatalogue.configFiles` and environment-selected paths in `modelCatalogue.configFileEnvironments` as `{variable, subdir?}`. These are metadata-only watcher/fingerprint inputs; they grant no file reads. Declare native account files through `credentials.file` and its existing `fileEnvironment` selector. A discovery receives an opaque input fingerprint covering the CLI, declared files and invalidation generation. Cache by that complete fingerprint, reject late results from a previous input, and return null on failure rather than presenting the previous snapshot as a fresh result.
 
 Keep authoritative identity discovery complete within the existing exec capture bound. Optional verbose metadata can decorate identities; a partial identity list cannot become authoritative. Derive the model set from the provider's effective configuration/discovery, without a second manually maintained list.

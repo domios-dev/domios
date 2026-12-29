@@ -9215,9 +9215,16 @@
     {
       "file": "src-tauri/crates/codeterm-service-core/src/service/spawn_tests/model_catalogue.rs",
       "token": "claude-opus-5",
-      "count": 4,
+      "count": 5,
       "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
       "removalSlice": "Remaining provider boundary extraction"
+    },
+    {
+      "file": "src-tauri/crates/codeterm-service-core/src/service/spawn_tests/model_catalogue.rs",
+      "token": "claude-fable-5-1",
+      "count": 1,
+      "justification": "Restored saved exact-ID regression fixture; unchanged original baseline count.",
+      "removalSlice": "Provider-owned identity fixture extraction"
     },
     {
       "file": "src-tauri/crates/codeterm-service-core/src/service/spawn_tests/model_catalogue.rs",
@@ -10507,6 +10514,10 @@
     {
       "file": "src-tauri/crates/codeterm-service-core/src/service/spawn_model_catalogue/tests.rs",
       "reason": "Test-only Claude alias regression fixtures for the generic catalogue lookup and comparison contract."
+    },
+    {
+      "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/claude/catalog.rs",
+      "reason": "Provider-owned native and JavaScript parity fixtures for saved model identities and dated release declarations."
     }
   ]
 }

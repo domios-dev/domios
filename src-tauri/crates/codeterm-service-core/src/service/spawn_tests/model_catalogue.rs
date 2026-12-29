@@ -408,11 +408,23 @@ fn validate_agent_model_accepts_claude_alias() {
     let registry = crate::agent::registry::AgentRegistry::new();
     registry.register_provider(Box::new(crate::plugin::agent_claude::ClaudeProvider::new()));
 
-    for alias in ["opus", "opus[1m]"] {
+    let provider_id = registry.provider_ids().into_iter().next().unwrap();
+    for alias in ["opus", "claude-opus-5", "claude-fable-5-1", "opus[1m]"] {
         assert!(
             validate_agent_model(&registry, "claude", Some(alias)).is_ok(),
             "{alias}"
         );
+        for resumed in [None, Some("saved-choice-session")] {
+            let result = resolve_fresh_agent_model_with_notice(
+                &crate::config::schema::AppConfig::default(),
+                &registry,
+                &provider_id,
+                Some(alias.into()),
+                resumed,
+            );
+            assert_eq!(result.model.as_deref(), Some(alias));
+            assert!(result.fallback_notice.is_none());
+        }
     }
     assert_eq!(
         resolve_fresh_agent_model_with_notice(
@@ -450,7 +462,7 @@ fn pinned_models_survive_selection_fresh_and_resumed_launch_with_an_alias_presen
         .unwrap();
         assert_eq!(selected.model.as_deref(), Some(requested));
         let args = registry
-            .with_provider(provider_id, |provider| provider.model_launch_args_for(requested))
+            .with_provider(provider_id, |provider| provider.model_launch_args(requested))
             .unwrap();
         assert_eq!(args, vec!["--model".to_string(), requested.to_string()]);
         for resumed in [None, Some("existing-session")] {

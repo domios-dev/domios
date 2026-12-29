@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "tests/saved.rs"]
+mod saved;
+
 fn catalogue() -> Vec<ModelInfo> {
     [
         ("opus", "Opus (CLI alias)"),

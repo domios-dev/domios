@@ -280,7 +280,13 @@
   "defaultModel": "sonnet",
   "modelCatalogue": {
     "authority": "authoritative",
-    "harnessDefault": true
+    "harnessDefault": true,
+    "identityFamilies": [
+      { "alias": "opus", "idPrefix": "claude-opus-", "displayName": "Opus", "undatedAcceptsDated": true },
+      { "alias": "sonnet", "idPrefix": "claude-sonnet-", "displayName": "Sonnet", "undatedAcceptsDated": true },
+      { "alias": "haiku", "idPrefix": "claude-haiku-", "displayName": "Haiku", "undatedAcceptsDated": true },
+      { "alias": "fable", "idPrefix": "claude-fable-", "displayName": "Fable", "undatedAcceptsDated": true }
+    ]
   },
   "reasoningEfforts": [
     {

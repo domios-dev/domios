@@ -19,6 +19,21 @@ fn manifest_expectation() -> (Vec<ModelInfo>, Option<String>) {
 }
 
 #[test]
+fn saved_model_and_dated_release_declarations_have_native_js_parity() {
+    assert!(require_plugins().is_some(), "bundled plugin is required");
+    let (native, js) = pair();
+    let native = native.model_catalogue_capability();
+    let js = js.model_catalogue_capability();
+    assert_eq!(native, js);
+    let families = native.identity_families.as_ref().unwrap();
+    assert_eq!(families.len(), 4);
+    let family = families.iter().find(|family| family.alias == "opus").unwrap();
+    assert_eq!(family.saved_model("claude-opus-5", &[]).as_deref(), Some("claude-opus-5"));
+    assert!(family.observed_matches("claude-opus-5-6", "claude-opus-5-6-20261221"));
+    assert!(!family.observed_matches("claude-opus-5-6-20261221", "claude-opus-5-6"));
+}
+
+#[test]
 fn claude_manifest_catalog_is_identical_for_native_and_js_without_credentials() {
     if require_plugins().is_none() {
         return;
@@ -265,6 +280,10 @@ fn claude_manifest_aliases_remain_versionless_at_execution() {
     assert_eq!(
         ids,
         [
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
+            "claude-haiku-5-5",
+            "claude-fable-5-2",
             "opus",
             "sonnet",
             "haiku",

@@ -158,7 +158,12 @@ pub fn catalogue_models_match(
     let Some(catalogue) = launch_catalogue(registry, provider_id) else {
         return false;
     };
-    catalogue_model_names_match(left, right, &catalogue)
+    let capability = model_catalogue_capability(registry, provider_id);
+    let requested = capability.identity_families.iter().flatten()
+        .find_map(|family| family.saved_model(left, &catalogue))
+        .unwrap_or_else(|| left.into());
+    capability.identity_families.iter().flatten().any(|family| family.observed_matches(&requested, right))
+        || catalogue_model_names_match(&requested, right, &catalogue)
 }
 
 fn catalogue_model_names_match(requested: &str, actual: &str, catalogue: &[ModelInfo]) -> bool {
@@ -370,7 +375,10 @@ fn provider_lists_model(registry: &AgentRegistry, provider_id: &str, model_id: &
 fn provider_declares_model(registry: &AgentRegistry, provider_id: &str, model_id: &str) -> bool {
     registry
         .with_provider(provider_id, |provider| {
-            provider.available_models().iter().any(|model| {
+            let models = provider.available_models();
+            provider.model_catalogue_capability().identity_families.iter().flatten()
+                .any(|family| family.saved_model(model_id, &models).is_some())
+            || models.iter().any(|model| {
                 model.available != Some(false) && model.id.eq_ignore_ascii_case(model_id)
             })
         })
@@ -422,6 +430,11 @@ fn validate_provider_model(
         return Ok(());
     };
     if find_catalogue_model(&requested, &models).is_some() {
+        return Ok(());
+    }
+    let listed = models.iter().any(|model| model.id.eq_ignore_ascii_case(&requested));
+    if !listed && capability.identity_families.iter().flatten()
+        .any(|family| family.saved_model(&requested, &models).is_some()) {
         return Ok(());
     }
     Err(InvalidModelError {
@@ -494,4 +507,5 @@ fn edit_distance(left: &str, right: &str) -> usize {
 }
 
 #[cfg(test)]
+#[path = "spawn_model_catalogue/tests.rs"]
 mod tests;

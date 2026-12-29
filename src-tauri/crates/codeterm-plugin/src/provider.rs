@@ -229,6 +229,7 @@ pub enum PathOpenKind {
 mod agent_provider;
 mod availability;
 mod capabilities;
+mod model_identity;
 pub(crate) mod descriptor;
 mod execution_sandbox;
 mod launch_permissions;
@@ -244,6 +245,7 @@ mod worker_lane_setting;
 pub use agent_provider::*;
 pub use availability::*;
 pub use capabilities::*;
+pub use model_identity::ModelIdentityFamily;
 pub use execution_sandbox::*;
 pub use launch_permissions::*;
 pub use launch_session::*;

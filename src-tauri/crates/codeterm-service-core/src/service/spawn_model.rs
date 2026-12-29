@@ -253,6 +253,12 @@ pub fn resolve_fresh_agent_model_with_notice(
             warning: None,
         };
     }
+    let capability = model_catalogue_capability(registry, provider_id);
+    let requested = requested.or_else(|| {
+        capability.identity_families.as_ref().is_some_and(|families| !families.is_empty())
+            .then(|| configured_default_model(config, provider_id))
+            .flatten()
+    });
     if let Some(requested_model) = requested
         .as_deref()
         .map(|model| normalize_requested_model(provider_id, model))
@@ -271,6 +277,21 @@ pub fn resolve_fresh_agent_model_with_notice(
                 fallback_notice: None,
                 restore_notification: None,
                 warning,
+            };
+        }
+    }
+    if let Some(saved) = requested.as_deref() {
+        let normalized = normalize_requested_model(provider_id, saved);
+        let catalogue = catalogue_models_for_resolution(provider_id, &capability).unwrap_or_default();
+        if let Some(model) = capability.identity_families.iter().flatten()
+            .find_map(|family| family.saved_model(&normalized, &catalogue)) {
+            return FreshAgentModelResolution {
+                model: Some(model.clone()),
+                provider_resolved_model: Some(model),
+                requested_model: Some(normalized),
+                fallback_notice: None,
+                restore_notification: None,
+                warning: None,
             };
         }
     }
