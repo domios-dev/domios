@@ -1029,8 +1029,10 @@ for (const state of ["failed", "submit_unconfirmed"] as const) test(`${state} im
       state, error: state === "submit_unconfirmed" ? "agent_may_have_read: opaque" : null, sequence: 1, ledger_id: "ledger", retained_from: 1 }));
     const bubbles = host.querySelectorAll('[data-testid="chat-message"][data-message-role="user"]');
     assert(bubbles.length === 1, "same identity stays one bubble after failure");
-    assert(deliveryMarker(bubbles[0])?.getAttribute("data-state") === (state === "failed" ? "failed" : "uncertain"),
-      "publishing a host row never substitutes delivered for the ledger's failed or uncertain verdict");
+    const marker = deliveryMarker(bubbles[0]);
+    const markerState = marker?.querySelector("svg[data-state]")?.getAttribute("data-state") ?? null;
+    assert(markerState === (state === "failed" ? "failed" : "uncertain"),
+      `publishing a host row never substitutes delivered for the ledger's failed or uncertain verdict (marker=${JSON.stringify(markerState)}, button=${JSON.stringify(marker?.getAttribute("data-state") ?? null)}, label=${JSON.stringify(marker?.getAttribute("aria-label") ?? null)})`);
     await openDeliveryActions(bubbles[0]);
     const controls = [...document.querySelectorAll('[role="menu"][aria-label="Message actions"] button')].map(button => button.textContent);
     if (state === "failed") assert(controls.includes("Retry") && controls.includes("Remove"), "failure offers both visible exits");
