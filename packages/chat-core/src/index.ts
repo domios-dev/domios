@@ -22,6 +22,7 @@ export type {
   ToolRichResult,
 } from "./types";
 export type { ChatMsg } from "./gen/ChatMsg";
+export type { HostTranscriptOlder, HostTranscriptRow, HostTranscriptPage, HostTranscriptChange } from "./hostTranscript";
 export type { FrameKind } from "./gen/FrameKind";
 export type { SystemSend } from "./gen/SystemSend";
 export { sessionChanges, fileDiffFromEdit, type SessionChanges, type ChangesTurn, type RecordedFileChange } from "./sessionChanges";
