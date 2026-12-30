@@ -1,5 +1,7 @@
 use super::*;
 
+mod recovery;
+
 fn row(id: &str, seq: i64, kind: &str) -> ChatMsg {
     ChatMsg {
         id: id.into(),

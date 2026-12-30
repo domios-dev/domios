@@ -1,0 +1,266 @@
+use super::*;
+use codeterm_types::host_transcript::{
+    HostTranscriptPageResult, HostTranscriptTarget, HostTranscriptUnavailable,
+};
+
+fn message(record: u64, kind: &str, data: serde_json::Value) -> RichMessage {
+    RichMessage {
+        role: "assistant".into(),
+        record_start: Some(record),
+        blocks: vec![crate::agent::chat_types::MessageBlock {
+            kind: kind.into(),
+            data,
+        }],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn reseeding_a_resident_call_adopts_completion_before_retiring_delayed_result() {
+    let (mut mux, tab) = crate::multiplexer::state::MultiplexerState::new();
+    mux.get_tab_mut(&tab).unwrap().session_binding_nonce = None;
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    let session = "own-session";
+    let call = message(
+        10,
+        "tool_use",
+        serde_json::json!({"id":"exact","name":"opaque-tool","input":{},"tool_status":"running"}),
+    );
+    let initial = seed_sourced(
+        &fixture.service,
+        &tab,
+        session,
+        None,
+        std::slice::from_ref(&call),
+        &range("file", 0, 20),
+        HostTranscriptOlder::Complete,
+        &cut(&fixture.service, &tab),
+    )
+    .unwrap();
+    assert_eq!(initial.rows[0].tool_status.as_deref(), Some("running"));
+    let call_id = initial.rows[0].id.clone();
+    let call_seq = initial.rows[0].seq;
+    let readers = [
+        Arc::new(Mutex::new(Vec::new())),
+        Arc::new(Mutex::new(Vec::new())),
+    ];
+    let listeners: Vec<_> = readers
+        .iter()
+        .map(|reader| {
+            let reader = reader.clone();
+            fixture
+                .ui
+                .listen(&format!("tab-chat-msg-{tab}"), move |payload| {
+                    reader.lock().push(payload["transcript_change"].clone())
+                })
+        })
+        .collect();
+    let result = message(
+        30,
+        "tool_result",
+        serde_json::json!({"tool_use_id":"exact","content":"opaque completion"}),
+    );
+    let reseeded = seed_sourced(
+        &fixture.service,
+        &tab,
+        session,
+        None,
+        &[call, result.clone()],
+        &range("file", 0, 40),
+        HostTranscriptOlder::Complete,
+        &cut(&fixture.service, &tab),
+    )
+    .unwrap();
+    assert_eq!(reseeded.epoch, initial.epoch);
+    assert_eq!(reseeded.rows.len(), 1);
+    assert_eq!(reseeded.rows[0].id, call_id);
+    assert_eq!(reseeded.rows[0].seq, call_seq);
+    assert_eq!(reseeded.rows[0].tool_status.as_deref(), Some("completed"));
+    assert_eq!(
+        reseeded.rows[0].tool_result.as_deref(),
+        Some("opaque completion")
+    );
+    for reader in &readers {
+        let events = reader.lock();
+        let completions: Vec<_> = events
+            .iter()
+            .filter_map(|change| change["upserts"].as_array())
+            .flatten()
+            .filter(|row| row["id"] == call_id)
+            .collect();
+        assert_eq!(completions.len(), 1);
+        assert_eq!(completions[0]["toolResult"], "opaque completion");
+        assert_eq!(completions[0]["toolStatus"], "completed");
+        assert!(events
+            .iter()
+            .filter_map(|change| change["upserts"].as_array())
+            .flatten()
+            .all(|row| row["id"] == call_id));
+    }
+    let revision = reseeded.revision;
+    let counts = readers.each_ref().map(|reader| reader.lock().len());
+    publish_sourced(
+        &fixture.service,
+        &tab,
+        session,
+        None,
+        &[result],
+        &range("file", 20, 40),
+    )
+    .unwrap();
+    assert_eq!(cut(&fixture.service, &tab).revision, revision);
+    for (reader, expected) in readers.iter().zip(counts) {
+        assert_eq!(reader.lock().len(), expected);
+    }
+    let HostTranscriptRead::Page { page } = read(&fixture.service, &tab, None, None).unwrap()
+    else {
+        panic!("canonical owner page expected")
+    };
+    assert_eq!(page.rows, reseeded.rows);
+    for listener in listeners {
+        fixture.ui.unlisten(listener);
+    }
+}
+
+#[test]
+fn idle_backfill_retires_an_exhausted_epoch_and_a_fresh_tail_can_continue() {
+    let (mut mux, tab) = crate::multiplexer::state::MultiplexerState::new();
+    mux.get_tab_mut(&tab).unwrap().session_binding_nonce = None;
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    let session = "own-session";
+    let seed_start = 2 + MAX_RETIRED_RESULTS as u64 * 2;
+    let tail = message(
+        seed_start + 1,
+        "text",
+        serde_json::json!({"text":"opaque tail"}),
+    );
+    let initial = seed_sourced(
+        &fixture.service,
+        &tab,
+        session,
+        None,
+        std::slice::from_ref(&tail),
+        &range("file", seed_start, seed_start + 10),
+        HostTranscriptOlder::Available,
+        &cut(&fixture.service, &tab),
+    )
+    .unwrap();
+    for batch in 0..MAX_RETIRED_RESULTS / MAX_RESULTS {
+        let start = 2 + (batch * MAX_RESULTS * 2) as u64;
+        let mut messages = Vec::new();
+        for index in 0..MAX_RESULTS {
+            let record = start + index as u64 * 2;
+            let id = format!("tool-{batch}-{index}");
+            messages.push(message(
+                record,
+                "tool_use",
+                serde_json::json!({"id":id,"name":"opaque-tool","input":{}}),
+            ));
+            messages.push(message(
+                record + 1,
+                "tool_result",
+                serde_json::json!({"tool_use_id":id,"content":"opaque result"}),
+            ));
+        }
+        backfill_sourced(
+            &fixture.service,
+            &tab,
+            session,
+            None,
+            &initial.epoch,
+            &messages,
+            &range("file", start, start + (MAX_RESULTS * 2) as u64),
+            HostTranscriptOlder::Available,
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        slot(&fixture.service, &tab)
+            .lock()
+            .as_ref()
+            .unwrap()
+            .retired_results
+            .len(),
+        MAX_RETIRED_RESULTS
+    );
+    let result = message(
+        1,
+        "tool_result",
+        serde_json::json!({"tool_use_id":"last-tool","content":"last result"}),
+    );
+    backfill_sourced(
+        &fixture.service,
+        &tab,
+        session,
+        None,
+        &initial.epoch,
+        std::slice::from_ref(&result),
+        &range("file", 1, 2),
+        HostTranscriptOlder::Available,
+    )
+    .unwrap();
+    let call = message(
+        0,
+        "tool_use",
+        serde_json::json!({"id":"last-tool","name":"opaque-tool","input":{}}),
+    );
+    assert!(backfill_sourced(
+        &fixture.service,
+        &tab,
+        session,
+        None,
+        &initial.epoch,
+        std::slice::from_ref(&call),
+        &range("file", 0, 1),
+        HostTranscriptOlder::Complete
+    )
+    .is_err());
+    assert!(cut(&fixture.service, &tab).epoch.is_none());
+    let target = HostTranscriptTarget::Before {
+        id: initial.rows[0].id.clone(),
+    };
+    assert!(matches!(
+        reader::page(
+            &fixture.service,
+            &tab,
+            session,
+            None,
+            &initial.epoch,
+            &target
+        )
+        .unwrap(),
+        HostTranscriptPageResult::Unavailable {
+            reason: HostTranscriptUnavailable::EpochChanged
+        }
+    ));
+    let fresh = seed_sourced(
+        &fixture.service,
+        &tab,
+        session,
+        None,
+        &[tail],
+        &range("file", seed_start, seed_start + 10),
+        HostTranscriptOlder::Available,
+        &cut(&fixture.service, &tab),
+    )
+    .unwrap();
+    assert_ne!(fresh.epoch, initial.epoch);
+    assert_eq!(fresh.rows.len(), 1);
+    let recovered = backfill_sourced(
+        &fixture.service,
+        &tab,
+        session,
+        None,
+        &fresh.epoch,
+        &[call, result],
+        &range("file", 0, 2),
+        HostTranscriptOlder::Complete,
+    )
+    .unwrap();
+    assert_eq!(recovered.epoch, fresh.epoch);
+    assert_eq!(recovered.rows.len(), 1);
+    assert_eq!(
+        recovered.rows[0].tool_result.as_deref(),
+        Some("last result")
+    );
+}
