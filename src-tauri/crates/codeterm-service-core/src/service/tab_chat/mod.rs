@@ -20,6 +20,7 @@ pub mod history_gap;
 pub(crate) mod host_changes;
 pub mod host_context;
 pub mod host_page_edge;
+pub mod host_pty_transcript;
 pub mod jsonl_kernel;
 pub mod raw_text_sink;
 pub mod registry;
@@ -43,7 +44,6 @@ pub mod structured_poller;
 pub mod structured_sink;
 pub mod tail_cache;
 pub mod tailer;
-pub mod tauri_sink;
 mod timestamp;
 pub(crate) mod visible_rows;
 
