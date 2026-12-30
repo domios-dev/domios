@@ -173,27 +173,21 @@ pub fn host_page_at(
     }
     if let Some(prefix) = prefix.as_ref() {
         if matches!(target, HostTranscriptTarget::Before { .. }) {
-            match prefix.before(svc, &session, Some(id)) {
-                Ok(mut page) => {
-                    if page.rows.is_empty() && page.older == HostTranscriptOlder::Complete {
-                        return super::visits::host_visit_tail(
-                            svc,
-                            tab,
-                            &HostTranscriptCut {
-                                epoch: page.epoch,
-                                revision: page.revision,
-                            },
-                        );
-                    }
-                    if page.older == HostTranscriptOlder::Complete && visit_older {
-                        page.older = HostTranscriptOlder::Available;
-                    }
-                    return Ok(HostTranscriptPageResult::Page { page });
+            if let Ok(mut page) = prefix.before(svc, &session, Some(id)) {
+                if page.rows.is_empty() && page.older == HostTranscriptOlder::Complete {
+                    return super::visits::host_visit_tail(
+                        svc,
+                        tab,
+                        &HostTranscriptCut {
+                            epoch: page.epoch,
+                            revision: page.revision,
+                        },
+                    );
                 }
-                Err(error) if crate::service::tab_chat::host_reader::is_busy_error(&error) => {
-                    return Err(error)
+                if page.older == HostTranscriptOlder::Complete && visit_older {
+                    page.older = HostTranscriptOlder::Available;
                 }
-                Err(_) => (),
+                return Ok(HostTranscriptPageResult::Page { page });
             }
         }
         if prefix.owns(id) {
@@ -218,24 +212,14 @@ pub fn host_page_at(
                     && matches!(target, HostTranscriptTarget::Before { .. })
                 {
                     if let Some(prefix) = super::super::host_prefix::current(&session) {
-                        match prefix.before(svc, &session, None) {
-                            Ok(mut page) => {
-                                if page.rows.is_empty()
-                                    && page.older == HostTranscriptOlder::Complete
-                                {
-                                    return super::visits::host_visit_tail(svc, tab, &cut);
-                                }
-                                if page.older == HostTranscriptOlder::Complete && visit_older {
-                                    page.older = HostTranscriptOlder::Available;
-                                }
-                                return Ok(HostTranscriptPageResult::Page { page });
+                        if let Ok(mut page) = prefix.before(svc, &session, None) {
+                            if page.rows.is_empty() && page.older == HostTranscriptOlder::Complete {
+                                return super::visits::host_visit_tail(svc, tab, &cut);
                             }
-                            Err(error)
-                                if crate::service::tab_chat::host_reader::is_busy_error(&error) =>
-                            {
-                                return Err(error)
+                            if page.older == HostTranscriptOlder::Complete && visit_older {
+                                page.older = HostTranscriptOlder::Available;
                             }
-                            Err(_) => (),
+                            return Ok(HostTranscriptPageResult::Page { page });
                         }
                     }
                     if !retained.lost {

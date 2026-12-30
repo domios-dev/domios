@@ -7,20 +7,10 @@ use axum::{
     Json,
 };
 use codeterm_commands::commands;
-use codeterm_service_core::service::tab_chat::host_reader;
 use serde::Deserialize;
 
 fn default_follow_tail() -> bool {
     true
-}
-
-fn read_failure(error: String) -> (StatusCode, String) {
-    let status = if host_reader::is_busy_error(&error) {
-        StatusCode::SERVICE_UNAVAILABLE
-    } else {
-        StatusCode::CONFLICT
-    };
-    (status, error)
 }
 
 fn require_host_transcript(marker: bool) -> Result<(), (StatusCode, String)> {
@@ -86,32 +76,24 @@ pub async fn chat_raw_start(
         crate::request_bound::RequestSlot::acquire_when_available(format!("chat-start:{tab_id}"))
             .await
             .map_err(|(status, error)| (status, error.0.to_string()))?;
-    let admitted = host_reader::try_admit_read(&state.svc).map_err(read_failure)?;
     let svc = state.svc.clone();
     let queued = std::time::Instant::now();
     let payload = tokio::task::spawn_blocking(move || {
-        admitted.run(|| {
-            let _slot = slot;
-            let queue_us = queued.elapsed().as_micros();
-            let result = commands::chat_start_host_core(
-                &svc,
-                tab_id,
-                subscription_id,
-                known_cut,
-                follow_tail,
-            );
-            log::debug!(
-                "[chat_start.route] queue_us={} total_us={} ok={}",
-                queue_us,
-                queued.elapsed().as_micros(),
-                result.is_ok()
-            );
-            serde_json::to_vec(&result?).map_err(|error| error.to_string())
-        })
+        let _slot = slot;
+        let queue_us = queued.elapsed().as_micros();
+        let result =
+            commands::chat_start_host_core(&svc, tab_id, subscription_id, known_cut, follow_tail);
+        log::debug!(
+            "[chat_start.route] queue_us={} total_us={} ok={}",
+            queue_us,
+            queued.elapsed().as_micros(),
+            result.is_ok()
+        );
+        serde_json::to_vec(&result?).map_err(|error| error.to_string())
     })
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(read_failure)?;
+    .map_err(|e| (StatusCode::CONFLICT, e))?;
     Ok((
         [(axum::http::header::CONTENT_TYPE, "application/json")],
         payload,
@@ -182,26 +164,23 @@ pub async fn chat_raw_resume(
         chat_tab_generation,
         chat_tabs,
     );
-    let admitted = host_reader::try_admit_read(&state.svc).map_err(read_failure)?;
     let svc = state.svc.clone();
     let result = tokio::task::spawn_blocking(move || {
-        admitted.run(|| {
-            let known_cut = known_cut.or_else(|| {
-                cursor
-                    .as_deref()
-                    .and_then(|cursor| serde_json::from_str(cursor).ok())
-            });
-            commands::chat_resume_host_core(
-                &svc,
-                &tab_id,
-                subscription_id.as_deref(),
-                known_cut.as_ref(),
-            )
-        })
+        let known_cut = known_cut.or_else(|| {
+            cursor
+                .as_deref()
+                .and_then(|cursor| serde_json::from_str(cursor).ok())
+        });
+        commands::chat_resume_host_core(
+            &svc,
+            &tab_id,
+            subscription_id.as_deref(),
+            known_cut.as_ref(),
+        )
     })
     .await
     .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
-    .map_err(read_failure)?;
+    .map_err(|error| (StatusCode::CONFLICT, error))?;
     Ok(Json(result))
 }
 
@@ -212,18 +191,15 @@ pub async fn chat_raw_backfill(
     Json(body): Json<ChatBackfillBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     require_host_transcript(body.host_transcript)?;
-    let admitted = host_reader::try_admit_read(&state.svc).map_err(read_failure)?;
     let svc = state.svc.clone();
     let result = tokio::task::spawn_blocking(move || {
-        admitted.run(|| {
-            let _ = body.offset_kind;
-            commands::chat_backfill_host_core(&svc, tab_id, body.before_offset)
-                .map(|result| serde_json::to_value(result).unwrap_or_default())
-        })
+        let _ = body.offset_kind;
+        commands::chat_backfill_host_core(&svc, tab_id, body.before_offset)
+            .map(|result| serde_json::to_value(result).unwrap_or_default())
     })
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(read_failure)?;
+    .map_err(|e| (StatusCode::CONFLICT, e))?;
     Ok(Json(result))
 }
 
@@ -241,17 +217,14 @@ pub async fn chat_raw_page(
     Json(body): Json<ChatPageBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     require_host_transcript(body.host_transcript)?;
-    let admitted = host_reader::try_admit_read(&state.svc).map_err(read_failure)?;
     let svc = state.svc.clone();
     let result = tokio::task::spawn_blocking(move || {
-        admitted.run(|| {
-            commands::chat_page_core(&svc, tab_id, body.epoch, body.target)
-                .and_then(|result| serde_json::to_value(result).map_err(|error| error.to_string()))
-        })
+        commands::chat_page_core(&svc, tab_id, body.epoch, body.target)
+            .and_then(|result| serde_json::to_value(result).map_err(|error| error.to_string()))
     })
     .await
     .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
-    .map_err(read_failure)?;
+    .map_err(|error| (StatusCode::CONFLICT, error))?;
     Ok(Json(result))
 }
 

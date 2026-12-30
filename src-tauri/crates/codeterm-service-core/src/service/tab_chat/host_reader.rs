@@ -9,9 +9,7 @@ use crate::{
 };
 use codeterm_types::host_transcript::*;
 
-pub(crate) mod admission;
 mod disk;
-pub use admission::{is_busy_error, try_admit_read, ReadPermit};
 #[cfg(test)]
 mod tests;
 
@@ -121,16 +119,6 @@ pub fn read(
     follow: bool,
     known: Option<&HostTranscriptCut>,
 ) -> Result<HostTranscriptRead, String> {
-    admission::with_read(svc, || read_admitted(svc, tab, lease, follow, known))
-}
-
-fn read_admitted(
-    svc: &ServiceContext,
-    tab: &str,
-    lease: &str,
-    follow: bool,
-    known: Option<&HostTranscriptCut>,
-) -> Result<HostTranscriptRead, String> {
     let target = Target::capture(svc, tab)?;
     if target.session.is_empty() {
         bootstrap(svc, &target, HostTranscriptOlder::Complete)?;
@@ -189,7 +177,6 @@ fn read_bound(
                 HostTranscriptSourceUnavailable::Missing,
                 "The bound session's transcript file is missing".into(),
             )),
-            Err(error) if is_busy_error(&error) => Err(error),
             Err(error) => Ok(unavailable(
                 HostTranscriptSourceUnavailable::Unreadable,
                 error,
@@ -681,15 +668,6 @@ pub fn page(
     epoch: &str,
     target: &HostTranscriptTarget,
 ) -> Result<HostTranscriptPageResult, String> {
-    admission::with_read(svc, || page_admitted(svc, tab, epoch, target))
-}
-
-fn page_admitted(
-    svc: &ServiceContext,
-    tab: &str,
-    epoch: &str,
-    target: &HostTranscriptTarget,
-) -> Result<HostTranscriptPageResult, String> {
     let binding = Target::capture(svc, tab)?;
     if binding.session.is_empty() {
         bootstrap(svc, &binding, HostTranscriptOlder::Complete)?;
@@ -752,9 +730,6 @@ fn page_bound(
                     return Ok(HostTranscriptPageResult::Unavailable {
                         reason: HostTranscriptUnavailable::EpochChanged,
                     });
-                }
-                if is_busy_error(&error) {
-                    return Err(error);
                 }
                 if host::is_canonical_call_unavailable(&error) {
                     return Ok(HostTranscriptPageResult::Unavailable {

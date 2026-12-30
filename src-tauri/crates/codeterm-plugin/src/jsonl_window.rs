@@ -21,7 +21,7 @@ pub const DELTA_CHUNK_BYTES: u64 = 8 * 1024 * 1024;
 /// reader resyncs at the next boundary so the offset always advances.
 pub const MAX_RECORD_BYTES: u64 = 64 * 1024 * 1024;
 
-pub const SCAN_BUF_BYTES: usize = 64 * 1024;
+const SCAN_BUF_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecordPage {
