@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { HostTranscriptChange, HostTranscriptPage, HostTranscriptRow } from "./hostTranscript";
 import { beginHostAttach, beginHostBackfill, beginHostNewer, closeHostList, createHostList, focusHostList, HOST_LOADED_ROW_LIMIT, receiveHostBackfill, receiveHostNewer, receiveHostChange,
   receiveHostPage, receiveHostCatchup, resolveHostRowTarget } from "./hostTranscriptModel";
-import { HostTranscriptReader, type HostTranscriptPort } from "./hostTranscriptReader";
+import { HostTranscriptReader, HostTranscriptUnavailableError, type HostTranscriptPort } from "./hostTranscriptReader";
 import { liveRowHash, liveRowHashHex } from "./liveRowAppend";
 
 const row = (id: string, seq: number, content = "opaque"): HostTranscriptRow => ({ id, seq, type: "assistant", content });
@@ -73,17 +73,18 @@ test("a quiet source replacement during the deferred first page cannot leave the
   reader.close();
 });
 
-test("a contiguous same-epoch row completes the private pending page without another start or a blank publication", async () => {
+for (const mode of ["foreign", "same-cut", "new-cut"] as const) test(`a contiguous pending row attaches once with kept-picture provenance=${mode}`, async () => {
   let subscriber!: (event: HostTranscriptChange) => void;
   let starts = 0;
-  const pending = { ...page([], 4, "unbound-owner", 0, 0), older: "complete" as const };
+  const pending = { ...page([], 4, mode === "foreign" ? "unbound-owner" : "epoch-A", 0, 0), older: "complete" as const };
   const port: HostTranscriptPort = {
     around: unavailableTarget,
     async subscribe(changed) { subscriber = changed; return () => {}; },
     async page() { starts++; return { kind: "page", page: pending, pending: true }; },
     async backfill() { return page([]); }, async newer() { return page([]); },
   };
-  const reader = new HostTranscriptReader(port, attached([row("kept", 1)]));
+  const reader = new HostTranscriptReader(port, attached([row("kept", -1)], mode === "same-cut" ? 4 : 1));
+  const retained = mode === "same-cut" ? ["kept"] : [];
   const publications: { phase: string; ids: string[] }[] = [];
   reader.subscribe(() => publications.push({ phase: reader.snapshot().phase, ids: reader.snapshot().rows.map(value => value.id) }));
   try {
@@ -98,10 +99,10 @@ test("a contiguous same-epoch row completes the private pending page without ano
     assert.equal(reader.snapshot().revision, 5);
     assert.deepEqual(publications, [
       { phase: "attaching", ids: ["kept"] }, { phase: "pending", ids: ["kept"] },
-      { phase: "attached", ids: ["first-input"] },
+      { phase: "attached", ids: [...retained, "first-input"] },
     ]);
     subscriber(change(6, [row("answer", 1)], pending.epoch));
-    assert.deepEqual(reader.snapshot().rows.map(value => value.id), ["first-input", "answer"]);
+    assert.deepEqual(reader.snapshot().rows.map(value => value.id), [...retained, "first-input", "answer"]);
   } finally { reader.close(); }
 });
 
@@ -179,12 +180,48 @@ test("older read, adjacent forward reads and a forced tail read recover newer ev
   await reader.tail();
   await reader.focus("row-1220", "row-1240", false); await reader.older();
   assert.ok(reader.snapshot().afterId);
+  const detached = reader.snapshot();
   await reader.attach();
-  assert.equal(cuts[cuts.length - 1], null, "evicted newer rows prohibit an unchanged catchup");
+  assert.deepEqual(cuts[cuts.length - 1], { epoch: detached.epoch, revision: detached.revision },
+    "an ordinary reconnect replays the retained window rather than silently returning to the tail");
+  assert.equal(reader.snapshot().rows, detached.rows);
+  assert.equal(reader.snapshot().afterId, detached.afterId);
+  assert.deepEqual(reader.snapshot().focus, detached.focus);
   const shown = reader.snapshot().rows;
   await reader.focus(shown[Math.max(0, shown.length - 20)].id, shown[shown.length - 1].id, true);
+  assert.equal(cuts[cuts.length - 1], null, "returning to following explicitly obtains a fresh tail page");
   assert.equal(reader.snapshot().rows[reader.snapshot().rows.length - 1].id, "row-1999");
   reader.close();
+});
+
+test("an unavailable newer anchor stops automatic repeats while keeping the position and a fresh tail escape", async () => {
+  const all = Array.from({ length: 2000 }, (_, index) => row(`row-${index}`, index));
+  let forwardReads = 0;
+  const cuts: Array<{ epoch: string; revision: number } | null> = [];
+  const reader = new HostTranscriptReader({
+    around: unavailableTarget,
+    async subscribe() { return () => {}; },
+    async page(_signal, known) { cuts.push(known); return { kind: "page", page: page(all) }; },
+    async backfill(_before, epoch, _signal, beforeId) {
+      const end = all.findIndex(value => value.id === beforeId);
+      return page(all.slice(Math.max(0, end - 200), end), 1, epoch);
+    },
+    async newer() { forwardReads++; throw new HostTranscriptUnavailableError("history_unavailable"); },
+  });
+  try {
+    await reader.attach(); await reader.focus("row-1220", "row-1240", false); await reader.older();
+    const picture = reader.snapshot();
+    assert.ok(picture.afterId); assert.equal(reader.canReadNewer(), true);
+    await reader.newer(); await reader.newer();
+    assert.equal(forwardReads, 1); assert.equal(reader.canReadNewer(), false);
+    assert.equal(reader.snapshot().rows, picture.rows);
+    assert.deepEqual(reader.snapshot().focus, picture.focus);
+    assert.equal(reader.snapshot().afterId, picture.afterId);
+    await reader.tail();
+    assert.equal(cuts[cuts.length - 1], null);
+    assert.equal(reader.snapshot().rows[reader.snapshot().rows.length - 1].id, "row-1999");
+    assert.equal(reader.snapshot().afterId, null);
+  } finally { reader.close(); }
 });
 
 test("a valid catchup preserves a detached older window and its exact forward recovery anchor", () => {
@@ -536,5 +573,24 @@ test("a remounted reader cannot accept an unsolicited catchup without an adverti
     assert.deepEqual(cuts, [null, null, null, null]);
     unsolicited = false; await reader.attach();
     assert.deepEqual(reader.snapshot().rows.map(row => row.id), ["current"]);
+  } finally { reader.close(); }
+});
+
+test("an explicitly trusted resume advertises its retained authoritative cut", async () => {
+  const picture = attached([row("kept", 1)], 2);
+  const port: HostTranscriptPort = {
+    around: unavailableTarget,
+    async subscribe() { return () => {}; },
+    async page(_signal, known) {
+      assert.deepEqual(known, { epoch: "epoch-A", revision: 2 });
+      return { kind: "changes", epoch: "epoch-A", revision: 2, changes: [] };
+    },
+    async backfill() { return page([]); }, async newer() { return page([]); },
+  };
+  const reader = new HostTranscriptReader(port, picture, { trustedResume: true });
+  try {
+    await reader.attach();
+    assert.equal(reader.snapshot().phase, "attached");
+    assert.deepEqual(reader.snapshot().rows.map(value => value.id), ["kept"]);
   } finally { reader.close(); }
 });
