@@ -6,9 +6,12 @@ use crate::agent::{
 use crate::service::test_fixture::ServiceFixture;
 use std::{path::PathBuf, time::Duration};
 
+mod restart;
+
 struct Provider {
     path: PathBuf,
     stored: bool,
+    structured: bool,
     records: Option<codeterm_plugin::jsonl_window::records::RecordSource>,
 }
 
@@ -75,6 +78,22 @@ impl AgentProvider for Provider {
             }))
             .unwrap()
         })
+    }
+    fn uses_structured_chat(&self) -> bool {
+        self.structured
+    }
+    fn read_structured_chat(
+        &self,
+        _: &str,
+        session: &str,
+        _: Option<&str>,
+    ) -> crate::agent::chat_types::StructuredChat {
+        let store: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&self.path).unwrap()).unwrap();
+        crate::agent::chat_types::StructuredChat {
+            messages: serde_json::from_value(store[session].clone()).unwrap(),
+            ..Default::default()
+        }
     }
     fn runtime_stored_history(&self, _: &str, records: &str) -> Result<Vec<ChatMsg>, String> {
         let mut rows = Vec::new();
@@ -150,6 +169,7 @@ fn fixture_with_records(stored: bool, records: bool) -> (ServiceFixture, String,
         .register_provider(Box::new(Provider {
             path: path.clone(),
             stored,
+            structured: false,
             records: records.then(|| {
                 serde_json::from_value(serde_json::json!({"format":"jsonl","filter":{}})).unwrap()
             }),
