@@ -279,7 +279,7 @@ async function main() {
     }];
     const startUser = { id: "start-user", type: "user", content: "initial task", timestamp: String(baseAt), seq: 0, provider: "test", sourceSessionId: sessionId };
     const earlyWork = { id: "early-work", type: "assistant", content: "investigating", timestamp: String(baseAt + 1000), seq: 1, provider: "test", sourceSessionId: sessionId };
-    const dumasRow = { id: "dumas-send", type: "user", content: dumasWire, segments: dumasSegments, correlationId: "dumas-token", timestamp: String(baseAt + 2000), seq: 2, provider: "test", sourceSessionId: sessionId };
+    const dumasRow = { id: "dumas-send", type: "user", content: dumasWire, timestamp: String(baseAt + 2000), seq: 2, provider: "test", sourceSessionId: sessionId };
     const laterAssistant = { id: "later-assistant", type: "assistant", content: "new progress", timestamp: String(baseAt + 3000), seq: 3, provider: "test", sourceSessionId: sessionId };
     const laterTool = {
       id: "later-tool", type: "tool_call", content: "", toolId: "later-tool", toolKind: "command",

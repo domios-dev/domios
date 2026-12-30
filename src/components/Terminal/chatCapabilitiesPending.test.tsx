@@ -24,7 +24,8 @@ test("a pending provider catalogue does not delay chat attachment or rendered ro
   const browser = new Window();
   Object.defineProperties(globalThis, {
     window: { configurable: true, value: browser }, document: { configurable: true, value: browser.document },
-    navigator: { configurable: true, value: browser.navigator }, IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+    navigator: { configurable: true, value: browser.navigator }, Event: { configurable: true, value: browser.Event },
+    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
   });
   let catalogRequests = 0;
   let chatRequests = 0;

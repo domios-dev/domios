@@ -9,7 +9,9 @@ import { __setInvokeForTest, __setListenForTest } from "../../../lib/bridge";
 import type { Tab } from "../../../lib/types";
 import { forgetChatSendsInMemory } from "../../Terminal/chatSendStore";
 import type { ChatSendStatus } from "../../Terminal/chatSendStatus";
-import { clearTranscriptWindows } from "../../Terminal/transcriptStore";
+import { clearHostChatPictures } from "../../Terminal/hostChatPictures";
+import { setEventStreamId } from "../../../lib/eventStreamReady";
+import { hostChange, hostChatEvent, hostPage, hostStartPage, hostStartPending } from "../../Terminal/hostTranscript.testSupport";
 import { FIXTURE_PLAN } from "../cards/fixtures.testdata";
 import { PERF_SPEC_ID, PERF_SPEC_SECTIONS } from "../perfFixtureSections";
 import type { PlanSectionView } from "../planProjection";
@@ -198,17 +200,16 @@ let sendSequence = 0;
 const deliveryStatuses = new Map<string, ChatSendStatus>();
 const bridgeListeners = new Map<string, Set<(payload: unknown) => void>>();
 const ownTranscriptBinding = { source_session_id: "sess-1", session_binding_nonce: "nonce-1" };
+const planAskEpoch = "epoch-plan-ask";
 let transcriptBinding: { source_session_id: string | null; session_binding_nonce: string | null };
-let transcriptOffset = 0;
-const startTranscript = vi.fn((args: Record<string, unknown>) => ({
-  ...transcriptBinding,
-  subscription_id: transcriptBinding.source_session_id ? args.subscriptionId : null,
-  text: "",
-  messages: [],
-  start_offset: 0,
-  offset: 0,
-  pending: transcriptBinding.source_session_id == null,
-}));
+let transcriptSeq = 0;
+let transcriptRevision = 1;
+const transcriptSeqById = new Map<string, number>();
+const startTranscript = vi.fn((args: Record<string, unknown>) =>
+  transcriptBinding.source_session_id
+    ? hostStartPage(args.subscriptionId, hostPage([], { epoch: planAskEpoch, revision: 1 }))
+    : hostStartPending(args.subscriptionId, "unbound:orch-1"),
+);
 
 function admitSend(tabId: string, clientToken: string, state: ChatSendState): ChatSendResult {
   const sequence = ++sendSequence;
@@ -245,19 +246,22 @@ async function advanceDelivery(state: ChatSendState, { call = 0, tabId }: { call
 }
 
 async function appendTranscript(messages: Array<Omit<NormalizedChatMessage, "timestamp" | "seq">>) {
-  const startOffset = transcriptOffset;
-  transcriptOffset += messages.length;
-  await emitBridgeEvent("tab-chat-msg-orch-1", {
-    ...ownTranscriptBinding,
-    tab_id: "orch-1",
-    start_offset: startOffset,
-    offset: transcriptOffset,
-    messages: messages.map((message, index) => ({
+  const upserts = messages.map((message) => {
+    let seq = transcriptSeqById.get(message.id);
+    if (seq == null) {
+      seq = transcriptSeq++;
+      transcriptSeqById.set(message.id, seq);
+    }
+    return {
       ...message,
       timestamp: "2026-11-19T08:00:00Z",
-      seq: startOffset + index,
-    })),
+      seq,
+    } as never;
   });
+  await emitBridgeEvent("tab-chat-msg-orch-1", hostChatEvent("orch-1", hostChange(++transcriptRevision, {
+    epoch: planAskEpoch,
+    upserts,
+  })));
 }
 
 function textNodes(root: Node): Text[] {
@@ -308,9 +312,12 @@ async function selectRepeatedSpecPhrase(host: HTMLElement) {
 beforeEach(() => {
   setReducedMotion(false);
   transcriptBinding = ownTranscriptBinding;
-  transcriptOffset = 0;
+  transcriptSeq = 0;
+  transcriptRevision = 1;
+  transcriptSeqById.clear();
   forgetChatSendsInMemory();
-  clearTranscriptWindows();
+  clearHostChatPictures();
+  setEventStreamId("fixture-stream");
   deliveryStatuses.clear();
   sendSequence = 0;
   sendChatText.mockReset();
@@ -348,6 +355,8 @@ afterEach(async () => {
   mounted = [];
   document.getSelection()?.removeAllRanges();
   bridgeListeners.clear();
+  clearHostChatPictures();
+  setEventStreamId(null);
   __setInvokeForTest(null);
   __setListenForTest(null);
 });
@@ -636,25 +645,26 @@ describe("Plan reader paragraph Ask", () => {
     await key(planBody(host).querySelector("p")!, "Enter");
     await typeQuestion(host, "Can we keep the session warm?");
     await click(q(host, "plan-ask-send"));
-    expect(startTranscript).toHaveBeenLastCalledWith(expect.objectContaining({ tabId: "orch-1", agentSessionId: null }));
+    expect(startTranscript).toHaveBeenCalledTimes(1);
+    expect(startTranscript).toHaveBeenLastCalledWith(expect.objectContaining({ tabId: "orch-1" }));
     expect(q(host, "plan-ask-waiting")?.textContent).toBe("Waiting for Hudson");
 
     const rawEnvelope = sendChatText.mock.calls[0][2];
     expect(rawEnvelope).not.toContain(sendChatText.mock.calls[0][1]);
-    await emitBridgeEvent("tab-chat-msg-orch-1", {
-      ...ownTranscriptBinding,
-      tab_id: "orch-1",
-      messages: [
-        { id: "foreign-user", type: "user", content: rawEnvelope },
-        { id: "foreign-answer", type: "assistant", content: "Premature reply" },
+    await emitBridgeEvent("tab-chat-msg-orch-1", hostChatEvent("orch-1", hostChange(1, {
+      epoch: "foreign-epoch",
+      upserts: [
+        { id: "foreign-user", seq: 0, type: "user", content: rawEnvelope },
+        { id: "foreign-answer", seq: 1, type: "assistant", content: "Premature reply" },
       ],
-    });
+    })));
     expect(q(host, "plan-ask-reply")).toBeNull();
 
     transcriptBinding = ownTranscriptBinding;
     const newOwner = { ...ASK_PLAN, owner: { tab_id: "planner-1", session_id: "planner-session", title: "New owner" } };
     await rerender(ui({ ...reviewTabs(), ...ownerTab("working") }, newOwner));
-    expect(startTranscript).toHaveBeenLastCalledWith(expect.objectContaining({ tabId: "orch-1", agentSessionId: "sess-1" }));
+    expect(startTranscript).toHaveBeenCalledTimes(2);
+    expect(startTranscript).toHaveBeenLastCalledWith(expect.objectContaining({ tabId: "orch-1" }));
     expect(q(host, "plan-ask-waiting")?.textContent).toContain("Hudson is busy");
     await rerender(ui(reviewTabs(), newOwner));
     expect(q(host, "plan-ask-waiting")?.textContent).toBe("Waiting for Hudson");
