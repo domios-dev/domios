@@ -705,3 +705,29 @@ test("an Around read cannot restore a live completion evicted during its flight"
   assert.equal(stale.some(Boolean), false);
   reader.close();
 });
+
+test("an unbound pending cut cannot retire the kept authority that wakes on the shared carrier", async () => {
+  const kept = attached([row("kept", 1)], 10);
+  const restored = deferred<void>();
+  let changed!: (change: HostTranscriptChange) => void, starts = 0;
+  const port: HostTranscriptPort = {
+    async subscribe(next) { changed = next; return () => {}; },
+    async page() {
+      starts++;
+      return starts === 1 ? { kind: "page", pending: true,
+        page: { ...page([], 0, "private-unbound", 0, 0), older: "complete" } }
+        : { kind: "page", page: page([row("restored", 1)], 11) };
+    },
+    async backfill() { return page([]); }, async newer() { return page([]); }, around: unavailableTarget,
+  };
+  const reader = new HostTranscriptReader(port, kept);
+  reader.subscribe(() => { if (reader.snapshot().phase === "attached") restored.resolve(); });
+  await reader.attach();
+  assert.equal(reader.snapshot().phase, "pending");
+  assert.equal(reader.snapshot().rows, kept.rows, "waiting for binding retains the reading picture");
+  changed(change(11));
+  await restored.promise;
+  assert.equal(starts, 2, "the restored binding requests one authoritative page without another wake");
+  assert.deepEqual(reader.snapshot().rows.map(value => value.id), ["restored"]);
+  reader.close();
+});
