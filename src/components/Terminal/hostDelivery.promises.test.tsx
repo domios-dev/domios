@@ -82,6 +82,15 @@ function statusOf(
   };
 }
 
+function listenChat(tabId: string): { emit: (change: HostTranscriptChange) => void } {
+  let publish: ((change: HostTranscriptChange) => void) | undefined;
+  __setListenForTest((async (name: string, handler: (event: { payload: unknown }) => void) => {
+    if (name === `tab-chat-msg-${tabId}`) publish = (change) => handler({ payload: hostChatEvent(tabId, change) });
+    return () => {};
+  }) as Parameters<typeof __setListenForTest>[0]);
+  return { emit: (change) => publish?.(change) };
+}
+
 async function withDom<T>(run: (browser: Window) => Promise<T>): Promise<T> {
   const browser = new Window({ url: "http://localhost/" });
   Object.defineProperties(globalThis, {
@@ -177,12 +186,8 @@ test("owner digest batch with several messages (including literal quoted frames)
         segmentsVersion: 6,
       }),
     ];
-    let emit: ((change: HostTranscriptChange) => void) | undefined;
     let initialPage: HostTranscriptPage = hostPage([], { revision: 1, start: 0, end: 0, older: "complete" });
-    __setListenForTest(async (name, handler) => {
-      if (name === `tab-chat-msg-${tabId}`) emit = (change) => handler({ payload: hostChatEvent(tabId, change) });
-      return () => {};
-    });
+    const { emit } = listenChat(tabId);
     __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
       if (command === "chat_send_status") return [];
       if (command === "chat_start") return hostStartPage(args?.subscriptionId, initialPage);
@@ -253,11 +258,7 @@ test("owner digest batch with several messages (including literal quoted frames)
 test("queued, failed, uncertain, Retry, dismissed, and routed CLI-resend send lifecycles stay honest in the one-list window", async () => {
   await withDom(async () => {
     const tabId = "lifecycle-tab";
-    let emit: ((change: HostTranscriptChange) => void) | undefined;
-    __setListenForTest(async (name, handler) => {
-      if (name === `tab-chat-msg-${tabId}`) emit = (change) => handler({ payload: hostChatEvent(tabId, change) });
-      return () => {};
-    });
+    const { emit } = listenChat(tabId);
     __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
       if (command === "chat_send_status") return [];
       if (command === "chat_start") {
@@ -484,12 +485,8 @@ test("restored sends after restart keep historical delivered rows hidden, preser
     __setChatSendRepositoryForTest(repo);
     await ensureChatSendTabHydrated(tabId);
 
-    let emit: ((change: HostTranscriptChange) => void) | undefined;
+    const { emit } = listenChat(tabId);
     let starts = 0;
-    __setListenForTest(async (name, handler) => {
-      if (name === `tab-chat-msg-${tabId}`) emit = (change) => handler({ payload: hostChatEvent(tabId, change) });
-      return () => {};
-    });
     __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
       if (command === "chat_send_status") return [oldDelivered, restoredFailed, withAttachment];
       if (command === "chat_start") {
@@ -552,11 +549,7 @@ test("restored sends after restart keep historical delivered rows hidden, preser
 test("held reader (live=false) skips streamed renders and catches up in one render on return, HoldWhileHidden unmounts while hidden, and awaitsTranscriptEcho tracks only unsettled writes", async () => {
   await withDom(async () => {
     const tabId = "held-reader";
-    let emit: ((change: HostTranscriptChange) => void) | undefined;
-    __setListenForTest(async (name, handler) => {
-      if (name === `tab-chat-msg-${tabId}`) emit = (change) => handler({ payload: hostChatEvent(tabId, change) });
-      return () => {};
-    });
+    const { emit } = listenChat(tabId);
     __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
       if (command === "chat_start") {
         return hostStartPage(args?.subscriptionId, hostPage([hostRow("a", 1, "first")], { revision: 1 }));
@@ -604,12 +597,12 @@ test("held reader (live=false) skips streamed renders and catches up in one rend
     document.body.append(hiddenHost);
     const hiddenRoot = createRoot(hiddenHost);
     try {
-      await act(async () => { hiddenRoot.render(createElement(HoldWhileHidden, { visible: true }, createElement(Child, { value: 1 }))); });
-      await act(async () => { hiddenRoot.render(createElement(HoldWhileHidden, { visible: false }, createElement(Child, { value: 2 }))); });
-      await act(async () => { hiddenRoot.render(createElement(HoldWhileHidden, { visible: false }, createElement(Child, { value: 3 }))); });
+      await act(async () => { hiddenRoot.render(<HoldWhileHidden visible><Child value={1} /></HoldWhileHidden>); });
+      await act(async () => { hiddenRoot.render(<HoldWhileHidden visible={false}><Child value={2} /></HoldWhileHidden>); });
+      await act(async () => { hiddenRoot.render(<HoldWhileHidden visible={false}><Child value={3} /></HoldWhileHidden>); });
       assert.equal(childRenders, 1);
       assert.equal(hiddenHost.textContent, "");
-      await act(async () => { hiddenRoot.render(createElement(HoldWhileHidden, { visible: true }, createElement(Child, { value: 4 }))); });
+      await act(async () => { hiddenRoot.render(<HoldWhileHidden visible><Child value={4} /></HoldWhileHidden>); });
       assert.equal(childRenders, 2);
       assert.equal(hiddenHost.textContent, "4");
     } finally {
@@ -664,7 +657,7 @@ test("hostChatPictures cache pressure protects retained tabs and evicts released
 
 test("useHostChatWindowView enriches deferred rows when viewport moves onto them and offers retry after an interrupted older-page read", async () => {
   await withDom(async (browser) => {
-    browser.requestAnimationFrame = () => 1;
+    browser.requestAnimationFrame = (() => 1) as unknown as Window["requestAnimationFrame"];
     browser.cancelAnimationFrame = () => {};
     const tabId = "viewport-retry";
     const initialRows = Array.from({ length: 120 }, (_, i) => hostRow(`row-${i + 100}`, i + 100, `opaque-${i + 100}`, { type: "user" }));
