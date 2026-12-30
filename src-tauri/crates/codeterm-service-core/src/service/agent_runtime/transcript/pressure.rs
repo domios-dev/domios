@@ -3,19 +3,30 @@ use std::time::Duration;
 
 const PRESSURE_DEADLINE: Duration = Duration::from_secs(2);
 
-struct ArchiveProgress<'a>(&'a TranscriptIo);
+struct ArchiveProgress {
+    session: Arc<Session>,
+    epoch: String,
+    recovered: bool,
+}
 
-impl Drop for ArchiveProgress<'_> {
+impl Drop for ArchiveProgress {
     fn drop(&mut self) {
-        self.0.archive_running.store(false, Ordering::Release);
-        self.0.archive_progress.notify_waiters();
+        let io = &self.session.transcript_io;
+        if self.recovered {
+            let cache = self.session.cache.lock();
+            if cache.counting_epoch() == self.epoch {
+                *io.archive_wait_failed_epoch.lock() = None;
+            }
+        }
+        io.archive_running.store(false, Ordering::Release);
+        io.archive_progress.notify_waiters();
+        if pending(io) {
+            start_archive_worker(&self.session);
+        }
     }
 }
 
 pub(super) fn start_archive_worker(session: &Arc<Session>) {
-    if wait_failed(session) {
-        return;
-    }
     if session
         .transcript_io
         .archive_running
@@ -29,10 +40,37 @@ pub(super) fn start_archive_worker(session: &Arc<Session>) {
         .last_archive_tick_ms
         .store(now_ms(), Ordering::Relaxed);
     let worker = session.clone();
-    drop(tokio::task::spawn_blocking(move || {
-        let _progress = ArchiveProgress(&worker.transcript_io);
-        archive_now(&worker);
-    }));
+    drop(tokio::task::spawn_blocking(move || run_worker(worker)));
+}
+
+fn pending(io: &TranscriptIo) -> bool {
+    io.archive_persist_requested.load(Ordering::Acquire)
+        || io.archive_handoff_requested.load(Ordering::Acquire)
+}
+
+fn run_worker(session: Arc<Session>) {
+    let mut progress = ArchiveProgress {
+        epoch: session.cache.lock().counting_epoch().to_owned(),
+        session: session.clone(),
+        recovered: false,
+    };
+    let io = &session.transcript_io;
+    let persist = io.archive_persist_requested.swap(false, Ordering::AcqRel);
+    let handoff = io.archive_handoff_requested.swap(false, Ordering::AcqRel);
+    if persist && selected(&session) {
+        persist_snapshot_now(&session);
+    }
+    progress.recovered = if selected(&session) || has_epoch_log(&session) {
+        archive_now(&session)
+    } else {
+        true
+    };
+    if handoff || (persist && !selected(&session)) {
+        preserve_stored_handoff_now(&session);
+        if !selected(&session) {
+            persist_fallback_now(&session);
+        }
+    }
 }
 
 fn wait_failed(session: &Session) -> bool {
@@ -45,12 +83,19 @@ fn wait_failed(session: &Session) -> bool {
         == Some(cache.counting_epoch())
 }
 
-async fn relieve(session: &Arc<Session>) -> bool {
+async fn relieve(session: &Arc<Session>, force: bool) -> bool {
     for _ in 0..3 {
-        if !session.cache.lock().archive_pressure() {
+        if !session.cache.lock().archive_pressure()
+            && (!force
+                || (!pending(&session.transcript_io)
+                    && !session
+                        .transcript_io
+                        .archive_running
+                        .load(Ordering::Acquire)))
+        {
             return true;
         }
-        if !selected(session) && !has_epoch_log(session) {
+        if !force && !selected(session) && !has_epoch_log(session) {
             return true;
         }
         let progress = session.transcript_io.archive_progress.notified();
@@ -60,19 +105,32 @@ async fn relieve(session: &Arc<Session>) -> bool {
         progress.await;
     }
     !session.cache.lock().archive_pressure()
+        && (!force
+            || (!pending(&session.transcript_io)
+                && !session
+                    .transcript_io
+                    .archive_running
+                    .load(Ordering::Acquire)))
 }
 
 pub(in crate::service::agent_runtime) async fn pressure_checkpoint(session: &Arc<Session>) {
-    checkpoint_with_deadline(session, PRESSURE_DEADLINE).await;
+    checkpoint_with_deadline(session, PRESSURE_DEADLINE, false).await;
 }
 
-async fn checkpoint_with_deadline(session: &Arc<Session>, deadline: Duration) {
+pub(super) async fn flush_checkpoint(session: &Arc<Session>) {
+    checkpoint_with_deadline(session, PRESSURE_DEADLINE, true).await;
+}
+
+async fn checkpoint_with_deadline(session: &Arc<Session>, deadline: Duration, force: bool) {
     if wait_failed(session) {
+        if force {
+            start_archive_worker(session);
+        }
         return;
     }
     let epoch = session.cache.lock().counting_epoch().to_owned();
     if matches!(
-        tokio::time::timeout(deadline, relieve(session)).await,
+        tokio::time::timeout(deadline, relieve(session, force)).await,
         Ok(true)
     ) {
         return;
@@ -82,15 +140,6 @@ async fn checkpoint_with_deadline(session: &Arc<Session>, deadline: Duration) {
         return;
     }
     *session.transcript_io.archive_wait_failed_epoch.lock() = Some(epoch.clone());
-    if let Some(log) = session
-        .transcript_io
-        .epoch_log
-        .lock()
-        .as_ref()
-        .filter(|log| log.epoch == epoch)
-    {
-        log.mark_lost();
-    }
     drop(cache);
     log::debug!("[runtime-transcript] archive pressure deadline expired; live events continue");
 }

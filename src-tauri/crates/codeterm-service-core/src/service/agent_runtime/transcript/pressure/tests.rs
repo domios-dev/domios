@@ -39,7 +39,7 @@ async fn a_stalled_writer_stops_archive_waiting_without_stopping_live_events() {
         .transcript_io
         .archive_running
         .store(true, Ordering::Release);
-    checkpoint_with_deadline(&session, Duration::ZERO).await;
+    checkpoint_with_deadline(&session, Duration::ZERO, false).await;
     assert!(wait_failed(&session));
     assert!(
         session
@@ -58,9 +58,104 @@ async fn a_stalled_writer_stops_archive_waiting_without_stopping_live_events() {
         },
         2001,
     );
-    checkpoint_with_deadline(&session, Duration::ZERO).await;
-    let cache = session.cache.lock();
-    assert!(cache.revision() > revision);
-    assert!(cache.get("live-after-deadline").is_some());
-    assert!(history_lost_at(&session, &cache));
+    checkpoint_with_deadline(&session, Duration::ZERO, false).await;
+    persist(&session).await;
+    archive(&session).await;
+    assert!(
+        pending(&session.transcript_io),
+        "turn-end/stop work coalesces behind the same worker"
+    );
+    {
+        let cache = session.cache.lock();
+        assert!(cache.revision() > revision);
+        assert!(cache.get("live-after-deadline").is_some());
+        assert!(
+            !history_lost_at(&session, &cache),
+            "a busy disk is not lost history"
+        );
+    }
+    // This fixture resumes the stalled archive job without writing ordinary provider snapshots.
+    session
+        .transcript_io
+        .archive_persist_requested
+        .store(false, Ordering::Release);
+    session
+        .transcript_io
+        .archive_handoff_requested
+        .store(false, Ordering::Release);
+    let worker = session.clone();
+    tokio::task::spawn_blocking(move || run_worker(worker))
+        .await
+        .unwrap();
+    assert!(!wait_failed(&session));
+    assert!(!session
+        .transcript_io
+        .archive_running
+        .load(Ordering::Acquire));
+    let log = super::super::epoch_log::current(&session).unwrap();
+    assert!(!log.is_lost());
+    let page = retained::page_at_id(
+        &log.paths(),
+        &codeterm_types::host_transcript::HostTranscriptTarget::Around { id: "row-0".into() },
+        1,
+        chatbackend_history::PAGE_BYTES,
+        0,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(page.messages[0].id, "row-0");
+    let mut before = "live-after-deadline".to_owned();
+    let mut end = 2000usize;
+    while end > 0 {
+        let page = retained::page_at_id(
+            &log.paths(),
+            &codeterm_types::host_transcript::HostTranscriptTarget::Before { id: before },
+            200,
+            chatbackend_history::PAGE_BYTES,
+            0,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(!page.messages.is_empty() && !page.lost);
+        let start = end - page.messages.len();
+        assert_eq!(
+            page.messages
+                .iter()
+                .map(|row| row.id.clone())
+                .collect::<Vec<_>>(),
+            (start..end)
+                .map(|index| format!("row-{index}"))
+                .collect::<Vec<_>>()
+        );
+        before = page.messages[0].id.clone();
+        end = start;
+    }
+
+    session
+        .transcript_io
+        .archive_running
+        .store(true, Ordering::Release);
+    let epoch = session.cache.lock().counting_epoch().to_owned();
+    *session.transcript_io.archive_wait_failed_epoch.lock() = Some(epoch);
+    for index in 2002..20_000 {
+        session.cache.lock().show_live(
+            ChatMsg {
+                id: format!("overflow-{index}"),
+                kind: "assistant".into(),
+                content: "x".repeat(2048),
+                ..Default::default()
+            },
+            index,
+        );
+        checkpoint_with_deadline(&session, Duration::ZERO, false).await;
+        if session.cache.lock().archive_rows_lost() {
+            break;
+        }
+    }
+    assert!(session.cache.lock().archive_rows_lost());
+    assert!(history_lost_at(&session, &session.cache.lock()));
+    assert!(session
+        .transcript_io
+        .archive_running
+        .load(Ordering::Acquire));
 }
