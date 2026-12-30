@@ -1,6 +1,6 @@
 import { act } from "react";
 import { setupDeliveryDom } from "./deliveryDom.testSupport";
-import { proveRelayReceiptHandoff } from "./relayReceiptHandoff.testSupport";
+import { proveRelayReceiptHandoff, proveRowlessDeliveredHistory } from "./relayReceiptHandoff.testSupport";
 import type { Root } from "react-dom/client";
 import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
 import type { Tab, ProviderDescriptor } from "../../lib/types";
@@ -42,6 +42,7 @@ function typeDraft(editor: HTMLTextAreaElement, value: string) {
 }
 for (const sameId of [false, true]) for (const statusFirst of [false, true])
   test(`sixteen relays hand off once while folded (sameId=${sameId}, statusFirst=${statusFirst})`, () => proveRelayReceiptHandoff(renderChat, sameId, statusFirst));
+for (const working of [false, true]) test(`rowless delivered outcomes remain inspectable without Retry (working=${working})`, () => proveRowlessDeliveredHistory(renderChat, working));
 
 test("a local preparation failure exposes its retained reason under the original bubble", async () => {
   const tabId = "local-image-refusal";

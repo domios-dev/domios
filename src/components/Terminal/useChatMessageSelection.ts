@@ -127,10 +127,36 @@ export function useChatMessageSelection({ tabId, rows, agent, surfaceRef, stream
       return clip;
     }, renderingStreamId, selectableRowMembers, lookup.current!);
   }, [rows, agent, renderingStreamId]);
+  let remappedIds: ReadonlyMap<string, string> | undefined;
+  const previousPresentation = useRef({ rows, index });
+  if (previousPresentation.current.rows !== rows) {
+    const previous = previousPresentation.current;
+    previousPresentation.current = { rows, index };
+    if (state.selected.length || state.cursor || state.drag) {
+      const identities = (items: readonly SelectableRow[]) => {
+        const parts = new Map<string, number>(), result = new Map<string, string>();
+        for (const { msg } of items) if (msg.presentationKey) {
+          const ordinal = parts.get(msg.presentationKey) ?? 0; parts.set(msg.presentationKey, ordinal + 1);
+          result.set(JSON.stringify([msg.presentationKey, ordinal]), msg.id);
+        }
+        return result;
+      };
+      const old = identities(previous.rows), aliases = new Map<string, string>();
+      for (const [key, id] of identities(rows)) {
+        const prior = old.get(key);
+        if (!prior || prior === id) continue;
+        aliases.set(prior, id);
+        const parts = index.partsFor(id);
+        previous.index.partsFor(prior).forEach((part, at) => { if (parts[at]) aliases.set(part.id, parts[at].id); });
+      }
+      if (aliases.size) { remappedIds = aliases; dispatch({ type: "remap", aliases }); }
+    }
+  }
   const live = useRef({ index, state });
   live.current = { index, state };
   const focusCursor = useRef(false);
   const press = useRef<Press | null>(null);
+  if (remappedIds && press.current) press.current.id = remappedIds.get(press.current.id) ?? press.current.id;
   const stopTracking = useRef<(() => void) | null>(null);
 
   useEffect(() => {

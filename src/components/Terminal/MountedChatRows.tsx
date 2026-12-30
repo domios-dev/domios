@@ -110,11 +110,11 @@ export const MountedChatRows = memo(function MountedChatRows({
   const rowKeys = useMemo(() => {
     const previous = presentation.current.epoch === epoch ? presentation.current.keys : new Map<string, string>();
     const keys = new Map<string, string>(), parts = new Map<string, number>();
-    const receipts = new Map(deliverySends.filter(send => !send.dismissed).map(send => [send.status?.send_id ?? send.id, send]));
     const result = rows.map(({ msg }) => {
       const source = msg.sourceMessageId ?? msg.id;
-      const receipt = receipts.get(msg.id) ?? receipts.get(source);
-      const key = receipt ? JSON.stringify(["receipt", receipt.id]) : previous.get(source) ?? JSON.stringify(["host", epoch, source]);
+      const receipt = deliverySendForRow(deliverySends, msg);
+      const key = msg.presentationKey ?? (receipt ? previous.get(receipt.status?.send_id ?? receipt.id) : undefined)
+        ?? previous.get(source) ?? (receipt ? JSON.stringify(["receipt", receipt.id]) : JSON.stringify(["host", epoch, source]));
       const part = parts.get(source) ?? 0;
       parts.set(source, part + 1); keys.set(source, key);
       return JSON.stringify([key, part]);

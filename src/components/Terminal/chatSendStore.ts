@@ -588,7 +588,9 @@ function keepRefused(sends: readonly DeliverySend[], refusals: readonly ChatSend
   });
 }
 
-export function observeDeliveryStatus(status: ChatSendStatus): void | Promise<void> {
+export function observeDeliveryStatus(status: ChatSendStatus): void | Promise<void> { return observeStatus(status); }
+
+function observeStatus(status: ChatSendStatus, restored = false): void | Promise<void> {
   if (status.state === "failed" && isProvenPrewriteAuthRefusal(status.error)) {
     updateHostStatus(status);
     const current = readChatSends(status.tab_id);
@@ -600,7 +602,7 @@ export function observeDeliveryStatus(status: ChatSendStatus): void | Promise<vo
     return;
   }
   if (status.system_send && status.correlationId && !readChatSends(status.tab_id)
-    .some(send => send.id === status.send_id || send.correlationId === status.correlationId)) return restoreSystemChatSend(status);
+    .some(send => send.id === status.send_id || send.correlationId === status.correlationId)) return restoreSystemChatSend(status, restored);
   updateHostStatus(status);
   const current = readChatSends(status.tab_id);
   const observedAtMs = nowMs();
@@ -610,7 +612,7 @@ export function observeDeliveryStatus(status: ChatSendStatus): void | Promise<vo
   notifyHostSendEvidence(status.tab_id, { kind: "status", status });
 }
 
-async function restoreSystemChatSend(status: ChatSendStatus): Promise<void> {
+async function restoreSystemChatSend(status: ChatSendStatus, restored = false): Promise<void> {
   const sourceRepository = activeRepository;
   await ensureTabHydrated(status.tab_id);
   if (sourceRepository !== activeRepository) return;
@@ -627,7 +629,7 @@ async function restoreSystemChatSend(status: ChatSendStatus): Promise<void> {
   const next = existing
     ? current.map((send) => applyDeliveryStatus(send, status))
     : [...current, applyDeliveryStatus({
-        id: status.send_id, correlationId: status.correlationId,
+        id: status.send_id, correlationId: status.correlationId, restored,
         content: status.system_send!.content, sentAtMs: status.system_send!.sent_at_ms,
       }, status)];
   if (!existing || next.some((send, index) => send !== current[index])) publish(status.tab_id, next);
@@ -700,7 +702,7 @@ export function reconcileDeliveryStatuses(
   requestedHost = readHostChatSendStatuses(tabId), readSeq?: number,
 ): void {
   for (const status of statuses) {
-    if (status.system_send && status.correlationId) observeDeliveryStatus(status);
+    if (status.system_send && status.correlationId) observeStatus(status, true);
   }
   const prewriteRefusals = statuses.filter(
     (status) => status.state === "failed" && isProvenPrewriteAuthRefusal(status.error),
@@ -963,8 +965,8 @@ export function beginChatSendDeletion(tabId: string, id: string): DeliverySend |
   return send;
 }
 
-export async function persistLocalChatSendDismissal(tabId: string, send: DeliverySend): Promise<void> {
-  if (!canDismissSettledChatSend(send)) return;
+export async function persistLocalChatSendDismissal(tabId: string, send: DeliverySend, options?: { deliveredHistory: true }): Promise<void> {
+  if (!canDismissSettledChatSend(send) && !(options?.deliveredHistory && !send.dismissed && deliveryState(send) === "delivered")) return;
   const dismissed = { ...send, dismissed: true };
   await activeRepository.persistDismissal(tabId, dismissed);
   if (activeRepository.state() !== "ready") throw new Error("Message could not be removed. Try again.");

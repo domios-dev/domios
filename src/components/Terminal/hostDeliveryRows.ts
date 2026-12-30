@@ -34,24 +34,28 @@ export class HostDeliveryProjection {
   private seenRows = new Set<string>();
   private priorRows = new Set<string>();
   private grouped = false;
-  private deliveredCuts = new Map<string, { epoch: string | null; generation?: number; phase: HostListState["phase"]; lastUserSeq: number; named: boolean; working?: boolean }>();
+  private deliveredCuts = new Map<string, { attachIdentity?: object; lastUserSeq: number; named: boolean }>();
   private expiredDelivered = new Set<string>();
+  private knownDelivered = new Set<string>();
+  private deliveredOrder = new Map<string, number>();
+  private nextDeliveredOrder = 0;
   private working: boolean | undefined;
-  private generation: number | undefined;
+  private attachIdentity: object | undefined;
   private scope: ReceiptScope | undefined;
 
   constructor(picture: readonly HostTranscriptRow[] = [], receipts: readonly DeliverySend[] = []) {
     this.picture = picture;
     this.seenLocal = new Set(receipts.map(receipt => receipt.id));
+    this.knownDelivered = new Set(receipts.filter(receipt => receipt.status?.state === "delivered").map(receipt => receipt.status!.send_id));
     this.painted = { rows: picture.map(row => ({ row })), tail: [] };
   }
 
-  project(list: Pick<HostListState, "rows" | "epoch" | "phase"> & Partial<Pick<HostListState, "revision" | "generation">>, receipts: readonly DeliverySend[], scope?: ReceiptScope, working?: boolean): HostDeliveryRows {
+  project(list: Pick<HostListState, "rows" | "epoch" | "phase"> & Partial<Pick<HostListState, "revision" | "generation" | "older" | "attachIdentity">>, receipts: readonly DeliverySend[], scope?: ReceiptScope, working?: boolean): HostDeliveryRows {
     if (list.phase === "closed") { this.clear(); return this.painted; }
     const attached = list.phase === "attached";
     const answered = attached || list.phase === "failed" || list.phase === "pending";
     const rows = attached || list.rows.length ? list.rows : this.picture;
-    if (list.phase === this.phase && list.revision === this.revision && list.generation === this.generation && working === this.working && (!attached || list.epoch === this.epoch) && rows === this.sourceRows && receipts === this.receipts
+    if (list.phase === this.phase && list.revision === this.revision && list.attachIdentity === this.attachIdentity && working === this.working && (!attached || list.epoch === this.epoch) && rows === this.sourceRows && receipts === this.receipts
       && scope?.sessionId === this.scope?.sessionId && scope?.nonce === this.scope?.nonce) return this.painted;
     if (attached && list.epoch !== this.epoch) {
       if (this.epoch != null) this.tail = new Set([...this.tail].filter(id => this.attachAdmissions.has(id)));
@@ -77,6 +81,17 @@ export class HostDeliveryProjection {
     const receiptIds = new Set(receipts.map(receipt => receipt.id));
     this.attachAdmissions = new Set([...this.attachAdmissions].filter(id => receiptIds.has(id)));
     this.fresh = new Set([...this.fresh].filter(id => receiptIds.has(id)));
+    const lastUserSeq = rows.reduce((last, row) => row.type === "user" ? Math.max(last, row.seq) : last, -Infinity);
+    this.knownDelivered = new Set([...this.knownDelivered].filter(id => byId.has(id)));
+    for (const id of this.deliveredOrder.keys()) if (!byId.has(id)) this.deliveredOrder.delete(id);
+    for (const [id, send] of byId) if (send.status?.state === "delivered" && !this.knownDelivered.has(id)) {
+      this.knownDelivered.add(id);
+      const prior = this.receipts?.find(receipt => receipt.id === send.id);
+      if ((prior && prior.status?.state !== "delivered") || (!send.restored && (this.receipts !== undefined || admissions.has(send.id)))) {
+        this.deliveredOrder.set(id, ++this.nextDeliveredOrder);
+        this.deliveredCuts.set(id, { attachIdentity: list.attachIdentity, lastUserSeq, named: hostReceiptIdentity(send).length > 1 });
+      }
+    }
     this.expiredDelivered = new Set([...this.expiredDelivered].filter(id => byId.has(id)));
     for (const id of this.deliveredCuts.keys()) if (!byId.has(id)) this.deliveredCuts.delete(id);
     const identities = new Map<string, DeliverySend[]>();
@@ -93,7 +108,6 @@ export class HostDeliveryProjection {
       const direct = [...members.values()].find(send => (send.status?.send_id ?? send.id) === row.id);
       return { row, receipt: direct ?? (members.size === 1 ? members.values().next().value : undefined) };
     });
-    const lastUserSeq = rows.reduce((last, row) => row.type === "user" ? Math.max(last, row.seq) : last, -Infinity);
     this.seenRows = new Set([...this.seenRows].filter(id => byId.has(id)));
     this.priorRows = new Set([...this.priorRows].filter(id => byId.has(id)));
     if (attached) for (const id of represented) this.seenRows.add(id);
@@ -102,10 +116,19 @@ export class HostDeliveryProjection {
     let forceGroup = false;
     const retained = new Set<string>();
     const historyIds = new Set(this.painted.history?.map(receipt => receipt.id));
+    const unnamed = [...byId.values()].filter(send => !send.dismissed && send.status?.state === "delivered"
+      && originalScope(send, scope) !== "foreign" && hostReceiptIdentity(send).length === 1 && this.deliveredOrder.has(send.status.send_id));
+    const latestUnnamed = unnamed.reduce<DeliverySend | undefined>((latest, send) => {
+      if (!latest) return send;
+      const newer = latest.status!.ledger_id === send.status!.ledger_id ? send.status!.sequence > latest.status!.sequence
+        : this.deliveredOrder.get(send.status!.send_id)! > this.deliveredOrder.get(latest.status!.send_id)!;
+      return newer ? send : latest;
+    }, undefined);
     for (const receipt of byId.values()) {
       const id = receipt.id;
       const membership = receipt.status?.send_id ?? id;
       if (represented.has(membership) || this.seenRows.has(membership)) { this.deliveredCuts.delete(membership); continue; }
+      if (receipt.status?.state === "delivered" && this.priorRows.has(membership)) { this.deliveredCuts.delete(membership); continue; }
       const owner = originalScope(receipt, scope);
       if (owner === "foreign") continue;
       const state = deliveryState(receipt);
@@ -113,18 +136,21 @@ export class HostDeliveryProjection {
       if (!answered && !this.tail.has(receipt.id) && !this.fresh.has(receipt.id) && !historyIds.has(receipt.id)) continue;
       if (receipt.status?.state === "delivered") {
         let cut = this.deliveredCuts.get(membership);
-        if (!cut && (this.tail.has(id) || admissions.has(id) || this.attachAdmissions.has(id))) {
-          cut = { epoch: list.epoch, generation: list.generation, phase: list.phase, lastUserSeq, named: hostReceiptIdentity(receipt).length > 1, working };
+        if (!cut && (this.tail.has(id) || historyIds.has(id) || admissions.has(id) || this.attachAdmissions.has(id) || this.deliveredOrder.has(membership))) {
+          cut = { attachIdentity: list.attachIdentity, lastUserSeq, named: hostReceiptIdentity(receipt).length > 1 };
           this.deliveredCuts.set(membership, cut);
         }
         if (cut && hostReceiptIdentity(receipt).length > 1) cut.named = true;
-        if (cut && working === true) cut.working = true;
-        const pageAnswered = cut && attached && (cut.epoch !== list.epoch || cut.generation !== list.generation || cut.phase !== "attached");
-        if (cut && (pageAnswered || (!cut.named && (lastUserSeq > cut.lastUserSeq || (cut.working && working === false))))) this.expiredDelivered.add(membership);
-        if (this.expiredDelivered.has(membership)) { this.deliveredCuts.delete(membership); continue; }
+        const pageAnswered = cut && answered && cut.attachIdentity !== list.attachIdentity;
+        if (cut && (pageAnswered || (!cut.named && (lastUserSeq > cut.lastUserSeq || working === false || receipt !== latestUnnamed)))) this.expiredDelivered.add(membership);
+        if (this.expiredDelivered.has(membership)) {
+          this.deliveredCuts.delete(membership);
+          history.push(receipt); forceGroup = true;
+          continue;
+        }
       } else { this.deliveredCuts.delete(membership); this.expiredDelivered.delete(membership); }
       const windowOwned = local.has(receipt.id) && (answered || this.tail.has(receipt.id));
-      if (receipt.status?.state !== "delivered" || this.tail.has(receipt.id) || admissions.has(receipt.id) || this.attachAdmissions.has(receipt.id)) {
+      if (receipt.status?.state !== "delivered" || this.tail.has(receipt.id) || historyIds.has(id) || admissions.has(receipt.id) || this.attachAdmissions.has(receipt.id) || this.deliveredOrder.has(membership)) {
         if (!this.priorRows.has(membership) && (waiting || this.fresh.has(receipt.id) || windowOwned || receipt.status?.state === "delivered")) {
           tail.push(receipt); retained.add(receipt.id);
         } else { history.push(receipt); forceGroup ||= this.priorRows.has(membership); }
@@ -139,7 +165,7 @@ export class HostDeliveryProjection {
     if (attached) { this.picture = rows; this.attachAdmissions.clear(); }
     this.phase = list.phase;
     this.revision = list.revision;
-    this.generation = list.generation; this.working = working;
+    this.attachIdentity = list.attachIdentity; this.working = working;
     this.sourceRows = rows; this.receipts = receipts; this.scope = scope;
     if (entries.length !== this.painted.rows.length || entries.some((entry, index) => entry.row !== this.painted.rows[index].row
       || entry.receipt !== this.painted.rows[index].receipt) || tail.length !== this.painted.tail.length
@@ -151,9 +177,10 @@ export class HostDeliveryProjection {
   clear(): void {
     this.tail.clear(); this.seenLocal.clear(); this.attachAdmissions.clear(); this.fresh.clear(); this.seenRows.clear(); this.priorRows.clear();
     this.deliveredCuts.clear(); this.expiredDelivered.clear();
+    this.knownDelivered.clear(); this.deliveredOrder.clear(); this.nextDeliveredOrder = 0;
     this.grouped = false; this.scope = undefined; this.picture = []; this.phase = "empty";
     this.revision = undefined;
-    this.generation = undefined; this.working = undefined;
+    this.attachIdentity = undefined; this.working = undefined;
     this.epoch = null; this.sourceRows = undefined; this.receipts = undefined; this.painted = { rows: [], tail: [] };
   }
 }
