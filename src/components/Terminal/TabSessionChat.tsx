@@ -1083,6 +1083,7 @@ function TabSessionChatBody({
         <div ref={mountedWindow.rowsRef}>
         <ReportPresentationScope ownedCallIds={ownedReportCallIds}>
         <MountedChatRows
+          epoch={epoch}
           visible={transcriptMounted} queueTray={!closedChatReadOnly && !(isWatcherTab && watcherSpec) && sendFeedback.items.length > 0 ? queuePresentation.slot : undefined}
           rows={renderedEnrichedMessages}
           start={mountedWindow.range.start}

@@ -1,16 +1,15 @@
 import { act, useLayoutEffect, useMemo, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { toolEventMembers, type NormalizedChatMessage, type TimelineItem, type ToolEvent } from "@codeterm/chat-core";
+import { toolEventMembers, type HostTranscriptPage, type NormalizedChatMessage, type TimelineItem, type ToolEvent } from "@codeterm/chat-core";
 import { renderedBox, viewedImageBox } from "../../../packages/chat-ui/src/media/mediaSizeModel";
 import { clearRememberedChatImageSizes, MarkdownImage } from "@codeterm/chat-ui";
 import { topRowVersion } from "./chatPagingModel";
-import type { OlderChatPage } from "./chatHistorySearch";
 import type { MountedEnrichRange } from "./chatViewportEnrichment";
 import { ChatHistoryTopSentinel } from "./ChatHistoryTopSentinel";
 import { HoldWhileHidden } from "./HoldWhileHidden";
-import { useChatWindowView, useOlderRowsReveal } from "./useChatWindowView";
-import { clearTranscriptWindows, commitTranscriptBatch, useTranscriptWindow } from "./transcriptStore";
+import { useChatSession } from "./useChatSession";
+import { MountedHostSource } from "./mountedHostSource.testSupport";
 import { useMountedChatWindow } from "./useMountedChatWindow";
 import { rememberChatCardKinds, syncChatCardEdges } from "./chatMountedCardEdges";
 import { indexChatTranscript } from "./chatMountedTranscript";
@@ -20,6 +19,7 @@ import { clearPersistedChatScrollState, setPersistedChatScrollState } from "./ch
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const SESSION = "window-wiring";
+let source: MountedHostSource;
 it("keeps a measured card above the first mounted row and clears facts on interior rows", () => {
   const elements = ["card", "body"].map(id => {
     const row = document.createElement("div");
@@ -120,11 +120,9 @@ function Harness({ active }: { active: boolean }) {
   </div>;
 }
 
-let logicalApi: ReturnType<typeof useChatWindowView>;
+let logicalApi: ReturnType<typeof useChatSession>;
 function LogicalHarness() {
-  const window = useTranscriptWindow(SESSION);
-  logicalApi = useChatWindowView({ tabId: SESSION, windowKey: SESSION, transcript: window.transcript,
-    anchorKey: window.anchorKey, followTailRef: followTail, loadOlderPage: async () => null });
+  logicalApi = useChatSession({ tabId: SESSION, agentSessionId: "fixture-session", sessionBindingNonce: "fixture-binding", followTailRef: followTail });
   return null;
 }
 function scroller(): HTMLDivElement { return host.querySelector('[data-testid="scroller"]')!; }
@@ -162,8 +160,9 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
+  source = new MountedHostSource(SESSION); source.install();
 });
-afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); clearPersistedChatScrollState(SESSION); clearTranscriptWindows(); });
+afterEach(async () => { await act(async () => root.unmount()); source.close(); host.remove(); vi.restoreAllMocks(); clearPersistedChatScrollState(SESSION); });
 
 describe("mounted chat wiring", () => {
   it("converges when two mounted wrappers accidentally share a key and have different heights", async () => {
@@ -348,20 +347,17 @@ describe("mounted chat wiring", () => {
     }
   });
   it("renders a delayed arrival immediately for an already detached reader without evicting its top row", async () => {
-    clearTranscriptWindows();
     const initial = Array.from({ length: 220 }, (_, i) => ({ id: `logical-${i}`, type: "assistant" as const, content: `row ${i}` }));
-    commitTranscriptBatch(SESSION, { kind: "snapshot", authority: { sourceSessionId: "session", sessionBindingNonce: "nonce" },
-      range: { start: 0, end: 22000 }, rows: initial });
+    source.seed(initial, 0, 22000);
     await act(async () => root.render(<LogicalHarness />));
     expect(logicalApi.newerMessageCount).toBe(0);
     const firstRow = logicalApi.enrichedMessages[0].msg.id;
     followTail.current = false;
     await act(async () => {
-      commitTranscriptBatch(SESSION, { kind: "delta", authority: { sourceSessionId: "session", sessionBindingNonce: "nonce" },
-        range: { start: 22000, end: 22200 }, rows: [
+      source.upsert([
           { id: "delayed-user", type: "user", content: "reminder" },
           { id: "delayed-reply", type: "assistant", content: "reply" },
-        ] });
+        ]);
       root.render(<LogicalHarness />);
     });
     expect(followTail.current).toBe(false);
@@ -374,7 +370,7 @@ describe("mounted chat wiring", () => {
     expect(logicalApi.enrichedMessages[logicalApi.enrichedMessages.length - 1].msg.content).toBe("reply");
     await act(async () => root.unmount());
     root = createRoot(host);
-    clearTranscriptWindows();
+    source.close();
   });
   it("repairs inset-only and composer-height commits before observer delivery", async () => {
     await render();
@@ -647,36 +643,28 @@ describe("mounted chat wiring", () => {
 
 describe("paged Home viewport intent", () => {
   const MB = 1024 * 1024;
-  const authority = { sourceSessionId: "paged-home", sessionBindingNonce: "nonce" };
   const makePage = (prefix: string, count: number): NormalizedChatMessage[] =>
     Array.from({ length: count }, (_, index) => ({ id: `${prefix}-${index}`, type: "assistant", content: `${prefix}-${index}` }));
 
   function mountPagedHarness(
-    loadOlderPage: (beforeOffset: number, maxBytes: number, signal: AbortSignal) => Promise<OlderChatPage | null>,
+    loadOlderPage: (before: number, signal: AbortSignal) => Promise<HostTranscriptPage>,
     rowHeight = 120,
   ) {
-    let view!: ReturnType<typeof useChatWindowView>;
+    source.older = loadOlderPage;
+    let view!: ReturnType<typeof useChatSession>;
     function PagedHomeHarness() {
       const scrollRef = useRef<HTMLDivElement | null>(null);
       const userScrollingRef = useRef(false);
       const mountedRangeKeysRef = useRef<MountedEnrichRange | null>(null);
-      const { anchorKey, transcript } = useTranscriptWindow(SESSION);
-      view = useChatWindowView({
-        tabId: SESSION,
-        windowKey: SESSION,
-        transcript,
-        anchorKey,
-        followTailRef: followTail,
-        mountedRangeKeysRef,
-        loadOlderPage,
-      });
+      view = useChatSession({ tabId: SESSION, agentSessionId: "fixture-session", sessionBindingNonce: "fixture-binding",
+        followTailRef: followTail, mountedRangeKeysRef });
       const prependVersion = useMemo(() => topRowVersion(view.enrichedMessages[0]?.item), [view.enrichedMessages[0]?.item]);
       mountApi = useMountedChatWindow({
         rows: view.enrichedMessages,
         scrollRef,
         active: true,
         followTailRef: followTail,
-        sessionKey: SESSION,
+        sessionKey: view.displaySessionKey,
         prependVersion,
         userScrollingRef,
         mountedRangeKeysRef,
@@ -688,7 +676,7 @@ describe("paged Home viewport intent", () => {
       scrollApi = useChatScroll({
         scrollRef,
         contentRef: mountApi.contentRef,
-        sessionKey: SESSION,
+        sessionKey: view.displaySessionKey,
         active: true,
         loading: false,
         messageCount: view.enrichedMessages.length,
@@ -717,7 +705,6 @@ describe("paged Home viewport intent", () => {
         newerCount: view.hasNewerMessages ? Math.max(1, view.newerMessageCount) : 0,
         onNewerEdge: view.revealNewer,
       });
-      useOlderRowsReveal(view, scrollApi.gestureOwned);
       const selection = useChatMessageSelection({ tabId: SESSION, rows: view.enrichedMessages, agent: "Stress", surfaceRef: scrollRef });
       return (
         <div
@@ -772,15 +759,13 @@ describe("paged Home viewport intent", () => {
     prefixHeight = 32;
     const pages = [makePage("p0", 100), makePage("p1", 100), makePage("p2", 100), makePage("p3", 100)];
     const reads: number[] = [];
-    commitTranscriptBatch(SESSION, { kind: "snapshot", authority, range: { start: 3 * MB, end: 4 * MB }, rows: pages[3] });
+    source.seed(pages[3], 3 * MB, 4 * MB);
     const harness = mountPagedHarness(async (before) => {
       const start = before - MB;
       const pageIndex = start / MB;
       reads.push(pageIndex);
       const pageRows = pages[pageIndex];
-      return commitTranscriptBatch(SESSION, { kind: "backfill", authority, range: { start, end: before }, rows: pageRows }, !followTail.current) === "adopted"
-        ? { cursor: start, consumedBytes: MB, rows: pageRows.length, messages: pageRows }
-        : null;
+      return source.history(pageRows, start, before);
     });
     await harness.render();
     expect(followTail.current).toBe(true);
@@ -817,10 +802,10 @@ describe("paged Home viewport intent", () => {
 
   it("walks in-memory hidden older rows to row zero at scrollTop 0", async () => {
     const all = makePage("mem", 350);
-    commitTranscriptBatch(SESSION, { kind: "snapshot", authority, range: { start: 0, end: MB }, rows: all });
-    const harness = mountPagedHarness(async () => null);
+    source.seed(all, 0, MB);
+    const harness = mountPagedHarness(async () => source.history([], 0, 0));
     await harness.render();
-    expect(harness.view().hasHiddenOlder).toBe(true);
+    expect(harness.view().allMessages).toHaveLength(350);
     expect(harness.view().canBackfillOlder).toBe(false);
 
     scroller().focus();
@@ -840,16 +825,14 @@ describe("paged Home viewport intent", () => {
     const reads: number[] = [];
     let releasePage1!: () => void;
     const page1Gate = new Promise<void>((resolve) => { releasePage1 = resolve; });
-    commitTranscriptBatch(SESSION, { kind: "snapshot", authority, range: { start: 2 * MB, end: 3 * MB }, rows: pages[2] });
+    source.seed(pages[2], 2 * MB, 3 * MB);
     const harness = mountPagedHarness(async (before) => {
       const start = before - MB;
       const pageIndex = start / MB;
       reads.push(pageIndex);
       if (pageIndex === 1) await page1Gate;
       const pageRows = pages[pageIndex];
-      return commitTranscriptBatch(SESSION, { kind: "backfill", authority, range: { start, end: before }, rows: pageRows }, !followTail.current) === "adopted"
-        ? { cursor: start, consumedBytes: MB, rows: pageRows.length, messages: pageRows }
-        : null;
+      return source.history(pageRows, start, before);
     });
     await harness.render();
 
@@ -887,19 +870,17 @@ describe("paged Home viewport intent", () => {
     const pages = [makePage("r0", 100), makePage("r1", 100), makePage("r2", 100)];
     const reads: number[] = [];
     let stallFirst = true;
-    commitTranscriptBatch(SESSION, { kind: "snapshot", authority, range: { start: 2 * MB, end: 3 * MB }, rows: pages[2] });
+    source.seed(pages[2], 2 * MB, 3 * MB);
     const harness = mountPagedHarness(async (before) => {
       const start = before - MB;
       const pageIndex = start / MB;
       reads.push(pageIndex);
       if (stallFirst) {
         stallFirst = false;
-        return { cursor: before, consumedBytes: 0, rows: 0 };
+        return source.history([], before, before);
       }
       const pageRows = pages[pageIndex];
-      return commitTranscriptBatch(SESSION, { kind: "backfill", authority, range: { start, end: before }, rows: pageRows }, !followTail.current) === "adopted"
-        ? { cursor: start, consumedBytes: MB, rows: pageRows.length, messages: pageRows }
-        : null;
+      return source.history(pageRows, start, before);
     });
     await harness.render();
 
@@ -933,15 +914,13 @@ describe("paged Home viewport intent", () => {
     }));
     const tail = all.length - 28;
     const reads: number[] = [];
-    commitTranscriptBatch(SESSION, { kind: "snapshot", authority, range: { start: tail * KB, end: all.length * KB }, rows: all.slice(tail) });
+    source.seed(all.slice(tail), tail * KB, all.length * KB);
     const harness = mountPagedHarness(async (before) => {
       const end = Math.min(all.length, Math.max(0, Math.floor(before / KB)));
       const start = Math.max(0, end - 100);
       reads.push(start);
       const pageRows = all.slice(start, end);
-      return commitTranscriptBatch(SESSION, { kind: "backfill", authority, range: { start: start * KB, end: end * KB }, rows: pageRows }, !followTail.current) === "adopted"
-        ? { cursor: start * KB, consumedBytes: (end - start) * KB, rows: pageRows.length, messages: pageRows }
-        : null;
+      return source.history(pageRows, start * KB, end * KB);
     });
     await harness.render();
     expect(document.activeElement).toBe(document.body);
@@ -981,41 +960,31 @@ describe("paged Home viewport intent", () => {
       content: `STRESS-${String(index).padStart(3, "0")}`,
     }));
     const tail = all.length - 28;
-    commitTranscriptBatch(SESSION, { kind: "snapshot", authority, range: { start: tail * KB, end: all.length * KB }, rows: all.slice(tail) });
+    source.seed(all.slice(tail), tail * KB, all.length * KB);
 
     let sentinelNotify: ((intersecting: boolean) => void) | null = null;
     let programmaticWritesDuringWheel = 0;
     let inWheel = false;
-    let view!: ReturnType<typeof useChatWindowView>;
+    let view!: ReturnType<typeof useChatSession>;
+    source.older = async before => {
+      const end = Math.min(all.length, Math.max(0, Math.floor(before / KB)));
+      const start = Math.max(0, end - 100);
+      return source.history(all.slice(start, end), start * KB, end * KB);
+    };
 
     function ImagePagedHarness() {
       const scrollRef = useRef<HTMLDivElement | null>(null);
       const userScrollingRef = useRef(false);
       const mountedRangeKeysRef = useRef<MountedEnrichRange | null>(null);
-      const { anchorKey, transcript } = useTranscriptWindow(SESSION);
-      view = useChatWindowView({
-        tabId: SESSION,
-        windowKey: SESSION,
-        transcript,
-        anchorKey,
-        followTailRef: followTail,
-        mountedRangeKeysRef,
-        loadOlderPage: async (before) => {
-          const end = Math.min(all.length, Math.max(0, Math.floor(before / KB)));
-          const start = Math.max(0, end - 100);
-          const pageRows = all.slice(start, end);
-          return commitTranscriptBatch(SESSION, { kind: "backfill", authority, range: { start: start * KB, end: end * KB }, rows: pageRows }, !followTail.current) === "adopted"
-            ? { cursor: start * KB, consumedBytes: (end - start) * KB, rows: pageRows.length, messages: pageRows }
-            : null;
-        },
-      });
+      view = useChatSession({ tabId: SESSION, agentSessionId: "fixture-session", sessionBindingNonce: "fixture-binding",
+        followTailRef: followTail, mountedRangeKeysRef });
       const prependVersion = useMemo(() => topRowVersion(view.enrichedMessages[0]?.item), [view.enrichedMessages[0]?.item]);
       mountApi = useMountedChatWindow({
         rows: view.enrichedMessages,
         scrollRef,
         active: true,
         followTailRef: followTail,
-        sessionKey: SESSION,
+        sessionKey: view.displaySessionKey,
         prependVersion,
         userScrollingRef,
         mountedRangeKeysRef,
@@ -1027,7 +996,7 @@ describe("paged Home viewport intent", () => {
       scrollApi = useChatScroll({
         scrollRef,
         contentRef: mountApi.contentRef,
-        sessionKey: SESSION,
+        sessionKey: view.displaySessionKey,
         active: true,
         loading: false,
         messageCount: view.enrichedMessages.length,
@@ -1056,7 +1025,6 @@ describe("paged Home viewport intent", () => {
         newerCount: view.hasNewerMessages ? Math.max(1, view.newerMessageCount) : 0,
         onNewerEdge: view.revealNewer,
       });
-      useOlderRowsReveal(view, scrollApi.gestureOwned);
       return (
         <div
           data-testid="scroller"

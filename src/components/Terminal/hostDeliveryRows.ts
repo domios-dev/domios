@@ -13,7 +13,7 @@ export class HostDeliveryProjection {
   private sourceRows: readonly HostTranscriptRow[] | undefined;
   private receipts: readonly DeliverySend[] | undefined;
   private picture: readonly HostTranscriptRow[];
-  private attached = false;
+  private phase: HostListState["phase"] = "empty";
   private seenLocal = new Set<string>();
   private attachAdmissions = new Set<string>();
 
@@ -27,7 +27,7 @@ export class HostDeliveryProjection {
     if (list.phase === "closed") { this.clear(); return this.painted; }
     const attached = list.phase === "attached";
     const rows = attached ? list.rows : this.picture;
-    if (attached === this.attached && (!attached || list.epoch === this.epoch) && rows === this.sourceRows && receipts === this.receipts) return this.painted;
+    if (list.phase === this.phase && (!attached || list.epoch === this.epoch) && rows === this.sourceRows && receipts === this.receipts) return this.painted;
     if (attached && list.epoch !== this.epoch) {
       if (this.epoch != null) this.tail = new Set([...this.tail].filter(id => this.attachAdmissions.has(id)));
       this.epoch = list.epoch;
@@ -53,14 +53,14 @@ export class HostDeliveryProjection {
     const retained = new Set<string>();
     for (const [id, receipt] of byId) {
       if (represented.has(id)) continue;
-      if (!attached && !this.tail.has(receipt.id) && !(receipt.ownedLocally && !receipt.restored)) continue;
+      if (!attached && list.phase !== "failed" && !this.tail.has(receipt.id) && !(receipt.ownedLocally && !receipt.restored)) continue;
       if (receipt.status?.state !== "delivered" || this.tail.has(receipt.id) || admissions.has(receipt.id) || this.attachAdmissions.has(receipt.id)) {
         tail.push(receipt); retained.add(receipt.id);
       }
     }
     this.tail = retained;
     if (attached) { this.picture = rows; this.attachAdmissions.clear(); }
-    this.attached = attached;
+    this.phase = list.phase;
     this.sourceRows = rows; this.receipts = receipts;
     const entries = rows.map(row => ({ row, receipt: byId.get(row.id) }));
     if (entries.length !== this.painted.rows.length || entries.some((entry, index) => entry.row !== this.painted.rows[index].row
@@ -70,7 +70,7 @@ export class HostDeliveryProjection {
   }
 
   clear(): void {
-    this.tail.clear(); this.seenLocal.clear(); this.attachAdmissions.clear(); this.picture = []; this.attached = false;
+    this.tail.clear(); this.seenLocal.clear(); this.attachAdmissions.clear(); this.picture = []; this.phase = "empty";
     this.epoch = null; this.sourceRows = undefined; this.receipts = undefined; this.painted = { rows: [], tail: [] };
   }
 }

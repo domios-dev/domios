@@ -6,7 +6,7 @@ import { deliverySendForRow, type DeliverySend } from "./chatDeliveryModel";
 
 const row = (id: string, seq = 1): HostTranscriptRow & NormalizedChatMessage => ({ id, seq, type: "user", content: "opaque" });
 const list = (rows: HostTranscriptRow[]) => ({ rows, phase: "attached" as const, epoch: "epoch" });
-const receipt = (id: string, state: "failed" | "submit_unconfirmed" | "written" | "delivered"): DeliverySend => ({
+const receipt = (id: string, state: "held" | "failed" | "submit_unconfirmed" | "written" | "delivered"): DeliverySend => ({
   id, correlationId: id, content: "opaque", sentAtMs: 1,
   status: { tab_id: "reader", send_id: id, correlationId: id, state, sequence: 1, retained_from: 1,
     ledger_id: "ledger", error: state === "failed" ? "opaque" : null },
@@ -61,6 +61,14 @@ test("before an attach page the view is exactly the kept picture or empty, never
   assert.deepEqual(projection.project(loading, sends), { rows: [], tail: [] });
   const picture = projection.project(list([row("old")]), []);
   assert.equal(projection.project(loading, [...sends, receipt("pending", "written")]), picture);
+  const restored = ["held", "failed", "submit_unconfirmed"].map((state, index) => ({
+    ...receipt(`unsettled-${index}`, state as "held" | "failed" | "submit_unconfirmed"), restored: true,
+  }));
+  const waiting = [...sends, ...restored];
+  assert.deepEqual(projection.project(loading, waiting).tail, []);
+  assert.deepEqual(projection.project({ ...loading, phase: "failed" }, waiting).tail, restored,
+    "the phase transition alone reveals restored undelivered receipts when no page is coming");
+  assert.deepEqual(projection.project({ ...loading, phase: "failed" }, waiting.map(send => ({ ...send, dismissed: true }))).tail, []);
   const finished = projection.project(list(sends.map((send, index) => row(send.id, index))), sends);
   assert.deepEqual(finished.rows.map(entry => entry.row.id), ["relay-0", "relay-1", "relay-2", "relay-3", "relay-4", "relay-5",
     "relay-6", "relay-7", "relay-8", "relay-9", "relay-10", "relay-11", "relay-12", "relay-13", "relay-14", "relay-15"]);
