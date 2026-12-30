@@ -266,6 +266,9 @@ fn unavailable_gap() -> ChatMsg {
 }
 
 pub(crate) fn snapshot(binding: Binding, mut result: ChatStartResult) -> Result<Vec<u8>, String> {
+    if result.transcript.is_some() {
+        return serde_json::to_vec(&result).map_err(|error| error.to_string());
+    }
     if let Some(rows) = result.messages.take() {
         let items = matches!(result.offset_kind, ChatOffsetKind::Items);
         let replay = result

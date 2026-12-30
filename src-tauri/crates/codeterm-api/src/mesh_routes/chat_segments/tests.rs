@@ -20,9 +20,31 @@ fn matches_chat_raw_and_transcript_paths() {
     ));
     assert!(is_chat_messages_path("/api/tabs/abc/chat-raw/history"));
     assert!(is_chat_messages_path("/api/tabs/abc/chat-raw/resume"));
+    assert!(is_chat_messages_path("/api/tabs/abc/chat-raw/page"));
     assert!(is_chat_messages_path("/api/sessions/transcript?id=1"));
     assert!(!is_chat_messages_path("/api/tabs/abc/chat-raw/stop"));
     assert!(!is_chat_messages_path("/api/tabs/abc/send"));
+}
+
+#[test]
+fn owning_pages_replays_and_changes_are_forwarded_without_projection_or_local_identity() {
+    let row = json!({"id":"exact-owning-id","seq":-11,"type":"user","content":"<domios from=\"tab\" tab=\"a\">opaque</domios>"});
+    let change = json!({"epoch":"owning-daemon:visit","revision":17,"upserts":[row.clone()],"removals":[],"appends":[]});
+    let bodies = [
+        json!({"transcript":{"kind":"page","page":{"epoch":"owning-daemon:visit","revision":17,"rows":[row.clone()],"start":1,"end":2,"older":"complete"}}}),
+        json!({"transcript":{"kind":"changes","epoch":"owning-daemon:visit","revision":17,"changes":[change.clone()]}}),
+        json!({"tab_id":"owning-tab","transcript_change":change}),
+        json!({"kind":"page","page":{"epoch":"owning-daemon:visit","revision":17,"rows":[row.clone()],"start":1,"end":2,"older":"complete"}}),
+    ];
+    for mut body in bodies {
+        if body.get("transcript").is_some() || body.get("transcript_change").is_some() {
+            body["messages"] = json!([row.clone()]);
+        }
+        let expected = body.clone();
+        let mut response = ok_response(body);
+        hydrate_relayed_chat_segments(&mut response);
+        assert_eq!(response.data.as_ref(), Some(&expected));
+    }
 }
 
 #[test]
