@@ -1,12 +1,13 @@
 import type { HostTranscriptChange, HostTranscriptRow } from "./hostTranscript";
 import type { HostListState } from "./hostTranscriptModel";
+import { pageCutVersion } from "./hostTranscriptCoverage";
 import { extendLiveRowHash, liveRowHash, liveRowHashHex, type LiveRowHash, type LiveRowAppend } from "./liveRowAppend";
 
 type Field = "content" | "toolResult";
 const hashes = new WeakMap<HostTranscriptRow, Partial<Record<Field, { value: string; hash: LiveRowHash }>>>();
-const version = (state: HostListState, id: string) => {
+const version = (state: HostListState, id: string, seq?: number) => {
   const index = state.index.get(id);
-  return index == null ? -1 : state.versions[index];
+  return Math.max(index == null ? -1 : state.versions[index], seq == null ? -1 : pageCutVersion(state.pageCuts, seq));
 };
 const outside = (state: HostListState, seq: number) => state.rows.length > 0 && (seq < state.rows[0].seq
   || Boolean(state.focus && !state.focus.following && seq > state.rows[state.rows.length - 1].seq));
@@ -33,7 +34,7 @@ export function changeHostRows(state: HostListState, change: HostTranscriptChang
     && latestSeq > state.rows[state.rows.length - 1].seq);
   const afterId = newer ? state.rows[state.rows.length - 1].id : state.afterId;
   const structural = change.removals.some(id => state.index.has(id) && version(state, id) < change.revision)
-    || change.upserts.some(row => !state.index.has(row.id) && !outside(state, row.seq));
+    || change.upserts.some(row => !state.index.has(row.id) && version(state, row.id, row.seq) < change.revision && !outside(state, row.seq));
   let removals = state.removals;
   const rememberRemoval = (id: string) => {
     if (!state.backfills.size) return;
@@ -55,7 +56,7 @@ export function changeHostRows(state: HostListState, change: HostTranscriptChang
     }
     for (const append of change.appends) {
       const index = state.index.get(append.id);
-      if (index == null) { if (outside(state, append.seq)) continue; return null; }
+      if (index == null) { if (pageCutVersion(state.pageCuts, append.seq) >= change.revision || outside(state, append.seq)) continue; return null; }
       if (state.versions[index] >= change.revision) continue;
       const next = appendRow(rows?.[index] ?? state.rows[index], append);
       if (!next) return null;
@@ -69,13 +70,13 @@ export function changeHostRows(state: HostListState, change: HostTranscriptChang
     next.delete(id); rememberRemoval(id);
   }
   for (const row of change.upserts) {
-    if (version(state, row.id) >= change.revision || (!next.has(row.id) && outside(state, row.seq))) continue;
+    if (version(state, row.id, row.seq) >= change.revision || (!next.has(row.id) && outside(state, row.seq))) continue;
     const previous = next.get(row.id);
     if (previous && previous.row.seq !== row.seq) return null;
     next.set(row.id, { row, version: change.revision });
   }
   for (const append of change.appends) {
-    if (version(state, append.id) >= change.revision) continue;
+    if (version(state, append.id, append.seq) >= change.revision) continue;
     const previous = next.get(append.id);
     if (!previous) { if (outside(state, append.seq)) continue; return null; }
     const row = appendRow(previous.row, append);

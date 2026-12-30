@@ -1,12 +1,13 @@
 import type { HostTranscriptChange, HostTranscriptPage, HostTranscriptRead, HostTranscriptPageResult } from "./hostTranscript";
-import { beginHostAttach, beginHostBackfill, beginHostNewer, cancelHostBackfill, closeHostList, createHostList, failHostAttach, failHostList, focusHostList,
-  receiveHostBackfill, receiveHostNewer, receiveHostCatchup, receiveHostChange, receiveHostPage, type HostListState } from "./hostTranscriptModel";
+import { beginHostAttach, beginHostBackfill, beginHostNewer, beginHostTarget, cancelHostBackfill, closeHostList, createHostList, failHostAttach, failHostList, focusHostList,
+  receiveHostBackfill, receiveHostNewer, receiveHostTarget, receiveHostCatchup, receiveHostChange, receiveHostPage, type HostListState, type HostRowTarget } from "./hostTranscriptModel";
 
 export interface HostTranscriptPort {
   subscribe(changed: (change: HostTranscriptChange) => void, signal: AbortSignal, recover: () => void): Promise<() => void>;
   page(signal: AbortSignal, known: { epoch: string; revision: number } | null): Promise<HostTranscriptRead>;
   backfill(before: number, epoch: string, signal: AbortSignal, beforeId?: string): Promise<HostTranscriptPage>;
   newer(afterId: string, epoch: string, signal: AbortSignal): Promise<HostTranscriptPage>;
+  around(id: string, epoch: string, signal: AbortSignal): Promise<HostTranscriptPageResult>;
 }
 
 export class HostTranscriptUnavailableError extends Error {
@@ -25,7 +26,13 @@ export class HostTranscriptReader {
   private closed = false;
   private replacements = 0;
 
-  constructor(private readonly port: HostTranscriptPort) {}
+  constructor(private readonly port: HostTranscriptPort, picture?: HostListState) {
+    if (picture?.epoch != null && picture.phase !== "closed") {
+      this.current = { ...picture, generation: 0, phase: "empty", focus: null,
+        buffered: [], backfills: new Map(), removals: new Map(), nextRequest: 0 };
+      this.painted = this.current;
+    }
+  }
 
   snapshot = (): HostListState => this.painted;
   subscribe = (changed: () => void): (() => void) => {
@@ -114,6 +121,34 @@ export class HostTranscriptReader {
 
   older(): Promise<void> { return this.history("older"); }
   newer(): Promise<void> { return this.history("newer"); }
+
+  async locate(target: HostRowTarget): Promise<"found" | Extract<HostTranscriptPageResult, { kind: "unavailable" }>["reason"]> {
+    if (this.closed || this.current.epoch !== target.epoch) return "epoch_changed";
+    if (this.current.phase !== "attached") return "history_unavailable";
+    if (this.current.index.has(target.id)) return "found";
+    for (const read of this.reads) read.abort();
+    this.reads.clear();
+    const { state, token } = beginHostTarget(this.current, target);
+    if (!token) return "not_found";
+    this.publish(state);
+    const controller = new AbortController(); this.reads.add(controller);
+    try {
+      const result = await this.port.around(target.id, target.epoch, controller.signal);
+      if (controller.signal.aborted || this.closed || this.current.generation !== token.generation) return "epoch_changed";
+      if (result.kind === "unavailable") {
+        this.publish(cancelHostBackfill(this.current, token));
+        if (result.reason === "epoch_changed") await this.replace();
+        return result.reason;
+      }
+      const next = receiveHostTarget(this.current, token, result.page);
+      this.publish(next);
+      if (next.phase === "resync") await this.replace();
+      return this.current.epoch === target.epoch && this.current.index.has(target.id) ? "found" : "not_found";
+    } catch (error) {
+      if (!this.closed) this.publish(cancelHostBackfill(this.current, token));
+      throw error;
+    } finally { this.reads.delete(controller); }
+  }
 
   private async history(direction: "older" | "newer"): Promise<void> {
     if (this.closed) return;
