@@ -65,7 +65,7 @@ import { tabInView, useTabInView } from "./windowPresence";
 import { useTabWindowDrag } from "./useTabWindowDrag";
 import { chatChangesStore } from "./chatChangesStore";
 import { chatDocumentsStore } from "./chatDocumentsStore";
-import { estimateTabTranscriptChars } from "./transcriptStore";
+import { estimateHostChatChars as estimateTabTranscriptChars } from "./hostChatPictures";
 
 function currentViewport(): ViewportSize {
   if (typeof window === "undefined") return DEFAULT_VIEWPORT;

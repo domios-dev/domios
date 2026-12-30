@@ -42,8 +42,7 @@ export function useHostChatReader({ tabId, sessionId, nonce, active, retain = fa
   tabId: string; sessionId: string | null; nonce: string | null | undefined; active: boolean; retain?: boolean; paused?: boolean; live?: boolean;
 }) {
   const scope = hostChatScope(tabId, sessionId, nonce);
-  const bindingNonce = nonce ?? null;
-  const session = useMemo(() => new HostChatSessionReader(scope, tabId, createHostChatPort(tabId, sessionId, bindingNonce)), [scope, tabId, sessionId, bindingNonce]);
+  const session = useMemo(() => new HostChatSessionReader(scope, tabId, createHostChatPort(tabId)), [scope, tabId]);
   const activated = useRef<string | null>(null);
   if (active) activated.current = scope;
   const running = !paused && (active || (retain && activated.current === scope));

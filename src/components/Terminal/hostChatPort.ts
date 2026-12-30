@@ -6,8 +6,6 @@ import { subscribeHostChatEvents } from "./hostChatEvents";
 interface StartReply {
   transcript?: HostTranscriptRead;
   subscription_id?: string | null;
-  source_session_id?: string | null;
-  session_binding_nonce?: string | null;
 }
 interface Lease { id: string; release: () => void }
 export interface HostChatPort extends HostTranscriptPort {
@@ -15,7 +13,7 @@ export interface HostChatPort extends HostTranscriptPort {
 }
 let subscriptionSequence = 0;
 
-export function createHostChatPort(tabId: string, sessionId: string | null, bindingNonce: string | null): HostChatPort {
+export function createHostChatPort(tabId: string): HostChatPort {
   const leases = new WeakMap<AbortSignal, Lease>();
   const stop = (subscriptionId: string) => { void invoke("chat_stop", { tabId, subscriptionId }).catch(() => {}); };
   const targetPage = async (id: string, epoch: string, kind: "before" | "after" | "around", signal: AbortSignal) => {
@@ -54,14 +52,13 @@ export function createHostChatPort(tabId: string, sessionId: string | null, bind
       const lease = leases.get(signal);
       if (!lease || signal.aborted) throw new Error("Chat reader is not subscribed");
       const reply = await readChatHistoryPage(signal, signal => invoke<StartReply>("chat_start", {
-        tabId, agentSessionId: sessionId, subscriptionId: lease.id, ...(known ? { knownCut: known } : {}), signal,
+        tabId, subscriptionId: lease.id, ...(known ? { knownCut: known } : {}), signal,
       }).then(reply => {
         if (signal.aborted) stop(lease.id);
         return reply;
       }));
       signal.throwIfAborted();
-      if (reply.subscription_id !== lease.id || reply.source_session_id !== sessionId
-        || (reply.session_binding_nonce ?? null) !== bindingNonce || !reply.transcript) {
+      if (reply.subscription_id !== lease.id || !reply.transcript) {
         lease.release();
         throw new Error("Chat attachment does not belong to this reader");
       }

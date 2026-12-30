@@ -356,19 +356,21 @@ test("a reader gap automatically starts a full attach and a closed reader reject
 });
 
 test("an exact-ID host jump replaces the loaded slice without undoing newer rows, removals or an ahead-of-stream cut", async () => {
+  const delayedOlder = deferred<HostTranscriptPage>();
   let subscriber!: (event: HostTranscriptChange) => void;
   let resolveTarget = deferred<HostTranscriptPage>();
   const targets: { id: string; epoch: string }[] = [];
   const port: HostTranscriptPort = {
     async subscribe(changed) { subscriber = changed; return () => {}; },
     async page() { return { kind: "page", page: page([row("updated", 49), row("tail", 100)]) }; },
-    async backfill() { return page([]); }, async newer() { return page([]); },
+    async backfill() { return delayedOlder.promise; }, async newer() { return page([]); },
     async around(id, epoch) { targets.push({ id, epoch }); return { kind: "page", page: await resolveTarget.promise }; },
   };
   const reader = new HostTranscriptReader(port);
   try {
     await reader.attach();
     const locating = reader.locate({ epoch: "epoch-A", id: "target" });
+    const oldRangeRead = reader.older();
     subscriber(change(2, [row("updated", 49, "newer"), row("live-new", 51)]));
     subscriber({ ...change(3), removals: ["removed"] });
     resolveTarget.resolve(page([row("updated", 49, "old"), row("target", 50), row("removed", 52)], 1, "epoch-A", 45, 55));
@@ -376,6 +378,8 @@ test("an exact-ID host jump replaces the loaded slice without undoing newer rows
     assert.deepEqual(reader.snapshot().rows.map(value => [value.id, value.content]), [["updated", "newer"], ["target", "opaque"], ["live-new", "opaque"]]);
     assert.equal(reader.snapshot().afterId, "live-new");
     assert.equal(reader.snapshot().revision, 3);
+    delayedOlder.resolve(page([row("old-range", 1)], 3)); await oldRangeRead;
+    assert.equal(reader.snapshot().index.has("old-range"), false, "a read of the abandoned range cannot extend the adopted jump slice");
     resolveTarget = deferred<HostTranscriptPage>();
     const ahead = reader.locate({ epoch: "epoch-A", id: "ahead" });
     resolveTarget.resolve(page([row("ahead", 60, "cut5"), row("edge", 70)], 5, "epoch-A", 55, 75));
@@ -454,5 +458,29 @@ test("a delayed jump of a previous epoch never resolves to the same ID or sequen
     assert.equal(await locating, "epoch_changed");
     assert.equal(await reader.locate({ epoch: "epoch-A", id: "target" }), "epoch_changed");
     assert.equal(reader.snapshot().epoch, "epoch-B");
+  } finally { reader.close(); }
+});
+
+test("a remounted reader cannot accept an unsolicited catchup without an advertised cut", async () => {
+  let unsolicited = true;
+  const cuts: ({ epoch: string; revision: number } | null)[] = [];
+  const port: HostTranscriptPort = {
+    around: unavailableTarget,
+    async subscribe() { return () => {}; },
+    async page(_signal, known) {
+      cuts.push(known);
+      return unsolicited ? { kind: "changes", epoch: "epoch-A", revision: 2, changes: [] }
+        : { kind: "page", page: page([row("current", 3)], 3) };
+    },
+    async backfill() { return page([]); }, async newer() { return page([]); },
+  };
+  const reader = new HostTranscriptReader(port, attached([row("kept", 1)], 2));
+  try {
+    await reader.attach();
+    assert.equal(reader.snapshot().phase, "failed");
+    assert.deepEqual(reader.snapshot().rows.map(row => row.id), ["kept"]);
+    assert.deepEqual(cuts, [null, null, null, null]);
+    unsolicited = false; await reader.attach();
+    assert.deepEqual(reader.snapshot().rows.map(row => row.id), ["current"]);
   } finally { reader.close(); }
 });

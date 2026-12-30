@@ -1,11 +1,10 @@
 import { useEffect, useRef } from "react";
-import { transcriptRows } from "@codeterm/chat-core";
 import type { Tab, TabStatus } from "../../lib/types";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import { collectChangedTabIdsSince } from "../../store/multiplexer/stateRevisions";
 import { compactionPhase } from "./contextCompactionModel";
 import { compactionHistoryKey, contextCompactionStore } from "./contextCompactionStore";
-import { readTranscriptWindow, transcriptWindowKey } from "./transcriptStore";
+import { hostChatScope, readHostChatPicture } from "./hostChatPictures";
 
 export function useContextCompactionObserver(
   tabs: Record<string, Tab>,
@@ -47,7 +46,7 @@ export function useContextCompactionObserver(
       const key = compactionHistoryKey(tab.id, session);
       if (observed.current.get(key) === phase) continue;
       observed.current.set(key, phase);
-      const rows = transcriptRows(readTranscriptWindow(transcriptWindowKey(tab.id, session)).transcript);
+      const rows = readHostChatPicture(hostChatScope(tab.id, session, tab.session_binding_nonce)).rows;
       const tail = [...rows].reverse().find((row) => row.timelineMarker?.kind !== "context_compaction");
       void contextCompactionStore.observe(key, phase, tail?.id ?? null);
     }
