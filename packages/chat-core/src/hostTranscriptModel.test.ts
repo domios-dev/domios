@@ -37,9 +37,38 @@ test("stale revisions and foreign epochs cannot change a list; a revision gap ke
   assert.equal(receiveHostChange(state, change(2, [row("foreign", 2)], "epoch-B")), state);
   const gap = receiveHostChange(state, change(3, [row("unproven", 2)]));
   assert.equal(gap.phase, "resync"); assert.equal(gap.rows, state.rows);
+  assert.equal(receiveHostChange(state, change(3)).phase, "resync", "an empty gap marker still requires the missing mutation");
+  const cut = receiveHostChange(beginHostAttach(state), change(3));
+  assert.equal(receiveHostPage(cut, cut.generation, page([row("input", 1)], 2)).phase, "attached");
   const pending = receiveHostChange(beginHostAttach(state), change(4, [row("gap", 3)]));
   const after = receiveHostPage(pending, pending.generation, page([row("replacement", 2)], 2));
   assert.equal(after.phase, "resync"); assert.equal(after.rows, state.rows);
+});
+
+test("a quiet source replacement during the deferred first page cannot leave the first reader at the previous epoch", async () => {
+  let subscriber: ((event: HostTranscriptChange) => void) | undefined;
+  const captured = deferred<void>(), firstPage = deferred<HostTranscriptPage>();
+  let requests = 0;
+  const port: HostTranscriptPort = {
+    async subscribe(changed) { subscriber = changed; return () => { if (subscriber === changed) subscriber = undefined; }; },
+    async page() {
+      requests++;
+      if (requests === 1) { captured.resolve(); return { kind: "page", page: await firstPage.promise }; }
+      return { kind: "page", page: page([row("current-B", 1)], 1, "epoch-B") };
+    },
+    async backfill() { return page([]); }, async newer() { return page([]); },
+  };
+  const reader = new HostTranscriptReader(port), painted: string[][] = [];
+  reader.subscribe(() => { painted.push(reader.snapshot().rows.map(value => value.id)); });
+  const attaching = reader.attach();
+  await captured.promise;
+  subscriber?.(change(1, [row("event-B-not-adopted", 1)], "epoch-B"));
+  firstPage.resolve(page([row("old-A", 1)], 1, "epoch-A"));
+  await attaching;
+  assert.equal(requests, 2);
+  assert.equal(reader.snapshot().epoch, "epoch-B");
+  assert.deepEqual(painted, [[], ["current-B"]]);
+  reader.close();
 });
 
 test("an epoch replacement accepts a restarted revision but refuses old answers and old jump targets", () => {

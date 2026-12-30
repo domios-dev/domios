@@ -40,7 +40,7 @@ export class HostTranscriptReader {
 
   attach(): Promise<void> { this.replacements = 0; return this.startAttach(false); }
 
-  private async replace(): Promise<void> {
+  private async replace(cut?: Pick<HostTranscriptChange, "epoch" | "revision">): Promise<void> {
     if (this.closed) return;
     if (this.replacements === 3) {
       this.controller?.abort(); this.unsubscribe?.(); this.unsubscribe = null;
@@ -48,10 +48,10 @@ export class HostTranscriptReader {
       return;
     }
     this.replacements++;
-    await this.startAttach(true);
+    await this.startAttach(true, cut);
   }
 
-  private async startAttach(full: boolean): Promise<void> {
+  private async startAttach(full: boolean, cut?: Pick<HostTranscriptChange, "epoch" | "revision">): Promise<void> {
     if (this.closed) return;
     const known = !full && this.current.afterId == null && this.current.phase === "attached" && this.current.epoch != null
       ? { epoch: this.current.epoch, revision: this.current.revision } : null;
@@ -63,22 +63,23 @@ export class HostTranscriptReader {
     this.publish(beginHostAttach(this.current));
     const generation = this.current.generation;
     const unknownEpochs = new Map<string, number>();
+    if (cut) unknownEpochs.set(cut.epoch, cut.revision);
     let unknownOverflow = false;
     try {
       const unsubscribe = await this.port.subscribe(change => {
         if (controller.signal.aborted || this.closed) return;
         const previous = this.current;
+        if (previous.phase === "attaching") {
+          if (unknownEpochs.size === 8 && !unknownEpochs.has(change.epoch)) unknownOverflow = true;
+          else unknownEpochs.set(change.epoch, Math.max(unknownEpochs.get(change.epoch) ?? -1, change.revision));
+        }
         if (previous.epoch != null && previous.epoch !== change.epoch) {
-          if (previous.phase === "attached") void this.attach();
-          else if (previous.phase === "attaching") {
-            if (unknownEpochs.size === 8 && !unknownEpochs.has(change.epoch)) unknownOverflow = true;
-            else unknownEpochs.set(change.epoch, Math.max(unknownEpochs.get(change.epoch) ?? -1, change.revision));
-          }
+          if (previous.phase === "attached") void this.replace(change);
           return;
         }
         const next = receiveHostChange(previous, change);
         this.publish(next);
-        if (next !== previous && next.phase === "resync") void this.replace();
+        if (next !== previous && next.phase === "resync") void this.replace(change);
       }, controller.signal);
       if (controller.signal.aborted || this.closed) { unsubscribe(); return; }
       this.unsubscribe = unsubscribe;
