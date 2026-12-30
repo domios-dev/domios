@@ -180,7 +180,7 @@ describe("chat tail follow", () => {
         if (position === "kept") {
           setPersistedChatScrollState(SESSION, {
             mode: "detached", scrollTop: dense ? 8000 : 10000,
-            anchor: { key: `s${keptIndex}`, ordinal: keptIndex, offset: 0 },
+            anchor: { id: `m${keptIndex}`, key: `s${keptIndex}`, ordinal: 0, offset: 0 },
           });
         }
         if (position === "detached") {

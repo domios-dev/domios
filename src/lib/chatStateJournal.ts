@@ -3,10 +3,10 @@ import { createContext } from "react";
 export const ChatStateJournalScope = createContext<string | undefined>(undefined);
 export enum ChatStateWriter {
   SendsEcho, SendsStatus, TranscriptAnchor, TranscriptTrim, WindowSize, MountedHeight, MountedRange,
-  ScrollShowDown, Mode, Fill, Reveal, Marker, StatusScope,
+  ScrollShowDown, Mode, Fill, Reveal, Marker, StatusScope, MountedLayoutStop,
 }
 const names = ["sends/echo", "sends/status", "transcript/anchor", "transcript/trim", "window/size", "mounted/height",
-  "mounted/range", "scroll/showDown", "mode", "fill", "reveal", "marker", "statusScope"] as const;
+  "mounted/range", "scroll/showDown", "mode", "fill", "reveal", "marker", "statusScope", "mounted/layoutStop"] as const;
 type WriterName = typeof names[number];
 export interface ChatCrashState {
   counts: { writer: WriterName; changed: number; unchanged: number }[];
