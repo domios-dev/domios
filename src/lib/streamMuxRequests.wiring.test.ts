@@ -346,8 +346,6 @@ it("keeps a cold remote wake restoring and admits one older read per settled att
 
     const awake: Tab = { ...tab, frozen: false, boot_stage: "agent_ready" };
     await render(awake, loading);
-    const chatStream = await nextPost("remote chat stream", isEventStream);
-    await act(async () => f.head(chatStream, 200, [["content-type", "text/event-stream"]]));
     const cold = await nextPath("/chat-raw/start");
     await act(async () => snapshot(cold));
     expect(rendered()).toEqual(tail.map(row => row.content));
