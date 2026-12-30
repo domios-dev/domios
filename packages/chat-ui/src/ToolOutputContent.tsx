@@ -1,3 +1,4 @@
+import { OmittedImage } from "./OmittedImage";
 import React from "react";
 import { Download } from "lucide-react";
 import { PRE_WRAP_CLASS } from "./CodeBlock";
@@ -280,11 +281,12 @@ export function ToolOutputContent({
   const parsed = React.useMemo(() => parseToolOutputImages(text), [text]);
   const renderText = (value: string) =>
     focusTail ? <TailFocusedOutput text={value} maxHeight={maxHeight} /> : <PlainOutput text={value} maxHeight={maxHeight} />;
-  if (parsed.images.length === 0) {
+  if (parsed.images.length === 0 && !parsed.omitted?.length) {
     return renderText(text);
   }
   return (
     <div className="flex flex-col gap-2">
+      {parsed.omitted?.map((bytes, index) => <OmittedImage key={`omitted-${index}`} bytes={bytes} />)}
       {parsed.images.map((image, index) => (
         <ToolImagePreview key={`${image.mimeType}-${index}`} image={image} index={index} />
       ))}

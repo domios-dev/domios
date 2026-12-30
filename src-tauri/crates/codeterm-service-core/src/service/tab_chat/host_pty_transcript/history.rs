@@ -20,6 +20,19 @@ pub(crate) fn commit_history(
     {
         return Err("Transcript history change exceeds its row bound".into());
     }
+    let raw_bytes = upserts.iter().try_fold(0usize, |total, row| {
+        super::super::host_page_edge::row_bytes(row).map(|size| total.saturating_add(size))
+    })?;
+    if raw_bytes
+        > MAX_BYTES.saturating_add(codeterm_plugin::jsonl_window::MAX_RECORD_BYTES as usize)
+    {
+        return Err(
+            "Transcript history projection exceeds its complete-record admission budget".into(),
+        );
+    }
+    let mut accepted = upserts.to_vec();
+    super::super::host_page_edge::project_accepted_rows(&mut accepted)?;
+    let upserts = accepted.as_slice();
     let mut ids = std::collections::HashSet::new();
     let mut sequences = std::collections::HashSet::new();
     let mut bytes = removals

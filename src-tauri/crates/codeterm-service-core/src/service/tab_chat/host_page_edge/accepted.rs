@@ -1,6 +1,6 @@
 use super::{row_bytes, ChatMsg, ResultRecord};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) const MAX_ROW_BYTES: usize = 16 * 1024 * 1024;
 
@@ -36,7 +36,9 @@ fn project_to(row: &mut ChatMsg, limit: usize) -> Result<(), String> {
         return Ok(());
     }
     if let Some(result) = &mut row.tool_result {
-        text_placeholder(result);
+        if result.len() > 4096 {
+            text_placeholder(result);
+        }
     }
     if row_bytes(row)? <= limit {
         return Ok(());
@@ -103,12 +105,7 @@ pub(crate) fn project_accepted_rows(rows: &mut [ChatMsg]) -> Result<(), String> 
     for row in rows.iter_mut() {
         project_accepted_row(row)?;
     }
-    let mut groups = HashMap::<ResultRecord<'_>, Vec<usize>>::new();
-    for (index, row) in rows.iter().enumerate() {
-        groups.entry(ResultRecord::of(row)).or_default().push(index);
-    }
-    let groups: Vec<_> = groups.into_values().collect();
-    for indices in groups {
+    for indices in record_groups(rows) {
         let bytes = indices.iter().try_fold(0usize, |total, index| {
             row_bytes(&rows[*index]).map(|size| total.saturating_add(size))
         })?;
@@ -116,6 +113,43 @@ pub(crate) fn project_accepted_rows(rows: &mut [ChatMsg]) -> Result<(), String> 
             let per_member = MAX_ROW_BYTES / indices.len();
             for index in indices {
                 project_to(&mut rows[index], per_member)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn record_groups(rows: &[ChatMsg]) -> Vec<Vec<usize>> {
+    let mut groups = HashMap::<ResultRecord<'_>, Vec<usize>>::new();
+    for (index, row) in rows.iter().enumerate() {
+        groups.entry(ResultRecord::of(row)).or_default().push(index);
+    }
+    groups.into_values().collect()
+}
+
+pub(crate) fn project_reconciled_rows(
+    rows: &mut [ChatMsg],
+    changed: &HashSet<String>,
+) -> Result<(), String> {
+    for indices in record_groups(rows) {
+        let mut protected = 0usize;
+        let mut total = 0usize;
+        let mut changed_count = 0usize;
+        for index in &indices {
+            let size = row_bytes(&rows[*index])?;
+            total = total.saturating_add(size);
+            if changed.contains(&rows[*index].id) {
+                changed_count += 1;
+            } else {
+                protected = protected.saturating_add(size);
+            }
+        }
+        if total > MAX_ROW_BYTES && changed_count > 0 {
+            let budget = MAX_ROW_BYTES.saturating_sub(protected) / changed_count;
+            for index in indices {
+                if changed.contains(&rows[index].id) {
+                    project_to(&mut rows[index], budget)?;
+                }
             }
         }
     }
