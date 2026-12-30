@@ -90,6 +90,7 @@ export function useChatSession(options: ChatSessionOptions) {
   }, [tabId]);
   useChatSendStatusSubscription(tabId, observeChatSendStatus);
   const view = useHostChatWindowView({ tabId, scope, state, session, cwd: options.cwd, followTailRef,
+    working: options.activityKind == null ? undefined : options.activityKind === "working",
     mountedRangeKeysRef: options.mountedRangeKeysRef, localAttempt: options.localAttempt, visible: options.visible ?? active, onError: reportError,
     binding: { sessionId: agentSessionId, nonce: options.receiptBindingNonce ?? sessionBindingNonce } });
   const attachmentState: ChatAttachmentState = state.phase === "attached" ? "attached" : state.phase === "failed" ? "failed"

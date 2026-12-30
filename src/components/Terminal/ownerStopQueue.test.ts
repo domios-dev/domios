@@ -24,4 +24,12 @@ describe("queuedReleasedByStop", () => {
     expect(queuedReleasedByStop(rows, [send("q1", T - 5000)]).size).toBe(0);
     expect(queuedReleasedByStop([row({ ...stop, content: "Response interrupted" }), row(user("q1"))], [send("q1", T - 5000)]).size).toBe(0);
   });
+  it("counts exact joined source claimants once without granting ambiguous per-send row actions", () => {
+    const sends = [send("q1", T - 5000), send("q2", T - 2000)].map((item, index) => ({ ...item,
+      status: { ...item.status!, matched_row: { source: { source_session_id: "own", record: {
+        kind: "structured" as const, thread_id: "own", item_id: "joined" } }, ordinal: index + 1 } } }));
+    const joined = { ...user("joined"), sourceSessionId: "own" };
+    expect([...queuedReleasedByStop([row(stop), row(joined), row({ ...joined, id: "joined-part", sourceMessageId: "joined" })], sends)])
+      .toEqual([["stop", 2]]);
+  });
 });

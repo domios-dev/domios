@@ -1,4 +1,4 @@
-import type { ChatSend, NormalizedChatMessage } from "@codeterm/chat-core";
+import { parseDomiosMessage, type FrameKind, type ChatSend, type NormalizedChatMessage } from "@codeterm/chat-core";
 import type { ChatSendStatus } from "./chatSendStatus";
 import type { TabActivity } from "../../lib/tabActivity";
 import type { CapsuleRegistry } from "./composerCapsules";
@@ -17,6 +17,7 @@ import {
   resolveAutoResendTarget,
 } from "./chatAutoResendModel";
 import { msg } from "../../i18n";
+import { hostReceiptForRow } from "./hostReceiptIdentity";
 
 export type DeliveryState = "sending" | "written" | "queued" | "uncertain" | "delivered" | "failed";
 export interface DeliveryDraft {
@@ -312,9 +313,17 @@ export function reconcileDeliverySnapshot(send: DeliverySend, statuses: readonly
 }
 
 export function deliverySendForRow(sends: readonly DeliverySend[], row: NormalizedChatMessage): DeliverySend | undefined {
-  if (row.type !== "user" && row.type !== "local_command") return;
-  const owner = (id: string) => sends.find(send => !send.dismissed && (send.status?.send_id ?? send.id) === id);
-  return owner(row.id) ?? (row.sourceMessageId ? owner(row.sourceMessageId) : undefined);
+  return hostReceiptForRow(sends, row);
+}
+
+export function hostReceiptSegments(send: DeliverySend): NormalizedChatMessage["segments"] {
+  const system = send.status?.system_send;
+  if (!system) return send.segments;
+  if (system.segments?.length) return system.segments;
+  const frame = parseDomiosMessage(system.content);
+  return frame ? [{ type: "frame", kind: (frame.attrs.from === "cli" ? "system" : frame.attrs.from) as FrameKind,
+    from: frame.attrs.from, attrs: frame.attrs, body: frame.body,
+    tip: frame.content.slice(frame.body.length).match(/<tip>([\s\S]*?)<\/tip>/)?.[1] ?? null }] : send.segments;
 }
 
 export function reconcileDeliveryStatusesModel(
