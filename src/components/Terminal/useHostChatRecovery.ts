@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { currentEventStreamId, EVENT_STREAM_READY } from "../../lib/eventStreamReady";
+import { currentEventStreamId, EVENT_STREAM_APPLICATION_READY, EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { peerEventRail } from "../../lib/peerEventRail";
 import { onResync } from "../../lib/resync";
 import { resyncRequiresTranscriptRecovery } from "../../lib/resyncModel";
@@ -55,12 +55,14 @@ export function useHostChatRecovery(tabId: string, session: HostChatSessionReade
     window.addEventListener(CHAT_REATTACHED_EVENT, manual);
     const ready = () => recover(false, currentEventStreamId() ?? undefined);
     window.addEventListener(EVENT_STREAM_READY, ready);
+    window.addEventListener(EVENT_STREAM_APPLICATION_READY, ready);
     window.addEventListener(TERMINAL_VIEWER_RECONNECTED_EVENT, ready);
     registerControl();
     return () => {
       lifetime.abort(); stopStream?.(); stops.forEach(stop => stop());
       window.removeEventListener(CHAT_REATTACHED_EVENT, manual);
       window.removeEventListener(EVENT_STREAM_READY, ready);
+      window.removeEventListener(EVENT_STREAM_APPLICATION_READY, ready);
       window.removeEventListener(TERMINAL_VIEWER_RECONNECTED_EVENT, ready);
     };
   }, [tabId, session, enabled]);

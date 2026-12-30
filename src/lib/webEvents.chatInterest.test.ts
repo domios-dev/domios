@@ -116,7 +116,7 @@ describe("webEvents per-stream chat interest", () => {
     expect(jsonCalls[0]).toEqual({
       method: "POST",
       path: "/api/tabs/tab-b/chat-raw/start",
-      body: { subscriptionId: "sub-b" },
+      body: { host_transcript: true, subscriptionId: "sub-b" },
     });
 
     // Stream becomes ready -> sends ONE best-effort narrow with both open tabs; zero second attach, zero resync.
@@ -177,6 +177,7 @@ describe("webEvents per-stream chat interest", () => {
         method: "POST",
         path: "/api/tabs/tab-b/chat-raw/start",
         body: {
+          host_transcript: true,
           subscriptionId: "sub-b",
           eventStreamId: "s-1",
           chatTabGeneration: 1,
@@ -187,6 +188,7 @@ describe("webEvents per-stream chat interest", () => {
         method: "POST",
         path: "/api/tabs/tab-b/chat-raw/start",
         body: {
+          host_transcript: true,
           subscriptionId: "sub-b-2",
           known_cut: { epoch: "ep-1", revision: 2 },
           eventStreamId: "s-1",
@@ -269,6 +271,7 @@ describe("webEvents per-stream chat interest", () => {
     await tabs.chat_start({ tabId: "tab-b", subscriptionId: "sub-b-2" });
     const starts = jsonCalls.filter(call => call.path.endsWith("/chat-raw/start"));
     expect(starts[1]!.body).toEqual({
+      host_transcript: true,
       subscriptionId: "sub-b-2",
       eventStreamId: "s-1",
       chatTabGeneration: 2,

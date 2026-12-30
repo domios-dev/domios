@@ -7,6 +7,7 @@ import { clearHostChatPictures } from "./hostChatPictures";
 export class MountedHostSource {
   private revision = 1;
   private sequences = new Map<string, number>();
+  private positions = new Map<string, number>();
   private changed: ((change: HostTranscriptChange) => void) | undefined;
   private initial!: HostTranscriptPage;
   older: (before: number, signal: AbortSignal) => Promise<HostTranscriptPage> = async () => this.history([], 0, 0);
@@ -27,6 +28,7 @@ export class MountedHostSource {
   }
 
   history(messages: readonly NormalizedChatMessage[], start: number, end: number): HostTranscriptPage {
+    messages.forEach((message, index) => this.positions.set(message.id, start + index * (end - start) / messages.length));
     return { epoch: "mounted-host-visit", revision: this.revision, rows: this.rows(messages, start), start, end,
       older: start === 0 ? "complete" : "available" };
   }
@@ -44,7 +46,12 @@ export class MountedHostSource {
     }) as Parameters<typeof __setListenForTest>[0]);
     __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
       if (command === "chat_start") return { transcript: { kind: "page", page: this.initial }, subscription_id: args?.subscriptionId };
-      if (command === "chat_backfill") return { transcript: { kind: "page", page: await this.older(Number(args?.beforeOffset), args?.signal as AbortSignal) } };
+      if (command === "chat_page") {
+        const target = args?.target as { kind?: string; id?: string } | undefined;
+        const before = target?.id == null ? undefined : this.positions.get(target.id);
+        if (target?.kind !== "before" || before == null) throw new Error("Expected a loaded canonical Before target");
+        return { transcript: { kind: "page", page: await this.older(before, args?.signal as AbortSignal) } };
+      }
       return [];
     }) as Parameters<typeof __setInvokeForTest>[0]);
   }

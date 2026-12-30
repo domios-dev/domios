@@ -13,6 +13,7 @@ import {
   hostPage,
   hostRow,
   hostStartPage,
+  hostStartChanges,
 } from "./hostTranscript.testSupport";
 import { useChatSession } from "./useChatSession";
 
@@ -57,11 +58,11 @@ test("empty consumed backfill page advances to an older visible page", async () 
         hostPage(rows(200, 201), { epoch: DEFAULT_HOST_EPOCH, revision: 1, start: 800_000, end: 1_200_000, older: "available" }),
       );
     }
-    if (command === "chat_backfill") {
-      requests.push(Number(args?.beforeOffset));
-      return Number(args?.beforeOffset) === 800_000
-        ? hostBackfillPage(hostPage([], { epoch: DEFAULT_HOST_EPOCH, revision: 1, start: 403_000, end: 800_000, older: "available" }))
-        : nextPage;
+    if (command === "chat_page") {
+      assert.deepEqual(args?.target, { kind: "before", id: "item-200" });
+      // The owning host consumes empty source records before returning the exact-ID page.
+      requests.push(800_000, 403_000);
+      return nextPage;
     }
     return [];
   }) as Parameters<typeof __setInvokeForTest>[0]);
@@ -114,6 +115,10 @@ test("recovery snapshot keeps the detached reader's loaded row visible", async (
   __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
     if (command === "chat_start") {
       starts++;
+      const known = args?.knownCut as { epoch: string; revision: number } | undefined;
+      if (known?.epoch === DEFAULT_HOST_EPOCH && known.revision === 1) {
+        return hostStartChanges(args?.subscriptionId, DEFAULT_HOST_EPOCH, 1, []);
+      }
       return hostStartPage(
         args?.subscriptionId,
         hostPage(rows(200, 400), { epoch: DEFAULT_HOST_EPOCH, revision: 1, start: 200, end: 400, older: "available" }),

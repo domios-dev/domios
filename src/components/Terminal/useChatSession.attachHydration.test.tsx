@@ -482,9 +482,9 @@ async function preAttachLiveNoticesDoNotPaintBeforeSnapshot(): Promise<void> {
     await act(async () => { retryApp.retry(); });
     await flush();
     await act(async () => {
-      retrySnapshot.resolve(hostPage([message("user-1", 1), message("assistant-1", 2)], {
+      retrySnapshot.resolve(hostPage([message("user-1", 1), message("assistant-1", 2), ...notices.slice(0, 2)], {
         epoch: "epoch-retry",
-        revision: 1,
+        revision: 3,
       }));
     });
     await flush();

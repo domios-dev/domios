@@ -185,8 +185,12 @@ async function main(): Promise<void> {
       await act(async () => app.root.unmount());
       assert(!server.tailing(), "eviction releases the retained attachment");
       server.snapshot = [msg("retained", 1, "retained", "1"), msg("hidden-live", 2, "hidden-live", "2")];
+      const beforeRemount = server.log.starts.length;
       app = await mount(server, true);
-      assert(server.log.starts.filter(call => call.knownCut == null).length === 2, "evicted chat attaches on remount");
+      assert(server.log.starts.length === beforeRemount + 1 && server.tailing(), "evicted chat attaches on remount");
+      server.emit([msg("after-remount", 3, "after-remount", "3")]);
+      await flush();
+      assert(app.messages().filter(row => row.id === "after-remount").length === 1, "remounted chat receives its own live rows once");
       await act(async () => app.root.unmount());
       clearHostChatPictures();
     }
