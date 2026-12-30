@@ -187,6 +187,28 @@ test("older read, adjacent forward reads and a forced tail read recover newer ev
   reader.close();
 });
 
+test("a valid catchup preserves a detached older window and its exact forward recovery anchor", () => {
+  const all = Array.from({ length: 1000 }, (_, index) => row(`row-${index}`, index));
+  let state = focusHostList(attached(all), "row-220", "row-240", false);
+  const older = beginHostBackfill(state);
+  assert.ok(older.token);
+  state = receiveHostBackfill(older.state, older.token, page(all.slice(0, 220), 1, "epoch-A", 0, 220));
+  assert.ok(state.afterId);
+  const waiting = beginHostAttach(state);
+  const unchanged = receiveHostCatchup(waiting, waiting.generation, state.epoch!, state.revision, []);
+  assert.equal(unchanged.phase, "attached");
+  assert.equal(unchanged.rows, state.rows); assert.equal(unchanged.afterId, state.afterId);
+  assert.deepEqual(unchanged.focus, state.focus);
+  const resumed = beginHostAttach(unchanged);
+  const updated = receiveHostCatchup(resumed, resumed.generation, state.epoch!, 2,
+    [change(2, [row("row-300", 300, "updated while reconnecting"), row("row-1000", 1000)])]);
+  assert.equal(updated.phase, "attached"); assert.equal(updated.revision, 2);
+  assert.deepEqual(updated.rows.map(value => value.id), state.rows.map(value => value.id));
+  assert.equal(updated.rows[updated.index.get("row-300")!].content, "updated while reconnecting");
+  assert.equal(updated.afterId, state.afterId);
+  assert.equal(beginHostNewer(updated).token?.afterId, state.afterId);
+});
+
 test("unknown epoch data never replaces the picture; signals during an attach coalesce into an authoritative cut", async () => {
   let subscriber: ((event: HostTranscriptChange) => void) | undefined;
   const secondRequested = deferred<void>(), second = deferred<HostTranscriptPage>(), finalPublished = deferred<void>();

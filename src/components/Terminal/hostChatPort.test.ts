@@ -354,6 +354,31 @@ test("the adapter carries the exact cut and epoch-ID targets and preserves unava
   } finally { release(); controller.abort(); }
 });
 
+test("successive older reads use the first loaded host ID from the first request onward", async () => {
+  __setListenForTest(async () => () => {});
+  const rows = Array.from({ length: 6 }, (_, index) => ({ id: `own-${index}`, seq: index, type: "assistant", content: "opaque" }));
+  const tail = { ...page, rows: rows.slice(4), start: 900, end: 1000, older: "available" as const };
+  const calls = callsWith((command, args) => {
+    if (command === "chat_start") return { subscription_id: args.subscriptionId, transcript: { kind: "page", page: tail } };
+    assert.equal(command, "chat_page", "older reads must never fall back to offset backfill");
+    assert.equal(args.epoch, page.epoch);
+    const target = args.target as { kind: string; id: string };
+    assert.equal(target.kind, "before");
+    const end = rows.findIndex(row => row.id === target.id), start = Math.max(0, end - 2);
+    return { transcript: { kind: "page", page: { ...page, rows: rows.slice(start, end), start: start * 100,
+      end: end * 100, older: start === 0 ? "complete" : "available" } } };
+  });
+  const reader = new HostTranscriptReader(createHostChatPort("older-rounds"));
+  try {
+    await reader.attach(); await reader.older(); await reader.older();
+    assert.deepEqual(calls.filter(call => call.command === "chat_page").map(call => call.args.target), [
+      { kind: "before", id: "own-4" }, { kind: "before", id: "own-2" },
+    ]);
+    assert.deepEqual(reader.snapshot().rows.map(row => row.id), rows.map(row => row.id));
+    assert.equal(reader.snapshot().older, "complete");
+  } finally { reader.close(); }
+});
+
 test("a failed or cancelled attachment releases only its own minted subscription, including a late native reply", async () => {
   __setListenForTest(async () => () => {});
   let resolve!: (value: unknown) => void, captured!: () => void;
