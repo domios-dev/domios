@@ -18,6 +18,7 @@ export async function proveRelayReceiptHandoff(mount: Mount, sameId: boolean, st
   const { host, root, dispatch } = await mount(tabId, undefined, undefined, undefined, { working: true, messages: [work] });
   const relays: { native: string; item: string; open: boolean; node?: HTMLElement }[] = [];
   let revision = 1;
+  let stage = "admission";
   const emit = async (rows: HostTranscriptRow[]) => act(async () => dispatch(`tab-chat-msg-${tabId}`,
     hostChatEvent(tabId, hostChange(++revision, { epoch: `epoch-${tabId}`, upserts: rows }))));
   const check = () => {
@@ -26,14 +27,14 @@ export async function proveRelayReceiptHandoff(mount: Mount, sameId: boolean, st
         .filter(row => row.dataset.sourceMessageId === relay.native || row.dataset.sourceMessageId === relay.item);
       assert(wrappers.length === 1, `${relay.native}: one message before and after the host row/status handoff`);
       const disclosure = wrappers[0].querySelector<HTMLDetailsElement>("details[data-chat-disclosure]");
-      assert(disclosure && disclosure.open === relay.open, `${relay.native}: disclosure state survives the exact row handoff`);
+      assert(disclosure && disclosure.open === relay.open, `${relay.native}: disclosure state survives the exact row handoff (${stage})`);
       if (relay.node) assert(wrappers[0] === relay.node, `${relay.native}: the painted message node never unmounts`);
     }
     assert(!host.textContent?.includes("<domios"), "a host-witnessed relay tail never paints raw wire text");
   };
   try {
     for (let index = 0; index < 16; index++) {
-      const native = `native-${index}`, item = sameId ? native : `provider-${index}`;
+      const native = `${tabId}-native-${index}`, item = sameId ? native : `${tabId}-provider-${index}`;
       const attrs = { from: "tab", label: "Relay", tab: "opaque-sender" };
       const body = `opaque relay ${index}`;
       const content = `<domios from="tab" label="Relay" tab="opaque-sender">${body}<tip>opaque</tip></domios>`;
@@ -48,21 +49,29 @@ export async function proveRelayReceiptHandoff(mount: Mount, sameId: boolean, st
         relay.node = host.querySelector<HTMLElement>(`[data-source-message-id="${native}"]`)!;
         await act(async () => relay.node!.querySelector<HTMLElement>("details[data-chat-disclosure] > summary")!.click());
         relay.open = true; check();
+        assert(relay.node.querySelector("details[data-chat-disclosure] > summary")?.getAttribute("aria-expanded") === "true", "the real summary click committed the controlled open state");
         await openDeliveryActions(relay.node);
+        stage = "menu opened before Select"; check();
         const select = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(button => (button.getAttribute("aria-label") ?? button.textContent?.trim()) === "Select");
         assert(select, "the relay can be selected before its canonical row arrives");
         await act(async () => select.click());
+        stage = "selected before handoff"; check();
       }
       const delivered: ChatSendStatus = { ...written, state: "delivered", sequence: written.sequence + 1,
         matched_row: { source: { source_session_id: "session-1", record: { kind: "structured", thread_id: "session-1", item_id: item } }, ordinal: index + 1 } };
       const row: HostTranscriptRow = { id: item, seq: index + 2, type: "user", content, sourceSessionId: "session-1",
         segments: [{ type: "frame", kind: "tab", from: "tab", attrs, body, tip: "opaque" }] };
       if (statusFirst) {
+        stage = "delivered before row";
         await act(async () => { await observeDeliveryStatus(delivered); }); check();
+        stage = "assistant before row";
         await emit([{ ...work, content: `opaque work ${index}` }]); check();
+        stage = "row after delivered";
         await emit([row]);
       } else {
+        stage = "row before delivered";
         await emit([row]); check();
+        stage = "delivered after row";
         await act(async () => { await observeDeliveryStatus(delivered); });
       }
       check();
@@ -82,7 +91,7 @@ export async function proveRowlessDeliveredHistory(mount: Mount, working: boolea
   try {
     for (let index = 0; index < 16; index++) {
       const content = `opaque rowless ${index}`;
-      const written: ChatSendStatus = { tab_id: tabId, send_id: `rowless-${index}`, correlationId: `rowless-${index}`,
+      const written: ChatSendStatus = { tab_id: tabId, send_id: `${tabId}-${index}`, correlationId: `${tabId}-${index}`,
         state: "written", error: null, ledger_id: "rowless-ledger", sequence: 2 * index + 1, retained_from: 1,
         system_send: { content, sent_at_ms: Date.now() } };
       await act(async () => { await observeDeliveryStatus(written); });
@@ -95,14 +104,14 @@ export async function proveRowlessDeliveredHistory(mount: Mount, working: boolea
     assert(group.textContent?.includes("Delivered") && group.textContent.includes("16"), "the group names delivery honestly and keeps the count");
     assert(host.querySelectorAll('[data-chat-window-row]').length === 0, "delivered outcomes never pose as canonical transcript membership while closed");
     await act(async () => disclosure.querySelector<HTMLElement>("summary")!.click());
-    const first = group.querySelector('[data-source-message-id="rowless-0"]')!;
+    const first = group.querySelector(`[data-source-message-id="${tabId}-0"]`)!;
     await openDeliveryActions(first);
     const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
     assert(!items.some(button => /Retry|Edit and resend/.test(button.textContent ?? "")), "delivered history never replays input");
     const remove = items.find(button => (button.getAttribute("aria-label") ?? button.textContent?.trim()) === "Delete");
     assert(remove, "a delivered outcome can be dismissed locally");
     await act(async () => remove.click());
-    assert(!group.querySelector('[data-source-message-id="rowless-0"]'), "Delete removes the outcome from its inspectable home");
-    assert(readChatSends(tabId).every(send => send.id !== "rowless-0" || send.dismissed), "the dismissal is retained without replay");
+    assert(!group.querySelector(`[data-source-message-id="${tabId}-0"]`), "Delete removes the outcome from its inspectable home");
+    assert(readChatSends(tabId).every(send => send.id !== `${tabId}-0` || send.dismissed), "the dismissal is retained without replay");
   } finally { await act(async () => root.unmount()); host.remove(); __setChatSendRepositoryForTest(null); }
 }

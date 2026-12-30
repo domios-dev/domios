@@ -1,4 +1,4 @@
-import { t, tp } from "@codeterm/chat-core";
+import { omittedImageBytes, t, tp } from "@codeterm/chat-core";
 
 export interface ExtractedToolImage {
   mimeType: string;
@@ -31,6 +31,7 @@ function tryParseImageUrlJson(text: string): ParsedToolOutputImages | null {
     const parsed = JSON.parse(trimmed) as unknown;
     const items: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
     const images: ExtractedToolImage[] = [];
+    const omitted: number[] = [];
     const remainder: string[] = [];
     for (const item of items) {
       if (!item || typeof item !== "object") { remainder.push(JSON.stringify(item)); continue; }
@@ -42,24 +43,32 @@ function tryParseImageUrlJson(text: string): ParsedToolOutputImages | null {
           && typeof (value as Record<string, unknown>).url === "string" ? (value as { url: string }).url : undefined;
       } else if (record.type === "image" && record.source && typeof record.source === "object") {
         const source = record.source as Record<string, unknown>;
+        const bytes = typeof source.data === "string" ? omittedImageBytes(source.data) : null;
+        if (bytes != null) { omitted.push(bytes); continue; }
         if (typeof source.media_type === "string" && typeof source.data === "string") url = `data:${source.media_type};base64,${source.data}`;
       }
+      const bytes = omittedImageBytes(url);
+      if (bytes != null) { omitted.push(bytes); continue; }
       const image = url ? parseDataUrl(url) : null;
       if (image) images.push(image);
       else remainder.push(typeof record.text === "string" ? record.text : JSON.stringify(item));
     }
-    return images.length > 0 ? { images, remainder: remainder.join("\n").trim() || null } : null;
+    return images.length > 0 || omitted.length > 0
+      ? { images, remainder: remainder.join("\n").trim() || null, ...(omitted.length ? { omitted } : {}) } : null;
   } catch {
     return null;
   }
 }
 
 export interface ParsedToolOutputImages {
+  omitted?: number[];
   images: ExtractedToolImage[];
   remainder: string | null;
 }
 
 export function parseToolOutputImages(text: string): ParsedToolOutputImages {
+  const omitted = omittedImageBytes(text);
+  if (omitted != null) return { images: [], remainder: null, omitted: [omitted] };
   const jsonImages = tryParseImageUrlJson(text);
   if (jsonImages) {
     return jsonImages;
@@ -88,12 +97,13 @@ export function parseToolOutputImages(text: string): ParsedToolOutputImages {
 }
 
 export function isImageOnlyToolOutput(text: string): boolean {
-  const { images, remainder } = parseToolOutputImages(text);
-  return images.length > 0 && !remainder;
+  const { images, remainder, omitted } = parseToolOutputImages(text);
+  return (images.length > 0 || Boolean(omitted?.length)) && !remainder;
 }
 
 export function toolResultPreviewLine(text: string): string {
-  const { images, remainder } = parseToolOutputImages(text);
+  const { images, remainder, omitted } = parseToolOutputImages(text);
+  if (images.length === 0 && omitted?.length) return t("Image is too large to show here");
   if (images.length > 0) {
     const ext = images[0].mimeType.replace("image/", "").toUpperCase();
     const imageSummary = images.length === 1

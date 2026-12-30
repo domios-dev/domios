@@ -1,7 +1,8 @@
+import { omittedImageBytes } from "./omittedImage";
 import { attachmentMarkerSegments, visibleAttachmentLabel } from "./attachmentMarker";
 import { fileDiffText } from "./fileDiffs";
 import { toolCommandLabel } from "./shellComposition";
-import { msg } from "./i18n";
+import { msg, t } from "./i18n";
 import { toolCallSummaryLine } from "./toolRuns";
 import type { ToolEvent } from "./toolEvents";
 import type { NormalizedChatMessage } from "./types";
@@ -267,6 +268,9 @@ export interface ClipNames {
 export function clipMessage(message: NormalizedChatMessage, event: ToolEvent | undefined, names: ClipNames): ClipMessage {
   const time = names.formatTime(message.timestamp);
   const base = { id: message.id, ...(time ? { time } : {}) };
+  const omitted = omittedImageBytes(message.imageData);
+  if (message.type === "image" && omitted != null) return { ...base, role: "other", author: t("Image"),
+    source: `${t("Image is too large to show here")} · ${t("{fixed} MB", { fixed: (omitted / (1024 * 1024)).toFixed(1) })}` };
   if (event) return { ...base, role: "tool", author: event.message.toolName?.trim() || event.kind, source: toolEventText(event), quotePreview: toolQuotePreview(event) };
   if (message.type === "shell_command" && message.shellCommand) return { ...base, role: "tool", author: "Shell", source: shellCommandText(message), quotePreview: { label: msg("Command"), excerpt: firstQuoteLine(message.shellCommand), translateLabel: true } };
   if (message.type === "user") return { ...base, role: "user", author: message.fromLabel?.trim() || (message.inboundKind ? "Inbound" : "You"), source: message.content };

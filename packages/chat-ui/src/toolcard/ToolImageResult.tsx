@@ -1,3 +1,5 @@
+import { omittedImageBytes } from "@codeterm/chat-core";
+import { OmittedImage } from "../OmittedImage";
 import { attachmentPathName, localThumbnailSource, t, tp, toolImageResult, type ThumbnailSource, type ToolEvent } from "@codeterm/chat-core";
 import { Eye } from "lucide-react";
 import { LocalImageGallery } from "../LocalImageGallery";
@@ -16,7 +18,8 @@ export function ToolImageResult({ events }: { events: readonly ToolEvent[] }) {
   const rich = toolImageResult(first);
   const viewed = rich?.origin === "viewed";
   const series = events.length > 1;
-  const sources = events.map(event => {
+  const available = events.filter(event => omittedImageBytes(event.message.imageData) == null);
+  const sources = available.map(event => {
     const image = toolImageResult(event);
     const source = localThumbnailSource(image?.path);
     return { path: source.kind === "local" ? source.path : image?.path ?? "", id: event.message.id,
@@ -25,8 +28,11 @@ export function ToolImageResult({ events }: { events: readonly ToolEvent[] }) {
       pending: event.status === "pending" };
   });
   const pending = first.status === "pending";
-  const data = first.message.imageData && first.message.imageMimeType ? `data:${first.message.imageMimeType};base64,${first.message.imageData}` : undefined;
-  const failed = !series && Boolean(sources[0].error) && !data;
+  const hasOmitted = available.length !== events.length;
+  const availableFirst = available[0]?.message;
+  const data = availableFirst?.imageData && availableFirst.imageMimeType ? `data:${availableFirst.imageMimeType};base64,${availableFirst.imageData}` : undefined;
+  const dataPath = available[0] && toolImageResult(available[0])?.path;
+  const failed = !hasOmitted && !series && Boolean(sources[0].error) && !data;
   const label = failed ? rich?.origin === "generated" ? t("Could not create image") : t("Could not view") : viewed
     ? pending ? t("Viewing image") : series ? tp("Viewed image · {count}", "Viewed images · {count}", events.filter(event => event.status === "success").length) : t("Viewed image")
     : rich?.origin === "generated" ? pending ? t("Creating image") : t("Created image") : t("Image");
@@ -38,8 +44,12 @@ export function ToolImageResult({ events }: { events: readonly ToolEvent[] }) {
       {!series && name && <span className="min-w-0 truncate" title={rich?.path}>· {name}</span>}
     </div>
     <div className="ct-tool-image-result__images">
-      {data && !rich?.path ? <ToolOutputContent text={data} /> : <LocalImageGallery bare viewed={viewed}
-        directive={{ kind: "image", path: sources[0].path, paths: sources.map(source => source.path) }} imageStates={sources} />}
+      {hasOmitted && events.map(event => {
+        const bytes = omittedImageBytes(event.message.imageData);
+        return bytes == null ? null : <OmittedImage key={event.message.id} bytes={bytes} />;
+      })}
+      {available.length > 0 && (data && !dataPath ? <ToolOutputContent text={data} /> : <LocalImageGallery bare viewed={viewed}
+        directive={{ kind: "image", path: sources[0].path, paths: sources.map(source => source.path) }} imageStates={sources} />)}
     </div>
   </section>;
 }

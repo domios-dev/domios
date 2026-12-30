@@ -264,7 +264,8 @@ export function useChatMessageSelection({ tabId, rows, agent, surfaceRef, stream
 
   useLayoutEffect(() => {
     if (!focusCursor.current || !state.cursor) return;
-    const element = surfaceRef.current?.querySelector<HTMLElement>(`[data-message-part-id="${CSS.escape(state.cursor)}"], [data-message-id="${CSS.escape(state.cursor)}"]`);
+    const element = Array.from(surfaceRef.current?.querySelectorAll<HTMLElement>("[data-message-part-id], [data-message-id]") ?? [])
+      .find(element => element.dataset.messagePartId === state.cursor || element.dataset.messageId === state.cursor);
     if (!element) {
       const messageId = live.current.index.messageOf(state.cursor);
       if (prepareMessage?.(messageId ?? state.cursor)) return;
