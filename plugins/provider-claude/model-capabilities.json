@@ -6,6 +6,7 @@
     "opus47": { "efforts": {"low":"low","medium":"medium","high":"high","xhigh":"max","max":"max"}, "defaultEffort":"xhigh", "contextWindowTokens":1000000 }
   },
   "models": {
+    "claude-opus-5-6":"long", "claude-sonnet-5-6":"long", "claude-haiku-5-5":"long", "claude-fable-5-2":"long",
     "opus":"standard", "sonnet":"standard", "haiku":"standard", "fable":"standard", "best":"standard", "opusplan":"standard",
     "opus[1m]":"long", "sonnet[1m]":"long", "fable[1m]":"long",
     "claude-opus-4-7":"opus47", "claude-haiku-4-5":"haiku"

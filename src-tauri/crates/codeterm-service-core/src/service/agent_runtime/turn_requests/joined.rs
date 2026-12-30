@@ -441,6 +441,7 @@ pub(in crate::service::agent_runtime) fn await_evidence(
         observed: AtomicBool::new(false),
         had_predecessor: true,
         input_only: true,
+        joined: true,
         link: Link::default(),
         started_at: now(),
         order: NEXT_REQUEST.fetch_add(1, Ordering::Relaxed),

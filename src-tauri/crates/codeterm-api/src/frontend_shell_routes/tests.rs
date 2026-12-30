@@ -303,6 +303,63 @@ fn client_health_accepts_chat_viewport_causes_only_from_the_closed_set() {
 }
 
 #[tokio::test]
+async fn client_health_render_crash_accepts_sanitized_frames_and_bounds_the_record() {
+    use axum::http::Request;
+    use tower::ServiceExt;
+    let (mux, _) = codeterm_service_core::multiplexer::state::MultiplexerState::new();
+    let fixture = codeterm_neighbors_service::test_support::fixture(mux);
+    let router = crate::routes::create_router(fixture::app_state(&fixture));
+    let valid = json!({"event":"render-crash", "elapsedMs":0, "tabId":"mesh:peer/tab",
+        "crash":{"build":"abcdef123", "scope":"chat", "tabIdentity":"owning", "code":"react-185",
+            "frames":[{"symbol":"Bubble", "asset":"main-AbCd.js", "line":195, "column":739}, {"symbol":"div"}],
+            "truncated":false}});
+    let mut cases = vec![(valid.clone(), StatusCode::OK)];
+    let mut root = valid.clone();
+    root["crash"]["scope"] = json!("root");
+    root["crash"]["tabIdentity"] = json!("last-known");
+    root["crash"]["truncated"] = json!(true);
+    cases.push((root, StatusCode::OK));
+    for (field, value) in [
+        ("build", json!("private value")),
+        ("scope", json!("private value")),
+        ("code", json!("private message")),
+        ("frames", json!(vec![json!({"symbol":"Bubble"}); 129])),
+        (
+            "frames",
+            json!([{"symbol":"Bubble", "asset":"https://private/main.js", "line":1, "column":1}]),
+        ),
+        ("frames", json!([{"symbol":"private value"}])),
+        ("frames", json!([{"symbol":"Bubble", "line":1}])),
+    ] {
+        let mut body = valid.clone();
+        body["crash"][field] = value;
+        cases.push((body, StatusCode::BAD_REQUEST));
+    }
+    let mut raw = valid.clone();
+    raw["crash"]["message"] = json!("private sentinel");
+    cases.push((raw, StatusCode::UNPROCESSABLE_ENTITY));
+    let mut oversized = valid;
+    oversized["crash"]["frames"][0]["asset"] = json!("x".repeat(17 * 1024));
+    cases.push((oversized, StatusCode::PAYLOAD_TOO_LARGE));
+    for (body, expected) in cases {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/frontend/client-health")
+                    .header("authorization", "Bearer preview-test-token")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected);
+    }
+}
+
+#[tokio::test]
 async fn frontend_diagnostic_identity_route_accepts_and_bounds_metadata() {
     use axum::http::Request;
     use tower::ServiceExt;

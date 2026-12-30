@@ -224,7 +224,12 @@ export function stableDeliveryEntries(
       memory.pending.delete(id);
       continue;
     }
-    const index = pendingSendPosition(rows.map(row => row.msg), send);
+    const members = rows.map(entry => {
+      if (entry.item.kind === "message") return [];
+      const event = entry.item.event;
+      return (event.toolRun?.members ?? event.stream?.members ?? event.editRun ?? event.commandBatch ?? []).map(member => member.message);
+    });
+    const index = pendingSendPosition(rows.map(row => row.msg), send, members);
     rows.splice(index, 0, entry);
   }
   return rows;

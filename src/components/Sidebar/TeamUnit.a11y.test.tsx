@@ -113,7 +113,7 @@ async function main() {
     await act(async () => name.click());
     await act(async () => tally.click());
     assert(opened.join("|") === Array(3).fill(FIXTURE_PLAN.id).join("|"), "title and counter activation each open the same plan once");
-    const stage = host.querySelector<HTMLButtonElement>('[data-status="todo"]');
+    const stage = tally.querySelector<HTMLButtonElement>("button[data-status]");
     assert(stage, "the first named stage remains a native keyboard target");
     await act(async () => stage.click());
     assert(opened.join("|") === Array(4).fill(FIXTURE_PLAN.id).join("|"), "stage activation preserves the Team plan navigation");

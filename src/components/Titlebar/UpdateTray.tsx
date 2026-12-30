@@ -1,7 +1,8 @@
 import { createNoticePublisher } from "../../lib/notices";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
-import { CircleAlert, SquareTerminal, X } from "lucide-react";
+import { UI_TRAY_BTN } from "../shared/design";
+import { CircleAlert, Download, SquareTerminal, X } from "lucide-react";
 import { MotionSpinner } from "@codeterm/chat-ui/MotionSpinner";
 import { useUpdatePanel } from "../../hooks/useUpdatePanel";
 import { useUpdate, type UpdatePhase } from "../../hooks/useUpdate";
@@ -105,17 +106,17 @@ export function UpdateTray() {
     ? knownDownloadPercent(app.downloadedBytes, app.downloadTotalBytes) : null;
   const activityDescription = !failed && !update.checking && appPhase
     ? `${appPhase}${downloadPercent === null ? "" : ` ${downloadPercent}% downloaded.`}` : providerOffers.length ? providerOffers.map(offer => offer.model.message).join(" ") : indicator.description;
-  const triggerTone = failed ? "bg-[var(--ct-surface)] text-[var(--ct-red)]"
-    : "text-[var(--ct-accent)]";
+  // Inline, because the tray button's own muted text class would win over a second text class.
+  const triggerColor = failed ? "var(--ct-red)" : offers || active || open ? "var(--ct-accent)" : undefined;
   return <>
     <button ref={trigger} type="button" data-testid="settings-update-action" aria-label="Update" aria-description={activityDescription}
       aria-haspopup="dialog" aria-expanded={open} aria-busy={active} data-activity-state={activityState}
       disabled={app.blocking} onClick={() => setOpen(!open)} title={offers ? t("Updates available") : t("Update history")}
-      className={`inline-flex h-6 w-6 items-center justify-center rounded-full ${triggerTone} hover:brightness-110`}>
+      className={UI_TRAY_BTN} style={{ color: triggerColor }}>
       {downloadPercent !== null ? <DownloadProgress value={downloadPercent} />
         : failed ? <CircleAlert size={15} aria-hidden="true" />
           : active ? <MotionSpinner size={15} />
-            : <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--ct-accent)]" />}
+            : <Download size={14} aria-hidden="true" />}
     </button>
     <AnchoredPopover open={open} anchor={trigger} placement="bottom-end" onClose={app.blocking ? undefined : close}>
       <div id="update-tray-dialog" ref={panel} role="dialog" aria-label="Updates" className="w-[400px] max-w-[calc(100vw-24px)] max-h-[min(640px,80vh)] overflow-y-auto">

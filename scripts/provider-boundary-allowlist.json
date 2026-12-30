@@ -9019,21 +9019,21 @@
     {
       "file": "src-tauri/crates/codeterm-service-core/src/service/session_model/tests.rs",
       "token": "claude-opus-5",
-      "count": 10,
+      "count": 1,
       "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
       "removalSlice": "Remaining provider boundary extraction"
     },
     {
       "file": "src-tauri/crates/codeterm-service-core/src/service/session_model/tests.rs",
       "token": "claude-sonnet-5",
-      "count": 2,
+      "count": 1,
       "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
       "removalSlice": "Remaining provider boundary extraction"
     },
     {
       "file": "src-tauri/crates/codeterm-service-core/src/service/session_model/tests.rs",
       "token": "claude-sonnet-5-5",
-      "count": 2,
+      "count": 1,
       "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
       "removalSlice": "Remaining provider boundary extraction"
     },
@@ -9092,27 +9092,6 @@
       "count": 1,
       "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
       "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-service-core/src/service/spawn_model.rs",
-      "token": "claude-fable-5-1",
-      "count": 2,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-service-core/src/service/spawn_model.rs",
-      "token": "claude-opus-5",
-      "count": 2,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-service-core/src/service/spawn_model.rs",
-      "token": "GPT-5-Codex",
-      "count": 2,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Codex Chat-only runtime extraction (task_w9btoo)"
     },
     {
       "file": "src-tauri/crates/codeterm-service-core/src/service/spawn_params.rs",
@@ -9235,17 +9214,17 @@
     },
     {
       "file": "src-tauri/crates/codeterm-service-core/src/service/spawn_tests/model_catalogue.rs",
-      "token": "claude-fable-5-1",
-      "count": 1,
+      "token": "claude-opus-5",
+      "count": 5,
       "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
       "removalSlice": "Remaining provider boundary extraction"
     },
     {
       "file": "src-tauri/crates/codeterm-service-core/src/service/spawn_tests/model_catalogue.rs",
-      "token": "claude-opus-5",
-      "count": 5,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
+      "token": "claude-fable-5-1",
+      "count": 1,
+      "justification": "Restored saved exact-ID regression fixture; unchanged original baseline count.",
+      "removalSlice": "Provider-owned identity fixture extraction"
     },
     {
       "file": "src-tauri/crates/codeterm-service-core/src/service/spawn_tests/model_catalogue.rs",
@@ -10527,6 +10506,18 @@
     {
       "file": "src-tauri/crates/codeterm-local-preview/src/tests/own_files.rs",
       "reason": "Test-only local preview policy tests verifying fixed private home folders stay closed while project checkouts stay open."
+    },
+    {
+      "file": "src-tauri/crates/codeterm-service-core/src/service/spawn_model/tests.rs",
+      "reason": "Test-only Claude identity fixtures proving version, date and context preservation; no runtime provider dispatch."
+    },
+    {
+      "file": "src-tauri/crates/codeterm-service-core/src/service/spawn_model_catalogue/tests.rs",
+      "reason": "Test-only Claude alias regression fixtures for the generic catalogue lookup and comparison contract."
+    },
+    {
+      "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/claude/catalog.rs",
+      "reason": "Provider-owned native and JavaScript parity fixtures for saved model identities and dated release declarations."
     }
   ]
 }

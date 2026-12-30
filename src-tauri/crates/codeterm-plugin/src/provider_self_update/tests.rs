@@ -10,6 +10,79 @@ fn capability() -> ProviderSelfUpdateCapability {
 }
 
 #[test]
+fn volta_shims_select_the_declared_package_and_sibling_executable() {
+    for (platform, shim, sibling) in [
+        (
+            "macos",
+            "/Users/owner/.volta/bin/fixture",
+            "/Users/owner/.volta/bin/volta",
+        ),
+        (
+            "linux",
+            "/home/owner/.volta/bin/fixture",
+            "/home/owner/.volta/bin/volta",
+        ),
+        (
+            "windows",
+            "C:/Users/owner/AppData/Local/Volta/bin/fixture.exe",
+            "C:/Users/owner/AppData/Local/Volta/bin/volta.exe",
+        ),
+    ] {
+        let shim = Path::new(shim);
+        let capability = capability();
+        assert_eq!(
+            classify_installation(&capability, shim, None, platform),
+            Some(Installation::Volta {
+                executable: sibling.into()
+            })
+        );
+        let invocation =
+            volta::invocation_with(shim, Some(&capability.npm_package), platform, |candidate| {
+                assert_eq!(candidate, Path::new(sibling));
+                Some(PathBuf::from("stand-in executable"))
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(invocation.executable, Path::new("stand-in executable"));
+        assert_eq!(invocation.args, ["install", "@fixture/agent@{version}"]);
+        assert_eq!(
+            invocation.shell_command(platform),
+            if platform == "windows" {
+                "& 'stand-in executable' 'install' '@fixture/agent@{version}'"
+            } else {
+                "'stand-in executable' 'install' '@fixture/agent@{version}'"
+            }
+        );
+        assert!(volta::invocation_with(shim, None, platform, |_| panic!(
+            "undeclared packages are not resolved"
+        ))
+        .unwrap()
+        .unwrap_err()
+        .contains("install <package>@<version>"));
+        assert!(
+            volta::invocation_with(shim, Some("@fixture/agent"), platform, |_| None)
+                .unwrap()
+                .is_err()
+        );
+    }
+    assert!(volta::invocation_with(
+        Path::new("/usr/local/bin/fixture"),
+        Some("@fixture/agent"),
+        "linux",
+        |_| panic!("not Volta")
+    )
+    .is_none());
+    assert!(volta::invocation_with(
+        Path::new("/home/owner/.volta/bin/fixture"),
+        Some("../guessed"),
+        "linux",
+        |_| panic!("invalid declaration")
+    )
+    .unwrap()
+    .is_err());
+}
+
+#[test]
 fn pruning_keeps_current_previous_newer_and_foreign_releases() {
     let names = [
         "0.9.0-x86",

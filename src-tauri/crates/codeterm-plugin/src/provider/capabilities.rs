@@ -175,6 +175,9 @@ pub struct ModelCatalogueCapability {
     /// provider's own model registry). Fingerprint-only, never a sandboxed read.
     pub config_files: Vec<String>,
     pub config_file_environments: Vec<ModelCatalogueConfigFileEnvironment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub identity_families: Option<Vec<super::ModelIdentityFamily>>,
 }
 
 impl ModelCatalogueCapability {
@@ -185,6 +188,7 @@ impl ModelCatalogueCapability {
             harness_default: false,
             config_files: Vec::new(),
             config_file_environments: Vec::new(),
+            identity_families: None,
         }
     }
 
@@ -195,6 +199,7 @@ impl ModelCatalogueCapability {
             harness_default: false,
             config_files: Vec::new(),
             config_file_environments: Vec::new(),
+            identity_families: None,
         }
     }
 

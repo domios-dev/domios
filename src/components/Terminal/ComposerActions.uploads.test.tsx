@@ -84,6 +84,25 @@ it("while the agent works, a typed message swaps Stop for Send; an empty compose
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
+it("the tap that sent a message never stops the agent once Stop stands in its place", async () => {
+  const stop = vi.fn();
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<ComposerToolbarContext.Provider value={{ onStop: stop }}>
+      <ComposerActions onAttach={() => {}} onError={() => {}} onSend={() => {}} onSendWithAttachments={() => {}} sendDisabled={false} hasText={false}><textarea /></ComposerActions>
+    </ComposerToolbarContext.Provider>));
+    const button = host.querySelector<HTMLButtonElement>('[data-testid="agent-stop"]')!;
+    const tapEnd = () => button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    await act(async () => { tapEnd(); });
+    expect(stop).not.toHaveBeenCalled();
+    await act(async () => { button.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); tapEnd(); });
+    expect(stop).toHaveBeenCalledTimes(1);
+    await act(async () => { button.click(); });
+    expect(stop).toHaveBeenCalledTimes(2);
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
 it("clears the file picker value synchronously before a slow or failed upload finishes", async () => {
   upload.mockReset();
   let finish!: (path: string) => void;

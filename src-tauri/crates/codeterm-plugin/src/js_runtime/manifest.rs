@@ -185,6 +185,8 @@ pub struct PluginManifest {
     // Per-platform installer (macos/linux/windows)
     #[serde(default)]
     pub installer: std::collections::HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_npm_package: Option<String>,
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub cli_install_dirs: std::collections::HashMap<String, Vec<String>>,
     #[serde(default)]

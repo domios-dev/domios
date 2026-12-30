@@ -192,7 +192,8 @@ fn pending_settlement_drop_resolves_pending_entry_to_failed_and_bumps_revision()
         );
     }
     {
-        let _guard = PendingSettlement::new(unique.clone());
+        let generation = CACHE.lock().entries[&unique].generation;
+        let _guard = PendingSettlement::new(unique.clone(), generation);
     }
     let settled = CACHE.lock().entries.remove(&unique);
     assert_eq!(
@@ -200,6 +201,38 @@ fn pending_settlement_drop_resolves_pending_entry_to_failed_and_bumps_revision()
         Some(VersionObservation::unknown(ProbeStatus::Failed))
     );
     assert!(revision() > before);
+}
+
+#[test]
+fn forced_refresh_drops_the_older_read_released_after_the_new_read() {
+    use std::sync::mpsc;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("unchanged-shim");
+    std::fs::write(&path, "opaque shim").unwrap();
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let old_path = path.clone();
+    let old = std::thread::spawn(move || {
+        refresh_with(&old_path, |_| {
+            started_tx.send(()).unwrap();
+            release_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            VersionObservation {
+                version: Some("1.0.0".into()),
+                status: ProbeStatus::Detected,
+            }
+        })
+    });
+    started_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    let latest = refresh_with(&path, |_| VersionObservation {
+        version: Some("1.1.0".into()),
+        status: ProbeStatus::Detected,
+    });
+    release_tx.send(()).unwrap();
+    assert_eq!(old.join().unwrap(), latest);
+    assert_eq!(latest.version.as_deref(), Some("1.1.0"));
+    let key = BinaryIdentity::read(&path).unwrap();
+    let cached = CACHE.lock().entries.remove(&key).unwrap();
+    assert_eq!(cached.observation, latest);
 }
 
 #[cfg(windows)]

@@ -44,6 +44,27 @@ fn update_coordinator_dedupes_provider_and_target_across_reload() {
 }
 
 #[test]
+fn failed_target_is_not_repeated_after_daemon_restart_but_a_new_target_can_run() {
+    let mut state = Coordinator::default();
+    assert_eq!(state.begin("fixture", "1.0.0", "1.1.0"), Admission::Started);
+    state.finish("fixture:1.1.0", Err("unchanged installed copy".into()));
+    let mut restored: Coordinator =
+        serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+    assert_eq!(
+        restored.begin("fixture", "1.0.0", "1.1.0"),
+        Admission::Duplicate
+    );
+    assert_eq!(
+        restored.runs["fixture:1.1.0"].outcome,
+        RunOutcome::Failed("unchanged installed copy".into())
+    );
+    assert_eq!(
+        restored.begin("fixture", "1.0.0", "1.2.0"),
+        Admission::Started
+    );
+}
+
+#[test]
 fn update_coordinator_provider_scopes_are_independent() {
     let mut state = Coordinator::default();
     assert_eq!(state.begin("first", "1", "2"), Admission::Started);

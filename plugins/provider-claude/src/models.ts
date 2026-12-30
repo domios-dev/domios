@@ -2,6 +2,9 @@ import { ioJson, ioEncoded, type HostIoSteps } from "@codeterm/plugin-sdk";
 import type { ModelInfo } from "@codeterm/plugin-sdk";
 import { manifest } from "./shared";
 import { modelWithCapabilities } from "./modelCapabilities";
+import { isModelAlias, modelDisplayName } from "../sdk-host/modelIdentity.mjs";
+import { classifyAccessError } from "../../provider-shared/accessError";
+import { billingRefusal } from "./signals";
 
 interface AnthropicModelsResponse { data?: AnthropicModel[] }
 interface AnthropicModel { id?: string; display_name?: string; displayName?: string }
@@ -35,7 +38,7 @@ export function* discoverAnthropicModels(): HostIoSteps<ModelInfo[] | null> {
   const key = host.envGet("ANTHROPIC_API_KEY") || host.envGet("CLAUDE_API_KEY");
   const live = (yield* fetchLiveModels(key));
   if (!live) return applyInstalledCapabilities(manifestModels(), installed);
-  const mapped = mapAliasesToLive(manifestModels(), live);
+  const mapped = mapAliasesToLive(manifestModels(), live, installed);
   return mapped.length ? applyInstalledCapabilities(mapped, installed, true) : null;
 }
 
@@ -45,7 +48,7 @@ export function manifestModels(): ModelInfo[] {
   return m!.models!.map((model) => modelWithCapabilities({
     ...model,
     id: model.id,
-    displayName: model.displayName,
+    displayName: modelDisplayName(model.id, model.displayName),
     ...(model.description ? { description: model.description } : {}),
   }));
 }
@@ -97,19 +100,44 @@ function* probeInstalledCli(): HostIoSteps<CliProbe> {
 
 function applyInstalledCapabilities(models: ModelInfo[], probe: CliProbe, liveDiscovery = false): ModelInfo[] {
   return models.map((model) => {
-    const declaredMinimum = manifest()?.cliCompatibility?.modelMinimumCli?.[model.id];
+    const declaredMinimum = minimumModelCli(model.id);
     const minimum = declaredMinimum?.split(".").map(Number);
     if (!minimum) return { ...model };
     const verdict = decideAvailability(probe, minimum, liveDiscovery ? model.available : undefined);
     // An unknown verdict publishes no boolean at all: a boolean here is what
     // the cache would freeze and the picker would grey out.
     if (verdict === "unknown") {
-      const unknown: ModelInfo = { ...model, availability: "unknown" };
+      const unknown: ModelInfo = {
+        ...model, availability: "unknown",
+        description: `${model.description || model.displayName} Requires Claude Code ${declaredMinimum} or later; update Claude Code if this model is refused.`,
+      };
       delete unknown.available;
       return unknown;
     }
-    return { ...model, available: verdict === "available", availability: verdict };
+    const update = probe.kind === "version" && !atLeast(probe.version, minimum);
+    return {
+      ...model, available: verdict === "available", availability: verdict,
+      ...(update ? {
+        badge: "Claude update required",
+        description: `Update Claude Code to ${declaredMinimum} or later to use ${model.displayName}.`,
+      } : {}),
+    };
   });
+}
+
+export function minimumModelCli(model: string | null | undefined): string | undefined {
+  if (!model) return undefined;
+  const minimums = manifest()?.cliCompatibility?.modelMinimumCli;
+  const pin = model.replace(/\[1m\]$/i, "").replace(/-\d{8}$/, "");
+  return minimums?.[model] ?? minimums?.[pin];
+}
+
+export function modelRefusalMessage(message: string, model: string | null | undefined, errorKind?: unknown): string {
+  const minimum = minimumModelCli(model);
+  if (!minimum) return message;
+  const refusal = { error: errorKind, message: { content: [{ type: "text", text: message }] } };
+  if (billingRefusal(refusal) || classifyAccessError(errorKind, refusal) !== "other") return message;
+  return `${message}\nThis model requires Claude Code ${minimum} or later. Update Claude Code if this version cannot use it.`;
 }
 
 function atLeast(version: number[], minimum: number[]): boolean {
@@ -120,31 +148,36 @@ function atLeast(version: number[], minimum: number[]): boolean {
   return true;
 }
 
-function mapAliasesToLive(aliases: ModelInfo[], live: AnthropicModel[]): ModelInfo[] {
+function mapAliasesToLive(aliases: ModelInfo[], live: AnthropicModel[], installed: CliProbe): ModelInfo[] {
   const out: ModelInfo[] = [];
   for (let i = 0; i < aliases.length; i++) {
     const alias = aliases[i];
-    const family = familyOf(alias);
-    const match = family ? bestLiveMatch(live, family) : null;
+    const family = familyOf(alias, installed);
+    const match = isModelAlias(alias.id)
+      ? family ? bestLiveMatch(live, family) : null
+      : live.find(model => model.id === alias.id);
     const mapped: ModelInfo = {
       ...alias,
       id: alias.id,
-      displayName: match && alias.primary && liveDisplay(match)
-        ? liveDisplay(match)
-        : match
-        ? withVersion(alias.displayName, versionOf(match))
-        : alias.displayName,
+      displayName: modelDisplayName(alias.id, alias.displayName),
     };
     if (alias.description) mapped.description = alias.description;
     mapped.available = !!match;
     out.push(mapped);
   }
+  for (const model of live) {
+    if (!model.id || out.some(entry => entry.id === model.id)) continue;
+    out.push(modelWithCapabilities({
+      id: model.id, displayName: modelDisplayName(model.id, liveDisplay(model)),
+      available: true, group: isModelAlias(model.id) ? "CLI aliases" : "Additional models",
+    }));
+  }
   return out;
 }
 
-function familyOf(alias: ModelInfo): string | null {
+function familyOf(alias: ModelInfo, installed: CliProbe): string | null {
   const id = alias.id.toLowerCase();
-  if (id === "best") return "fable";
+  if (id === "best") return installed.kind === "version" && !atLeast(installed.version, [2, 1, 321]) ? "fable" : "opus";
   if (id === "opusplan") return "opus";
   const hay = (id.replace(/\[1m\]$/, "") + " " + alias.displayName).toLowerCase();
   for (let i = 0; i < FAMILIES.length; i++) {
@@ -193,15 +226,6 @@ function versionKey(v: string): number {
   const major = parseInt(parts[0], 10) || 0;
   const minor = parts.length > 1 ? (parseInt(parts[1], 10) || 0) : 0;
   return major * 1000 + minor;
-}
-
-// word and any suffix like "(1M context)"; append if there's no version token.
-function withVersion(displayName: string, version: string): string {
-  if (!version) return displayName;
-  const suffixIndex = displayName.indexOf(" (");
-  const label = suffixIndex === -1 ? displayName : displayName.slice(0, suffixIndex);
-  const suffix = suffixIndex === -1 ? "" : displayName.slice(suffixIndex);
-  return (/\d+(?:\.\d+)?/.test(label) ? label.replace(/\d+(?:\.\d+)?/, version) : label + " " + version) + suffix;
 }
 
 function safeJson(s: string | null | undefined): unknown {

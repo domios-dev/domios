@@ -58,7 +58,17 @@ struct BinaryIdentity {
 
 impl BinaryIdentity {
     fn read(path: &Path) -> Option<Self> {
-        let path = path.canonicalize().ok()?;
+        // Volta selects its package by the invoked shim name, even when shims share a target.
+        let path = if crate::provider_self_update::volta::executable(
+            path,
+            crate::provider::current_platform_tag(),
+        )
+        .is_some()
+        {
+            path.to_owned()
+        } else {
+            path.canonicalize().ok()?
+        };
         let metadata = path.metadata().ok()?;
         if !metadata.is_file() {
             return None;
@@ -85,6 +95,7 @@ impl BinaryIdentity {
 struct CacheEntry {
     observation: VersionObservation,
     settled: Instant,
+    generation: u64,
 }
 
 impl CacheEntry {
@@ -99,6 +110,8 @@ impl CacheEntry {
 #[derive(Default)]
 struct VersionCache {
     entries: HashMap<BinaryIdentity, CacheEntry>,
+    installations: HashMap<PathBuf, Option<BinaryIdentity>>,
+    next_generation: u64,
 }
 
 impl VersionCache {
@@ -121,14 +134,23 @@ impl VersionCache {
         (pending, true)
     }
 
-    fn settle(&mut self, identity: BinaryIdentity, observation: VersionObservation, now: Instant) {
+    fn settle(
+        &mut self,
+        identity: BinaryIdentity,
+        observation: VersionObservation,
+        now: Instant,
+    ) -> u64 {
+        self.next_generation = self.next_generation.wrapping_add(1);
+        let generation = self.next_generation;
         self.entries.insert(
             identity,
             CacheEntry {
                 observation,
                 settled: now,
+                generation,
             },
         );
+        generation
     }
 }
 
@@ -139,14 +161,33 @@ pub fn revision() -> u64 {
     REVISION.load(Ordering::Acquire)
 }
 
+pub fn observe_installation(path: &Path, metadata: &Path) {
+    let path = BinaryIdentity::read(path)
+        .map(|identity| identity.path)
+        .unwrap_or_else(|| path.to_owned());
+    let stamp = BinaryIdentity::read(metadata);
+    let mut cache = CACHE.lock();
+    if cache.installations.get(&path) == Some(&stamp) {
+        return;
+    }
+    if cache.installations.len() >= MAX_CACHE_ENTRIES {
+        cache.installations.clear();
+    }
+    cache.installations.insert(path.clone(), stamp);
+    cache.entries.retain(|key, _| key.path != path);
+    REVISION.fetch_add(1, Ordering::Release);
+}
+
 struct PendingSettlement {
     identity: Option<BinaryIdentity>,
+    generation: u64,
 }
 
 impl PendingSettlement {
-    fn new(identity: BinaryIdentity) -> Self {
+    fn new(identity: BinaryIdentity, generation: u64) -> Self {
         Self {
             identity: Some(identity),
+            generation,
         }
     }
 
@@ -156,6 +197,11 @@ impl PendingSettlement {
         };
         let unchanged = BinaryIdentity::read(&identity.path).as_ref() == Some(&identity);
         let mut cache = CACHE.lock();
+        if !cache.entries.get(&identity).is_some_and(|entry| {
+            entry.generation == self.generation && entry.observation.status == ProbeStatus::Pending
+        }) {
+            return;
+        }
         if unchanged {
             cache.settle(identity, observed, Instant::now());
         } else {
@@ -171,11 +217,9 @@ impl Drop for PendingSettlement {
             return;
         };
         let mut cache = CACHE.lock();
-        if cache
-            .entries
-            .get(&identity)
-            .is_some_and(|entry| entry.observation.status == ProbeStatus::Pending)
-        {
+        if cache.entries.get(&identity).is_some_and(|entry| {
+            entry.observation.status == ProbeStatus::Pending && entry.generation == self.generation
+        }) {
             cache.settle(
                 identity,
                 VersionObservation::unknown(ProbeStatus::Failed),
@@ -214,13 +258,20 @@ pub fn observe_candidates_in(binaries: &[&str], extra_dirs: &[PathBuf]) -> Versi
     let Some(identity) = BinaryIdentity::read(&path) else {
         return VersionObservation::unknown(ProbeStatus::Unreadable);
     };
-    let (observation, start) = CACHE.lock().reserve(&identity, Instant::now());
+    let (observation, start, generation) = {
+        let mut cache = CACHE.lock();
+        let (observation, start) = cache.reserve(&identity, Instant::now());
+        let generation = cache
+            .entries
+            .get(&identity)
+            .map_or(0, |entry| entry.generation);
+        (observation, start, generation)
+    };
     if start {
-        let reserved = identity.clone();
+        let settlement = PendingSettlement::new(identity, generation);
         let spawned = std::thread::Builder::new()
             .name("provider-version".into())
             .spawn(move || {
-                let settlement = PendingSettlement::new(identity);
                 let observed = probe(&path);
                 log::debug!(
                     "[provider-version] path={} status={:?} version={:?}",
@@ -231,12 +282,6 @@ pub fn observe_candidates_in(binaries: &[&str], extra_dirs: &[PathBuf]) -> Versi
                 settlement.settle(observed);
             });
         if spawned.is_err() {
-            CACHE.lock().settle(
-                reserved,
-                VersionObservation::unknown(ProbeStatus::Failed),
-                Instant::now(),
-            );
-            REVISION.fetch_add(1, Ordering::Release);
             return VersionObservation::unknown(ProbeStatus::Failed);
         }
     }
@@ -244,17 +289,36 @@ pub fn observe_candidates_in(binaries: &[&str], extra_dirs: &[PathBuf]) -> Versi
 }
 
 pub fn refresh(path: &Path) -> VersionObservation {
-    let identity = BinaryIdentity::read(path);
-    let observed = probe(path);
-    if let Some(identity) =
-        identity.filter(|identity| BinaryIdentity::read(path).as_ref() == Some(identity))
-    {
+    refresh_with(path, probe)
+}
+
+fn refresh_with(path: &Path, read: impl FnOnce(&Path) -> VersionObservation) -> VersionObservation {
+    let Some(identity) = BinaryIdentity::read(path) else {
+        return read(path);
+    };
+    let generation = {
         let mut cache = CACHE.lock();
         cache.entries.retain(|key, _| key.path != identity.path);
-        cache.settle(identity, observed.clone(), Instant::now());
-        REVISION.fetch_add(1, Ordering::Release);
-    }
-    observed
+        if cache.entries.len() >= MAX_CACHE_ENTRIES {
+            return VersionObservation::unknown(ProbeStatus::Saturated);
+        }
+        cache.settle(
+            identity.clone(),
+            VersionObservation::unknown(ProbeStatus::Pending),
+            Instant::now(),
+        )
+    };
+    REVISION.fetch_add(1, Ordering::Release);
+    let settlement = PendingSettlement::new(identity.clone(), generation);
+    settlement.settle(read(path));
+    CACHE
+        .lock()
+        .entries
+        .iter()
+        .filter(|(key, _)| key.path == identity.path)
+        .max_by_key(|(_, entry)| entry.generation)
+        .map(|(_, entry)| entry.observation.clone())
+        .unwrap_or_else(|| VersionObservation::unknown(ProbeStatus::Pending))
 }
 
 fn probe(path: &Path) -> VersionObservation {

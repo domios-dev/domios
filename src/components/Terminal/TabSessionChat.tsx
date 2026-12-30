@@ -29,6 +29,7 @@ import { useRemoteChatNotice } from "./useRemoteChatNotice";
 import { remoteViewerOfflineNotice } from "./remoteViewerStatus";
 import { RuntimeLoginActions, runtimeSignInRequired } from "./RuntimeLoginActions";
 import { RecoveryContext, RecoveryDock, RecoveryScope } from "./recovery/RecoveryScope";
+import { FrontendCrashBoundary } from "../FrontendCrashBoundary";
 import { ChatTabRecovery } from "./ChatTabRecovery";
 import { AccountRuntimeLoginActions } from "./AccountRuntimeLoginActions";
 import { AccountTransitionActions } from "./AccountTransitionActions";
@@ -170,11 +171,10 @@ interface Props {
 const DISABLED_PLAN_API: ApiConfig = { mesh_tailnet_host: null, cors_allow_origins: [], preview_secret_paths: [], enabled: false, host: "127.0.0.1", port: 0, token: null, cors: false };
 
 const CHAT_TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
-
 export const TabSessionChat = memo(function TabSessionChat(props: Props) {
-  return parseCompositeTabId(props.tabId)
+  return <FrontendCrashBoundary key={props.tabId} scope="chat" tabId={props.tabId}>{parseCompositeTabId(props.tabId)
     ? <RemoteTabSessionChat {...props} />
-    : <RecoveryScope key={props.tabId}><TabSessionChatBody {...props} /></RecoveryScope>;
+    : <RecoveryScope key={props.tabId}><TabSessionChatBody {...props} /></RecoveryScope>}</FrontendCrashBoundary>;
 });
 
 function RemoteTabSessionChat(props: Props) {

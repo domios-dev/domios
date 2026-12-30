@@ -6,7 +6,7 @@ import { PINNED_SDK_VERSION } from "../sdk-host/environment.mjs";
 import { RPC_ERROR } from "../sdk-host/protocol.mjs";
 import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
 import { proveTranscriptAbsent } from "../sdk-host/transcriptStore.mjs";
-import type { AgentEvent, RuntimeContext } from "@codeterm/plugin-sdk";
+import type { AgentEvent, Operation, RuntimeContext } from "@codeterm/plugin-sdk";
 import { accountAuthEvent, extractAuthAuthority } from "../src/runtimeAuth";
 import {
   claudeStoredHistoryAvailable,
@@ -37,6 +37,39 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     threadParents: [],
     ...overrides,
   };
+}
+
+{
+  const globals = globalThis as typeof globalThis & { host?: unknown };
+  const previous = globals.host;
+  globals.host = { manifestJson: () => fs.readFileSync(new URL("../plugin.json", import.meta.url), "utf8") };
+  try {
+    const ctx = makeCtx({ threadId: "sess-1", settings: { model: "claude-opus-5-6-20261221" } });
+    const operations: Operation[] = [{
+      kind: "submitTurn", threadId: "sess-1", sendId: "send-1",
+      input: { text: "opaque", attachments: [] }, settings: ctx.settings,
+    }, {
+      kind: "control", threadId: "sess-1", action: "model", value: ctx.settings.model!,
+    }, {
+      kind: "control", threadId: "sess-1", action: "settings", value: { model: ctx.settings.model! },
+    }];
+    for (const op of operations) {
+      const step = runtimeResponse(ctx, op, null, { kind: "error", error: { code: -32602, message: "fixture model refusal" } });
+      assert.equal(step.kind, "refused");
+      if (step.kind === "refused") {
+        assert.ok(step.reason.message.includes("fixture model refusal"));
+        assert.ok(step.reason.message.includes("Claude Code 2.1.354") && step.reason.message.includes("Update Claude Code"));
+        assert.equal(step.beforeAcceptance, op.kind === "submitTurn");
+      }
+    }
+    const reduced = runtimeReduce(ctx, null, [{
+      kind: "notification", method: "error", params: { sessionId: "sess-1", message: "fixture model refusal" },
+    }]);
+    assert.ok(reduced.events.some(event => event.kind === "chatItem" && event.item.content.includes("Update Claude Code")));
+  } finally {
+    if (previous === undefined) delete globals.host;
+    else globals.host = previous;
+  }
 }
 
 // 1. R1/R2a: runtimeAuth enforces independent CLI/SDK/entitlement states and fails closed on unverified subscriber.
@@ -92,6 +125,18 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     threadId: "sess-1",
     claimedSends: [{ threadId: "sess-1", sendId: "send-1", input: { text: "ping", attachments: [] } }],
   });
+  const liveModels = [{ id: "claude-opus-6-1", display_name: "Opus 6.1", description: null, effort_levels: ["high"] }];
+  const observed = runtimeReduce(boundCtx, null, [{
+    kind: "notification", method: "session/updated",
+    params: { sessionId: "sess-1", model: "claude-opus-6-1", models: liveModels },
+  }]);
+  const controls = observed.events.find(event => event.kind === "controlsConfirmed");
+  assert.equal(controls?.kind, "controlsConfirmed");
+  if (controls?.kind === "controlsConfirmed") {
+    assert.equal(controls.settings.model, "claude-opus-6-1", "the composer follows the model Claude actually reports");
+    assert.deepEqual(controls.settings.models, liveModels, "a late subscription catalogue reaches the picker");
+    assert.equal(controls.settings.chosenModel, undefined, "observing a model does not replace a saved alias choice");
+  }
   const resumeOp = { kind: "resumeThread", threadId: "sess-1", instructions: "", settings: {} } as const;
   for (const [code, threadId, expected] of [
     [-32004, "sess-1", "thread_not_found"],

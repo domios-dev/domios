@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke, listen } from "../lib/bridge";
 import type { ProviderCliStatus } from "../lib/providerCli";
+import { providerUpdateFailure } from "../lib/providerUpdateFailure";
 import {
   applyProviderRunStates,
   providerRowId,
@@ -57,7 +58,7 @@ export function useProviderUpdateRows() {
           state: "failed",
           fromVersion: row.currentVersion,
           targetVersion: row.targetVersion,
-          failureReason: reason.trim() || "Update failed",
+          failureReason: providerUpdateFailure(reason),
         },
       };
       runsRef.current = next;
@@ -195,7 +196,7 @@ export function useProviderUpdateRows() {
                   state: "failed",
                   fromVersion,
                   targetVersion,
-                  failureReason: payload.summary?.trim() || "Update failed",
+                  failureReason: providerUpdateFailure(payload.summary ?? "Update failed"),
                 };
             const next = { ...previous, [providerId]: entry };
             runsRef.current = next;

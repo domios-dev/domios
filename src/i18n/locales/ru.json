@@ -1,5 +1,8 @@
 {
   "strings": {
+    "{provider} is still {version}. The update to {target} did not take effect.\nIn use: {path}": "{provider} всё ещё версии {version}. Обновление до {target} не применилось.\nИспользуется: {path}",
+    "This copy is managed by Volta. Run {command}; the provider has not declared its package.": "Этой копией управляет Volta. Команда: {command}. Провайдер не указал имя пакета.",
+    "This copy is managed by Volta. Run {command}; Volta was not found next to the CLI.": "Этой копией управляет Volta. Команда: {command}. Volta не найдена рядом с CLI.",
     "There is no conversation to restart yet.": "Пока нет разговора, который можно перезапустить.",
     "Sign in, or start a new session.": "Войдите или начните новый сеанс.",
     "Copy code@@runtime-sign-in": "Копировать",
@@ -4162,6 +4165,9 @@
     "Reload Domios to activate this plugin.": "Перезагрузите Domios, чтобы активировать плагин.",
     "Reload MCP servers from settings": "Перезагрузить MCP-серверы из настроек",
     "Reload app": "Перезагрузить приложение",
+    "Reload chat": "Перезагрузить чат",
+    "This chat could not be shown": "Не удалось показать этот чат",
+    "Your other chats keep working, and your unsent text is kept.": "Остальные чаты работают, а неотправленный текст сохранён.",
     "Reload failed": "Не удалось перезагрузить",
     "Reload interface": "Перезагрузить",
     "Reload {label}": "Перезагрузить {label}",

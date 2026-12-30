@@ -317,6 +317,33 @@ fn updates_enabled(service: &impl ProviderUpdateHost) -> bool {
 fn start_update(service: &impl ProviderUpdateHost, mut update: Update) {
     let provider_id = update.provider.id().to_string();
     let key = format!("{provider_id}:{}", update.version.latest_version);
+    let resolved_path = update.provider.resolved_cli_path();
+    if resolved_path.is_none() {
+        let reason = "The CLI path in use could not be resolved; the update was not started.";
+        if record_failed_attempt(&provider_id, &update.version, reason) {
+            service.completed(&provider_id, false, reason);
+        }
+        return;
+    }
+    let owned = resolved_path.as_deref().and_then(|path| {
+        codeterm_plugin::provider_self_update::volta::invocation(
+            path,
+            update.provider.cli_npm_package().as_deref(),
+            command::platform_key(),
+        )
+    });
+    let owned = match owned.transpose() {
+        Ok(owned) => owned,
+        Err(reason) => {
+            if record_failed_attempt(&provider_id, &update.version, &reason) {
+                service.completed(&provider_id, false, &reason);
+            }
+            return;
+        }
+    };
+    if let Some(owned) = &owned {
+        update.command = owned.shell_command(command::platform_key());
+    }
     let manifest = update.provider.cli_compatibility();
     let busy = service.provider_busy(&provider_id);
     match policy::may_update_now(
@@ -375,7 +402,17 @@ fn start_update(service: &impl ProviderUpdateHost, mut update: Update) {
     let failure_service = service.clone();
     let failure_key = key.clone();
     let builder = std::thread::Builder::new().name("provider-update-install".into());
-    let spawned = builder.spawn(move || install(service, key, provider_id, update, active_permit));
+    let spawned = builder.spawn(move || {
+        install(
+            service,
+            key,
+            provider_id,
+            update,
+            active_permit,
+            resolved_path,
+            owned,
+        )
+    });
     if let Err(error) = spawned {
         let _ = storage::transact(|state| {
             state.finish(
@@ -393,6 +430,8 @@ fn install(
     provider_id: String,
     update: Update,
     active_permit: ActiveUpdatePermit,
+    resolved_path: Option<std::path::PathBuf>,
+    owned: Option<codeterm_plugin::provider_self_update::volta::Invocation>,
 ) {
     let mut child_stopped = true;
     let mut result = if journal(
@@ -403,10 +442,51 @@ fn install(
         "provider_update_command",
     ) {
         let install_dirs = update.provider.cli_install_dirs(command::platform_key());
-        command::run_update_command(&update.command, &install_dirs).map_err(|failure| {
-            child_stopped = failure.child_stopped;
-            failure.reason
-        })
+        let execution = if let Some(mut owned) = owned {
+            for arg in &mut owned.args {
+                *arg = arg.replace("{version}", &update.version.latest_version);
+            }
+            command::run_owned_update(
+                owned.executable,
+                owned.args.into_iter().map(Into::into).collect(),
+                &install_dirs,
+            )
+        } else {
+            command::run_update_command(&update.command, &install_dirs)
+        };
+        execution
+            .map_err(|failure| {
+                child_stopped = failure.child_stopped;
+                failure.reason
+            })
+            .and_then(|()| {
+                let path = resolved_path
+                    .as_deref()
+                    .ok_or("The CLI path in use could not be verified before the update")?;
+                let observed = codeterm_plugin::provider_version::refresh(path);
+                if version_at_least(observed.version.as_deref(), &update.version.latest_version) {
+                    return Ok(());
+                }
+                match observed.version.as_deref() {
+                    Some(version) if version == update.version.current_version => Err(
+                        codeterm_plugin::provider_self_update::unchanged_copy_reason(
+                            update.provider.display_name(),
+                            path,
+                            version,
+                            &update.version.latest_version,
+                        ),
+                    ),
+                    Some(version) => Err(format!(
+                        "CLI at {} is version {version}; target {} was not installed.",
+                        path.display(),
+                        update.version.latest_version
+                    )),
+                    None => Err(format!(
+                        "The version of the CLI at {} could not be read after the update.",
+                        path.display()
+                    )),
+                }
+            })
     } else {
         Err("update withheld because the Supporter journal is unavailable".into())
     };
@@ -477,6 +557,30 @@ pub fn background_work_changed(service: &impl ProviderUpdateHost, tab_id: &str) 
 pub fn status_summary(provider: &str, detected_version: Option<&str>) -> Option<String> {
     let state = storage::read().ok()?;
     summarize_runs(&state, provider, detected_version)
+}
+
+pub fn record_failed_attempt(
+    provider: &str,
+    version: &ProviderUpdateAvailability,
+    reason: &str,
+) -> bool {
+    match storage::transact(|state| {
+        let started = state.begin(provider, &version.current_version, &version.latest_version)
+            == Admission::Started;
+        if started {
+            state.finish(
+                &format!("{provider}:{}", version.latest_version),
+                Err(reason.into()),
+            );
+        }
+        started
+    }) {
+        Ok(recorded) => recorded,
+        Err(error) => {
+            log::error!("[provider-update] failure persistence failed: {error}");
+            false
+        }
+    }
 }
 
 fn summarize_runs(

@@ -641,6 +641,7 @@ fn restart_replay_uses_source_identity_for_two_identical_written_prompts() {
                 kind: "user".into(),
                 content: "identical opaque prompt".into(),
                 timestamp: Some("2026-11-11T08:40:00Z".into()),
+                tool_flow_id: Some("opaque-input-flow".into()),
                 ..Default::default()
             },
         };
@@ -652,6 +653,7 @@ fn restart_replay_uses_source_identity_for_two_identical_written_prompts() {
             panic!("Expected user row")
         };
         assert_eq!(item.runtime_source_item_id.as_deref(), Some(source));
+        assert_eq!(item.tool_flow_id.as_deref(), Some("opaque-input-flow"));
         assert_eq!(
             item.attachments.as_ref().unwrap()[0].id,
             format!("image-{ordinal}")

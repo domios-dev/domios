@@ -1,5 +1,16 @@
 macro_rules! js_provider_metadata {
     () => {
+        fn cli_npm_package(&self) -> Option<String> {
+            self.manifest
+                .cli_npm_package
+                .clone()
+                .or_else(|| {
+                    self.js_self_update_capability()
+                        .map(|value| value.npm_package)
+                })
+                .or_else(|| self.native().and_then(|native| native.cli_npm_package()))
+        }
+
         fn account_implementation_revision(&self) -> Option<String> {
             Some(self.manifest.version.clone())
         }

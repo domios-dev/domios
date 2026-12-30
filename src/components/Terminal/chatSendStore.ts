@@ -818,7 +818,7 @@ export function updateChatSendContent(tabId: string, id: string, content: string
 /** An echo identity is recorded once; later passes never re-pair a reconciled send. */
 export function recordChatSendEchoes(tabId: string, echoes: ReadonlyMap<string, SendEcho>): void {
   const current = readChatSends(tabId);
-  if (!current.some((send) => send.echo == null && echoes.has(send.id))) return;
+  if (!current.some((send) => send.echo == null && echoes.has(send.id) && deliveryState(send) !== "failed")) return;
   publish(tabId, current.map((send) => {
     const echo = echoes.get(send.id);
     if (send.echo != null || echo == null || deliveryState(send) === "failed") return send;
@@ -864,6 +864,7 @@ function publish(tabId: string, next: readonly DeliverySend[]): void {
   }
   rememberDismissedSends(tabId, stamped);
   const retained = retainTabSends(stamped, currentNow);
+  if (sameList(previous, retained)) return;
   setTab(tabId, retained);
   persistDiff(tabId, previous, retained, stamped);
   if (stamped.some((send) => isSettledSendExpired(send, currentNow))) {

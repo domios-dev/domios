@@ -142,6 +142,7 @@ impl RuntimeMaps {
                     })
                 {
                     let mut projected = source.item.clone();
+                    projected.tool_flow_id = item.tool_flow_id.clone().or(projected.tool_flow_id);
                     projected.timestamp = item.timestamp.clone().or(projected.timestamp);
                     projected.runtime_source_item_id = source
                         .item
@@ -180,6 +181,7 @@ impl RuntimeMaps {
                     .map(|stored| stored.item.clone())
                     .unwrap_or(fallback_row);
                 projected.id = own;
+                projected.tool_flow_id = item.tool_flow_id.clone().or(projected.tool_flow_id);
                 projected.timestamp = item.timestamp.clone().or(projected.timestamp);
                 projected.runtime_source_item_id = projected
                     .runtime_source_item_id
@@ -490,6 +492,7 @@ impl RuntimeMaps {
             stored.thread_id == thread && stored.item.id == own && stored.item.kind == "user"
         }) {
             let mut projected = source.item.clone();
+            projected.tool_flow_id = item.tool_flow_id.clone().or(projected.tool_flow_id);
             projected.timestamp = item.timestamp.clone().or(projected.timestamp);
             projected.runtime_source_item_id = projected
                 .runtime_source_item_id
@@ -499,6 +502,7 @@ impl RuntimeMaps {
             return;
         }
         if let Some(mut projected) = self.owner_digest_row(send, thread) {
+            projected.tool_flow_id = item.tool_flow_id.clone().or(projected.tool_flow_id);
             projected.timestamp = item.timestamp.clone().or(projected.timestamp);
             projected.runtime_source_item_id = Some(item.id.clone());
             *item = projected;

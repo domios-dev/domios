@@ -812,7 +812,7 @@ export function TeamUnit({
                 data-testid="team-donut"
                 className="sidebar-team-status-donut"
                 segments={planStatus.state === "verified" && planStatus.stale ? buckets.map(bucket => ({ ...bucket, color: "var(--ct-muted-fg)" })) : buckets}
-                size={28}
+                size={27}
                 aria-hidden="true"
               />
             </button></TeamStatusTooltip>

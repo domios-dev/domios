@@ -1028,9 +1028,15 @@ where
 }
 
 fn find_model<'a>(models: &'a [ModelInfo], needle: &str) -> Option<&'a ModelInfo> {
-    models
+    if let Some(model) = models
         .iter()
-        .find(|model| model.available != Some(false) && model_matches(model, needle))
+        .find(|model| model.id.eq_ignore_ascii_case(needle))
+    {
+        return (model.available != Some(false)).then_some(model);
+    }
+    models.iter().find(|model| {
+        model.available != Some(false) && model.display_name.eq_ignore_ascii_case(needle)
+    })
 }
 
 fn model_matches(model: &ModelInfo, needle: &str) -> bool {

@@ -415,8 +415,7 @@ const plugin = {
     return null;
   },
 
-  // Discovery is genuine-only: null (no keys / failed fetch) keeps the host on
-  // the registered manifest seed and must never be persisted as a live snapshot.
+  // The account-scoped SDK catalogue supersedes this CLI-gated fallback at runtime.
   *discoverModels() {
     return (yield* discoverAnthropicModels());
   },

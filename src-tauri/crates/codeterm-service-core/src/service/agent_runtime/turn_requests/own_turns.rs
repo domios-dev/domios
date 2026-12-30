@@ -1,5 +1,14 @@
 use super::*;
 
+/// A joined request owns input evidence, never completion of the foreground turn.
+pub(in crate::service::agent_runtime) fn call_joins_turn(
+    operation: &RuntimeOperation,
+    call: &RpcCall,
+) -> bool {
+    matches!(operation, RuntimeOperation::SubmitTurn { active_turn_id: Some(active), .. }
+        if call.target.as_ref().and_then(|target| target.turn_id.as_ref()) == Some(active))
+}
+
 /// Response-completed providers have no turn to cancel once their request has settled, unless
 /// the runtime declared that it starts turns itself and one is running.
 pub(in crate::service::agent_runtime) fn no_provider_turn(session: &Session, epoch: u64) -> bool {

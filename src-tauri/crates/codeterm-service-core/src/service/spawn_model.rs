@@ -253,6 +253,15 @@ pub fn resolve_fresh_agent_model_with_notice(
             warning: None,
         };
     }
+    let capability = model_catalogue_capability(registry, provider_id);
+    let requested = requested.or_else(|| {
+        capability
+            .identity_families
+            .as_ref()
+            .is_some_and(|families| !families.is_empty())
+            .then(|| configured_default_model(config, provider_id))
+            .flatten()
+    });
     if let Some(requested_model) = requested
         .as_deref()
         .map(|model| normalize_requested_model(provider_id, model))
@@ -271,6 +280,26 @@ pub fn resolve_fresh_agent_model_with_notice(
                 fallback_notice: None,
                 restore_notification: None,
                 warning,
+            };
+        }
+    }
+    if let Some(requested_value) = requested.as_deref() {
+        let normalized = normalize_requested_model(provider_id, requested_value);
+        let catalogue =
+            catalogue_models_for_resolution(provider_id, &capability).unwrap_or_default();
+        if let Some(request) = capability
+            .identity_families
+            .iter()
+            .flatten()
+            .find_map(|family| family.resolve_model_request(&normalized, &catalogue))
+        {
+            return FreshAgentModelResolution {
+                model: Some(request.id.clone()),
+                provider_resolved_model: request.unavailable_reason.is_none().then_some(request.id),
+                requested_model: Some(normalized),
+                fallback_notice: None,
+                restore_notification: None,
+                warning: request.unavailable_reason,
             };
         }
     }
@@ -606,10 +635,6 @@ fn unavailable_live_catalogue_warning(provider_id: &str, model: &str) -> String 
 /// set is the provider's own text and is kept verbatim.
 const CANONICAL_SHORT_LABELS: [&str; 4] = ["opus", "sonnet", "haiku", "fable"];
 
-/// One spelling for one model, whichever producer supplied it. The launch side
-/// hands over catalog ids (`opus`, `claude-fable-5-1`) and the runtime detector
-/// hands over the provider's display name (`Fable`); without this fold the two
-/// disagree on the same tab and every label reader inherits the disagreement.
 pub fn normalize_session_model(model: &str) -> String {
     let trimmed = model.trim();
     let context_suffix = trimmed.to_ascii_lowercase().ends_with("[1m]");
@@ -621,12 +646,11 @@ pub fn normalize_session_model(model: &str) -> String {
         trimmed
     };
     let lowered = base.to_ascii_lowercase();
-    let canonical = codeterm_types::agent::models::canonicalize_short(&lowered);
-    if CANONICAL_SHORT_LABELS.contains(&canonical) {
+    if CANONICAL_SHORT_LABELS.contains(&lowered.as_str()) {
         if context_suffix {
-            format!("{canonical}[1m]")
+            format!("{lowered}[1m]")
         } else {
-            canonical.to_string()
+            lowered
         }
     } else {
         trimmed.to_string()
@@ -653,50 +677,5 @@ pub(crate) fn non_empty_model(model: String) -> Option<String> {
 }
 
 #[cfg(test)]
-mod model_casing_tests {
-    use super::*;
-
-    #[test]
-    fn both_producers_spell_a_known_model_the_same_way() {
-        // The launch side supplies catalog ids; the runtime detector supplies
-        // the provider's display name. Same tab, same label, either way.
-        for (launch_side, runtime_side) in [
-            ("opus", "Opus"),
-            ("claude-opus-5", "OPUS"),
-            ("fable", "Fable"),
-            ("claude-fable-5-1", "Fable"),
-            ("sonnet", " Sonnet "),
-            ("haiku", "Haiku"),
-        ] {
-            assert_eq!(
-                normalize_session_model(launch_side),
-                normalize_session_model(runtime_side),
-                "{launch_side} vs {runtime_side}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_known_model_folds_to_its_canonical_short_label() {
-        assert_eq!(normalize_session_model("Fable"), "fable");
-        assert_eq!(normalize_session_model("claude-opus-5"), "opus");
-    }
-
-    #[test]
-    fn an_unknown_model_id_keeps_the_providers_own_text() {
-        assert_eq!(normalize_session_model("GPT-5-Codex"), "GPT-5-Codex");
-        assert_eq!(normalize_session_model("  qwen3-coder  "), "qwen3-coder");
-    }
-
-    #[test]
-    fn an_unrequested_substitution_on_a_declared_model_is_a_failure() {
-        assert_eq!(unrequested_substitution_severity(Some("opus")), "error");
-    }
-
-    #[test]
-    fn a_substitution_with_no_declared_model_stays_a_warning() {
-        for planned in [None, Some(""), Some("   ")] {
-            assert_eq!(unrequested_substitution_severity(planned), "warning");
-        }
-    }
-}
+#[path = "spawn_model/tests.rs"]
+mod model_casing_tests;

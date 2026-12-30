@@ -49,6 +49,14 @@ toolTitle?: string,
  */
 toolFlowId?: string,
 /**
+ * Host-proven admission into an existing flow; absent on older rows.
+ */
+inputMidTurn?: boolean,
+/**
+ * Last row in that flow when this input was taken, when retained.
+ */
+inputAfterId?: string,
+/**
  * Set when the action re-reports a command another call in its flow represents.
  */
 toolEcho?: boolean,

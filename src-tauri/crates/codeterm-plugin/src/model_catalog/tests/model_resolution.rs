@@ -1,6 +1,25 @@
 use super::*;
 
 #[test]
+fn exact_model_id_outranks_a_display_name_and_cannot_fall_back_when_disabled() {
+    let mut models = vec![
+        ModelInfo {
+            id: "family-alias".into(),
+            display_name: "model-v5-6".into(),
+            ..Default::default()
+        },
+        ModelInfo {
+            id: "model-v5-6".into(),
+            display_name: "Model 5.6".into(),
+            ..Default::default()
+        },
+    ];
+    assert_eq!(find_model(&models, "model-v5-6").unwrap().id, "model-v5-6");
+    models[1].available = Some(false);
+    assert!(find_model(&models, "model-v5-6").is_none());
+}
+
+#[test]
 fn resolve_model_matches_exact_id() {
     let id = "test-resolve-exact-id";
     register(
