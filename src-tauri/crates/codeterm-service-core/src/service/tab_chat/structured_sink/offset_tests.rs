@@ -1,18 +1,11 @@
 use super::*;
 use crate::agent::chat_types::RichMessage;
 use crate::multiplexer::state::MultiplexerState;
-use std::time::Duration;
 
 #[test]
-fn invisible_records_emit_their_consumed_range() {
+fn invisible_unscoped_records_do_not_invent_transcript_rows() {
     let (mux, tab) = MultiplexerState::new();
     let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
-    let (sent, received) = std::sync::mpsc::channel();
-    let listener = fixture
-        .ui
-        .listen(&format!("tab-chat-msg-{tab}"), move |payload| {
-            sent.send(payload.clone()).unwrap();
-        });
     let sink = make_flatten_sink(
         fixture.service.lifecycle_journal.clone(),
         &fixture.service,
@@ -31,23 +24,14 @@ fn invisible_records_emit_their_consumed_range() {
         100,
         200,
     );
-    let event = received.recv_timeout(Duration::from_secs(2)).unwrap();
-    assert_eq!(event["messages"], serde_json::json!([]));
-    assert_eq!(event["start_offset"], 100);
-    assert_eq!(event["offset"], 200);
-    fixture.ui.unlisten(listener);
+    assert!(fixture.ui.0.lock().is_empty());
+    assert!(super::super::host_pty_transcript::read(&fixture.service, &tab, None, None).is_none());
 }
 
 #[test]
 fn source_read_error_without_progress_emits_an_unranged_visible_message() {
     let (mux, tab) = MultiplexerState::new();
     let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
-    let (sent, received) = std::sync::mpsc::channel();
-    let listener = fixture
-        .ui
-        .listen(&format!("tab-chat-msg-{tab}"), move |payload| {
-            sent.send(payload.clone()).unwrap();
-        });
     let sink = make_flatten_sink(
         fixture.service.lifecycle_journal.clone(),
         &fixture.service,
@@ -71,10 +55,22 @@ fn source_read_error_without_progress_emits_an_unranged_visible_message() {
         100,
         100,
     );
-    let event = received.recv_timeout(Duration::from_secs(2)).unwrap();
-    assert_eq!(event["start_offset"], serde_json::Value::Null);
-    assert_eq!(event["offset"], serde_json::Value::Null);
-    assert_eq!(event["messages"][0]["type"], "system");
-    assert_eq!(event["messages"][0]["content"], "opaque source failure");
-    fixture.ui.unlisten(listener);
+    let events = fixture.ui.0.lock();
+    assert_eq!(events.len(), 1);
+    let event = &events[0].1;
+    assert_eq!(event["transcript_change"]["upserts"][0]["type"], "system");
+    assert_eq!(
+        event["transcript_change"]["upserts"][0]["content"],
+        "opaque source failure"
+    );
+    let codeterm_types::host_transcript::HostTranscriptRead::Page { page } =
+        super::super::host_pty_transcript::read(&fixture.service, &tab, None, None).unwrap()
+    else {
+        panic!("authoritative notice page")
+    };
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(
+        page.rows[0].id,
+        event["transcript_change"]["upserts"][0]["id"]
+    );
 }

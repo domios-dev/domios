@@ -521,7 +521,14 @@ fn evicted_span_above_older_anchor_flags_older_lost_without_jumping() {
     }
     let fixture = ServiceFixture::new(mux);
     let tab = fixture.service.mux.read().get_tab(&tab_id).unwrap().clone();
-    let _live = test_support::loaded_runtime(&tab, None);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(LoggedFixtureProvider {
+            id: provider.clone(),
+        }));
+    let adapter = fixture.service.agent_registry.provider_arc(&provider);
+    let _live = test_support::loaded_runtime(&tab, adapter);
     let session = engine::for_tab(&tab_id).unwrap();
 
     // Cache holds seq 50..100 while older_anchor was recorded at seq 0 (50 rows evicted in between).

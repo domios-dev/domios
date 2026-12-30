@@ -14,6 +14,7 @@ use std::{
 
 mod claims;
 mod file;
+pub use file::project_sourced_rows;
 mod structured;
 pub use claims::remap_claims;
 pub use structured::{publish_structured, seed_structured};
@@ -83,6 +84,7 @@ struct Source {
     revision: u64,
     rows: BTreeMap<i64, ChatMsg>,
     positions: HashMap<String, i64>,
+    notices: std::collections::HashSet<String>,
     aliases: HashMap<String, i64>,
     sizes: HashMap<i64, usize>,
     bytes: usize,
@@ -97,6 +99,18 @@ struct Source {
 }
 
 impl Source {
+    fn clear_notices(&mut self) {
+        for id in std::mem::take(&mut self.notices) {
+            if let Some(seq) = self.positions.remove(&id) {
+                self.rows.remove(&seq);
+                self.bytes = self
+                    .bytes
+                    .saturating_sub(self.sizes.remove(&seq).unwrap_or(0));
+                self.revision += 1;
+                self.journal.remove(&self.epoch, self.revision, &id);
+            }
+        }
+    }
     fn new(identity: String, older: HostTranscriptOlder, file_backed: bool) -> Self {
         Self {
             identity,
@@ -105,6 +119,7 @@ impl Source {
             revision: 0,
             rows: BTreeMap::new(),
             positions: HashMap::new(),
+            notices: Default::default(),
             aliases: HashMap::new(),
             sizes: HashMap::new(),
             bytes: 0,
@@ -207,6 +222,15 @@ impl Source {
             .saturating_add(bytes);
         self.revision += 1;
         self.journal.upsert(&self.epoch, self.revision, &mut row);
+        if row.kind == "user" {
+            if let Some(alias) = row
+                .runtime_source_item_id
+                .as_ref()
+                .filter(|alias| **alias != row.id)
+            {
+                self.aliases.insert(alias.clone(), row.seq);
+            }
+        }
         self.positions.insert(row.id.clone(), row.seq);
         self.next_sequence = self.next_sequence.max(row.seq);
         self.rows.insert(row.seq, row);
@@ -228,6 +252,7 @@ impl Source {
         while self.rows.len() > MAX_ROWS || self.bytes > MAX_BYTES {
             if let Some((_, row)) = self.rows.pop_first() {
                 self.positions.remove(&row.id);
+                self.notices.remove(&row.id);
                 self.aliases.retain(|_, seq| *seq != row.seq);
                 self.bytes = self
                     .bytes
@@ -328,6 +353,85 @@ pub fn clear(svc: &ServiceContext, tab: &str) {
     owners(svc).0.lock().remove(tab);
 }
 
+pub fn invalidate(svc: &ServiceContext, tab: &str, session: &str, nonce: Option<&str>) {
+    let mux = svc.mux.read();
+    if validate_binding(mux.get_tab(tab), session, nonce).is_err() {
+        return;
+    }
+    let source = slot(svc, tab).lock().take();
+    drop(mux);
+    drop(source);
+    svc.ui.emit(
+        &format!("tab-chat-msg-{tab}"),
+        serde_json::json!({"tab_id":tab,"transcript_change":HostTranscriptChange {
+            epoch: uuid::Uuid::new_v4().to_string(),
+            revision: 1,
+            upserts: Vec::new(),
+            removals: Vec::new(),
+            appends: Vec::new(),
+        }}),
+    );
+}
+
+pub fn publish_notices(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &str,
+    nonce: Option<&str>,
+    messages: &[RichMessage],
+    at: u64,
+) -> Result<(), String> {
+    let rows: Vec<_> = messages
+        .iter()
+        .flat_map(|message| super::rich_to_chat_msgs_at(message, super::RowOrigin::at(at, 0)))
+        .filter(|row| {
+            row.kind == "system" && row.system_subtype.as_deref() == Some("transcript_error")
+        })
+        .collect();
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let mux = svc.mux.read();
+    validate_binding(mux.get_tab(tab), session, nonce)?;
+    let slot = slot(svc, tab);
+    let mut owner = slot.lock();
+    let source = owner.get_or_insert_with(|| {
+        Source::new(
+            format!("unavailable:{session}:{nonce:?}"),
+            HostTranscriptOlder::Lost,
+            true,
+        )
+    });
+    let binding = Some((session.into(), nonce.map(str::to_owned)));
+    if source.binding.is_some() && source.binding != binding {
+        *source = Source::new(
+            format!("unavailable:{session}:{nonce:?}"),
+            HostTranscriptOlder::Lost,
+            true,
+        );
+    }
+    source.binding = binding;
+    let epoch = source.epoch.clone();
+    let revision = source.revision;
+    for (index, mut row) in rows.into_iter().enumerate() {
+        row.id = format!("host-transcript-error:{at}:{index}");
+        row.seq = source.positions.get(&row.id).copied().unwrap_or_else(|| {
+            source
+                .rows
+                .keys()
+                .next_back()
+                .copied()
+                .unwrap_or(-1)
+                .saturating_add(1)
+        });
+        source.notices.insert(row.id.clone());
+        source.upsert(row, false)?;
+    }
+    drop(mux);
+    source.emit_since(svc, tab, &epoch, revision);
+    Ok(())
+}
+
 pub fn read(
     svc: &ServiceContext,
     tab: &str,
@@ -380,6 +484,7 @@ pub fn seed_sourced(
     }
     source.older = older;
     source.binding = Some((session.into(), nonce.map(str::to_owned)));
+    source.clear_notices();
     source.ingest(rows, true)?;
     source.seed_boundary.get_or_insert(range.start_offset);
     source.through = source.through.max(range.offset);
@@ -397,8 +502,19 @@ pub fn publish_sourced(
     messages: &[RichMessage],
     range: &SourceRange,
 ) -> Result<(), String> {
-    let identity = file::identity(session, nonce, range)?;
     let rows = file::rows(svc, tab, session, messages, range)?;
+    publish_sourced_rows(svc, tab, session, nonce, rows, range)
+}
+
+pub fn publish_sourced_rows(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &str,
+    nonce: Option<&str>,
+    rows: Vec<ChatMsg>,
+    range: &SourceRange,
+) -> Result<(), String> {
+    let identity = file::identity(session, nonce, range)?;
     let mux = svc.mux.read();
     validate_binding(mux.get_tab(tab), session, nonce)?;
     let slot = slot(svc, tab);
@@ -416,6 +532,7 @@ pub fn publish_sourced(
     }
     let (epoch, revision) = previous.unwrap_or_default();
     source.binding = Some((session.into(), nonce.map(str::to_owned)));
+    source.clear_notices();
     source.ingest(rows, false)?;
     source.through = source.through.max(range.offset);
     drop(mux);
