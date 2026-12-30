@@ -1,11 +1,10 @@
 import { useEffect } from "react";
-import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
+import { currentEventStreamId, EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { peerEventRail } from "../../lib/peerEventRail";
 import { onResync } from "../../lib/resync";
 import { resyncRequiresTranscriptRecovery } from "../../lib/resyncModel";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
-import { onRemotePeerOnline, recoverRemoteChatRoute } from "../../lib/remoteChatStatus";
-import { publishRemoteTransportState } from "../../lib/remoteTabTransportState";
+import { onRemotePeerOnline } from "../../lib/remoteChatStatus";
 import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "../../lib/terminalViewerEvents";
 import { CHAT_REATTACHED_EVENT } from "./chatReattach";
 import { subscribeHostChatEvents } from "./hostChatEvents";
@@ -17,36 +16,44 @@ export function useHostChatRecovery(tabId: string, session: HostChatSessionReade
     if (!enabled) return;
     const lifetime = new AbortController(), remote = parseCompositeTabId(tabId);
     let stopStream: (() => void) | undefined, registering = false;
-    const routeAvailable = () => {
-      if (remote) { recoverRemoteChatRoute(tabId); publishRemoteTransportState(tabId, "chat", "available"); }
-    };
+    let remoteReconcilePending = false;
     const registerControl = () => {
       if (registering || stopStream || lifetime.signal.aborted) return;
       registering = true;
-      void subscribeHostChatEvents(tabId, () => {
-        if (session.current()?.snapshot().phase === "failed") recover();
-      }, lifetime.signal, loss => recover(loss)).then(stop => {
+      void subscribeHostChatEvents(tabId, change => {
+        session.current()?.recoverChange(change);
+      }, lifetime.signal, (loss, carrier) => recover(loss, carrier)).then(stop => {
         if (lifetime.signal.aborted) stop(); else stopStream = stop;
       }).catch(() => {}).finally(() => { registering = false; });
     };
-    const recover = (loss = true) => {
+    const recover = (loss = true, carrier?: string) => {
       if (lifetime.signal.aborted) return;
-      routeAvailable(); session.current()?.refresh(loss); registerControl();
+      const reader = session.current();
+      if (remote && reader?.snapshot().phase === "attaching") remoteReconcilePending = true;
+      else reader?.refresh(loss, carrier);
+      registerControl();
     };
     const manual = (event: Event) => {
       if ((event as CustomEvent<{ tabId?: string }>).detail?.tabId !== tabId) return;
-      routeAvailable();
       const reader = session.current();
       if (reader) void reader.attach(); else session.open();
       registerControl();
     };
     const stops = [onResync(reason => recover(resyncRequiresTranscriptRecovery(reason)))];
+    stops.push(session.subscribe(() => {
+      if (!remoteReconcilePending) return;
+      const phase = session.current()?.snapshot().phase;
+      if (phase === "attached" || phase === "pending" || phase === "failed") {
+        remoteReconcilePending = false;
+        if (phase === "failed") recover();
+      }
+    }));
     if (remote) {
       stops.push(onRemotePeerOnline(remote.peerId, recover));
       stops.push(peerEventRail.observe(remote.peerId, event => { if (event.type === "reconcile") recover(); }));
     }
     window.addEventListener(CHAT_REATTACHED_EVENT, manual);
-    const ready = () => recover(false);
+    const ready = () => recover(false, currentEventStreamId() ?? undefined);
     window.addEventListener(EVENT_STREAM_READY, ready);
     window.addEventListener(TERMINAL_VIEWER_RECONNECTED_EVENT, ready);
     registerControl();

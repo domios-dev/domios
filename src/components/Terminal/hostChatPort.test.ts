@@ -265,6 +265,87 @@ for (const carrier of ["mesh-overflow", "local-resync", "local-reconnect", "loca
   }
 });
 
+test("mesh recovery bursts do not cancel a deferred replacement on separate event turns", async () => {
+  const streams = remoteCarrier(), captured = deferred<void>(), replacement = deferred<HostTranscriptPage>();
+  const attached = deferred<void>();
+  let starts = 0;
+  callsWith(async (command, args) => {
+    if (command !== "chat_start") return;
+    starts++;
+    const next = starts === 1 ? page : (captured.resolve(), await replacement.promise);
+    return { transcript: { kind: "page", page: next }, subscription_id: args.subscriptionId };
+  });
+  const reader = new HostTranscriptReader(createHostChatPort("mesh:peer/tab"));
+  reader.subscribe(() => {
+    if (reader.snapshot().phase === "attached" && reader.snapshot().epoch === "replacement") attached.resolve();
+  });
+  try {
+    await reader.attach();
+    await streams[streams.length - 1].receive("message", { event_type: "overflow", data: {} });
+    await captured.promise;
+    for (let turn = 0; turn < 3; turn++) {
+      await streams[streams.length - 1].receive("message", { event_type: "overflow", data: {} });
+      await Promise.resolve();
+      assert.equal(starts, 2);
+    }
+    replacement.resolve({ ...page, epoch: "replacement" });
+    await attached.promise;
+    assert.equal(starts, 2);
+    assert.equal(reader.snapshot().phase, "attached");
+  } finally { replacement.resolve(page); reader.close(); }
+});
+
+for (const supersession of ["interrupted", "manual"] as const) test(`a ${supersession} replacement releases recovery ownership for the next loss`, async () => {
+  __setListenForTest(async () => () => {});
+  const secondRequested = deferred<void>(), held = deferred<HostTranscriptPage>();
+  const recovered = deferred<void>(), nextLoss = deferred<void>();
+  let starts = 0;
+  callsWith(async (command, args) => {
+    if (command !== "chat_start") return;
+    starts++;
+    if (starts === 2) {
+      secondRequested.resolve();
+      if (supersession === "interrupted") throw new DOMException("Interrupted read", "AbortError");
+      await held.promise;
+    }
+    return { transcript: { kind: "page", page }, subscription_id: args.subscriptionId };
+  });
+  const reader = new HostTranscriptReader(createHostChatPort("tab"));
+  reader.subscribe(() => {
+    if (reader.snapshot().phase !== "attached") return;
+    if (starts === 3) recovered.resolve();
+    if (starts === 4) nextLoss.resolve();
+  });
+  try {
+    await reader.attach();
+    fireResync("overflow"); await secondRequested.promise;
+    if (supersession === "manual") await reader.attach();
+    await recovered.promise;
+    fireResync("overflow"); await nextLoss.promise;
+    assert.equal(starts, 4);
+    assert.equal(reader.snapshot().phase, "attached");
+  } finally { held.resolve(page); reader.close(); }
+});
+
+test("mount on ready carrier A catches up exactly once on the first acknowledged carrier B", async () => {
+  __setListenForTest(async () => () => {});
+  setEventStreamId("carrier-A");
+  const caughtUp = deferred<void>();
+  const calls = callsWith((command, args) => command === "chat_start"
+    ? { transcript: { kind: "page", page }, subscription_id: args.subscriptionId } : undefined);
+  const reader = new HostTranscriptReader(createHostChatPort("tab"));
+  reader.subscribe(() => {
+    if (reader.snapshot().phase === "attached" && calls.filter(call => call.command === "chat_start").length === 2) caughtUp.resolve();
+  });
+  try {
+    await reader.attach();
+    setEventStreamId("carrier-B"); await caughtUp.promise;
+    const starts = calls.filter(call => call.command === "chat_start");
+    assert.equal(starts.length, 2);
+    assert.deepEqual(starts[1].args.knownCut, { epoch: page.epoch, revision: page.revision });
+  } finally { reader.close(); }
+});
+
 test("the real adapter subscribes before the cut and closing one reader leaves the other reader's lease and events intact", async () => {
   const handlers = new Set<(event: { payload: { tab_id: string; transcript_change?: HostTranscriptChange } }) => void>();
   __setListenForTest((async (event: string, handler: (event: { payload: { tab_id: string; transcript_change?: HostTranscriptChange } }) => void) => {
