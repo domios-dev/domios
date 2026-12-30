@@ -180,6 +180,7 @@ export function stableDeliveryEntries(
     return entries as EnrichedChatEntry[];
   }
   const reconciled = sends.map(send => ({ ...send, echo: send.echo ?? echoes.get(send.id) }));
+  const existingIds = new Set(entries.map(entry => entry.msg.id));
   const present = new Set<string>();
   const rows = entries.map((entry, index) => {
     if (entry.msg.type !== "user" && entry.msg.type !== "local_command") return entry;
@@ -190,7 +191,8 @@ export function stableDeliveryEntries(
         && candidate.echo.timestampMs === timestampMs(entry.msg.timestamp)
         && candidate.echo.content === normalizeChatText(entry.msg.content).toLowerCase();
     });
-    // Several rows of one record keep their own keys; only the first carries the send's identity.
+    // An existing owner keeps its key; other rows of one record keep their own identities.
+    if (send && entry.msg.id !== send.id && existingIds.has(send.id)) return entry;
     if (!send || present.has(send.id)) return entry;
     present.add(send.id);
     const names = Object.values(send.draft?.capsules ?? {}).filter(capsule => capsule.path && capsule.displayName)

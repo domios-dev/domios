@@ -386,6 +386,18 @@ test("rows flattened from one claimed record keep their keys; only the first tak
   assert.deepEqual(stableDeliveryEntries(rows, [claimed], echoes, memory()).map(row => row.msg.id), [send.id, "second"]);
 });
 
+test("an existing send row keeps its key when an earlier record also matches that send", () => {
+  const claimed: DeliverySend = { ...send, matchedRow: { ordinal: 1, source: { source_session_id: "own",
+    record: { kind: "structured", thread_id: "own", item_id: "disk" } } } };
+  const disk = entry({ id: "disk", type: "user", content: "opaque", sourceSessionId: "own" });
+  const own = entry({ id: send.id, type: "user", content: "opaque", sourceSessionId: "own" });
+  for (const rows of [[disk, own], [own, disk]]) {
+    const projected = stableDeliveryEntries(rows, [claimed], new Map(), memory());
+    assert.deepEqual(projected.map(row => row.msg.id), rows.map(row => row.msg.id));
+    assert.equal(projected.find(row => row.msg.id === send.id), own);
+  }
+});
+
 test("mid-turn routed deliveries take their own slots before a later owner exchange", () => {
   const thread = "thread";
   const authority = { sourceSessionId: thread, sessionBindingNonce: "launch" };
