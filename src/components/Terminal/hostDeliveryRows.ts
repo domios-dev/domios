@@ -43,6 +43,7 @@ export class HostDeliveryProjection {
   project(list: Pick<HostListState, "rows" | "epoch" | "phase">, receipts: readonly DeliverySend[], scope?: ReceiptScope): HostDeliveryRows {
     if (list.phase === "closed") { this.clear(); return this.painted; }
     const attached = list.phase === "attached";
+    const answered = attached || list.phase === "failed" || list.phase === "pending";
     const rows = attached ? list.rows : this.picture;
     if (list.phase === this.phase && (!attached || list.epoch === this.epoch) && rows === this.sourceRows && receipts === this.receipts
       && scope?.sessionId === this.scope?.sessionId && scope?.nonce === this.scope?.nonce) return this.painted;
@@ -59,7 +60,6 @@ export class HostDeliveryProjection {
       byId.set(id, receipt);
       if (receipt.ownedLocally && !receipt.restored) {
         local.add(receipt.id);
-        if (receipt.status?.state !== "delivered") this.fresh.add(receipt.id);
         if (!this.seenLocal.has(receipt.id)) {
           admissions.add(receipt.id);
           this.fresh.add(receipt.id);
@@ -77,7 +77,7 @@ export class HostDeliveryProjection {
     if (attached) for (const id of represented) if (byId.has(id)) this.seenRows.add(id);
     const tail: DeliverySend[] = [];
     const history: DeliverySend[] = [];
-    let unknownScope = false;
+    let forceGroup = false;
     const retained = new Set<string>();
     const historyIds = new Set(this.painted.history?.map(receipt => receipt.id));
     for (const [id, receipt] of byId) {
@@ -87,16 +87,16 @@ export class HostDeliveryProjection {
       if (owner === "foreign") continue;
       const state = deliveryState(receipt);
       const waiting = state === "queued" || state === "sending" || state === "written";
-      if (!attached && list.phase !== "failed" && !waiting && !this.tail.has(receipt.id) && !this.fresh.has(receipt.id) && !historyIds.has(receipt.id)) continue;
+      if (!answered && !this.tail.has(receipt.id) && !this.fresh.has(receipt.id) && !historyIds.has(receipt.id)) continue;
       if (receipt.status?.state !== "delivered" || this.tail.has(receipt.id) || admissions.has(receipt.id) || this.attachAdmissions.has(receipt.id)) {
         if (!this.priorRows.has(id) && (waiting || this.fresh.has(receipt.id) || receipt.status?.state === "delivered")) {
           tail.push(receipt); retained.add(receipt.id);
-        } else { history.push(receipt); unknownScope ||= owner === "unknown" || this.priorRows.has(id); }
+        } else { history.push(receipt); forceGroup ||= this.priorRows.has(id); }
       }
     }
     const order = (left: DeliverySend, right: DeliverySend) => left.sentAtMs - right.sentAtMs || left.id.localeCompare(right.id);
     history.sort(order);
-    this.grouped = history.length > 0 && (this.grouped || history.length > 1 || unknownScope);
+    this.grouped = history.length > 0 && (this.grouped || history.length > 1 || forceGroup);
     if (!this.grouped && history.length) { tail.push(history[0]); retained.add(history[0].id); history.length = 0; }
     tail.sort(order);
     this.tail = retained;

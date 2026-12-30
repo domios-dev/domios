@@ -118,7 +118,7 @@ test("a message sent into a running turn waits beside the host's row until it is
     };
     observe("written", 1, reason);
     assert.deepEqual(shown([row]), [waiting]);
-    if (reason) assert.deepEqual(shown([]), [waiting], "the message stays when the host's row left memory");
+    if (reason) assert.deepEqual(shown([]), [], "Rule B: a seen row leaving memory never recreates a receipt below the list");
     observe("delivered", 2);
     assert.deepEqual(shown([row]), ["delivered"]);
   }

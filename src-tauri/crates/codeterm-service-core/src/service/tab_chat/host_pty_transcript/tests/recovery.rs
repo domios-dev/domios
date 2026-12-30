@@ -97,21 +97,92 @@ fn an_evicted_completed_call_cannot_be_restored_from_its_running_record() {
         .positions
         .contains_key(&call_id));
     let captured = cut(&fixture.service, &tab);
-    let error = backfill_sourced_at_cut(
+    let physical = range("file", 0, 20);
+    let raw = file::rows(
+        &fixture.service,
+        &tab,
+        session,
+        std::slice::from_ref(&call),
+        &physical,
+    )
+    .unwrap();
+    let identity = file::identity(session, None, &physical).unwrap();
+    for path in 0..3 {
+        assert_eq!(
+            slot(&fixture.service, &tab).lock().as_ref().unwrap().older,
+            HostTranscriptOlder::Available
+        );
+        let error = match path {
+            0 => backfill_sourced_at_cut(
+                &fixture.service,
+                &tab,
+                session,
+                None,
+                &initial.epoch,
+                std::slice::from_ref(&call),
+                &physical,
+                HostTranscriptOlder::Complete,
+                &captured,
+                None,
+            ),
+            1 => seed_sourced(
+                &fixture.service,
+                &tab,
+                session,
+                None,
+                std::slice::from_ref(&call),
+                &physical,
+                HostTranscriptOlder::Complete,
+                &captured,
+            ),
+            _ => reader::seed_rows(
+                &fixture.service,
+                &tab,
+                session,
+                None,
+                &identity,
+                raw.clone(),
+                HostTranscriptOlder::Complete,
+                &captured,
+            ),
+        }
+        .unwrap_err();
+        assert!(is_canonical_call_unavailable(&error));
+        assert_eq!(cut(&fixture.service, &tab).revision, captured.revision);
+        assert_eq!(
+            slot(&fixture.service, &tab).lock().as_ref().unwrap().older,
+            HostTranscriptOlder::Available
+        );
+        let Some(HostTranscriptRead::Page { page }) =
+            reader::read(&fixture.service, &tab, session, None, None).unwrap()
+        else {
+            panic!("authoritative reattach page expected")
+        };
+        assert_eq!(page.older, HostTranscriptOlder::Available);
+    }
+    let newer = message(50, "text", serde_json::json!({"text":"readable newer row"}));
+    let older = message(
+        5,
+        "text",
+        serde_json::json!({"text":"before lost boundary"}),
+    );
+    let mixed = backfill_sourced_at_cut(
         &fixture.service,
         &tab,
         session,
         None,
         &initial.epoch,
-        &[call],
-        &range("file", 0, 20),
+        &[older, call, newer],
+        &range("file", 0, 60),
         HostTranscriptOlder::Complete,
-        &captured,
+        &cut(&fixture.service, &tab),
         None,
     )
-    .unwrap_err();
-    assert!(is_canonical_call_unavailable(&error));
-    assert_eq!(cut(&fixture.service, &tab).revision, captured.revision);
+    .unwrap();
+    assert_eq!(mixed.rows.len(), 1);
+    assert_eq!(mixed.rows[0].content, "readable newer row");
+    assert_eq!(mixed.older, HostTranscriptOlder::Lost);
+    assert_eq!(mixed.revision, captured.revision);
     let page = backfill_sourced_at_cut(
         &fixture.service,
         &tab,
@@ -133,6 +204,7 @@ fn an_evicted_completed_call_cannot_be_restored_from_its_running_record() {
     assert!(!source.positions.contains_key(&call_id));
     assert!(source.changed_calls.contains(&call_id));
     assert!(!source.results.contains("exact"));
+    assert_eq!(source.older, HostTranscriptOlder::Available);
     drop(held);
     for reader in &readers {
         assert!(reader.lock().is_empty());
