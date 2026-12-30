@@ -131,21 +131,21 @@ fn a_single_immutable_member_can_be_read_before_a_served_record_fragment() {
     let mut source = Source::new("own-file".into(), HostTranscriptOlder::Available, true);
     let before = source.revision;
     let members = vec![row("first", 1024, "user"), row("second", 1025, "user")];
-    let (page, _) = source
-        .ingest_rows(members, true, true, false, Some(1025))
+    let (page, _, _) = source
+        .ingest_rows(members, true, true, false, served::Selection::Before(1025))
         .unwrap();
     assert_eq!(
         page.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
         vec!["first"]
     );
     assert_eq!(source.revision, before);
-    let (page, _) = source
+    let (page, _, _) = source
         .ingest_rows(
             vec![row("third", 2048, "assistant")],
             true,
             true,
             false,
-            None,
+            served::Selection::Tail,
         )
         .unwrap();
     assert_eq!(page[0].id, "third");

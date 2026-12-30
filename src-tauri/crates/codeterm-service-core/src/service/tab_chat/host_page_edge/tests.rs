@@ -65,3 +65,27 @@ fn capacity_refusal_preserves_retained_results() {
     ];
     assert_eq!(retained.reconcile(&mut calls), vec!["a:result"]);
 }
+
+#[test]
+fn one_accepted_large_result_record_keeps_its_payload_and_other_exact_carry() {
+    let mut retained = ToolResults::default();
+    let mut small = row("small:result", "tool_result", Some("small"));
+    small.tool_result = Some("small result".into());
+    retained.retain(&[small], 1024, 4 * 1024 * 1024).unwrap();
+    let mut large = row("large:result", "tool_result", Some("large"));
+    large.tool_result = Some("A".repeat(5 * 1024 * 1024));
+    retained.retain(&[large], 1024, 4 * 1024 * 1024).unwrap();
+    let mut calls = vec![
+        row("large", "tool_call", Some("large")),
+        row("small", "tool_call", Some("small")),
+    ];
+    assert_eq!(
+        retained.reconcile(&mut calls),
+        vec!["large:result", "small:result"]
+    );
+    assert_eq!(
+        calls[0].tool_result.as_ref().unwrap().len(),
+        5 * 1024 * 1024
+    );
+    assert_eq!(calls[1].tool_result.as_deref(), Some("small result"));
+}

@@ -47,7 +47,7 @@ impl RecordRetention {
             .map_or(0, |members| members.bytes)
             .saturating_sub(previous)
             .saturating_add(bytes);
-        if total > MAX_BYTES {
+        if total > MAX_RECORD_BYTES {
             return Err("Transcript source record exceeds its retained byte limit".into());
         }
         Ok(())
@@ -75,7 +75,10 @@ impl RecordRetention {
             }) += bytes as i128;
             staged.insert(seq, (record, bytes));
         }
-        if totals.values().any(|bytes| *bytes > MAX_BYTES as i128) {
+        if totals
+            .values()
+            .any(|bytes| *bytes > MAX_RECORD_BYTES as i128)
+        {
             return Err("Transcript source record exceeds its retained byte limit".into());
         }
         Ok(())
@@ -171,7 +174,7 @@ impl Source {
 
     pub(super) fn retain_records(&mut self) {
         while self.rows.len() > MAX_ROWS || self.bytes > MAX_BYTES {
-            if self.records.records.len() == 1 && self.bytes <= MAX_BYTES {
+            if self.records.records.len() == 1 && self.bytes <= MAX_RECORD_BYTES {
                 break;
             }
             let Some((&seq, _)) = self.rows.first_key_value() else {

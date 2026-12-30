@@ -1,4 +1,4 @@
-use codeterm_types::agent::chat_types::ChatMsg;
+use codeterm_types::agent::{chat_types::ChatMsg, delivery::SourceRecord};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 
@@ -31,6 +31,29 @@ pub fn turn_start(rows: &[ChatMsg], desired: usize) -> Option<usize> {
 #[derive(Clone, Default)]
 pub struct ToolResults {
     results: HashMap<String, ChatMsg>,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+enum ResultRecord<'a> {
+    Jsonl(&'a str, u64),
+    Structured(&'a str, &'a str),
+    Row(&'a str),
+}
+
+impl<'a> ResultRecord<'a> {
+    fn of(row: &'a ChatMsg) -> Self {
+        match &row.source_record {
+            Some(SourceRecord::Jsonl {
+                incarnation,
+                record_start,
+                ..
+            }) => Self::Jsonl(incarnation, *record_start),
+            Some(SourceRecord::Structured { thread_id, item_id }) => {
+                Self::Structured(thread_id, item_id)
+            }
+            None => Self::Row(&row.id),
+        }
+    }
 }
 
 impl ToolResults {
@@ -124,7 +147,9 @@ impl ToolResults {
         {
             return Err("Transcript page has too many unmatched tool results".into());
         }
-        let mut bytes = CountBytes::default();
+        let record_limit = codeterm_plugin::jsonl_window::MAX_RECORD_BYTES as usize;
+        let mut bytes = 0usize;
+        let mut records = HashMap::<ResultRecord<'_>, usize>::new();
         for row in self
             .results
             .iter()
@@ -132,12 +157,23 @@ impl ToolResults {
             .map(|(_, row)| row)
             .chain(additional.values().copied())
         {
-            serde_json::to_writer(&mut bytes, row).map_err(|error| error.to_string())?;
-            if bytes.0 > byte_limit {
+            let size = row_bytes(row)?;
+            bytes = bytes.saturating_add(size);
+            let record = records.entry(ResultRecord::of(row)).or_default();
+            *record = record.saturating_add(size);
+            if byte_limit == 0
+                || *record > record_limit
+                || bytes > byte_limit.saturating_add(record_limit)
+            {
                 return Err(
                     "Transcript unmatched tool results exceed the page memory limit".into(),
                 );
             }
+        }
+        let largest = records.values().copied().max().unwrap_or(0);
+        let budget = byte_limit.saturating_add(if largest > byte_limit { largest } else { 0 });
+        if bytes > budget {
+            return Err("Transcript unmatched tool results exceed the page memory limit".into());
         }
         self.results.extend(
             additional

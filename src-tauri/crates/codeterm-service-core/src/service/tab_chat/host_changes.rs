@@ -25,7 +25,12 @@ impl HostChangeLog {
 
     pub(crate) fn upsert(&mut self, epoch: &str, revision: u64, row: &mut ChatMsg) {
         self.synchronize(epoch, revision.saturating_sub(1));
-        let append = self.appends.track(row);
+        let append = if row.image_data.is_some() || row.attachments.is_some() {
+            self.appends.remove(&row.id);
+            None
+        } else {
+            self.appends.track(row)
+        };
         let (upserts, appends) = match append {
             Some(append) => (Vec::new(), vec![append]),
             None => (vec![row.clone()], Vec::new()),
@@ -81,13 +86,14 @@ impl HostChangeLog {
 
     fn push(&mut self, change: HostTranscriptChange) {
         let mut size = WireBytes::default();
-        if serde_json::to_writer(&mut size, &change).is_err() || size.0 > MAX_BYTES {
+        if serde_json::to_writer(&mut size, &change).is_err() {
             self.invalidate(&change.epoch, change.revision);
             return;
         }
         self.bytes += size.0;
         self.changes.push_back((Arc::new(change), size.0));
-        while self.changes.len() > MAX_CHANGES || self.bytes > MAX_BYTES {
+        while self.changes.len() > 1 && (self.changes.len() > MAX_CHANGES || self.bytes > MAX_BYTES)
+        {
             if let Some((change, bytes)) = self.changes.pop_front() {
                 self.bytes -= bytes;
                 self.floor = change.revision;

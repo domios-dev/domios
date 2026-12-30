@@ -25,17 +25,21 @@ pub(crate) fn commit_history(
     let mut bytes = removals
         .iter()
         .fold(0usize, |total, id| total.saturating_add(id.len()));
+    let mut largest = 0usize;
     for row in upserts {
-        bytes = bytes.saturating_add(super::super::host_page_edge::row_bytes(row)?);
+        let size = super::super::host_page_edge::row_bytes(row)?;
+        largest = largest.max(size);
+        bytes = bytes.saturating_add(size);
         if !allowed.contains(&row.seq)
             || !ids.insert(&row.id)
             || !sequences.insert(row.seq)
-            || bytes > 1024 * 1024
+            || size > MAX_RECORD_BYTES
         {
             return Err("Invalid or oversized canonical history change".into());
         }
     }
-    if bytes > 1024 * 1024 || removals.iter().any(|id| !ids.insert(id)) {
+    let budget = MAX_BYTES.saturating_add(largest);
+    if bytes > budget || removals.iter().any(|id| !ids.insert(id)) {
         return Err("Invalid or oversized canonical history removals".into());
     }
     let mux = svc.mux.read();
@@ -74,11 +78,10 @@ pub(crate) fn commit_history(
             .journal
             .upsert(&source.epoch, source.revision, &mut row);
     }
-    let cut = HostTranscriptCut {
-        epoch: source.epoch.clone(),
-        revision: source.revision,
-    };
     drop(mux);
     source.emit_since(svc, tab, expected_epoch, revision);
-    Ok(cut)
+    Ok(HostTranscriptCut {
+        epoch: source.epoch.clone(),
+        revision: source.revision,
+    })
 }
