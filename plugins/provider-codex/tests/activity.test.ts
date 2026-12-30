@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createTranscriptState, reduceTranscript, transcriptRows } from "@codeterm/chat-core";
+import { beginHostAttach, createHostList, receiveHostChange, receiveHostPage, type HostTranscriptRow } from "@codeterm/chat-core";
 import fs from "node:fs";
 import vm from "node:vm";
 import plugin from "../src/plugin";
@@ -127,20 +127,21 @@ for (const parser of parsers) {
     withTurn(completed({ type: "Reasoning", id: "rs-split", summary_text: ["Split thought"] }), "turn-r"),
     responseReasoning("rs-split", [{ type: "summary_text", text: "Split thought" }]),
   ];
-  let transcript = createTranscriptState();
+  let transcript = createHostList();
   chunks.forEach((chunk, index) => {
     const [message] = parse([chunk]);
     assert.equal(message.uuid, "reasoning-rs-split");
-    transcript = reduceTranscript(transcript, {
-      kind: index === 0 ? "snapshot" : "delta",
-      authority: { sourceSessionId: "own-session", sessionBindingNonce: "nonce" },
-      range: { start: index * 100, end: (index + 1) * 100 },
-      rows: message.blocks.map((block, ordinal) => ({
-        id: `${message.uuid}-${ordinal}`, type: "thinking", content: String(block.data.text),
-      })),
-    }).state;
+    const rows: HostTranscriptRow[] = message.blocks.map((block, ordinal) => ({
+      id: `${message.uuid}-${ordinal}`, seq: ordinal, type: "thinking", content: String(block.data.text),
+    }));
+    if (index === 0) {
+      const attaching = beginHostAttach(transcript);
+      transcript = receiveHostPage(attaching, attaching.generation, { epoch: "epoch-1", revision: 1, rows, start: 0, end: rows.length, older: "complete" });
+    } else {
+      transcript = receiveHostChange(transcript, { epoch: "epoch-1", revision: index + 1, upserts: rows, removals: [], appends: [] });
+    }
   });
-  assert.deepEqual(transcriptRows(transcript).map(({ id, content }) => ({ id, content })),
+  assert.deepEqual(transcript.rows.map(({ id, content }) => ({ id, content })),
     [{ id: "reasoning-rs-split-0", content: "Split thought" }], "split completion/response reasoning shares one row");
 
   const collab = parse([withTurn(completed({
