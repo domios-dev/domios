@@ -34,7 +34,7 @@ export async function proveRelayReceiptHandoff(mount: Mount, sameId: boolean, st
   };
   try {
     for (let index = 0; index < 16; index++) {
-      const native = `native-${index}`, item = sameId ? native : `provider-${index}`;
+      const native = `${tabId}-native-${index}`, item = sameId ? native : `${tabId}-provider-${index}`;
       const attrs = { from: "tab", label: "Relay", tab: "opaque-sender" };
       const body = `opaque relay ${index}`;
       const content = `<domios from="tab" label="Relay" tab="opaque-sender">${body}<tip>opaque</tip></domios>`;
@@ -91,7 +91,7 @@ export async function proveRowlessDeliveredHistory(mount: Mount, working: boolea
   try {
     for (let index = 0; index < 16; index++) {
       const content = `opaque rowless ${index}`;
-      const written: ChatSendStatus = { tab_id: tabId, send_id: `rowless-${index}`, correlationId: `rowless-${index}`,
+      const written: ChatSendStatus = { tab_id: tabId, send_id: `${tabId}-${index}`, correlationId: `${tabId}-${index}`,
         state: "written", error: null, ledger_id: "rowless-ledger", sequence: 2 * index + 1, retained_from: 1,
         system_send: { content, sent_at_ms: Date.now() } };
       await act(async () => { await observeDeliveryStatus(written); });
@@ -104,14 +104,14 @@ export async function proveRowlessDeliveredHistory(mount: Mount, working: boolea
     assert(group.textContent?.includes("Delivered") && group.textContent.includes("16"), "the group names delivery honestly and keeps the count");
     assert(host.querySelectorAll('[data-chat-window-row]').length === 0, "delivered outcomes never pose as canonical transcript membership while closed");
     await act(async () => disclosure.querySelector<HTMLElement>("summary")!.click());
-    const first = group.querySelector('[data-source-message-id="rowless-0"]')!;
+    const first = group.querySelector(`[data-source-message-id="${tabId}-0"]`)!;
     await openDeliveryActions(first);
     const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
     assert(!items.some(button => /Retry|Edit and resend/.test(button.textContent ?? "")), "delivered history never replays input");
     const remove = items.find(button => (button.getAttribute("aria-label") ?? button.textContent?.trim()) === "Delete");
     assert(remove, "a delivered outcome can be dismissed locally");
     await act(async () => remove.click());
-    assert(!group.querySelector('[data-source-message-id="rowless-0"]'), "Delete removes the outcome from its inspectable home");
-    assert(readChatSends(tabId).every(send => send.id !== "rowless-0" || send.dismissed), "the dismissal is retained without replay");
+    assert(!group.querySelector(`[data-source-message-id="${tabId}-0"]`), "Delete removes the outcome from its inspectable home");
+    assert(readChatSends(tabId).every(send => send.id !== `${tabId}-0` || send.dismissed), "the dismissal is retained without replay");
   } finally { await act(async () => root.unmount()); host.remove(); __setChatSendRepositoryForTest(null); }
 }
