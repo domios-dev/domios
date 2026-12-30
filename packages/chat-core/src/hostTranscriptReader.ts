@@ -34,6 +34,7 @@ export class HostTranscriptReader {
   private closed = false;
   private replacements = 0;
   private interruptedRetried = false;
+  private liveRecoveryUsed = false;
   private recovery: ((loss?: boolean) => void) | null = null;
   private pendingCut: Pick<HostTranscriptPage, "epoch" | "revision"> | null = null;
   private ownerEpoch: string | null = null;
@@ -65,7 +66,14 @@ export class HostTranscriptReader {
     for (const listener of this.listeners) listener();
   }
 
-  attach(): Promise<void> { this.replacements = 0; this.interruptedRetried = false; return this.startAttach(false); }
+  attach(): Promise<void> { this.replacements = 0; this.interruptedRetried = false; this.liveRecoveryUsed = false; return this.startAttach(false); }
+
+  recoverChange(change: HostTranscriptChange): void {
+    if (this.closed || this.retiredEpochs.has(change.epoch) || this.current.phase !== "failed" || this.liveRecoveryUsed) return;
+    this.liveRecoveryUsed = true;
+    void this.startAttach(false);
+    this.publish(receiveHostChange(this.current, change));
+  }
   refresh(loss = true): void {
     if (this.closed) return;
     if (this.current.phase === "failed") void this.replace();
@@ -101,7 +109,8 @@ export class HostTranscriptReader {
     if (this.closed) return;
     const known = retainedCut !== undefined ? retainedCut : !full && this.current.epoch != null
       && (this.current.phase === "attached" && this.current.afterId == null
-        || this.current.phase === "failed" && this.current.failure?.reason == null)
+        || this.current.phase === "failed" && this.current.failure?.reason == null
+        || this.current.phase === "empty" && this.current.rows.length > 0 && this.current.afterId == null)
       ? { epoch: this.current.epoch, revision: this.current.revision } : null;
     this.controller?.abort();
     this.unsubscribe?.(); this.unsubscribe = null;
@@ -117,7 +126,7 @@ export class HostTranscriptReader {
     const recover = (loss = true) => {
       if (controller.signal.aborted || this.closed) return;
       if (this.current.phase === "attaching") {
-        if (pageRequested) { invalidated = true; void this.replace(); }
+        if (pageRequested) { invalidated = true; if (this.current.rows.length > 0) void this.replace(); }
       } else if ((loss && this.current.phase === "attached") || this.current.phase === "pending" || this.current.phase === "failed") void this.replace();
     };
     this.recovery = recover;
@@ -129,7 +138,7 @@ export class HostTranscriptReader {
           if (this.pendingCut?.epoch === change.epoch && change.revision <= this.pendingCut.revision) return;
           void this.replace(); return;
         }
-        if (previous.phase === "failed") { void this.replace(); return; }
+        if (previous.phase === "failed") { this.recoverChange(change); return; }
         if (previous.phase === "attaching") {
           // A fresh owning-tab page supersedes epoch hints received before its read starts.
           if (pageRequested && !this.retiredEpochs.has(change.epoch)) {

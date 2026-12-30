@@ -23,8 +23,8 @@ export function useHostChatRecovery(tabId: string, session: HostChatSessionReade
     const registerControl = () => {
       if (registering || stopStream || lifetime.signal.aborted) return;
       registering = true;
-      void subscribeHostChatEvents(tabId, () => {
-        if (session.current()?.snapshot().phase === "failed") recover();
+      void subscribeHostChatEvents(tabId, change => {
+        session.current()?.recoverChange(change);
       }, lifetime.signal, loss => recover(loss)).then(stop => {
         if (lifetime.signal.aborted) stop(); else stopStream = stop;
       }).catch(() => {}).finally(() => { registering = false; });

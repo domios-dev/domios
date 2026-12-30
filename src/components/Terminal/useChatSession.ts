@@ -67,7 +67,7 @@ export function useChatSession(options: ChatSessionOptions) {
   }, [session, scope]);
   const reconcile = useLatestCallback(() => {
     const reader = session.current();
-    reader?.refresh();
+    if (reader) void reader.attach();
   }, [session]);
   useChatActivationReconcile(active && !pauseAttachment, reconcile);
   useHostChatRecovery(tabId, session, wanted);
