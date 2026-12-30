@@ -8,6 +8,10 @@ import { createTransportClient, type TransportClient } from "../../lib/transport
 import { fireResync } from "../../lib/resync";
 import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "../../lib/terminalViewerEvents";
+import { HostChatSessionReader } from "./useHostChatReader";
+import { clearHostChatPictures, hostChatScope, readHostChatPicture } from "./hostChatPictures";
+import { HostDeliveryProjection } from "./hostDeliveryRows";
+import { configureDaemonTransport } from "../../lib/daemonBootstrap";
 
 const page: HostTranscriptPage = { epoch: "source/visit", revision: 1, rows: [{ id: "row", seq: 1, type: "user", content: "opaque" }], start: 0, end: 2, older: "complete" };
 const change: HostTranscriptChange = { epoch: page.epoch, revision: 2, upserts: [{ id: "next", seq: 2, type: "assistant", content: "opaque" }], removals: [], appends: [] };
@@ -23,12 +27,66 @@ function callsWith(load: (command: string, args: Args) => unknown | Promise<unkn
 let previousWindow: PropertyDescriptor | undefined;
 beforeEach(() => {
   previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
-  Object.defineProperty(globalThis, "window", { configurable: true, value: new EventTarget() });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: Object.assign(new EventTarget(), { location: { origin: "http://fixture.invalid" } }) });
+  configureDaemonTransport({ origin: "http://fixture.invalid", token: "fixture" });
 });
 afterEach(() => {
   __setInvokeForTest(null); __setListenForTest(null);
+  clearHostChatPictures();
   if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
   else Reflect.deleteProperty(globalThis, "window");
+});
+
+test("a remounted session keeps only its prior picture before the new page, never newly hydrated receipt bubbles", async () => {
+  __setListenForTest(async () => () => {});
+  const secondRequested = deferred<void>(), secondPage = deferred<HostTranscriptPage>();
+  let starts = 0;
+  callsWith(async (command, args) => {
+    if (command !== "chat_start") return;
+    const snapshot = ++starts === 1 ? page : (secondRequested.resolve(), await secondPage.promise);
+    return { transcript: { kind: "page", page: snapshot }, subscription_id: args.subscriptionId, source_session_id: "session", session_binding_nonce: null };
+  });
+  const scope = hostChatScope("remount", "session", null), port = createHostChatPort("remount", "session", null);
+  const first = new HostChatSessionReader(scope, "remount", port), firstAttached = deferred<void>();
+  first.subscribe(() => { if (first.snapshot().phase === "attached") firstAttached.resolve(); });
+  first.open(); await firstAttached.promise; first.close();
+  const next = new HostChatSessionReader(scope, "remount", port), attached = deferred<void>();
+  const projection = new HostDeliveryProjection(next.snapshot().rows);
+  const receipt = { id: "local", correlationId: "local", content: "opaque", sentAtMs: 1 };
+  next.subscribe(() => { if (next.snapshot().phase === "attached") attached.resolve(); });
+  try {
+    assert.deepEqual(next.snapshot().rows.map(row => row.id), ["row"]);
+    next.open(); await secondRequested.promise;
+    const beforePage = projection.project(next.snapshot(), [receipt]);
+    assert.deepEqual(beforePage.rows.map(value => value.row.id), ["row"]);
+    assert.deepEqual(beforePage.tail, []);
+    secondPage.resolve({ ...page, revision: 2, rows: [{ id: "current", seq: 2, type: "assistant", content: "opaque" }] });
+    await attached.promise;
+    const afterPage = projection.project(next.snapshot(), [receipt]);
+    assert.deepEqual(afterPage.rows.map(value => value.row.id), ["current"]);
+    assert.deepEqual(afterPage.tail.map(value => value.id), ["local"]);
+    assert.deepEqual(readHostChatPicture(hostChatScope("remount", "session", "other-binding")).rows, []);
+  } finally { first.close(); next.close(); }
+});
+
+test("effect close and reopen owns a fresh reader, and a late page from the previous mount cannot replace it", async () => {
+  __setListenForTest(async () => () => {});
+  const requested = deferred<void>(), oldReply = deferred<HostTranscriptPage>(), attached = deferred<void>();
+  let starts = 0;
+  callsWith(async (command, args) => {
+    if (command !== "chat_start") return;
+    const snapshot = ++starts === 1 ? (requested.resolve(), await oldReply.promise)
+      : { ...page, revision: 2, rows: [{ id: "current", seq: 2, type: "assistant" as const, content: "opaque" }] };
+    return { transcript: { kind: "page", page: snapshot }, subscription_id: args.subscriptionId, source_session_id: "session", session_binding_nonce: null };
+  });
+  const scope = hostChatScope("effect", "session", null), session = new HostChatSessionReader(scope, "effect", createHostChatPort("effect", "session", null));
+  session.subscribe(() => { if (session.snapshot().phase === "attached") attached.resolve(); });
+  try {
+    session.open(); await requested.promise; session.close(); session.open(); await attached.promise;
+    oldReply.resolve(page); await oldReply.promise;
+    assert.deepEqual(session.snapshot().rows.map(row => row.id), ["current"]);
+    assert.equal(starts, 2);
+  } finally { session.close(); }
 });
 
 function deferred<T>() {
