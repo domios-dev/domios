@@ -6,13 +6,14 @@ import { ChatTranscriptRow, type ChatTranscriptRowContext } from "./ChatTranscri
 import { useChatWindowView } from "./useChatWindowView";
 import { useMountedChatWindow } from "./useMountedChatWindow";
 import { useChatScroll } from "./useChatScroll";
-import { clearTranscriptWindows, commitTranscriptBatch, useTranscriptWindow } from "./transcriptStore";
+import { clearTranscriptWindows, commitTranscriptBatch, commitTranscriptReplay, reconcileTranscriptWindow, useTranscriptWindow } from "./transcriptStore";
 import { clearPersistedChatScrollState } from "./chatViewport";
 import { addChatSend, ensureChatSendTabHydrated, forgetChatSendsInMemory, observeDeliveryStatus,
   readChatSends, __setChatSendRepositoryForTest } from "./chatSendStore";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 import type { ChatSendStatus } from "./chatSendStatus";
 import type { MountedEnrichRange } from "./chatViewportEnrichment";
+import { IndexedChatRowGeometry } from "./chatRowGeometry";
 
 const TAB = "receipt-loop";
 const KEY = `${TAB}:session`;
@@ -23,6 +24,8 @@ let host: HTMLDivElement;
 let failures: string[];
 let projectedIds: string[];
 let bubbleLayouts: number;
+let measuredHeights: Map<string, Set<number>>;
+let writes: string[];
 
 class CaptureFailure extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -34,7 +37,11 @@ class CaptureFailure extends Component<{ children: ReactNode }, { failed: boolea
 function extent(element: HTMLElement): number {
   if (element.hasAttribute("data-chat-window-row")) {
     const row = element.querySelector<HTMLElement>("[data-source-message-id]");
-    return row?.dataset.sourceMessageId?.startsWith("disk-") ? 120 : 60;
+    const height = row?.dataset.sourceMessageId?.startsWith("disk-") ? 120 : 60;
+    const id = element.dataset.chatWindowRow!;
+    const seen = measuredHeights.get(id) ?? new Set<number>();
+    seen.add(height); measuredHeights.set(id, seen);
+    return height;
   }
   if (element.style.height) return Number.parseFloat(element.style.height) || 0;
   return Math.max(Number.parseFloat(element.style.minHeight) || 0,
@@ -117,10 +124,8 @@ function receipt(index: number): ChatSendStatus {
 async function seed(knownTwin: boolean) {
   __setChatSendRepositoryForTest(new MemoryChatSendRepository());
   await ensureChatSendTabHydrated(TAB);
-  const live: NormalizedChatMessage[] = Array.from({ length: 29 }, (_, index) => ({
-    id: `relay-${index}`, type: "user", content: `opaque-${index}`, sourceSessionId: authority.sourceSessionId,
-    ...(knownTwin && index < 9 ? { runtimeSourceItemId: `disk-${index}` } : {}),
-  }));
+  const live: NormalizedChatMessage[] = [{ id: "relay-0", type: "user", content: "opaque-0", sourceSessionId: authority.sourceSessionId,
+    ...(knownTwin ? { runtimeSourceItemId: "disk-0" } : {}) }];
   for (let index = 0; index < 29; index++) {
     const status = receipt(index);
     addChatSend(TAB, { id: status.send_id, correlationId: status.correlationId!,
@@ -128,13 +133,48 @@ async function seed(knownTwin: boolean) {
   }
   commitTranscriptBatch(KEY, { kind: "snapshot", authority, range: { start: 1000, end: 2000 }, rows: live });
   commitTranscriptBatch(KEY, { kind: "backfill", authority, range: { start: 0, end: 1000 },
-    rows: Array.from({ length: 9 }, (_, index) => ({ id: `disk-${index}`, type: "user", content: `opaque-${index}`,
+    rows: [...Array.from({ length: 28 }, (_, index) => index + 1), 0].map(index => ({ id: index < 9 ? `disk-${index}` : `relay-${index}`, type: "user", content: `opaque-${index}`,
       sourceSessionId: authority.sourceSessionId, timestamp: new Date(NOW - 1000 + index).toISOString() })) });
+}
+
+async function seedOrphanTail() {
+  __setChatSendRepositoryForTest(new MemoryChatSendRepository());
+  await ensureChatSendTabHydrated(TAB);
+  const disk: NormalizedChatMessage[] = [];
+  const live: NormalizedChatMessage[] = [];
+  for (let turn = 1; turn <= 3; turn++) {
+    const at = NOW - 4000 + turn * 1000;
+    const content = `<domios from="tab" label="Sender" tab="sender">opaque-${turn}</domios>`;
+    for (let tool = 0; tool < 64; tool++) disk.push({ id: `tool-${turn}-${tool}`, type: "tool_call", content: "opaque",
+      toolName: "exec", toolStatus: "completed", toolCompletedAtMs: at + tool });
+    disk.push({ id: `answer-${turn}`, type: "assistant", content: `opaque-answer-${turn}` });
+    const system = { content, sent_at_ms: at, runtime_source_item_id: `disk-${turn}`,
+      placement: { sourceSessionId: authority.sourceSessionId, toolFlowId: `flow-${turn}`, inputMidTurn: false } };
+    addChatSend(TAB, { id: `starter-${turn}`, correlationId: `starter-${turn}`, content, sentAtMs: at,
+      status: { ...receipt(turn), send_id: `starter-${turn}`, correlationId: `starter-${turn}`, system_send: system,
+        matched_row: { ordinal: 1, source: { source_session_id: authority.sourceSessionId,
+          record: { kind: "structured", thread_id: authority.sourceSessionId, item_id: `starter-${turn}` } } } } });
+    live.push({ id: `starter-${turn}`, type: "user", content, runtimeSourceItemId: `disk-${turn}`,
+      toolFlowId: `flow-${turn}`, inputMidTurn: false, timestamp: new Date(at).toISOString() });
+  }
+  disk.push({ id: "running", type: "tool_call", content: "opaque", toolName: "exec", toolStatus: "running", toolStartedAtMs: NOW });
+  reconcileTranscriptWindow(KEY, { kind: "snapshot", authority, range: null, placement: "oldest", rows: [
+    { id: "provider-session:visit:first:session:old", sourceSessionId: "session", type: "user", content: "opaque-first" },
+    { id: "provider-session:other:old", sourceSessionId: "other", type: "assistant", content: "opaque-other" },
+  ] });
+  reconcileTranscriptWindow(KEY, { kind: "snapshot", authority, range: { start: 100, end: 1000 }, rows: disk });
+  commitTranscriptReplay(KEY, [{ authority, range: null, messages: live }]);
 }
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  failures = []; projectedIds = []; bubbleLayouts = 0;
+  failures = []; projectedIds = []; bubbleLayouts = 0; measuredHeights = new Map(); writes = [];
+  const update = IndexedChatRowGeometry.prototype.update;
+  vi.spyOn(IndexedChatRowGeometry.prototype, "update").mockImplementation(function(this: IndexedChatRowGeometry, index, height) {
+    const changed = update.call(this, index, height);
+    if (changed) writes.push("mounted/height");
+    return changed;
+  });
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function(this: HTMLElement) { return offset(this); });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function(this: HTMLElement) {
@@ -151,28 +191,47 @@ afterEach(async () => {
   clearTranscriptWindows(); clearPersistedChatScrollState(KEY);
 });
 
-for (const knownTwin of [false, true]) it(`retained joined receipts converge with ${knownTwin ? "known" : "not-yet-known"} live twins through own send and remount`, async () => {
-  await seed(knownTwin);
+for (const shape of ["not-yet-known", "known", "orphan-unloaded"] as const) it(`retained receipts converge with ${shape} twins through own send, streaming and every remount`, async () => {
+  if (shape === "orphan-unloaded") await seedOrphanTail();
+  else await seed(shape === "known");
   await act(async () => root.render(<CaptureFailure><Harness /></CaptureFailure>));
-  console.info("receipt loop projection", { knownTwin, duplicateIds: projectedIds.filter((id, index) => projectedIds.indexOf(id) !== index), failures });
+  console.info("receipt loop projection", { shape, duplicateIds: projectedIds.filter((id, index) => projectedIds.indexOf(id) !== index),
+    measuredAtBothHeights: [...measuredHeights].filter(([, heights]) => heights.size > 1).map(([id]) => id), writes: writes.slice(-12), failures });
   expect(failures).toEqual([]);
   expect(new Set(projectedIds).size).toBe(projectedIds.length);
-  expect(host.querySelectorAll('[data-chat-window-row="relay-0"]')).toHaveLength(1);
+  if (shape !== "orphan-unloaded") expect(host.querySelectorAll('[data-chat-window-row="relay-0"]')).toHaveLength(1);
+  let generation = 0;
+  const remount = async (stage: string) => {
+    await act(async () => root.render(<CaptureFailure key={++generation}><Harness /></CaptureFailure>));
+    console.info("receipt loop stage", { shape, stage, writes: writes.slice(-12), failures });
+    expect(failures).toEqual([]);
+    expect(new Set(projectedIds).size).toBe(projectedIds.length);
+  };
+  await remount("retained");
   await act(async () => {
     addChatSend(TAB, { id: "own-token", correlationId: "own-token", content: "opaque-own", sentAtMs: NOW });
+  });
+  await remount("optimistic");
+  await act(async () => {
     observeDeliveryStatus({ ...receipt(30), send_id: "own-send", correlationId: "own-token", system_send: undefined,
       matched_row: undefined, state: "written", sequence: 40 });
-    commitTranscriptBatch(KEY, { kind: "delta", authority, range: { start: 2000, end: 2100 },
-      rows: [{ id: "own-send", type: "user", content: "opaque-own", sourceSessionId: authority.sourceSessionId }] });
   });
-  expect(failures).toEqual([]);
+  await remount("written");
+  await act(async () => { commitTranscriptReplay(KEY, [{ authority, range: null, messages: [
+    { id: "own-send", type: "user", content: "opaque-own", sourceSessionId: authority.sourceSessionId },
+    { id: "own-answer", type: "assistant", content: "opaque-stream", toolFlowId: "own-flow" },
+  ] }]); });
+  await remount("live-row");
+  await act(async () => { commitTranscriptReplay(KEY, [{ authority, range: null, messages: [
+    { id: "own-send", type: "user", content: "opaque-own", runtimeSourceItemId: "own-disk", sourceSessionId: authority.sourceSessionId },
+    { id: "own-answer", type: "assistant", content: "opaque-stream-continued", toolFlowId: "own-flow" },
+  ] }]); });
+  await remount("twin-known");
   await act(async () => observeDeliveryStatus({ ...receipt(30), send_id: "own-send", correlationId: "own-token",
     system_send: undefined, sequence: 41, matched_row: { ordinal: 1, source: { source_session_id: authority.sourceSessionId,
       record: { kind: "structured", thread_id: authority.sourceSessionId, item_id: "own-send" } } } }));
   expect(readChatSends(TAB).find(send => send.id === "own-token")?.status?.state).toBe("delivered");
-  await act(async () => root.render(<CaptureFailure key="remount"><Harness /></CaptureFailure>));
-  expect(failures).toEqual([]);
-  expect(new Set(projectedIds).size).toBe(projectedIds.length);
+  await remount("delivered");
   expect(host.querySelectorAll('[data-chat-window-row="own-token"]')).toHaveLength(1);
   expect(bubbleLayouts).toBeGreaterThan(0);
 });
