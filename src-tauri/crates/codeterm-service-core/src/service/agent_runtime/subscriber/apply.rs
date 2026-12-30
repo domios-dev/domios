@@ -383,6 +383,10 @@ async fn publish_with_origin(
                 log::debug!("[neighbors] incoming runtime handling: {error}");
             }
         }
+        if chat_item {
+            incomplete =
+                incomplete.and(super::super::transcript::pressure_checkpoint(session).await);
+        }
         apply(svc, session, epoch, at, runtime, origin, &evidence);
         if let Some((thread, send, turn)) = evidence_for_continuation {
             let owner = svc.clone();
