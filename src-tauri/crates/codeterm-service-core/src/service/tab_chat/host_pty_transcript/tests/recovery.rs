@@ -254,15 +254,31 @@ fn an_evicted_completed_call_cannot_be_restored_from_its_running_record() {
 
 #[test]
 fn reseeding_a_resident_call_adopts_completion_before_retiring_delayed_result() {
+    resident_late_result(false);
+}
+
+#[test]
+fn a_late_result_accounts_for_an_unchanged_resident_record_neighbour() {
+    resident_late_result(true);
+}
+
+fn resident_late_result(with_neighbour: bool) {
     let (mut mux, tab) = crate::multiplexer::state::MultiplexerState::new();
     mux.get_tab_mut(&tab).unwrap().session_binding_nonce = None;
     let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
     let session = "own-session";
-    let call = message(
+    let mut call = message(
         10,
         "tool_use",
         serde_json::json!({"id":"exact","name":"opaque-tool","input":{},"tool_status":"running"}),
     );
+    if with_neighbour {
+        call.blocks[0].data["input"] = serde_json::json!({"opaque":"x".repeat(8 * 1024 * 1024)});
+        call.blocks.insert(0, crate::agent::chat_types::MessageBlock {
+            kind: "image".into(),
+            data: serde_json::json!({"source":{"data":"A".repeat(3 * 1024 * 1024),"media_type":"image/png"}}),
+        });
+    }
     let initial = seed_sourced(
         &fixture.service,
         &tab,
@@ -295,8 +311,21 @@ fn reseeding_a_resident_call_adopts_completion_before_retiring_delayed_result() 
     let result = message(
         30,
         "tool_result",
-        serde_json::json!({"tool_use_id":"exact","content":"opaque completion"}),
+        serde_json::json!({"tool_use_id":"exact","content": if with_neighbour {
+            "x".repeat(6 * 1024 * 1024)
+        } else { "opaque completion".into() }}),
     );
+    if with_neighbour {
+        publish_sourced(
+            &fixture.service,
+            &tab,
+            session,
+            None,
+            std::slice::from_ref(&result),
+            &range("file", 20, 40),
+        )
+        .unwrap();
+    }
     let reseeded = seed_sourced(
         &fixture.service,
         &tab,
@@ -313,10 +342,42 @@ fn reseeding_a_resident_call_adopts_completion_before_retiring_delayed_result() 
     assert_eq!(reseeded.rows[0].id, call_id);
     assert_eq!(reseeded.rows[0].seq, call_seq);
     assert_eq!(reseeded.rows[0].tool_status.as_deref(), Some("completed"));
-    assert_eq!(
-        reseeded.rows[0].tool_result.as_deref(),
-        Some("opaque completion")
-    );
+    let expected_result = reseeded.rows[0].tool_result.as_deref().unwrap();
+    if with_neighbour {
+        assert!(expected_result.contains("[content truncated:"));
+        assert_eq!(
+            reseeded.rows[0].tool_input.as_ref().unwrap()["opaque"]
+                .as_str()
+                .unwrap()
+                .len(),
+            8 * 1024 * 1024
+        );
+        let HostTranscriptPageResult::Page { page: image } = reader::page(
+            &fixture.service,
+            &tab,
+            session,
+            None,
+            &initial.epoch,
+            &HostTranscriptTarget::Before {
+                id: call_id.clone(),
+            },
+        )
+        .unwrap() else {
+            panic!("the unchanged image neighbour must remain readable")
+        };
+        assert_eq!(image.rows.len(), 1);
+        assert_eq!(
+            image.rows[0].image_data.as_ref().unwrap().len(),
+            3 * 1024 * 1024
+        );
+        assert!(
+            super::super::super::host_page_edge::row_bytes(&image.rows[0]).unwrap()
+                + super::super::super::host_page_edge::row_bytes(&reseeded.rows[0]).unwrap()
+                <= super::super::super::host_page_edge::MAX_ROW_BYTES
+        );
+    } else {
+        assert_eq!(expected_result, "opaque completion");
+    }
     for reader in &readers {
         let events = reader.lock();
         let completions: Vec<_> = events
@@ -325,9 +386,24 @@ fn reseeding_a_resident_call_adopts_completion_before_retiring_delayed_result() 
             .flatten()
             .filter(|row| row["id"] == call_id)
             .collect();
-        assert_eq!(completions.len(), 1);
-        assert_eq!(completions[0]["toolResult"], "opaque completion");
-        assert_eq!(completions[0]["toolStatus"], "completed");
+        if with_neighbour && completions.is_empty() {
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0]["epoch"], initial.epoch);
+            assert_eq!(events[0]["revision"], reseeded.revision);
+            for field in ["upserts", "appends", "removals"] {
+                assert!(events[0][field].as_array().unwrap().is_empty());
+            }
+            let Some(HostTranscriptRead::Page { page }) =
+                reader::read(&fixture.service, &tab, session, None, None).unwrap()
+            else {
+                panic!("a bounded journal gap must attach to the completed canonical call")
+            };
+            assert_eq!(page.rows, reseeded.rows);
+        } else {
+            assert_eq!(completions.len(), 1);
+            assert_eq!(completions[0]["toolResult"].as_str(), Some(expected_result));
+            assert_eq!(completions[0]["toolStatus"], "completed");
+        }
         assert!(events
             .iter()
             .filter_map(|change| change["upserts"].as_array())
@@ -349,7 +425,8 @@ fn reseeding_a_resident_call_adopts_completion_before_retiring_delayed_result() 
     for (reader, expected) in readers.iter().zip(counts) {
         assert_eq!(reader.lock().len(), expected);
     }
-    let HostTranscriptRead::Page { page } = read(&fixture.service, &tab, None, None).unwrap()
+    let Some(HostTranscriptRead::Page { page }) =
+        reader::read(&fixture.service, &tab, session, None, None).unwrap()
     else {
         panic!("canonical owner page expected")
     };

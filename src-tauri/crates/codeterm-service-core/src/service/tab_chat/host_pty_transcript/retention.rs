@@ -34,6 +34,35 @@ pub(super) struct RecordRetention {
 }
 
 impl RecordRetention {
+    pub(super) fn project_reconciled(
+        &self,
+        rows: &mut [ChatMsg],
+        positions: &HashMap<String, i64>,
+        changed: &HashSet<String>,
+    ) -> Result<(), String> {
+        let mut charges = HashMap::<Record, usize>::new();
+        let mut replaced = HashSet::new();
+        for row in rows.iter() {
+            let seq = positions.get(&row.id).copied().unwrap_or(row.seq);
+            let record = Record::of(row, seq);
+            let charge = charges
+                .entry(record.clone())
+                .or_insert_with(|| self.records.get(&record).map_or(0, |members| members.bytes));
+            if replaced.insert(seq) {
+                if let Some((_, bytes)) = self.rows.get(&seq).filter(|(old, _)| old == &record) {
+                    *charge = charge.saturating_sub(*bytes);
+                }
+            }
+        }
+        if charges.values().all(|bytes| *bytes == 0) {
+            return super::super::host_page_edge::project_reconciled_rows(rows, changed);
+        }
+        super::super::host_page_edge::project_reconciled_rows_with_charge(rows, changed, |row| {
+            let seq = positions.get(&row.id).copied().unwrap_or(row.seq);
+            charges.get(&Record::of(row, seq)).copied().unwrap_or(0)
+        })
+    }
+
     pub(super) fn validate_one(&self, row: &ChatMsg, bytes: usize) -> Result<(), String> {
         let record = Record::of(row, row.seq);
         let previous = self

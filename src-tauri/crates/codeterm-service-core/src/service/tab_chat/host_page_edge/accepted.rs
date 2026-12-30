@@ -131,9 +131,25 @@ pub(crate) fn project_reconciled_rows(
     rows: &mut [ChatMsg],
     changed: &HashSet<String>,
 ) -> Result<(), String> {
+    project_reconciled(rows, changed, |_| 0)
+}
+
+pub(crate) fn project_reconciled_rows_with_charge(
+    rows: &mut [ChatMsg],
+    changed: &HashSet<String>,
+    resident_charge: impl Fn(&ChatMsg) -> usize,
+) -> Result<(), String> {
+    project_reconciled(rows, changed, resident_charge)
+}
+
+fn project_reconciled(
+    rows: &mut [ChatMsg],
+    changed: &HashSet<String>,
+    resident_charge: impl Fn(&ChatMsg) -> usize,
+) -> Result<(), String> {
     for indices in record_groups(rows) {
-        let mut protected = 0usize;
-        let mut total = 0usize;
+        let mut protected = resident_charge(&rows[indices[0]]);
+        let mut total = protected;
         let mut changed_count = 0usize;
         for index in &indices {
             let size = row_bytes(&rows[*index])?;

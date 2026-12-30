@@ -501,7 +501,8 @@ impl Source {
             None
         };
         if let Some(pairing) = reconciliation.as_ref() {
-            super::host_page_edge::project_reconciled_rows(&mut rows, &pairing.calls)?;
+            self.records
+                .project_reconciled(&mut rows, &self.positions, &pairing.calls)?;
         }
         self.validate_record_rows(&rows)?;
         let (mut page, clipped) = if !publish {
