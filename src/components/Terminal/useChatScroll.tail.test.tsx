@@ -1,9 +1,9 @@
-import { act, useMemo, useRef } from "react";
+import { act, useLayoutEffect, useMemo, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useMountedChatWindow } from "./useMountedChatWindow";
 import { useChatScroll, type UseChatScrollResult } from "./useChatScroll";
-import { clearPersistedChatScrollState } from "./chatViewport";
+import { clearPersistedChatScrollState, setPersistedChatScrollState } from "./chatViewport";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const SESSION = "tail-wiring";
@@ -17,6 +17,13 @@ class RecordingResizeObserver {
   unobserve(target: Element): void { this.targets.delete(target); }
   disconnect(): void { this.targets.clear(); RecordingResizeObserver.instances.delete(this); }
   deliver(target: Element): void { if (this.targets.has(target)) this.callback([], this as unknown as ResizeObserver); }
+  deliverSizes(): void {
+    this.callback(Array.from(this.targets, (target): ResizeObserverEntry => {
+      const contentRect = target.getBoundingClientRect();
+      const sizes = [{ blockSize: contentRect.height, inlineSize: contentRect.width }];
+      return { target, contentRect, borderBoxSize: sizes, contentBoxSize: sizes, devicePixelContentBoxSize: sizes };
+    }), this as unknown as ResizeObserver);
+  }
 }
 
 type Row = { msg: { id: string; sourceMessageId: string }; height: number };
@@ -28,9 +35,14 @@ let scrollApi: UseChatScrollResult;
 let frames: Map<number, FrameRequestCallback>;
 let moves: number;
 let viewportPhysical: number;
+let boundaryExtra = 0;
 
 function extent(element: HTMLElement): number {
-  if (element.dataset.height) return Number(element.dataset.height);
+  if (element.dataset.height) {
+    const row = element.parentElement;
+    const first = row?.hasAttribute("data-chat-window-row") && row.previousElementSibling == null;
+    return Number(element.dataset.height) + (first ? boundaryExtra : 0);
+  }
   if (element.style.height) return Number.parseFloat(element.style.height) || 0;
   const padding = Number.parseFloat(element.style.paddingBottom) || 0;
   return Math.max(Number.parseFloat(element.style.minHeight) || 0,
@@ -69,6 +81,11 @@ function attachGeometry(element: HTMLDivElement): void {
   });
 }
 
+function BoundaryLayout() {
+  useLayoutEffect(() => { scrollApi.handleContentLayout(); });
+  return null;
+}
+
 function Harness({ inset = 0 }: { inset?: number }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const mountApi = useMountedChatWindow({ rows, scrollRef, active: true, followTailRef: followTail, sessionKey: SESSION });
@@ -86,6 +103,7 @@ function Harness({ inset = 0 }: { inset?: number }) {
       </div>)}
       </div>
       <div ref={mountApi.bottomSpacerRef} />
+      {boundaryExtra > 0 && <BoundaryLayout />}
     </div></div>
   </div>;
 }
@@ -131,6 +149,7 @@ beforeEach(() => {
   viewportPhysical = 628;
   frames = new Map();
   moves = 0;
+  boundaryExtra = 0;
   let nextFrame = 0;
   vi.stubGlobal("ResizeObserver", RecordingResizeObserver);
   vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { frames.set(++nextFrame, callback); return nextFrame; });
@@ -157,6 +176,78 @@ afterEach(async () => {
 });
 
 describe("chat tail follow", () => {
+  it("does not rearm settlement from repair-generated row observer deliveries", async () => {
+    boundaryExtra = 1200;
+    await render();
+    for (let frame = 0; frame < 3 && frames.size > 0; frame++) {
+      await act(async () => {
+        const callbacks = Array.from(frames.values());
+        frames.clear();
+        callbacks.forEach(callback => callback(frame * 16));
+      });
+    }
+    expect(frames.size).toBe(0);
+    for (let delivery = 0; delivery < 3; delivery++) {
+      boundaryExtra += 10;
+      await act(async () => {
+        for (const observer of Array.from(RecordingResizeObserver.instances)) observer.deliverSizes();
+      });
+      expect(frames.size).toBe(0);
+      expect(Math.abs(realGap())).toBeLessThan(1);
+    }
+  });
+  for (const extra of [120, 1200, 12000]) {
+    for (const position of ["pinned", "detached", "kept"] as const) {
+      it(`terminates boundary-height feedback: ${position}, edge extra ${extra}`, async () => {
+        const dense = extra === 12000;
+        const keptIndex = dense ? 2000 : 100;
+        rows = Array.from({ length: dense ? 4096 : 240 }, (_, index) => ({
+          msg: { id: `m${index}`, sourceMessageId: `s${index}` }, height: dense ? 4 : 97.35,
+        }));
+        if (position === "kept") {
+          setPersistedChatScrollState(SESSION, {
+            mode: "detached", scrollTop: dense ? 8000 : 10000,
+            anchor: { id: `m${keptIndex}`, key: `s${keptIndex}`, ordinal: 0, offset: 0 },
+          });
+        }
+        let reader: { id: string; top: number } | null = position === "kept"
+          ? { id: `m${keptIndex}`, top: 0 } : null;
+        if (position === "detached") {
+          await render();
+          await act(async () => { scroller().dispatchEvent(new WheelEvent("wheel", { deltaY: -40, bubbles: true })); });
+          await act(async () => { scroller().scrollTop -= 300; scroller().dispatchEvent(new Event("scrollend")); });
+          await flushFrames();
+          expect(followTail.current).toBe(false);
+          const visible = Array.from(host.querySelectorAll<HTMLElement>("[data-message-id]"))
+            .find(element => element.getBoundingClientRect().top >= 0);
+          expect(visible).toBeDefined();
+          reader = { id: visible!.dataset.messageId!, top: visible!.getBoundingClientRect().top };
+        }
+        boundaryExtra = extra;
+        // The real hooks run synchronously, with no RAF between these layout commits.
+        // On the released baseline, only a maximum-update-depth failure is causal RED evidence.
+        await render();
+        expect(host.querySelectorAll("[data-chat-window-row]").length).toBeGreaterThan(0);
+        if (position === "pinned") expect(Math.abs(realGap())).toBeLessThan(1);
+        else expect(followTail.current).toBe(false);
+        const expectReader = () => {
+          if (!reader) return;
+          const element = rowElement(reader.id);
+          expect(element).not.toBeNull();
+          expect(Math.abs(element!.getBoundingClientRect().top - reader.top)).toBeLessThan(1);
+        };
+        expectReader();
+        // One explicit next browser frame; do not hide an endless repair loop by draining RAF forever.
+        await act(async () => {
+          const callbacks = Array.from(frames.values());
+          frames.clear();
+          callbacks.forEach(callback => callback(16));
+        });
+        expectReader();
+        if (position === "pinned") expect(Math.abs(realGap())).toBeLessThan(1);
+      });
+    }
+  }
   it("renders an appended row whose height grows after mount and keeps it on screen", async () => {
     await render();
     rows = [...rows, { msg: { id: "late", sourceMessageId: "late" }, height: 40.4 }];

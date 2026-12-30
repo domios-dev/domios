@@ -28,6 +28,8 @@ enum Writer {
     Marker,
     #[serde(rename = "statusScope")]
     StatusScope,
+    #[serde(rename = "mounted/layoutStop")]
+    MountedLayoutStop,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -79,7 +81,7 @@ pub(super) struct ChatCrashState {
 
 impl ChatCrashState {
     pub(super) fn valid(&self) -> bool {
-        if self.counts.len() > 13 {
+        if self.counts.len() > 14 {
             return false;
         }
         let total: u16 = self
