@@ -102,7 +102,7 @@ for (const mode of ["unchanged", "delta", "snapshot"] as const) test(
     const held = readTranscriptWindow(KEY).transcript.authority;
     const hasHeldWindow = held?.sourceSessionId === SESSION && held.sessionBindingNonce === NONCE;
     const setupView = chatBodyView({ hasTranscript: chat.enrichedMessages.length > 0, hasHeldWindow,
-      snapshotReady: chat.snapshotReady, chatLoading: chat.loading, bootView: { kind: "none" } });
+      snapshotReady: chat.snapshotReady, chatLoading: chat.loading, unavailable: chat.transcriptUnavailable, bootView: { kind: "none" } });
     const painted = chat.enrichedMessages.filter(({ msg }) => chatRowVisible(msg, { setupView,
       hasHeldWindow, snapshotReady: chat.snapshotReady, attachmentState: chat.attachmentState, preSnapshotSends: [] }));
     useLayoutEffect(() => {
