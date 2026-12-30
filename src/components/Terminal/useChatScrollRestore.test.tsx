@@ -21,6 +21,7 @@ let answer: ((value: unknown) => void) | undefined;
 let rejectAnswer: ((reason: unknown) => void) | undefined;
 let slowStart = false;
 let finishStart: (() => void) | undefined;
+let changed: ((event: { payload: unknown }) => void) | undefined;
 let frames: Map<number, FrameRequestCallback>;
 let paints: Array<{ epoch: string | null; top: number; anchor: number | null }>;
 
@@ -46,7 +47,7 @@ function Harness() {
   const follow = useRef(true), ref = useRef<HTMLDivElement>(null);
   const session = useChatSession({ tabId: TAB, agentSessionId: SESSION, sessionBindingNonce: "binding", followTailRef: follow });
   const restore = useChatScrollRestore({ tabId: TAB, sessionId: SESSION, epoch: session.epoch, ready: session.snapshotReady,
-    active: true, rows: session.enrichedMessages, sessionKey: session.displaySessionKey, scrollRef: ref, prepareMessage: session.prepareMessage });
+    active: true, rows: session.enrichedMessages, sessionKey: session.displaySessionKey, prepareMessage: session.prepareMessage });
   const mounted = useMountedChatWindow({ rows: restore.rows, sourceRevision: session.committedRows, scrollRef: ref,
     active: restore.ready, sessionKey: restore.sessionKey, scrollMemoryKey: restore.memoryKey, followTailRef: follow });
   const version = useMemo(() => ({ rows: restore.rows, range: mounted.range, revision: mounted.revision }),
@@ -95,14 +96,18 @@ async function readMiddle() {
   await frame();
   expect(row("row-30")).not.toBeNull();
   expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
-  expect(getPersistedChatScrollState(MEMORY)?.anchor?.id).toBe("row-30");
+  expect(getPersistedChatScrollState(MEMORY)?.anchor?.id).toBe("row-31");
+  expect(getPersistedChatScrollState(MEMORY)?.anchor?.offset).toBe(83);
 }
 async function open() { await act(async () => root.render(<Harness />)); }
 
 beforeEach(() => {
   page = makePage("before-restart"); requests = []; paints = []; answer = undefined; rejectAnswer = undefined; slowStart = false; finishStart = undefined; frames = new Map();
   clearHostChatPictures(); clearPersistedChatScrollState(MEMORY); setEventStreamId("before-carrier");
-  __setListenForTest(async () => () => {});
+  __setListenForTest((async (name: string, callback: (event: { payload: unknown }) => void) => {
+    if (name === `tab-chat-msg-${TAB}`) changed = callback;
+    return () => {};
+  }) as never);
   __setInvokeForTest((async (command: string, args: Record<string, unknown> = {}) => {
     if (command === "chat_start") {
       if (slowStart) await new Promise<void>(resolve => { finishStart = resolve; });
@@ -139,7 +144,7 @@ for (const mounted of [false, true]) {
       await act(async () => { setEventStreamId("after-carrier"); });
       if (!mounted) await open();
       if (outcome !== "loaded") {
-        expect(requests).toEqual([{ epoch: "after-restart", target: { kind: "around", id: "row-30" } }]);
+        expect(requests).toEqual([{ epoch: "after-restart", target: { kind: "around", id: "row-31" } }]);
         if (mounted) {
           expect(viewport().style.visibility).not.toBe("hidden");
           expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
@@ -194,7 +199,7 @@ it("shows a detached kept picture immediately on return while the host is slow",
   expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
   expect(requests).toEqual([]);
 });
-it("keeps native scrolling in the held picture and ignores the cancelled Around reply", async () => {
+it("adopts live rows at the current reading anchor after scrolling during Around", async () => {
   await open(); await readMiddle();
   page = makePage("after-restart", 60);
   await act(async () => setEventStreamId("after-carrier"));
@@ -206,21 +211,60 @@ it("keeps native scrolling in the held picture and ignores the cancelled Around 
     viewport().dispatchEvent(new Event("scroll", { bubbles: true }));
   });
   await frame();
-  const ownedTop = viewport().scrollTop;
+  const ownedOffset = offset(row("row-30")!) - viewport().scrollTop;
   await act(async () => answer!({ transcript: { kind: "page", page: makePage("after-restart", 20, 50) } }));
   await frame();
-  expect(row("row-30")).toBe(kept);
-  expect(viewport().scrollTop).toBe(ownedTop);
+  expect(kept).not.toBeNull();
+  expect(offset(row("row-30")!) - viewport().scrollTop).toBe(ownedOffset);
   expect(viewport().style.visibility).not.toBe("hidden");
   expect(requests).toHaveLength(1);
 });
-it("does not erase a detached bookmark when Around fails in transport", async () => {
+it("releases live rows on a transport failure instead of freezing a kept picture", async () => {
   await open(); await readMiddle();
   const saved = getPersistedChatScrollState(MEMORY);
   page = makePage("after-restart", 60);
   await act(async () => setEventStreamId("after-carrier"));
   await act(async () => rejectAnswer!(new Error("connection lost")));
-  expect(getPersistedChatScrollState(MEMORY)?.anchor).toEqual(saved?.anchor);
-  expect(getPersistedChatScrollState(MEMORY)?.mode).toBe("detached");
-  expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
+  expect(saved?.mode).toBe("detached");
+  expect(host.querySelector('.ct-error-notice')).toBeNull();
+  expect(host.textContent).toContain("row-79");
+  expect(row("row-30")).toBeNull();
+  expect(getPersistedChatScrollState(MEMORY)?.mode).toBe("pinned");
+  expect(viewport().scrollTop).toBe(viewport().scrollHeight - HEIGHT);
+});
+
+it("releases a held picture immediately when a new live user row arrives", async () => {
+  await open(); await readMiddle();
+  page = makePage("after-restart", 60);
+  await act(async () => setEventStreamId("after-carrier"));
+  expect(requests).toHaveLength(1);
+  await act(async () => changed!({ payload: { tab_id: TAB, transcript_change: {
+    epoch: "after-restart", revision: 2, upserts: [hostRow("new-own-send", 80, "new own input", { type: "user" })], removals: [], appends: [],
+  } } }));
+  expect(host.textContent).toContain("new own input");
+  expect(viewport().style.visibility).not.toBe("hidden");
+  expect(row("row-30")).toBeNull();
+  await act(async () => answer!({ transcript: { kind: "page", page: makePage("after-restart", 20, 50) } }));
+  expect(host.textContent).toContain("new own input");
+});
+it("uses only one additional Around when scrolling moves beyond the first answer", async () => {
+  await open(); await readMiddle();
+  page = makePage("after-restart", 60);
+  await act(async () => setEventStreamId("after-carrier"));
+  await act(async () => { viewport().scrollTop += 900; viewport().dispatchEvent(new Event("scroll", { bubbles: true })); });
+  await frame();
+  const saved = getPersistedChatScrollState(MEMORY)!;
+  expect(saved.anchor?.id).not.toBe("row-31");
+  await act(async () => answer!({ transcript: { kind: "page", page: makePage("after-restart", 20, 35) } }));
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toEqual({ epoch: "after-restart", target: { kind: "around", id: saved.anchor!.id } });
+  await act(async () => answer!({ transcript: { kind: "page", page: makePage("after-restart", 35, 55) } }));
+  await frame();
+  expect(offset(row(saved.anchor!.id!)!) - viewport().scrollTop).toBe(saved.anchor!.offset);
+  expect(requests).toHaveLength(2);
+  await act(async () => changed!({ payload: { tab_id: TAB, transcript_change: {
+    epoch: "after-restart", revision: 2, upserts: [hostRow(saved.anchor!.id!, Number(saved.anchor!.id!.slice(4)), "live amendment")], removals: ["row-45"], appends: [],
+  } } }));
+  expect(host.textContent).toContain("live amendment");
+  expect(row("row-45")).toBeNull();
 });

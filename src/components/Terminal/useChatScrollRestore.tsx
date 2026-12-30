@@ -1,82 +1,75 @@
-import { useLayoutEffect, useMemo, useReducer, useRef, type RefObject } from "react";
+import { useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import { DeferredLoader } from "@codeterm/chat-ui/DeferredLoader";
 import { t } from "../../i18n";
 import { currentChatReveal, subscribeChatReveal } from "../../lib/chatMessageReveal";
-import { InlineErrorNotice } from "../shared/ErrorNotice";
-import { getPersistedChatScrollState, isProgrammaticScrollWrite, setPersistedChatScrollState } from "./chatViewport";
+import { getPersistedChatScrollState, setPersistedChatScrollState } from "./chatViewport";
 
+type ScrollRow = { msg: { id: string; type?: string; seq?: number; presentationKey?: string; sourceMessageId?: string } };
 /** A held picture is display-only. The reader and every lookup keep their current epoch authority. */
-export function useChatScrollRestore<Row extends { msg: { id: string } }>({ tabId, sessionId, epoch, sessionKey,
-  ready, active, rows, scrollRef, prepareMessage }: {
-  tabId: string;
-  sessionId: string | null | undefined;
-  epoch: string | null;
-  sessionKey: string;
-  ready: boolean;
-  active: boolean;
-  rows: readonly Row[];
-  scrollRef: RefObject<HTMLDivElement | null>;
+export function useChatScrollRestore<Row extends ScrollRow>({ tabId, sessionId, epoch, sessionKey, ready, active, rows, prepareMessage }: {
+  tabId: string; sessionId: string | null | undefined; epoch: string | null; sessionKey: string;
+  ready: boolean; active: boolean; rows: readonly Row[];
   prepareMessage: (id: string, epoch: string, signal: AbortSignal) => Promise<boolean>;
 }) {
-  // Match the source-session persistence boundary used before epoch-owned virtualization.
   const memoryKey = `${tabId}:${sessionId ?? ""}`;
-  const attempt = useMemo(() => ({ saved: getPersistedChatScrollState(memoryKey), done: false,
-    cancelled: false, error: null as unknown, controller: null as AbortController | null }), [memoryKey, epoch]);
+  const attempt = useMemo(() => ({ initial: getPersistedChatScrollState(memoryKey), stage: "idle" as "idle" | "reading" | "assess" | "done",
+    reads: 0, failed: false, requested: "", controller: null as AbortController | null }), [memoryKey, epoch]);
   const picture = useRef<{ scope: string; epoch: string | null; sessionKey: string; rows: readonly Row[] } | null>(null);
   if (picture.current?.scope !== memoryKey) picture.current = null;
   const [, update] = useReducer((value: number) => value + 1, 0);
-  const [retryVersion, retryRead] = useReducer((value: number) => value + 1, 0);
-  const latest = useRef({ rows, prepareMessage }); latest.current = { rows, prepareMessage };
-  const anchor = attempt.saved?.mode === "detached" ? attempt.saved.anchor : null;
-  const anchorId = anchor?.id ?? anchor?.key;
-  const loaded = !attempt.done && anchorId != null && rows.some(row => row.msg.id === anchorId);
-  const waiting = Boolean(anchorId && !attempt.done && (!loaded || attempt.cancelled));
+  const latest = useRef(prepareMessage); latest.current = prepareMessage;
+  const saved = getPersistedChatScrollState(memoryKey);
+  const anchor = saved?.mode === "detached" ? saved.anchor : null, anchorId = anchor?.id ?? anchor?.key;
+  const loaded = anchorId != null && rows.some(row => row.msg.id === anchorId);
+  const waiting = attempt.initial?.mode === "detached" && attempt.stage !== "done"
+    && (attempt.stage !== "idle" || !loaded);
   if (!waiting) picture.current = { scope: memoryKey, epoch, sessionKey, rows };
-  const held = waiting ? picture.current : null;
-  const visible = !waiting || held != null;
+  const held = waiting ? picture.current : null, visible = !waiting || held != null;
 
   useLayoutEffect(() => {
-    if (!active || !ready || !epoch || attempt.done || attempt.cancelled || attempt.error) return;
-    if (!anchorId || latest.current.rows.some(row => row.msg.id === anchorId)) { attempt.done = true; return; }
-    const controller = new AbortController(); attempt.controller = controller;
-    void latest.current.prepareMessage(anchorId, epoch, controller.signal).then(found => {
-      if (controller.signal.aborted) return;
-      if (!found) setPersistedChatScrollState(memoryKey, { mode: "pinned", scrollTop: 0 });
-      attempt.done = true; attempt.controller = null; update();
-    }).catch(error => {
-      if (controller.signal.aborted) return;
-      // A transport failure is not evidence that the saved row is gone.
-      attempt.error = error; attempt.controller = null; update();
-    });
-    return () => { controller.abort(); attempt.controller = null; };
-  }, [active, ready, epoch, attempt, anchorId, memoryKey, retryVersion]);
-
-  useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (!active || !el) return;
-    const cancel = (jump = false) => {
-      if (!waiting || attempt.done) return;
-      attempt.cancelled = true; attempt.controller?.abort(); attempt.controller = null;
-      // A jump deliberately replaces the picture. Native scrolling continues within the kept picture.
-      if (jump) attempt.done = true;
-      update();
+    if (!active || attempt.stage === "done") return;
+    if (waiting && held && rows.some(row => row.msg.type === "user" && !held.rows.some(old => old.msg.id === row.msg.id))) {
+      attempt.stage = "done"; attempt.controller?.abort(); update(); return;
+    }
+    if (!ready || !epoch || attempt.stage === "reading") return;
+    const finish = (nearest = false) => {
+      let target = anchorId == null ? undefined : rows.find(row => row.msg.id === anchorId);
+      if (!target && nearest && anchorId && held) {
+        const seq = held.rows.find(row => row.msg.id === anchorId)?.msg.seq;
+        if (seq != null) target = rows.reduce<Row | undefined>((best, row) => row.msg.seq == null ? best
+          : !best || Math.abs(row.msg.seq - seq) < Math.abs(best.msg.seq! - seq) ? row : best, undefined);
+      }
+      if (target && anchor && saved) setPersistedChatScrollState(memoryKey, { ...saved,
+        anchor: { ...anchor, id: target.msg.id, key: target.msg.presentationKey ?? target.msg.sourceMessageId ?? target.msg.id, ordinal: 0 } });
+      else setPersistedChatScrollState(memoryKey, { mode: "pinned", scrollTop: 0 });
+      attempt.stage = "done"; update();
     };
-    const nativeScroll = () => { if (!isProgrammaticScrollWrite(el)) cancel(); };
-    const input = () => cancel();
-    el.addEventListener("scroll", nativeScroll); el.addEventListener("wheel", input, { passive: true });
-    el.addEventListener("touchmove", input, { passive: true });
-    const unsubscribe = subscribeChatReveal(() => {
-      const jump = currentChatReveal(); if (jump?.tabId === tabId && jump.outcome === "pending") cancel(true);
+    if (attempt.stage === "idle" && loaded) { finish(); return; }
+    if (!anchorId || attempt.failed || attempt.stage === "assess" && (loaded || attempt.reads >= 2 || anchorId === attempt.requested)) {
+      finish(attempt.reads >= 2 && !attempt.failed); return;
+    }
+    const controller = new AbortController(); attempt.controller = controller;
+    attempt.stage = "reading"; attempt.reads++; attempt.requested = anchorId;
+    void latest.current(anchorId, epoch, controller.signal).then(() => {
+      if (controller.signal.aborted) return;
+      attempt.stage = "assess"; attempt.controller = null; update();
+    }).catch(() => {
+      if (controller.signal.aborted) return;
+      attempt.failed = true; attempt.stage = "assess"; attempt.controller = null; update();
     });
-    return () => { el.removeEventListener("scroll", nativeScroll); el.removeEventListener("wheel", input);
-      el.removeEventListener("touchmove", input); unsubscribe(); };
-  }, [active, attempt, scrollRef, tabId, waiting]);
+  });
+  useLayoutEffect(() => {
+    if (!active) return;
+    const unsubscribe = subscribeChatReveal(() => {
+      const jump = currentChatReveal();
+      if (attempt.stage === "done" || jump?.tabId !== tabId || jump.outcome !== "pending") return;
+      attempt.stage = "done"; attempt.controller?.abort(); update();
+    });
+    return () => { unsubscribe(); attempt.controller?.abort(); };
+  }, [active, attempt, tabId]);
 
-  const retry = () => { attempt.error = null; attempt.cancelled = false; retryRead(); };
-  // No new loading copy. The existing delayed loader never paints during a fast lookup.
-  const loader = attempt.error ? <div className="absolute inset-x-0 bottom-0"><InlineErrorNotice error={attempt.error}
-    actions={[{ label: t("Retry"), onClick: retry }]} /></div>
-    : !visible ? <DeferredLoader state="present" className="absolute inset-0 pointer-events-none" aria-label={t("Loading earlier messages")} /> : null;
+  const loader = !visible ? <DeferredLoader state="present" className="absolute inset-0 pointer-events-none"
+    aria-label={t("Loading earlier messages")} /> : null;
   return { memoryKey, ready: visible, holding: held != null, rows: held?.rows ?? rows,
     sessionKey: held?.sessionKey ?? sessionKey, epoch: held?.epoch ?? epoch, loader };
 }

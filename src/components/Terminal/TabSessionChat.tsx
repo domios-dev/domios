@@ -420,7 +420,7 @@ function TabSessionChatBody({
       && chatRowVisible(msg, { setupView, snapshotReady, hasHeldWindow, attachmentState, showRemoteState, preSnapshotSends })), transientChat),
     [enrichedMessages, ownerStopEchoes, setupView, snapshotReady, hasHeldWindow, attachmentState, showRemoteState, preSnapshotSends, transientChat],
   );
-  const scrollRestore = useChatScrollRestore({ tabId, sessionId: agentSessionId, epoch, sessionKey: displaySessionKey, ready: snapshotReady, active: isActive, rows: projectedEnrichedMessages, scrollRef: sharedScrollRef, prepareMessage });
+  const scrollRestore = useChatScrollRestore({ tabId, sessionId: agentSessionId, epoch, sessionKey: displaySessionKey, ready: snapshotReady, active: isActive, rows: projectedEnrichedMessages, prepareMessage });
   const renderedEnrichedMessages = scrollRestore.rows;
   const setupInLog = setupFlowsInLog(setupView, restoreLoadRefused, renderedEnrichedMessages.length > 0);
   const transcriptActivityAvailable = !showRemoteState && setupView.kind === "none" && !chatLoading && !runtimeFailed;
@@ -490,7 +490,6 @@ function TabSessionChatBody({
     if (source === "scroll" || source === "manual") detachScroll();
     return loadOlder(isAutoFillLoadSource(source, chatFollowTailRef.current)) !== false;
   }, [tabId]);
-
   const followSentMessage = useLatestCallback(() => {
     showLatest();
     rawFollowSentMessage();

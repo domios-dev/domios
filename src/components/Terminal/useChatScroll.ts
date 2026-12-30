@@ -284,6 +284,8 @@ export function useChatScroll({
     if (!active) return;
     const snapshot = visibleSnapshotRef.current;
     return () => {
+      // A replacement in the same persistence scope already owns its new intent.
+      if (snapshot.key === memoryKeyRef.current && snapshot !== visibleSnapshotRef.current) return;
       if (snapshot.state) setPersistedChatScrollState(snapshot.key, snapshot.state);
     };
   }, [active, sessionKey]);
