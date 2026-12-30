@@ -366,6 +366,21 @@ fn a_b_a_pages_fork_evidence_and_subagent_rows_keep_their_own_scope() {
     assert!(inherited
         .iter()
         .all(|row| row.id != send.send_id && !row.id.contains(&private_id)));
+    let inherited_input = inherited
+        .iter()
+        .find(|row| row.kind == "user" && row.id.contains(&send.send_id))
+        .unwrap();
+    assert!(fixture
+        .service
+        .chat_send_ledger
+        .confirm_rpc_send(
+            &fork,
+            inherited_input.source_session_id.as_deref().unwrap(),
+            "fork-binding",
+            &send.send_id,
+            Some(&inherited_input.id),
+        )
+        .is_none());
     let after = fixture
         .service
         .chat_send_ledger
@@ -397,4 +412,28 @@ fn a_b_a_pages_fork_evidence_and_subagent_rows_keep_their_own_scope() {
             .state,
         ChatSendState::Written
     );
+
+    let child_path = path(&fixture.service, root.path(), &cwd, &child);
+    append_visit(&child_path, &child, &send.send_id, None);
+    let (own_rows, _, _) =
+        tab_chat::provider_visit_window(&fixture.service, "claude", &cwd, &child, None).unwrap();
+    let own_input = own_rows
+        .iter()
+        .find(|row| row.kind == "user" && row.id.contains(&send.send_id))
+        .unwrap();
+    assert!(own_input.inherited_from_session_id.is_none());
+    let confirmed = fixture
+        .service
+        .chat_send_ledger
+        .confirm_rpc_send(
+            &fork,
+            &child,
+            "fork-binding",
+            &send.send_id,
+            Some(&own_input.id),
+        )
+        .expect("the same Written receipt must accept its actual child-session evidence");
+    assert_eq!(confirmed.state, ChatSendState::Sent);
+    let matched = confirmed.matched_row.unwrap();
+    assert_eq!(matched.source.source_session_id, child);
 }
