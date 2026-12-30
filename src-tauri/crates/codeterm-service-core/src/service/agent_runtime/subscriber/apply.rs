@@ -549,6 +549,18 @@ fn apply(
             thread_id,
             mut item,
         } if owned(&thread_id) => {
+            let observation = (!matches!(origin, PublishOrigin::HostRows)).then(|| {
+                codeterm_types::agent::chat_types::ChatMsg {
+                    id: item.id.clone(),
+                    kind: item.kind.clone(),
+                    tool_flow_id: item.tool_flow_id.clone(),
+                    tool_status: item.tool_status.clone(),
+                    tool_input: item.tool_input.as_ref().map(|input| serde_json::json!({
+                        "background_is_backgrounded": input.get("background_is_backgrounded")
+                    })),
+                    ..Default::default()
+                }
+            });
             if item.kind == "user" && item.runtime_source_item_id.is_some() {
                 for claim in &context.claimed_sends {
                     if claim.thread_id == thread_id
@@ -567,7 +579,6 @@ fn apply(
                 }
             }
             if !matches!(origin, PublishOrigin::HostRows) {
-                super::super::turn_requests::observe_item(svc, session, &context, &item);
                 if !matches!(session.state.lock().phase, RuntimePhase::Loading) {
                     super::compaction::observe_error_item(svc, session, epoch, &item);
                 }
@@ -627,6 +638,9 @@ fn apply(
                 let cursor = shown.as_ref().map(|item| cache.items_cursor_for(item));
                 (shown, cursor)
             };
+            if let Some(observation) = observation {
+                super::super::turn_requests::observe_item(svc, session, &context, &observation);
+            }
             let Some(item) = shown.filter(|_| public) else {
                 return;
             };
