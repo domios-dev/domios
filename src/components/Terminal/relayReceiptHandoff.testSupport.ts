@@ -27,7 +27,7 @@ export async function proveRelayReceiptHandoff(mount: Mount, sameId: boolean, st
         .filter(row => row.dataset.sourceMessageId === relay.native || row.dataset.sourceMessageId === relay.item);
       assert(wrappers.length === 1, `${relay.native}: one message before and after the host row/status handoff`);
       const disclosure = wrappers[0].querySelector<HTMLDetailsElement>("details[data-chat-disclosure]");
-      assert(disclosure && disclosure.open === relay.open, `${relay.native}: disclosure state survives the exact row handoff (${JSON.stringify({ stage, sameNode: !relay.node || wrappers[0] === relay.node, beforeKey: relay.paintKey, afterKey: wrappers[0].dataset.presentationKey, open: disclosure?.open, expected: relay.open })})`);
+      assert(disclosure && disclosure.open === relay.open, `${relay.native}: disclosure state survives the exact row handoff (${JSON.stringify({ stage, sameNode: !relay.node || wrappers[0] === relay.node, beforeKey: relay.paintKey, afterKey: wrappers[0].dataset.presentationKey, open: disclosure?.open, controlled: disclosure?.querySelector("summary")?.getAttribute("aria-expanded"), expected: relay.open })})`);
       if (relay.node) assert(wrappers[0] === relay.node, `${relay.native}: the painted message node never unmounts`);
     }
     assert(!host.textContent?.includes("<domios"), "a host-witnessed relay tail never paints raw wire text");
@@ -50,7 +50,9 @@ export async function proveRelayReceiptHandoff(mount: Mount, sameId: boolean, st
         relay.paintKey = relay.node.dataset.presentationKey;
         await act(async () => relay.node!.querySelector<HTMLElement>("details[data-chat-disclosure] > summary")!.click());
         relay.open = true; check();
+        assert(relay.node.querySelector("details[data-chat-disclosure] > summary")?.getAttribute("aria-expanded") === "true", "the real summary click committed the controlled open state");
         await openDeliveryActions(relay.node);
+        stage = "menu opened before Select"; check();
         const select = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(button => (button.getAttribute("aria-label") ?? button.textContent?.trim()) === "Select");
         assert(select, "the relay can be selected before its canonical row arrives");
         await act(async () => select.click());
