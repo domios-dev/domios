@@ -84,3 +84,18 @@ test("fresh local admissions remain below the kept picture through attach failur
   assert.deepEqual(projection.project({ ...pending, phase: "failed" }, [historical, ...restored, delivered, fast]).tail, [fast],
     "an admission and its status in the same commit still retain the new local bubble");
 });
+
+test("painted ownership follows the local receipt when the first status adopts a different native send ID", () => {
+  for (const phase of ["attached", "attaching", "failed"] as const) {
+    const projection = new HostDeliveryProjection();
+    const local: DeliverySend = { id: "local-I", correlationId: "local-I", content: "opaque", sentAtMs: 1, ownedLocally: true };
+    const current = { ...list([]), phase };
+    assert.deepEqual(projection.project(current, [local]).tail, [local]);
+    const delivered = { ...local, status: { ...receipt("native-D", "delivered").status!, correlationId: "local-I" } };
+    assert.deepEqual(projection.project(current, [delivered, receipt("old", "delivered")]).tail, [delivered]);
+    const handoff = projection.project(list([row("native-D")]), [delivered]);
+    assert.deepEqual(handoff.tail, []); assert.equal(handoff.rows[0].receipt, delivered);
+    assert.equal(deliverySendForRow([delivered], row("native-D")), delivered);
+    assert.equal(deliverySendForRow([delivered], row("local-I")), undefined, "canonical matching uses only the native ID after adoption");
+  }
+});

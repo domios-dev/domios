@@ -40,21 +40,22 @@ export class HostDeliveryProjection {
       if (receipt.ownedLocally && !receipt.restored) {
         local.add(receipt.id);
         if (!this.seenLocal.has(receipt.id)) {
-          admissions.add(id);
-          if (!attached) this.attachAdmissions.add(id);
+          admissions.add(receipt.id);
+          if (!attached) this.attachAdmissions.add(receipt.id);
         }
       }
     }
     this.seenLocal = local;
-    this.attachAdmissions = new Set([...this.attachAdmissions].filter(id => byId.has(id)));
+    const receiptIds = new Set(receipts.map(receipt => receipt.id));
+    this.attachAdmissions = new Set([...this.attachAdmissions].filter(id => receiptIds.has(id)));
     const represented = new Set(rows.map(row => row.id));
     const tail: DeliverySend[] = [];
     const retained = new Set<string>();
     for (const [id, receipt] of byId) {
       if (represented.has(id)) continue;
-      if (!attached && !this.tail.has(id) && !(receipt.ownedLocally && !receipt.restored)) continue;
-      if (receipt.status?.state !== "delivered" || this.tail.has(id) || admissions.has(id) || this.attachAdmissions.has(id)) {
-        tail.push(receipt); retained.add(id);
+      if (!attached && !this.tail.has(receipt.id) && !(receipt.ownedLocally && !receipt.restored)) continue;
+      if (receipt.status?.state !== "delivered" || this.tail.has(receipt.id) || admissions.has(receipt.id) || this.attachAdmissions.has(receipt.id)) {
+        tail.push(receipt); retained.add(receipt.id);
       }
     }
     this.tail = retained;

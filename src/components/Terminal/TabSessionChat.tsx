@@ -467,6 +467,7 @@ function TabSessionChatBody({
   useChatMessageReveal({
     tabId,
     epoch,
+    active: isActive,
     gestureOwned,
     ready: isActive && !chatChannelLoading,
     contentVersion: mountedContentVersion,

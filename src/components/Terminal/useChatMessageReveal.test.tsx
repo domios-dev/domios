@@ -86,7 +86,7 @@ it("keeps an asynchronous host jump in its original epoch and ignores its late a
   } finally { resolve(false); await act(async () => root.unmount()); host.remove(); clearChatReveal(); }
 });
 
-it.each(["placement", "gesture"] as const)("keeps one real-reader history request through streamed commits, then %s owns its result", async outcome => {
+it.each(["placement", "gesture", "inactive"] as const)("keeps one real-reader history request through streamed commits, then %s owns its result", async outcome => {
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   const tail = { id: "stream", seq: 100, type: "assistant" as const, content: "first piece" };
@@ -100,9 +100,9 @@ it.each(["placement", "gesture"] as const)("keeps one real-reader history reques
     async backfill() { return page; }, async newer() { return page; },
     async around(_id, _epoch, signal) { reads.push(signal); return { kind: "page", page: await response }; },
   });
-  function Harness({ gestureOwned = false }: { gestureOwned?: boolean }) {
+  function Harness({ gestureOwned = false, active = true }: { gestureOwned?: boolean; active?: boolean }) {
     const state = useSyncExternalStore(reader.subscribe, reader.snapshot, reader.snapshot);
-    useChatMessageReveal({ tabId: "tab", epoch: state.epoch, gestureOwned, ready: state.phase === "attached", contentVersion: state.rows,
+    useChatMessageReveal({ tabId: "tab", epoch: state.epoch, active, gestureOwned, ready: state.phase === "attached", contentVersion: state.rows,
       prepareMessage: async (id, epoch, signal) => epoch != null && await reader.locate({ epoch, id }, signal) === "found",
       revealMessage: (id, _alignment, observer) => {
         const found = state.index.has(id);
@@ -120,14 +120,19 @@ it.each(["placement", "gesture"] as const)("keeps one real-reader history reques
     });
     expect(reads).toHaveLength(1); expect(reads[0].aborted).toBe(false);
     expect(currentChatReveal()?.outcome).toBe("pending");
-    if (outcome === "gesture") {
-      await act(async () => root.render(<Harness gestureOwned />));
+    if (outcome !== "placement") {
+      await act(async () => root.render(<Harness gestureOwned={outcome === "gesture"} active={outcome !== "inactive"} />));
       expect(reads[0].aborted).toBe(true);
       expect(currentChatReveal()?.outcome).toBe("cancelled");
     }
     await act(async () => { resolve({ ...page, start: 40, rows: [{ ...tail, id: "older-target", seq: 50, content: "target" }, tail] }); await response; });
     expect(currentChatReveal()?.outcome).toBe(outcome === "placement" ? "revealed" : "cancelled");
     expect(host.querySelectorAll('[data-message-id="older-target"]')).toHaveLength(outcome === "placement" ? 1 : 0);
+    if (outcome === "inactive") {
+      await act(async () => root.render(<Harness />));
+      expect(currentChatReveal()?.outcome).toBe("cancelled");
+      expect(host.querySelectorAll('[data-message-id="older-target"]')).toHaveLength(0);
+    }
     await act(async () => changed({ epoch: page.epoch, revision: 5, upserts: [{ ...tail, content: "still streaming" }], removals: [], appends: [] }));
     expect(reads).toHaveLength(1);
     expect(host.textContent).toContain("still streaming");
