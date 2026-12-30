@@ -414,12 +414,14 @@ function TabSessionChatBody({
   });
   // A Stop the owner pressed shows once, as their note; the runtime's "Response was interrupted" echo of it hides.
   const ownerStopEchoes = useMemo(() => ownerStopEchoIds(enrichedMessages.map(({ msg }) => msg)), [enrichedMessages]);
-  const renderedEnrichedMessages = useMemo(
+  const projectedEnrichedMessages = useMemo(
     () => transientChatRows(enrichedMessages.filter(({ msg }) => !ownerStopEchoes.has(msg.id)
       && (setupView.kind !== "none" || !isSessionIntentOnlyMessage(msg))
       && chatRowVisible(msg, { setupView, snapshotReady, hasHeldWindow, attachmentState, showRemoteState, preSnapshotSends })), transientChat),
     [enrichedMessages, ownerStopEchoes, setupView, snapshotReady, hasHeldWindow, attachmentState, showRemoteState, preSnapshotSends, transientChat],
   );
+  const scrollRestore = useChatScrollRestore({ tabId, sessionId: agentSessionId, epoch, sessionKey: displaySessionKey, ready: snapshotReady, active: isActive, rows: projectedEnrichedMessages, scrollRef: sharedScrollRef, prepareMessage });
+  const renderedEnrichedMessages = scrollRestore.rows;
   const setupInLog = setupFlowsInLog(setupView, restoreLoadRefused, renderedEnrichedMessages.length > 0);
   const transcriptActivityAvailable = !showRemoteState && setupView.kind === "none" && !chatLoading && !runtimeFailed;
   const chatTranscriptActivity = useMemo(
@@ -435,10 +437,9 @@ function TabSessionChatBody({
   const prependVersion = useMemo(() => topRowVersion(enrichedMessages[0]?.item), [enrichedMessages[0]?.item]);
   const mountedSourceRevision = useMemo(() => [committedRows, deliverySends, hostAccountRows],
     [committedRows, deliverySends, hostAccountRows]);
-  const scrollRestore = useChatScrollRestore({ tabId, sessionId: agentSessionId, epoch, ready: snapshotReady, active: isActive, rows: allMessages, prepareMessage });
   const mountedWindow = useMountedChatWindow({ rows: renderedEnrichedMessages, scrollRef: sharedScrollRef,
     sourceRevision: mountedSourceRevision,
-    active: transcriptMounted && scrollRestore.ready, followTailRef: chatFollowTailRef, sessionKey: displaySessionKey, scrollMemoryKey: scrollRestore.memoryKey, prependVersion,
+    active: transcriptMounted && scrollRestore.ready, followTailRef: chatFollowTailRef, sessionKey: scrollRestore.sessionKey, scrollMemoryKey: scrollRestore.memoryKey, prependVersion,
     userScrollingRef: chatUserScrollingRef, mountedRangeKeysRef });
   const mountedContentVersion = useMemo(() => ({ enrichedMessages, start: mountedWindow.range.start,
     end: mountedWindow.range.end, revision: mountedWindow.revision }),
@@ -467,7 +468,7 @@ function TabSessionChatBody({
       showLatest();
       mountedWindow.jumpToTail();
     },
-    sessionKey: displaySessionKey, scrollMemoryKey: scrollRestore.memoryKey, active: isActive && scrollRestore.ready, loading: loading || !scrollRestore.ready,
+    sessionKey: scrollRestore.sessionKey, scrollMemoryKey: scrollRestore.memoryKey, active: isActive && scrollRestore.ready, loading: (loading && !scrollRestore.holding) || !scrollRestore.ready,
     messageCount: enrichedMessages.length,
     contentVersion: mountedContentVersion,
     prependVersion,
@@ -1097,7 +1098,7 @@ function TabSessionChatBody({
         <div ref={mountedWindow.rowsRef}>
         <ReportPresentationScope ownedCallIds={ownedReportCallIds}>
         <MountedChatRows
-          epoch={epoch}
+          epoch={scrollRestore.epoch}
           visible={transcriptMounted} queueTray={!closedChatReadOnly && !(isWatcherTab && watcherSpec) && sendFeedback.items.length > 0 ? queuePresentation.slot : undefined}
           rows={renderedEnrichedMessages}
           start={mountedWindow.range.start}

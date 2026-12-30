@@ -18,6 +18,9 @@ let root: Root, host: HTMLDivElement, scroll: UseChatScrollResult;
 let page: HostTranscriptPage;
 let requests: Array<{ epoch: unknown; target: unknown }>;
 let answer: ((value: unknown) => void) | undefined;
+let rejectAnswer: ((reason: unknown) => void) | undefined;
+let slowStart = false;
+let finishStart: (() => void) | undefined;
 let frames: Map<number, FrameRequestCallback>;
 let paints: Array<{ epoch: string | null; top: number; anchor: number | null }>;
 
@@ -43,21 +46,22 @@ function Harness() {
   const follow = useRef(true), ref = useRef<HTMLDivElement>(null);
   const session = useChatSession({ tabId: TAB, agentSessionId: SESSION, sessionBindingNonce: "binding", followTailRef: follow });
   const restore = useChatScrollRestore({ tabId: TAB, sessionId: SESSION, epoch: session.epoch, ready: session.snapshotReady,
-    active: true, rows: session.allMessages, prepareMessage: session.prepareMessage });
-  const mounted = useMountedChatWindow({ rows: session.enrichedMessages, sourceRevision: session.committedRows, scrollRef: ref,
-    active: restore.ready, sessionKey: session.displaySessionKey, scrollMemoryKey: restore.memoryKey, followTailRef: follow });
-  const version = useMemo(() => ({ rows: session.enrichedMessages, range: mounted.range, revision: mounted.revision }),
-    [session.enrichedMessages, mounted.range.start, mounted.range.end, mounted.revision]);
-  scroll = useChatScroll({ scrollRef: ref, contentRef: mounted.contentRef, sessionKey: session.displaySessionKey,
-    scrollMemoryKey: restore.memoryKey, active: restore.ready, loading: session.loading || !restore.ready,
-    messageCount: session.enrichedMessages.length, contentVersion: version, prependVersion: session.enrichedMessages[0]?.msg.id,
+    active: true, rows: session.enrichedMessages, sessionKey: session.displaySessionKey, scrollRef: ref, prepareMessage: session.prepareMessage });
+  const mounted = useMountedChatWindow({ rows: restore.rows, sourceRevision: session.committedRows, scrollRef: ref,
+    active: restore.ready, sessionKey: restore.sessionKey, scrollMemoryKey: restore.memoryKey, followTailRef: follow });
+  const version = useMemo(() => ({ rows: restore.rows, range: mounted.range, revision: mounted.revision }),
+    [restore.rows, mounted.range.start, mounted.range.end, mounted.revision]);
+  scroll = useChatScroll({ scrollRef: ref, contentRef: mounted.contentRef, sessionKey: restore.sessionKey,
+    scrollMemoryKey: restore.memoryKey, active: restore.ready, loading: (session.loading && !restore.holding) || !restore.ready,
+    messageCount: restore.rows.length, contentVersion: version, prependVersion: restore.rows[0]?.msg.id,
     followTailRef: follow, onViewportChange: mounted.syncViewport, readMountedAnchor: mounted.readContentAnchor,
     reconcileDetachedLayout: mounted.reconcileDetachedLayout, applyViewportIntent: mounted.applyViewportIntent,
     finishLayoutGesture: mounted.finishLayoutGesture, onModeChange: mode => session.setHistoryReading(mode === "detached") });
   useLayoutEffect(() => {
     if (!restore.ready || !session.snapshotReady) return;
-    paints.push({ epoch: session.epoch, top: ref.current!.scrollTop,
-      anchor: row("row-30") ? offset(row("row-30")!) - ref.current!.scrollTop : null });
+    const id = window.requestAnimationFrame(() => paints.push({ epoch: restore.epoch, top: ref.current!.scrollTop,
+      anchor: row("row-30") ? offset(row("row-30")!) - ref.current!.scrollTop : null }));
+    return () => window.cancelAnimationFrame(id);
   });
   return <>{restore.loader}<div data-testid="viewport" style={{ visibility: restore.ready ? undefined : "hidden" }}
     ref={el => {
@@ -67,13 +71,13 @@ function Harness() {
       const maximum = () => Math.max(0, extent(el) - HEIGHT);
       Object.defineProperties(el, {
         clientHeight: { configurable: true, get: () => HEIGHT },
-        scrollHeight: { configurable: true, get: () => extent(el) },
+        scrollHeight: { configurable: true, get: () => Math.max(HEIGHT, extent(el)) },
         scrollTop: { configurable: true, get: () => Math.min(top, maximum()), set: value => { top = Math.max(0, Math.min(value, maximum())); } },
       });
     }} onScroll={scroll.handleScroll}>
     <div ref={mounted.extentGuardRef}><div ref={mounted.contentRef}>
       <div ref={mounted.topSpacerRef} /><div ref={mounted.rowsRef}>
-      {session.enrichedMessages.slice(mounted.range.start, mounted.range.end).map(({ msg }, i) => <div key={msg.id} data-chat-window-row={msg.id} data-height="100">
+      {restore.rows.slice(mounted.range.start, mounted.range.end).map(({ msg }, i) => <div key={msg.id} data-chat-window-row={msg.id} data-height="100">
         <div data-message-id={msg.id} data-source-message-id={msg.id} data-source-message-ordinal={mounted.identities[mounted.range.start + i].ordinal}>{msg.content}</div>
       </div>)}
       </div><div ref={mounted.bottomSpacerRef} />
@@ -84,7 +88,10 @@ async function frame() {
   await act(async () => { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(callback => callback(0)); });
 }
 async function readMiddle() {
-  await act(async () => { scroll.detach(); viewport().scrollTop = 3017; viewport().dispatchEvent(new Event("scroll", { bubbles: true })); });
+  await act(async () => { scroll.detach(); });
+  await act(async () => { viewport().scrollTop = 3017; viewport().dispatchEvent(new Event("scroll", { bubbles: true })); });
+  await frame();
+  await act(async () => { viewport().scrollTop += offset(row("row-30")!) - viewport().scrollTop + 17; viewport().dispatchEvent(new Event("scroll", { bubbles: true })); });
   await frame();
   expect(row("row-30")).not.toBeNull();
   expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
@@ -93,14 +100,17 @@ async function readMiddle() {
 async function open() { await act(async () => root.render(<Harness />)); }
 
 beforeEach(() => {
-  page = makePage("before-restart"); requests = []; paints = []; answer = undefined; frames = new Map();
+  page = makePage("before-restart"); requests = []; paints = []; answer = undefined; rejectAnswer = undefined; slowStart = false; finishStart = undefined; frames = new Map();
   clearHostChatPictures(); clearPersistedChatScrollState(MEMORY); setEventStreamId("before-carrier");
   __setListenForTest(async () => () => {});
   __setInvokeForTest((async (command: string, args: Record<string, unknown> = {}) => {
-    if (command === "chat_start") return { transcript: { kind: "page", page }, subscription_id: args.subscriptionId };
+    if (command === "chat_start") {
+      if (slowStart) await new Promise<void>(resolve => { finishStart = resolve; });
+      return { transcript: { kind: "page", page }, subscription_id: args.subscriptionId };
+    }
     if (command === "chat_page") {
       requests.push({ epoch: args.epoch, target: args.target });
-      return new Promise(resolve => { answer = resolve; });
+      return new Promise((resolve, reject) => { answer = resolve; rejectAnswer = reject; });
     }
     return [];
   }) as never);
@@ -130,13 +140,21 @@ for (const mounted of [false, true]) {
       if (!mounted) await open();
       if (outcome !== "loaded") {
         expect(requests).toEqual([{ epoch: "after-restart", target: { kind: "around", id: "row-30" } }]);
-        expect(viewport().style.visibility).toBe("hidden");
-        expect(host.querySelector('[role="status"]')).not.toBeNull();
+        if (mounted) {
+          expect(viewport().style.visibility).not.toBe("hidden");
+          expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
+          expect(host.querySelector('.ct-deferred-loader')).toBeNull();
+        } else {
+          expect(viewport().style.visibility).toBe("hidden");
+          expect(host.querySelector('.ct-deferred-loader')).not.toBeNull();
+          expect(host.querySelector('.ct-deferred-loader')?.textContent).toBe("");
+        }
         expect(paints.filter(paint => paint.epoch === "after-restart")).toEqual([]);
         await act(async () => answer!(outcome === "gone"
           ? { transcript: { kind: "unavailable", reason: "not_found" } }
           : { transcript: { kind: "page", page: makePage("after-restart", 20, 50) } }));
       } else expect(requests).toEqual([]);
+      await frame();
       expect(viewport().style.visibility).not.toBe("hidden");
       const first = paints.find(paint => paint.epoch === "after-restart");
       expect(first).toBeDefined();
@@ -158,6 +176,51 @@ it("keeps a tail reader at the tail across restart without an Around read", asyn
   await open();
   page = makePage("after-restart", 60); paints = [];
   await act(async () => setEventStreamId("after-carrier"));
+  await frame();
   expect(paints.find(paint => paint.epoch === "after-restart")?.top).toBe(viewport().scrollHeight - HEIGHT);
   expect(requests).toEqual([]);
+});
+
+it("shows a detached kept picture immediately on return while the host is slow", async () => {
+  await open(); await readMiddle();
+  await act(async () => root.render(null));
+  slowStart = true;
+  await open();
+  expect(viewport().style.visibility).not.toBe("hidden");
+  expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
+  expect(host.querySelector(".ct-deferred-loader")).toBeNull();
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  await act(async () => finishStart!());
+  expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
+  expect(requests).toEqual([]);
+});
+it("keeps native scrolling in the held picture and ignores the cancelled Around reply", async () => {
+  await open(); await readMiddle();
+  page = makePage("after-restart", 60);
+  await act(async () => setEventStreamId("after-carrier"));
+  expect(requests).toHaveLength(1);
+  const kept = row("row-30");
+  await act(async () => {
+    viewport().dispatchEvent(new WheelEvent("wheel", { deltaY: 40, bubbles: true }));
+    viewport().scrollTop += 40;
+    viewport().dispatchEvent(new Event("scroll", { bubbles: true }));
+  });
+  await frame();
+  const ownedTop = viewport().scrollTop;
+  await act(async () => answer!({ transcript: { kind: "page", page: makePage("after-restart", 20, 50) } }));
+  await frame();
+  expect(row("row-30")).toBe(kept);
+  expect(viewport().scrollTop).toBe(ownedTop);
+  expect(viewport().style.visibility).not.toBe("hidden");
+  expect(requests).toHaveLength(1);
+});
+it("does not erase a detached bookmark when Around fails in transport", async () => {
+  await open(); await readMiddle();
+  const saved = getPersistedChatScrollState(MEMORY);
+  page = makePage("after-restart", 60);
+  await act(async () => setEventStreamId("after-carrier"));
+  await act(async () => rejectAnswer!(new Error("connection lost")));
+  expect(getPersistedChatScrollState(MEMORY)?.anchor).toEqual(saved?.anchor);
+  expect(getPersistedChatScrollState(MEMORY)?.mode).toBe("detached");
+  expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
 });
