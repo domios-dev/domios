@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { HostTranscriptRow } from "@codeterm/chat-core";
+import { HostDeliveryProjection } from "./hostDeliveryRows";
+import type { DeliverySend } from "./chatDeliveryModel";
+
+const row = (id: string, seq = 1): HostTranscriptRow => ({ id, seq, type: "user", content: "opaque" });
+const list = (rows: HostTranscriptRow[]) => ({ rows, phase: "attached" as const, epoch: "epoch" });
+const receipt = (id: string, state: "failed" | "submit_unconfirmed" | "written" | "delivered"): DeliverySend => ({
+  id, correlationId: id, content: "opaque", sentAtMs: 1,
+  status: { tab_id: "reader", send_id: id, correlationId: id, state, sequence: 1, retained_from: 1,
+    ledger_id: "ledger", error: state === "failed" ? "opaque" : null },
+});
+
+test("W1: a host row carries its exact receipt and actions in place before delivery, with no second tail bubble", () => {
+  for (const state of ["failed", "submit_unconfirmed", "written", "delivered"] as const) {
+    const projection = new HostDeliveryProjection(), send = receipt("own", state), own = row("own");
+    const result = projection.project(list([row("before", 0), own, row("after", 2)]), [send]);
+    assert.deepEqual(result.rows.map(value => value.row.id), ["before", "own", "after"]);
+    assert.equal(result.rows[1].row, own); assert.equal(result.rows[1].receipt, send);
+    assert.deepEqual(result.tail, []);
+  }
+});
+
+test("only absent undelivered receipts form the tail; identical text and clocks never match another ID", () => {
+  const projection = new HostDeliveryProjection();
+  const send = receipt("own", "failed");
+  const result = projection.project(list([row("somebody-else")]), [send, receipt("old-delivered", "delivered")]);
+  assert.equal(result.rows[0].receipt, undefined); assert.deepEqual(result.tail, [send]);
+});
+
+test("a previously painted input survives delivered-before-row, hands off once, and never resurrects on row removal or remount", () => {
+  const projection = new HostDeliveryProjection();
+  assert.equal(projection.project(list([]), [receipt("own", "written")]).tail.length, 1);
+  assert.equal(projection.project(list([]), [receipt("own", "delivered")]).tail.length, 1);
+  const handoff = projection.project(list([row("own")]), [receipt("own", "delivered")]);
+  assert.equal(handoff.rows.length, 1); assert.equal(handoff.tail.length, 0);
+  assert.equal(projection.project(list([]), [receipt("own", "delivered")]).tail.length, 0);
+  assert.equal(new HostDeliveryProjection().project(list([]), [receipt("own", "delivered")]).tail.length, 0);
+});
+
+test("dismissal removes a tail bubble and a host send ID, not content/correlation guesses, selects the row", () => {
+  const projection = new HostDeliveryProjection();
+  const send = receipt("local-admission", "written");
+  send.status = { ...send.status!, send_id: "host-owned" };
+  const represented = projection.project(list([row("host-owned")]), [send]);
+  assert.equal(represented.rows[0].receipt, send); assert.equal(represented.tail.length, 0);
+  projection.project(list([]), [send]);
+  assert.equal(projection.project(list([]), [{ ...send, dismissed: true }]).tail.length, 0);
+});
+
+test("before an attach page the view is exactly the kept picture or empty, never newly hydrated receipts", () => {
+  const projection = new HostDeliveryProjection();
+  const sends = Array.from({ length: 16 }, (_, index) => receipt(`relay-${index}`, "delivered"));
+  const loading = { rows: [], epoch: null, phase: "attaching" as const };
+  assert.deepEqual(projection.project(loading, sends), { rows: [], tail: [] });
+  const picture = projection.project(list([row("old")]), []);
+  assert.equal(projection.project(loading, [...sends, receipt("pending", "written")]), picture);
+  const finished = projection.project(list(sends.map((send, index) => row(send.id, index))), sends);
+  assert.deepEqual(finished.rows.map(entry => entry.row.id), ["relay-0", "relay-1", "relay-2", "relay-3", "relay-4", "relay-5",
+    "relay-6", "relay-7", "relay-8", "relay-9", "relay-10", "relay-11", "relay-12", "relay-13", "relay-14", "relay-15"]);
+  assert.deepEqual(finished.tail, []);
+});

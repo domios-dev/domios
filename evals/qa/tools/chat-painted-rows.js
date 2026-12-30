@@ -97,7 +97,8 @@
     window.addEventListener("pagehide", run.onPageHide);
     try { host(input); sample(run, performance.now()); }
     catch (error) { run.stopped = true; cleanup(run); throw error; }
-    active.raf = requestAnimationFrame(tick);
+    if (run.stopped) cleanup(run);
+    else run.raf = requestAnimationFrame(tick);
     return { recording: true };
   }
   function mark(phase) {
