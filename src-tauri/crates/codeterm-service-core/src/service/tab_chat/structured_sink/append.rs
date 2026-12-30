@@ -84,6 +84,7 @@ static STREAMS: LazyLock<Mutex<HashMap<Stream, RowAppendTracker>>> =
 
 /// Records `row` (already sequenced) as this stream's latest emission and returns the
 /// append that turns the previous emission into it, or `None` when it must go out in full.
+#[cfg(test)]
 pub(super) fn track(stream: Stream, row: &mut ChatMsg) -> Option<ChatRowAppend> {
     let mut streams = STREAMS.lock();
     if !streams.contains_key(&stream) {

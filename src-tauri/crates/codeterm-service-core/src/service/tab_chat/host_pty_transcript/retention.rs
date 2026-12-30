@@ -110,16 +110,17 @@ impl Source {
         mut rows: Vec<ChatMsg>,
         preserve: bool,
         paired: Option<&HashSet<String>>,
+        publish: bool,
     ) -> Result<(), String> {
         if rows.len() == 1 {
             let row = rows.pop().expect("one row remains");
-            let preserve = preserve && !paired.is_some_and(|ids| ids.contains(&row.id));
-            return self.upsert(row, preserve);
+            let paired = paired.is_some_and(|ids| ids.contains(&row.id));
+            return self.upsert_row(row, preserve && !paired, true, publish || paired);
         }
         if !self.file_backed {
             for row in rows {
-                let preserve = preserve && !paired.is_some_and(|ids| ids.contains(&row.id));
-                self.upsert(row, preserve)?;
+                let paired = paired.is_some_and(|ids| ids.contains(&row.id));
+                self.upsert_row(row, preserve && !paired, true, publish || paired)?;
             }
             return Ok(());
         }
@@ -135,8 +136,8 @@ impl Source {
         records.sort_by_key(|rows| rows[0].seq);
         for rows in records {
             for row in rows {
-                let preserve = preserve && !paired.is_some_and(|ids| ids.contains(&row.id));
-                self.upsert_row(row, preserve, false)?;
+                let paired = paired.is_some_and(|ids| ids.contains(&row.id));
+                self.upsert_row(row, preserve && !paired, false, publish || paired)?;
             }
             self.retain_records();
         }

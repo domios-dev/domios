@@ -361,29 +361,6 @@ pub(crate) fn stores_more_than(
     })
 }
 
-/// Whether a chat attach of this tab can page `session` from disk. A bounded live cache
-/// relies on it: rows the cache leaves out stay reachable only through those pages.
-pub(crate) fn readable(
-    svc: &ServiceContext,
-    tab_id: &str,
-    provider: &dyn AgentProvider,
-    cwd: &str,
-    session: &str,
-) -> bool {
-    let Some(tab) = svc.mux.read().get_tab(tab_id).cloned() else {
-        return false;
-    };
-    let store_env = store_environment(svc, &tab, provider.id());
-    codeterm_plugin::provider_account::with_context(None, || {
-        codeterm_plugin::provider_account::with_store_environment(store_env, || {
-            provider.runtime_stored_history_available(cwd, session)
-                && provider
-                    .session_file_path_checked(cwd, session)
-                    .is_ok_and(|path| path.is_some_and(|path| path.is_file()))
-        })
-    })
-}
-
 fn read_with_budgets(
     svc: &ServiceContext,
     tab_id: &str,
