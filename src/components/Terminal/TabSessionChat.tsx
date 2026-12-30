@@ -292,7 +292,7 @@ function TabSessionChatBody({
     attachmentState,
     snapshotReady,
     transcriptUnavailable,
-    allMessages, documentAttachmentNames, enrichedMessages, holdingSwitchWindow, displaySessionKey, hasHiddenOlder, evictedOlder,
+    allMessages, committedRows, documentAttachmentNames, enrichedMessages, holdingSwitchWindow, displaySessionKey, hasHiddenOlder, evictedOlder,
     olderMessageLabel, olderProgressLabel,
     newerMessageCount,
     hasNewerMessages,
@@ -445,7 +445,10 @@ function TabSessionChatBody({
     [agentActivity.kind, descriptor, effectiveChatBackend, renderedEnrichedMessages, tab?.backing, transcriptActivityAvailable],
   );
   const prependVersion = useMemo(() => topRowVersion(enrichedMessages[0]?.item), [enrichedMessages[0]?.item]);
+  const mountedSourceRevision = useMemo(() => [committedRows, deliverySends, hostAccountRows],
+    [committedRows, deliverySends, hostAccountRows]);
   const mountedWindow = useMountedChatWindow({ rows: renderedEnrichedMessages, scrollRef: sharedScrollRef,
+    sourceRevision: mountedSourceRevision,
     active: transcriptMounted, followTailRef: chatFollowTailRef, sessionKey: displaySessionKey, prependVersion,
     userScrollingRef: chatUserScrollingRef, mountedRangeKeysRef });
   const mountedContentVersion = useMemo(() => ({ enrichedMessages, start: mountedWindow.range.start,

@@ -333,6 +333,7 @@
   "src/lib/frontendUpdate/client.test.ts",
   "src/lib/frontendUpdate/observer.test.ts",
   "src/components/Terminal/chatMountedWindow.test.ts",
+  "src/components/Terminal/chatMountedLayoutChain.test.ts",
   "src/components/Terminal/chatAnchorModel.test.ts",
   "src/components/Terminal/useMountedChatWindow.test.tsx",
   "src/components/Terminal/useMountedChatWindow.drift.test.tsx",
