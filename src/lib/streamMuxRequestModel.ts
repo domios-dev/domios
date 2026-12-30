@@ -62,7 +62,7 @@ export function requestWhenMuxCapacityAvailable<T>(policy: MuxRequestPolicy, req
 
 export type MuxRequestInit = RequestInit & { [MUX_REQUEST_TIMEOUT]?: number | null; [MUX_CAPACITY_WAIT]?: () => void };
 
-const READ_POST = /^\/api\/(?:tabs\/[^/]+\/(?:preview\/(?:read|check)|chat-raw\/(?:start|history|backfill|page|resume))|essence-maps|automation\/blueprints\/solutions\/list)$/;
+const READ_POST = /^\/api\/(?:tabs\/[^/]+\/(?:preview\/(?:read|check)|chat-raw\/(?:start|backfill|page|resume))|essence-maps|automation\/blueprints\/solutions\/list)$/;
 const BULK_GET = /^\/api\/(?:essence-source|logs|sessions\/transcript|agent-runs\/[^/]+\/log|mem\/workers\/[^/]+\/log)$/;
 const FOREGROUND_READ_POST = /^\/api\/tabs\/[^/]+\/chat-raw\/start$/;
 const VISIBLE_READ_GET = /^\/api\/surfaces$/;

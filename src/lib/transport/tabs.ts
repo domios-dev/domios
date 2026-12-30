@@ -340,8 +340,7 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
             const readChatSuffix = suffix === "/chat-raw/start"
                 || suffix === "/chat-raw/resume"
                 || suffix === "/chat-raw/backfill"
-                || suffix === "/chat-raw/page"
-                || suffix === "/chat-raw/history";
+                || suffix === "/chat-raw/page";
             const signal = a.signal as AbortSignal | undefined;
             const relayOpts = readChatSuffix
                 ? { timeoutMs: REST_READ_TIMEOUT_MS, ...(signal ? { signal } : {}) }

@@ -18,10 +18,10 @@ fn matches_chat_raw_and_transcript_paths() {
     assert!(is_chat_messages_path(
         "/api/tabs/abc/chat-raw/backfill?limit=50"
     ));
-    assert!(is_chat_messages_path("/api/tabs/abc/chat-raw/history"));
     assert!(is_chat_messages_path("/api/tabs/abc/chat-raw/resume"));
     assert!(is_chat_messages_path("/api/tabs/abc/chat-raw/page"));
     assert!(is_chat_messages_path("/api/sessions/transcript?id=1"));
+    assert!(!is_chat_messages_path("/api/tabs/abc/chat-raw/history"));
     assert!(!is_chat_messages_path("/api/tabs/abc/chat-raw/stop"));
     assert!(!is_chat_messages_path("/api/tabs/abc/send"));
 }

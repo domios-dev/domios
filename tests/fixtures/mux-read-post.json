@@ -3,7 +3,6 @@
   { "path": "/api/tabs/own/preview/read", "cancellable": true },
   { "path": "/api/tabs/own/preview/check", "cancellable": true },
   { "path": "/api/tabs/own/chat-raw/start", "cancellable": true },
-  { "path": "/api/tabs/own/chat-raw/history", "cancellable": true },
   { "path": "/api/tabs/own/chat-raw/backfill", "cancellable": true },
   { "path": "/api/tabs/own/chat-raw/page", "cancellable": true },
   { "path": "/api/tabs/own/chat-raw/resume", "cancellable": true },
