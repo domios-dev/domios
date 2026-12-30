@@ -8,11 +8,11 @@ describe("mounted layout termination", () => {
     start, end, top: start * 100, bottom: (20 - end) * 100, total: 2000,
   });
 
-  it("retains the union through an A-B-A candidate sequence", () => {
+  it("starts retaining the union on the return in an A-B-A candidate sequence", () => {
     const chain = new MountedLayoutChain();
     const rows = geometry();
     chain.grow(range(5, 10), rows);
-    expect(chain.grow(range(3, 8), rows)).toMatchObject({ start: 3, end: 10 });
+    expect(chain.grow(range(3, 8), rows)).toMatchObject({ start: 3, end: 8 });
     expect(chain.grow(range(5, 10), rows)).toMatchObject({ start: 3, end: 10 });
     rows.update(0, 200);
     expect(chain.grow(range(6, 9), rows)).toMatchObject({ start: 3, end: 10, top: 400, total: 2100 });
@@ -20,14 +20,26 @@ describe("mounted layout termination", () => {
     expect(chain.grow(range(6, 9), rows)).toMatchObject({ start: 6, end: 9 });
   });
 
-  it("admits first measurement and one correction, then waits for a new frame", () => {
+  it("bounds height corrections after a measured height returns", () => {
     const chain = new MountedLayoutChain();
     expect(chain.acceptHeight("opaque-row", 200)).toBe(true);
     expect(chain.acceptHeight("opaque-row", 200)).toBe(true);
     expect(chain.acceptHeight("opaque-row", 100)).toBe(true);
-    expect(chain.acceptHeight("opaque-row", 200)).toBe(false);
+    expect(chain.acceptHeight("opaque-row", 200)).toBe(true);
+    expect(chain.acceptHeight("opaque-row", 100)).toBe(false);
     chain.reset();
     expect(chain.acceptHeight("opaque-row", 200)).toBe(true);
+  });
+
+  it("leaves a converging first mount unchanged before any return", () => {
+    const chain = new MountedLayoutChain();
+    const rows = geometry();
+    for (const [start, end] of [[3, 12], [5, 11], [7, 10]]) {
+      expect(chain.grow(range(start, end), rows)).toEqual(range(start, end));
+      expect(chain.grow(range(start, end), rows)).toEqual(range(start, end));
+    }
+    for (const height of [200, 150, 100, 90]) expect(chain.acceptHeight("opaque-row", height)).toBe(true);
+    expect(chain.deferred).toBe(false);
   });
 
   it("stops publications below React's depth limit and retains the committed picture", () => {

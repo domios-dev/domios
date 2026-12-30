@@ -12,10 +12,12 @@ export interface MountedChatWindow {
   total: number;
 }
 
-/** A repair burst cannot evict rows or repeatedly relearn the same row before yielding. */
 export class MountedLayoutChain {
   private range: { start: number; end: number } | null = null;
-  private readonly measured = new Map<string, { height: number; corrected: boolean }>();
+  private readonly ranges = new Set<string>();
+  private lastRange: string | null = null;
+  private guarding = false;
+  private readonly measured = new Map<string, { height: number; seen: number[]; corrected: boolean }>();
   private writes = 0;
   private frozen: MountedChatWindow | null = null;
   stopped = false;
@@ -23,6 +25,9 @@ export class MountedLayoutChain {
 
   reset(): void {
     this.range = null;
+    this.ranges.clear();
+    this.lastRange = null;
+    this.guarding = false;
     this.measured.clear();
     this.writes = 0;
     this.frozen = null;
@@ -35,8 +40,15 @@ export class MountedLayoutChain {
     if (gestureOwned) return next;
     const start = Math.min(next.start, this.range?.start ?? next.start);
     const end = Math.min(geometry.count, Math.max(next.end, this.range?.end ?? next.end));
-    if (start !== next.start || end !== next.end) this.deferred = true;
     this.range = { start, end };
+    const key = `${next.start}:${next.end}`;
+    if (key !== this.lastRange) {
+      if (this.ranges.has(key)) this.guarding = true;
+      this.ranges.add(key);
+      this.lastRange = key;
+    }
+    if (!this.guarding) return next;
+    if (start !== next.start || end !== next.end) this.deferred = true;
     const total = geometry.offset(geometry.count);
     return { start, end, top: geometry.offset(start), bottom: total - geometry.offset(end), total };
   }
@@ -51,12 +63,13 @@ export class MountedLayoutChain {
     if (gestureOwned) return true;
     const previous = this.measured.get(id);
     if (!previous) {
-      this.measured.set(id, { height, corrected: false });
+      this.measured.set(id, { height, seen: [height], corrected: false });
       return true;
     }
     if (Math.abs(previous.height - height) <= 0.01) return true;
-    if (previous.corrected) { this.deferred = true; return false; }
-    this.measured.set(id, { height, corrected: true });
+    if (previous.seen.some(value => Math.abs(value - height) <= 0.01)) this.guarding = true;
+    if (this.guarding && previous.corrected) { this.deferred = true; return false; }
+    this.measured.set(id, { height, seen: [...previous.seen, height], corrected: this.guarding });
     return true;
   }
 
