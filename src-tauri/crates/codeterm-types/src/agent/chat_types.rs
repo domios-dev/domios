@@ -602,6 +602,9 @@ impl ChatMsg {
 pub struct SystemSend {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     #[ts(optional)]
+    pub runtime_source_item_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[ts(optional)]
     pub placement: Option<InputPlacement>,
     pub content: String,
     pub sent_at_ms: u64,
@@ -614,6 +617,7 @@ pub struct SystemSend {
 impl SystemSend {
     pub fn new(content: &str, sent_at_ms: u64) -> Self {
         Self {
+            runtime_source_item_id: None,
             placement: None,
             content: content.to_string(),
             sent_at_ms,

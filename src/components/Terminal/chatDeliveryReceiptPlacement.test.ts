@@ -27,12 +27,13 @@ const state = (messages: NormalizedChatMessage[]) => reduceTranscript(createTran
 }).state;
 const expected = ["relay-1", "tool-1", "joined", "answer-1", "relay-2", "tool-2", "answer-2", "relay-3", "tool-3", "answer-3"];
 
-test("receipt-only relays use host placement before untimed stored replies and keep it through durable restoration", () => {
+test("delivered receipts do not create rows beside stored replies, before or after durable restoration", () => {
   const sends = [receipt(1), receipt(1, true), receipt(2), receipt(3)];
   for (const restored of [sends, sends.map(send => decodeChatSend(encodeChatSend("receipt-tab", send))!)]) {
     const projection = projectTranscript(state(rows), deliveryProjectionSends(restored));
-    assert.deepEqual(projection.rows.map(row => row.id), expected);
-    assert.equal(new Set(projection.rows.map(row => row.id)).size, expected.length);
+    assert.deepEqual(projection.rows.map(row => row.id), rows.map(row => row.id));
+    const real = expected.map(id => rows.find(row => row.id === id) ?? { id, type: "user" as const, content: id });
+    assert.deepEqual(projectTranscript(state(real), deliveryProjectionSends(restored)).rows.map(row => row.id), expected);
   }
 });
 
@@ -65,7 +66,7 @@ test("held receipts ignore stale placement and wait after the loaded transcript"
 test("a remembered joined receipt finds its predecessor inside a folded tool row", () => {
   const sends = deliveryProjectionSends([receipt(1, true)]);
   const memory = createDeliveryProjectionMemory("receipt-tab");
-  const seed = projectTranscript(state([]), sends);
+  const seed = projectTranscript(state([{ id: "joined", type: "user", content: "joined" }]), sends);
   stableDeliveryEntries(conversationEntries(seed.rows), sends, seed.echoes, memory);
   const member: ToolEvent = { id: "tool-1", phase: "call", status: "success", kind: "command", summary: "tool",
     message: { ...rows[0], sourceSessionId: authority.sourceSessionId } };
@@ -73,18 +74,19 @@ test("a remembered joined receipt finds its predecessor inside a folded tool row
   const entries = conversationEntries(projectTranscript(state(rows.slice(1))).rows);
   const result = stableDeliveryEntries([{ msg: wrapper, origin: undefined,
     item: { kind: "tool", event: { ...member, id: "folded", message: wrapper, commandBatch: [member] } } }, ...entries], sends, new Map(), memory);
-  assert.deepEqual(result.map(entry => entry.msg.id), ["folded", "joined", ...rows.slice(1).map(row => row.id)]);
+  assert.deepEqual(result.map(entry => entry.msg.id), ["folded", ...rows.slice(1).map(row => row.id)]);
+  assert.equal(pendingSendPosition([wrapper], sends[0], [[member.message]]), 1);
 });
 
-test("remembered receipt bubbles keep placement through missing projection rows and their eventual real rows", () => {
+test("remembered delivered bubbles disappear with unloaded rows and return only with their real rows", () => {
   const sends = deliveryProjectionSends([receipt(1), receipt(1, true), receipt(2), receipt(3)]);
   const memory = createDeliveryProjectionMemory("receipt-tab");
-  const seed = projectTranscript(state([]), sends);
+  const real = expected.map(id => rows.find(row => row.id === id) ?? { id, type: "user" as const, content: id });
+  const seed = projectTranscript(state(real), sends);
   stableDeliveryEntries(conversationEntries(seed.rows), sends, seed.echoes, memory);
   const sourceRows = projectTranscript(state(rows)).rows;
   const remembered = stableDeliveryEntries(conversationEntries(sourceRows), sends, new Map(), memory);
-  assert.deepEqual(remembered.map(entry => entry.msg.id), expected);
-  const real = remembered.map(entry => ({ ...entry.msg, sourceMessageId: entry.msg.id }));
+  assert.deepEqual(remembered.map(entry => entry.msg.id), rows.map(row => row.id));
   const landed = projectTranscript(state(real), sends);
   const entries = stableDeliveryEntries(conversationEntries(landed.rows), sends, landed.echoes, memory);
   assert.deepEqual(entries.map(entry => entry.msg.id), expected);

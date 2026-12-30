@@ -451,11 +451,14 @@ function unplacedLiveRows(
   const cursor = transcriptBackfillCursor(state);
   const unloaded = cursor != null ? cursor > 0 || state.segments.some((segment) => segment.shed) : state.evictedOlder > 0;
   const live = state.segments.filter(isLiveSegment);
-  if (!unloaded || live.length === 0) return unplaced;
+  if (live.length === 0) return unplaced;
   const loaded = segmentRowIds(state.segments);
   const storedSegments = orderedSegments(state.segments.filter((segment) => !isLiveSegment(segment)));
   const stored = segmentRowIds(storedSegments);
   const flowPlacement = inputFlowPlacement(storedSegments.flatMap(segment => segment.rows), stored, new Map());
+  const responseFlows = new Set(state.segments.flatMap(segment => segment.rows)
+    .filter(row => row.type !== "user" && row.toolFlowId != null)
+    .map(row => JSON.stringify([row.sourceSessionId, row.inheritedFromSessionId, row.toolFlowId])));
   const storedOrdinal = new Map<string, number>();
   let lastStoredUserOrd = -1;
   let ord = 0;
@@ -476,6 +479,12 @@ function unplacedLiveRows(
       const twin = storedTwinId(row);
       if (stored.has(row.id) || (twin != null && stored.has(twin))) continue;
       if (flowPlacement(row) !== undefined) continue;
+      if (storedSegments.length > 0 && twin != null && row.inputMidTurn != null
+        && !responseFlows.has(JSON.stringify([row.sourceSessionId, row.inheritedFromSessionId, row.toolFlowId]))) {
+        unplaced.add(row.id);
+        continue;
+      }
+      if (!unloaded) continue;
       const place = segment.places?.get(row.id);
       if (place && !loaded.has(place.order[place.held])) {
         unplaced.add(row.id);

@@ -220,6 +220,10 @@ export function stableDeliveryEntries(
     const send = byId.get(id);
     if (!send || send.dismissed || outside.has(id)) { memory.pending.delete(id); continue; }
     if (present.has(id)) continue;
+    if (send.status?.system_send && deliveryState(send) === "delivered") {
+      memory.pending.delete(id);
+      continue;
+    }
     if (echoes.has(id) && entries.some(entry => sendMatchesRow(send, entry.msg, reconciled))) {
       memory.pending.delete(id);
       continue;

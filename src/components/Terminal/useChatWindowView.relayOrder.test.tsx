@@ -50,6 +50,8 @@ it.each(["all", "current", "none", "orphan-loaded", "orphan-unloaded"])("does no
             runtime_source_item_id: `disk-${n}`,
             placement: { sourceSessionId: authority.sourceSessionId, toolFlowId: `flow-${n}`, inputMidTurn: false } } } });
     }
+    if (live.startsWith("orphan")) disk.push({ id: "running", type: "tool_call", content: "tool",
+      toolName: "exec", toolStatus: "running", toolStartedAtMs: Date.parse("2026-12-30T13:34:00Z") });
     reconcileTranscriptWindow(key, { kind: "snapshot", authority, range: null, placement: "oldest", rows: [
       { id: "provider-session:visit:first:return-A:old", sourceSessionId: "return-A", type: "user", content: "first visit" },
       { id: "provider-session:B:old", sourceSessionId: "B", type: "assistant", content: "other visit" },
@@ -59,15 +61,17 @@ it.each(["all", "current", "none", "orphan-loaded", "orphan-unloaded"])("does no
     const rows: NormalizedChatMessage[] = [];
     for (let n = 1; n <= 3; n++) if (live === "all" || live.startsWith("orphan") || (live === "current" && n === 3)) {
       rows.push({ id: `starter-${n}`, type: "user", content: wire(`relay ${n}`), segments: segments(`relay ${n}`),
+        timestamp: new Date(Date.parse(`2026-12-30T13:3${n}:00Z`)).toISOString(),
         runtimeSourceItemId: `disk-${n}`, toolFlowId: `flow-${n}`, inputMidTurn: false });
     }
-    rows.push({ id: "running", type: "tool_call", content: "tool", toolName: "exec", toolStatus: "running", toolFlowId: "flow-3" });
+    if (!live.startsWith("orphan")) rows.push({ id: "running", type: "tool_call", content: "tool", toolName: "exec", toolStatus: "running", toolFlowId: "flow-3" });
     commitTranscriptReplay(key, [{ authority, range: null, messages: rows }]);
     await act(async () => root.render(<Harness />));
     const shown = view!.enrichedMessages.filter(entry => entry.msg.type === "user");
     const currentUsers = shown.filter(entry => !entry.msg.id.startsWith("provider-session:"));
     expect(currentUsers).toHaveLength(live === "orphan-unloaded" ? 0 : 3);
     const ids = view!.enrichedMessages.map(entry => entry.msg.sourceMessageId ?? entry.msg.id);
+    expect(new Set(view!.enrichedMessages.map(entry => entry.msg.id)).size).toBe(view!.enrichedMessages.length);
     for (let n = 1; n <= currentUsers.length; n++) {
       const position = view!.enrichedMessages.findIndex(entry => entry === currentUsers[n - 1]);
       expect(position).toBeLessThan(ids.indexOf(`answer-${n}`));

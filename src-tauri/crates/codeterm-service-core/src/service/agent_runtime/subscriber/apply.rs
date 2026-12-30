@@ -549,6 +549,23 @@ fn apply(
             thread_id,
             mut item,
         } if owned(&thread_id) => {
+            if item.kind == "user" && item.runtime_source_item_id.is_some() {
+                for claim in &context.claimed_sends {
+                    if claim.thread_id == thread_id
+                        && super::super::events::RuntimeMaps::written_input_id(
+                            &thread_id,
+                            &claim.send_id,
+                        ) == item.id
+                    {
+                        svc.chat_send_ledger.attach_input_placement(
+                            &context.tab_id,
+                            &thread_id,
+                            &claim.send_id,
+                            &item,
+                        );
+                    }
+                }
+            }
             if !matches!(origin, PublishOrigin::HostRows) {
                 super::super::turn_requests::observe_item(svc, session, &context, &item);
                 if !matches!(session.state.lock().phase, RuntimePhase::Loading) {
@@ -655,6 +672,21 @@ fn apply(
             let row = item_id.or_else(|| {
                 super::super::turn_requests::joined::written_row(session, &thread_id, &send_id)
             });
+            let written = session
+                .cache
+                .lock()
+                .get(&super::super::events::RuntimeMaps::written_input_id(
+                    &thread_id, &send_id,
+                ))
+                .cloned();
+            if let Some(written) = written {
+                svc.chat_send_ledger.attach_input_placement(
+                    &context.tab_id,
+                    &thread_id,
+                    &send_id,
+                    &written,
+                );
+            }
             if let Some(status) = svc.chat_send_ledger.confirm_rpc_send(
                 &context.tab_id,
                 &thread_id,
