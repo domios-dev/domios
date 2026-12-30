@@ -667,6 +667,84 @@ fn host_read_replays_mutations_and_pages_without_waking_runtime() {
 }
 
 #[test]
+fn host_before_serves_the_partial_resident_boundary_when_the_log_cannot_read_it() {
+    let provider = format!("pages-resident-boundary-{}", uuid::Uuid::new_v4());
+    let (mut mux, tab_id) = MultiplexerState::new();
+    {
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.agent_type = Some(provider);
+        tab.agent_session_id = Some("own-thread".into());
+        tab.session_binding_nonce = Some("own-nonce".into());
+        tab.reported_session_binding_nonce = Some("own-nonce".into());
+    }
+    let fixture = ServiceFixture::new(mux);
+    let tab = fixture.service.mux.read().get_tab(&tab_id).unwrap().clone();
+    let _live = test_support::loaded_runtime(&tab, None);
+    let session = engine::for_tab(&tab_id).unwrap();
+    {
+        let mut cache = session.cache.lock();
+        cache.bound_rereadable();
+        for n in 1..=2000usize {
+            cache.reconcile_live(msg(&format!("text:{n}"), "body"), n as u64);
+        }
+    }
+    let HostTranscriptRead::Page { page: tail } =
+        host_read(&fixture.service, &tab_id, None).unwrap()
+    else {
+        panic!("expected resident tail")
+    };
+    assert_eq!(tail.rows.len(), 80);
+    assert_eq!(tail.rows[0].id, "text:1921");
+    let HostTranscriptPageResult::Page { page: older } = host_page_at(
+        &fixture.service,
+        &tab_id,
+        &tail.epoch,
+        &HostTranscriptTarget::Before {
+            id: tail.rows[0].id.clone(),
+        },
+    )
+    .unwrap() else {
+        panic!("expected first resident older page")
+    };
+    assert_eq!(older.rows.len(), 200);
+    assert_eq!(older.rows[0].id, "text:1721");
+    assert!(
+        transcript::session_page_at_id(
+            &session,
+            &HostTranscriptTarget::Before {
+                id: "text:1721".into()
+            }
+        )
+        .map_or(true, |page| page.is_none()),
+        "the fixture cannot obtain this interval from a log"
+    );
+    let HostTranscriptPageResult::Page { page: boundary } = host_page_at(
+        &fixture.service,
+        &tab_id,
+        &tail.epoch,
+        &HostTranscriptTarget::Before {
+            id: older.rows[0].id.clone(),
+        },
+    )
+    .unwrap() else {
+        panic!("a lost archive cannot veto resident rows at index zero")
+    };
+    assert_eq!(boundary.epoch, tail.epoch);
+    assert_eq!(boundary.revision, tail.revision);
+    assert_eq!(
+        boundary
+            .rows
+            .iter()
+            .map(|row| row.id.clone())
+            .collect::<Vec<_>>(),
+        (1601..=1720)
+            .map(|n| format!("text:{n}"))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(session.cache.lock().rows().next().unwrap().id, "text:1601");
+}
+
+#[test]
 fn transcript_start_page_expands_past_initial_row_limit_when_tail_folds_into_command_runs() {
     let cwd = tempfile::tempdir().unwrap();
     let provider = format!("pages-folded-{}", uuid::Uuid::new_v4());
