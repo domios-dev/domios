@@ -1,6 +1,89 @@
 use crate::agent::{chat_types::SessionDelta, provider::AgentProvider};
 use std::path::Path;
 
+pub struct PtyPage {
+    pub messages: Vec<crate::agent::chat_types::RichMessage>,
+    pub start: u64,
+    pub end: u64,
+}
+
+pub fn pty_page(provider: &dyn AgentProvider, path: &Path, before: u64) -> Result<PtyPage, String> {
+    if before == 0 {
+        return Ok(PtyPage {
+            messages: Vec::new(),
+            start: 0,
+            end: 0,
+        });
+    }
+    const CAP: u64 = 8 * 1024 * 1024;
+    let mut budget = super::resume::RESUME_PAGE_BYTES;
+    let mut desired = None;
+    let mut previous = None;
+    loop {
+        let page = codeterm_plugin::jsonl_window::compact::page_before_excluding_encoded(
+            path, before, budget, CAP,
+        )
+        .map_err(|error| error.to_string())?;
+        let desired = *desired.get_or_insert(page.start);
+        let mut delta = if let Some(source) = provider.record_source("sessionTranscript") {
+            let (bytes, start) =
+                codeterm_plugin::jsonl_window::read_range(path, page.start, page.end)
+                    .map_err(|error| error.to_string())?;
+            let mut window = codeterm_plugin::jsonl_window::records::parse_records_with_limit(
+                &bytes, start, source, None, CAP,
+            );
+            window.meta.source_key = Some(path.to_string_lossy().into_owned());
+            if let Some(error) = &window.projection_error {
+                return Err(error.clone());
+            }
+            provider.parse_session_records(&window)?
+        } else {
+            try_delta(
+                provider,
+                path,
+                page.start,
+                page.end.saturating_sub(page.start),
+            )?
+            .ok_or("Provider transcript page is unavailable")?
+        };
+        for message in &mut delta.messages {
+            super::enrich_interactive(message, provider);
+        }
+        if delta.new_offset != page.end {
+            return Err("Provider transcript page did not end at its complete-record cut".into());
+        }
+        let start = delta
+            .messages
+            .iter()
+            .filter_map(|message| {
+                let start = message.record_start.filter(|start| *start <= desired)?;
+                let rows = super::rich_to_chat_msgs_at(message, super::RowOrigin::at(start, 0));
+                super::host_page_edge::turn_start(&rows, rows.len().saturating_sub(1))
+                    .map(|_| start)
+            })
+            .max();
+        if let Some(start) = start {
+            delta
+                .messages
+                .retain(|message| message.record_start.is_some_and(|offset| offset >= start));
+            return Ok(PtyPage {
+                messages: delta.messages,
+                start,
+                end: page.end,
+            });
+        }
+        if page.start == 0 || budget == CAP || previous == Some(page.start) {
+            return Ok(PtyPage {
+                messages: delta.messages,
+                start: page.start,
+                end: page.end,
+            });
+        }
+        previous = Some(page.start);
+        budget = budget.saturating_mul(2).min(CAP);
+    }
+}
+
 pub fn delta(
     provider: &dyn AgentProvider,
     path: &Path,

@@ -48,7 +48,11 @@ pub fn cut(svc: &ServiceContext, tab: &str) -> ReadCut {
 
 fn validate_cut(source: Option<&Source>, cut: &ReadCut, identity: &str) -> Result<(), String> {
     match (source, cut.epoch.as_deref()) {
-        (Some(source), Some(epoch)) if source.epoch == epoch => Ok(()),
+        (Some(source), Some(epoch))
+            if source.epoch == epoch && source.rows.keys().next().copied() == cut.first =>
+        {
+            Ok(())
+        }
         (Some(source), None) if source.identity == identity => Ok(()),
         (None, None) => Ok(()),
         _ => Err("Transcript source changed during its read; attach again".into()),
@@ -279,6 +283,14 @@ impl Source {
                     .positions
                     .get(&row.id)
                     .and_then(|seq| self.rows.get(seq))
+                    .or_else(|| {
+                        self.rows.get(&row.seq).filter(|current| {
+                            current.kind == "user"
+                                && current.runtime_source_item_id.as_deref()
+                                    == Some(row.id.as_str())
+                                && current.source_record == row.source_record
+                        })
+                    })
                 {
                     *row = current.clone();
                 }
