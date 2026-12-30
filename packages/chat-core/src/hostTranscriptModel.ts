@@ -221,11 +221,17 @@ function receiveHistoryPage(state: HostListState, token: HostBackfillToken, page
   const rows = entries.map(value => value.row);
   if (!coherentRows(rows)) return resync(state);
   const incomingLatest = page.rows.reduce((latest, row) => Math.max(latest, row.seq), -Infinity);
-  const latestSeq = incomingLatest === -Infinity ? state.latestSeq : Math.max(state.latestSeq ?? -Infinity, incomingLatest);
-  const latestRevision = incomingLatest >= (state.latestSeq ?? -Infinity) && incomingLatest !== -Infinity
+  let latestSeq = incomingLatest === -Infinity ? state.latestSeq : Math.max(state.latestSeq ?? -Infinity, incomingLatest);
+  let latestRevision = incomingLatest >= (state.latestSeq ?? -Infinity) && incomingLatest !== -Infinity
     ? Math.max(state.latestRevision, page.revision) : state.latestRevision;
-  const atTail = page.rows.length === 0 ? page.revision >= Math.max(state.revision, state.latestRevision)
+  const knownRevision = Math.max(state.revision, state.latestRevision,
+    state.versions.reduce((revision, value) => Math.max(revision, value), 0),
+    state.pageCuts.reduce((revision, cut) => Math.max(revision, cut.revision), 0));
+  const emptyTail = token.direction === "newer" && page.rows.length === 0 && rows.length > 0
+    && rows[rows.length - 1].id === token.afterId && page.revision >= knownRevision;
+  const atTail = page.rows.length === 0 ? emptyTail
     : page.revision <= state.revision && state.latestSeq != null && incomingLatest <= state.latestSeq && (rows[rows.length - 1]?.seq ?? -Infinity) >= state.latestSeq;
+  if (emptyTail) { latestSeq = rows[rows.length - 1].seq; latestRevision = page.revision; }
   const replacesLowerCursor = token.direction === "older" && state.beforeId != null;
   return retainHostList({ ...released, rows, versions: entries.map(value => value.version), index: new Map(rows.map((row, index) => [row.id, index])),
     pageCuts: rememberHostPageCut(state.pageCuts, cut, state.revision), latestSeq, latestRevision,

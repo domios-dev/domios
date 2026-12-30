@@ -422,6 +422,17 @@ test("an older empty forward answer cannot hide newer rows observed while that r
   const ahead = receiveHostNewer(bounded.state, bounded.token, page([row("later", 400)], 4));
   assert.equal(ahead.afterId, "later", "a bounded adjacent page with a newly known maximum does not prove it is the tail");
   assert.equal(ahead.latestRevision, 4);
+  const beforeWithdrawal = focusHostList(attached([row("A", 0), row("B", 1), row("C", 2)]), "A", "B", false);
+  const withdrawn = receiveHostChange(beforeWithdrawal, { ...change(2), removals: ["C"] });
+  const continued = receiveHostChange(withdrawn, change(3, [row("B", 1, "continued")]));
+  assert.equal(continued.afterId, "B");
+  const tailProof = beginHostNewer(continued);
+  assert.ok(tailProof.token);
+  const proved = receiveHostNewer(tailProof.state, tailProof.token, page([], 3));
+  assert.equal(proved.afterId, null); assert.equal(proved.latestSeq, 1);
+  const nextPiece = receiveHostChange(proved, change(4, [row("B", 1, "next piece")]));
+  assert.equal(nextPiece.afterId, null, "a withdrawn maximum cannot recreate phantom newer work on the next assistant piece");
+  assert.deepEqual(nextPiece.rows.map(row => row.id), ["A", "B"]);
 });
 
 test("a delayed jump of a previous epoch never resolves to the same ID or sequence in the replacement visit", async () => {
