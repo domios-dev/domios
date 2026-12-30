@@ -16,7 +16,7 @@ import { resetChatRowUiState } from "../../../packages/chat-ui/src/chatRowUiStat
 import * as rowUi from "../../../packages/chat-ui/src/chatRowUiState";
 import * as choiceDelivery from "./choiceDeliveryState";
 import { ChoiceTranscriptInputs } from "./choiceTranscriptInputs";
-import { clearTranscriptWindows } from "./transcriptStore";
+import { clearHostChatPictures } from "./hostChatPictures";
 
 const io = vi.hoisted(() => ({ store: vi.fn(), send: vi.fn(), realSend: false, optimistic: vi.fn(), follow: vi.fn(), relay: vi.fn(), transfer: vi.fn() }));
 vi.mock("./voice/audio", () => ({ storeBlob: io.store }));
@@ -47,7 +47,7 @@ beforeEach(() => {
   document.body.append(element);
   root = createRoot(element);
 });
-afterEach(async () => { await act(async () => root.unmount()); element.remove(); __setInvokeForTest(null); __setListenForTest(null); clearTranscriptWindows(); });
+afterEach(async () => { await act(async () => root.unmount()); element.remove(); __setInvokeForTest(null); __setListenForTest(null); clearHostChatPictures(); });
 
 function Chat({ messages, tabId = "choice-tab", capabilities }: { messages: NormalizedChatMessage[]; tabId?: string; capabilities?: ProviderAttachmentCapabilities }) {
   const sends = useChatSends(tabId);

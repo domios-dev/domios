@@ -14,12 +14,12 @@ import { requestTabPrewarm, TAB_PREWARM_HOVER_DWELL_MS } from "./tabPrewarmInten
 import { chatChangesStore } from "../../components/Terminal/chatChangesStore";
 import { createChatDocumentsModel } from "../../components/Terminal/chatDocumentsModel";
 import {
-  clearTranscriptWindows,
-  commitTranscriptBatch,
-  estimateTabTranscriptChars,
-  readTranscriptWindow,
-  transcriptWindowKey,
-} from "../../components/Terminal/transcriptStore";
+  clearHostChatPictures,
+  estimateHostChatChars,
+  hostChatScope,
+  readHostChatPicture,
+} from "../../components/Terminal/hostChatPictures";
+import { hostPage, hostRow, seedHostPicture } from "../../components/Terminal/hostTranscript.testSupport";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -38,7 +38,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   setVisibility("visible");
   chatChangesStore.clear();
-  clearTranscriptWindows();
+  clearHostChatPictures();
 });
 
 afterEach(() => {
@@ -53,7 +53,7 @@ afterEach(() => {
     setTerminalReadingHistory(id, false);
   }
   chatChangesStore.clear();
-  clearTranscriptWindows();
+  clearHostChatPictures();
   vi.useRealTimers();
 });
 
@@ -93,14 +93,11 @@ describe("idle tab unload, memory budget, pin guards, and intent prewarm", () =>
     let mounted: ReadonlySet<string> = new Set();
 
     // Seed t1 with transcript rows, changes, and documents.
-    const key1 = transcriptWindowKey("t1", "s1");
-    commitTranscriptBatch(key1, {
-      kind: "snapshot",
-      authority: { sourceSessionId: "s1", sessionBindingNonce: "n1" },
-      range: null,
-      rows: [{ id: "m1", type: "assistant", content: "x".repeat(4_000), timestamp: "2026-12-16T10:00:00Z" }],
-    });
-    expect(estimateTabTranscriptChars("t1")).toBeGreaterThan(4_000);
+    const key1 = hostChatScope("t1", "s1", "n1");
+    seedHostPicture("t1", "s1", "n1", hostPage([
+      hostRow("m1", 0, "x".repeat(4_000), { timestamp: "2026-12-16T10:00:00Z" }),
+    ]));
+    expect(estimateHostChatChars("t1")).toBeGreaterThan(4_000);
     chatChangesStore.set("t1", [
       { id: "u1", type: "user", content: "edit", timestamp: "2026-12-16T10:00:00Z" },
       { id: "e1", type: "assistant", content: "", toolId: "tool-1", fileDiffs: [{ path: "a.ts", additions: 1, deletions: 0, hunks: [{ oldStart: 1, oldLines: 0, newStart: 1, newLines: 1, lines: ["+x"] }] }] },
@@ -116,7 +113,7 @@ describe("idle tab unload, memory budget, pin guards, and intent prewarm", () =>
         liveTabIds: live,
         prewarmTab: async () => {},
         prewarmMode: "intent",
-        tabMemoryWeight: estimateTabTranscriptChars,
+        tabMemoryWeight: estimateHostChatChars,
         idleUnloadMs: IDLE_TAB_UNLOAD_MS,
         onUnloadTab: (id) => {
           unloaded.push(id);
@@ -152,7 +149,7 @@ describe("idle tab unload, memory budget, pin guards, and intent prewarm", () =>
     expect(chatChangesStore.get("t1").cumulative).toEqual([]);
     expect(docsModel.get("t1").documents).toEqual([]);
     // Transcript tail stays synchronously readable so returning paints with no blank frame.
-    expect(readTranscriptWindow(key1).transcript.segments[0]?.rows[0]?.id).toBe("m1");
+    expect(readHostChatPicture(key1).rows[0]?.id).toBe("m1");
   });
 
   it("never unloads tabs pinned by draft, upload, dictation, dialog, or terminal history, then unloads when cleared", () => {

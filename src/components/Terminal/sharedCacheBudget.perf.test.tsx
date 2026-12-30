@@ -1,7 +1,5 @@
-import { act, createElement } from "react";
-import { createRoot } from "react-dom/client";
+import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { transcriptRows } from "@codeterm/chat-core";
 import {
   SHARED_CACHE_BUDGET_CHARS,
   sharedCacheBudget,
@@ -11,14 +9,15 @@ import { parsedMarkdown } from "../../../packages/chat-ui/src/markdownParse";
 import { messageParts } from "../../../packages/chat-ui/src/messageParts";
 import { getCachedMermaidRender, setCachedMermaidRender } from "../../../packages/chat-ui/src/MermaidBlock";
 import {
-  clearTranscriptWindows,
-  commitTranscriptBatch,
-  MAX_UNSUBSCRIBED_TRANSCRIPT_CHARS,
-  readTranscriptWindow,
-  setTranscriptAnchor,
-  transcriptStoreStats,
-  useTranscriptWindow,
-} from "./transcriptStore";
+  clearHostChatPictures,
+  estimateHostChatChars,
+  hostChatScope,
+  readHostChatPicture,
+  retainHostChatPicture,
+  rememberHostChatPicture,
+} from "./hostChatPictures";
+import { beginHostAttach, createHostList, receiveHostPage } from "@codeterm/chat-core";
+import { hostPage, hostRow, seedHostPicture } from "./hostTranscript.testSupport";
 import { createEnrichmentCache } from "./chatEnrichment";
 import { chatChangesStore } from "./chatChangesStore";
 import { createChatDocumentsModel } from "./chatDocumentsModel";
@@ -27,13 +26,13 @@ import { createChatDocumentsModel } from "./chatDocumentsModel";
 
 beforeEach(() => {
   sharedCacheBudget.clearAll();
-  clearTranscriptWindows();
+  clearHostChatPictures();
   chatChangesStore.clear();
 });
 
 afterEach(() => {
   sharedCacheBudget.clearAll();
-  clearTranscriptWindows();
+  clearHostChatPictures();
   chatChangesStore.clear();
 });
 
@@ -68,58 +67,28 @@ describe("shared cache memory budget and transcript unloading", () => {
     expect(sharedCacheBudget.totalChars()).toBeLessThanOrEqual(SHARED_CACHE_BUDGET_CHARS);
   });
 
-  it("trims backfilled history on tail unmount, preserves anchored history, and bounds unsubscribed transcript chars", () => {
-    const authority = { sourceSessionId: "s1", sessionBindingNonce: "n1" };
+  it("protects retained tab pictures and bounds idle hostChatPictures memory under heavy multi-tab load", () => {
     const makeRows = (start: number, count: number, size: number) =>
-      Array.from({ length: count }, (_, i) => ({
-        id: `row-${start + i}`,
-        type: "assistant" as const,
-        content: "a".repeat(size),
-      }));
+      Array.from({ length: count }, (_, i) => hostRow(`row-${start + i}`, start + i, "a".repeat(size)));
+    const retainedScope = hostChatScope("tab-retained", "s1", "n1");
+    const release = retainHostChatPicture(retainedScope, "tab-retained");
+    const attaching = beginHostAttach(createHostList());
+    rememberHostChatPicture(retainedScope, receiveHostPage(attaching, attaching.generation, hostPage(makeRows(0, 20, 2_000))));
 
-    // Mount tab A at tail with tail snapshot + 2 backfilled older pages.
-    function Reader({ tab }: { tab: string }) {
-      useTranscriptWindow(tab);
-      return null;
-    }
-    const host = document.createElement("div");
-    document.body.appendChild(host);
-    const root = createRoot(host);
-
-    act(() => {
-      root.render(<Reader tab="tab-tail:s1" />);
-      commitTranscriptBatch("tab-tail:s1", { kind: "snapshot", authority, range: { unit: "items", start: 200, end: 220 }, rows: makeRows(200, 20, 2_000) });
-      commitTranscriptBatch("tab-tail:s1", { kind: "backfill", authority, range: { unit: "items", start: 100, end: 200 }, rows: makeRows(100, 100, 2_000) });
-    });
-    expect(transcriptRows(readTranscriptWindow("tab-tail:s1").transcript).length).toBe(120);
-
-    // Unmount at tail (anchorKey === null): older backfill drops, tail stays ready for instant non-blank remount.
-    act(() => { root.unmount(); });
-    expect(transcriptRows(readTranscriptWindow("tab-tail:s1").transcript).length).toBe(20);
-    expect(transcriptRows(readTranscriptWindow("tab-tail:s1").transcript)[0]?.id).toBe("row-200");
-
-    // Mount tab B scrolled up (anchorKey set): unmounting preserves anchored history.
-    const root2 = createRoot(host);
-    act(() => {
-      root2.render(<Reader tab="tab-anchored:s1" />);
-      commitTranscriptBatch("tab-anchored:s1", { kind: "snapshot", authority, range: { unit: "items", start: 200, end: 220 }, rows: makeRows(200, 20, 2_000) });
-      commitTranscriptBatch("tab-anchored:s1", { kind: "backfill", authority, range: { unit: "items", start: 100, end: 200 }, rows: makeRows(100, 100, 2_000) });
-      setTranscriptAnchor("tab-anchored:s1", "row-120");
-    });
-    act(() => { root2.unmount(); });
-    expect(transcriptRows(readTranscriptWindow("tab-anchored:s1").transcript).length).toBe(120);
-    host.remove();
-
-    // Flood 12 unsubscribed heavy windows: total unsubscribed chars stay strictly under MAX_UNSUBSCRIBED_TRANSCRIPT_CHARS.
+    // Flood 12 idle heavy pictures (~700k chars each): total idle chars stay strictly under 3,000,000 while retained survives.
     for (let t = 0; t < 12; t++) {
-      commitTranscriptBatch(`heavy-${t}:s${t}`, {
-        kind: "snapshot",
-        authority: { sourceSessionId: `s${t}`, sessionBindingNonce: "n" },
-        range: null,
-        rows: makeRows(0, 20, 35_000), // ~700k chars per window
-      });
+      seedHostPicture(`heavy-${t}`, `s${t}`, "n", hostPage(makeRows(0, 20, 35_000), { epoch: `ep-${t}` }));
     }
-    expect(transcriptStoreStats().unsubscribedChars).toBeLessThanOrEqual(MAX_UNSUBSCRIBED_TRANSCRIPT_CHARS);
+    try {
+      expect(readHostChatPicture(retainedScope).rows.length).toBe(20);
+      let idleChars = 0;
+      for (let t = 0; t < 12; t++) idleChars += estimateHostChatChars(`heavy-${t}`);
+      expect(idleChars).toBeLessThanOrEqual(3_000_000);
+      expect(readHostChatPicture(hostChatScope("heavy-0", "s0", "n")).rows.length).toBe(0);
+      expect(readHostChatPicture(hostChatScope("heavy-11", "s11", "n")).rows.length).toBe(20);
+    } finally {
+      release();
+    }
   });
 
   it("bounds enrichment, changes, and documents caches under a 30-tab workload", async () => {

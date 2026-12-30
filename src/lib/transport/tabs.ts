@@ -5,7 +5,6 @@ import { childHistorySuffix, currentChildAuthority, type ChildTranscriptAuthorit
 import { backgroundProcessesSuffix, providerBackgroundOutputSuffix, type BackgroundProcessAuthority, type ProviderBackgroundWorkTarget } from "../backgroundProcesses";
 import type { ShellCommandSnapshot } from "@codeterm/chat-core";
 import type { ChatStartResult, ChatBackfillResult } from "../../components/Terminal/chatSessionAuthority";
-import type { ChatResumeResult } from "../../components/Terminal/chatResume";
 import type { ChatSendStatus } from "../../components/Terminal/chatSendStatus";
 import type { SessionBindingFact } from "../../components/Terminal/sessionBindingSurface";
 import type { ResizeOwnerClaim } from "../resizeOwner";
@@ -185,8 +184,6 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
             return clientFor(a).json<ChatStartResult>("POST", `/api/tabs/${enc(tabId)}/chat-raw/start`, {
                 subscriptionId: s(a, "subscriptionId"),
                 ...(a.knownCut != null ? { known_cut: a.knownCut } : {}),
-                ...(a.knownWindow != null ? { knownWindow: a.knownWindow } : {}),
-                ...(a.followTail === false ? { followTail: false } : {}),
                 ...(interest ?? {}),
             }, { signal: a.signal as AbortSignal | undefined, timeoutMs: REST_READ_TIMEOUT_MS });
         },
@@ -201,20 +198,6 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
             epoch: a.epoch,
             target: a.target,
         }, { signal: a.signal as AbortSignal | undefined, timeoutMs: REST_READ_TIMEOUT_MS }),
-        chat_history_page: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-raw/history`, {
-            source: s(a, "source"),
-            session_id: s(a, "sessionId"),
-            before_offset: a.beforeOffset,
-            ...(typeof a.cursor === "string" ? { cursor: a.cursor } : {}),
-        }, { signal: a.signal as AbortSignal | undefined, timeoutMs: REST_READ_TIMEOUT_MS }),
-        chat_resume: (a: Args) => {
-            const tabId = s(a, "tabId");
-            const interest = claimChatStartInterest(tabId);
-            return clientFor(a).json<ChatResumeResult>("POST", `/api/tabs/${enc(tabId)}/chat-raw/resume`, {
-                cursor: s(a, "cursor"),
-                ...(interest ?? {}),
-            }, { signal: a.signal as AbortSignal | undefined, timeoutMs: REST_READ_TIMEOUT_MS });
-        },
         chat_send_text: (a: Args) => clientFor(a).json<ChatSendStatus>("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-send`, {
             text: a.text,
             client_token: a.clientToken,
@@ -342,10 +325,8 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
                     throw new Error("Unsupported remote PTY action");
             }
             const readChatSuffix = suffix === "/chat-raw/start"
-                || suffix === "/chat-raw/resume"
                 || suffix === "/chat-raw/backfill"
-                || suffix === "/chat-raw/page"
-                || suffix === "/chat-raw/history";
+                || suffix === "/chat-raw/page";
             const signal = a.signal as AbortSignal | undefined;
             const relayOpts = readChatSuffix
                 ? { timeoutMs: REST_READ_TIMEOUT_MS, ...(signal ? { signal } : {}) }

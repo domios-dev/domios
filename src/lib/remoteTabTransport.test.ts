@@ -14,12 +14,12 @@ describe("remote tab transport adapter", () => {
   it("preserves an immediate timestamp in the peer's camelCase request", () => {
     expect(remoteTransportCall("delayed_send_create", { tabId: "mesh:peer/owned", text: "opaque body", scheduledAtMs: 1 })).toMatchObject({ method: "POST", suffix: "/delayed-messages", body: { text: "opaque body", scheduledAtMs: 1 } });
   });
-  it("routes recovery to B without rewriting its cursor or the original client tokens", () => {
+  it("routes recovery to B without rewriting its page target or the original client tokens", () => {
     const tabId = "mesh:peer-b/shared";
-    const cursor = JSON.stringify({ kind: "bytes", incarnation: "B/incarnation", offset: 309, session_binding_nonce: "B/nonce" });
-    expect(remoteTransportCall("chat_resume", { tabId, cursor })).toEqual({
+    const target = { kind: "before", id: "row-10" };
+    expect(remoteTransportCall("chat_page", { tabId, epoch: "B/epoch", target })).toEqual({
       ordinaryTabId: tabId, peerId: "peer-b", remoteTabId: "shared", method: "POST",
-      suffix: "/chat-raw/resume", body: { cursor }, select: undefined,
+      suffix: "/chat-raw/page", body: { epoch: "B/epoch", target }, select: undefined,
     });
     expect(remoteTransportCall("chat_send_admissions", { tabId, clientTokens: ["local/one", "local/two"] })).toEqual({
       ordinaryTabId: tabId, peerId: "peer-b", remoteTabId: "shared", method: "POST",
