@@ -16,7 +16,9 @@ interface MountedChat {
 let bridge: typeof import("../../lib/bridge");
 let webApi: typeof import("../../lib/webApi");
 let webEvents: typeof import("../../lib/webEvents");
-let transcriptStore: typeof import("./transcriptStore");
+let eventStreamReady: typeof import("../../lib/eventStreamReady");
+let hostChatPictures: typeof import("./hostChatPictures");
+let hostTranscript: typeof import("./hostTranscript.testSupport");
 let useChatSession: typeof import("./useChatSession")["useChatSession"];
 
 // The origin mux outlives one harness, so channels keep using the stream opened first.
@@ -33,16 +35,16 @@ function installStream(): StreamHarness {
         const opened = JSON.parse(String(init.body)) as { channel: string; path: string };
         const channelUrl = new URL(opened.path, url).href;
         requests.push(channelUrl);
-        let headSent = false;
-        controllers.set(channelUrl, (frame) => {
-          if (!headSent) {
-            headSent = true;
-            mux!.enqueue(encode({ channel: opened.channel, open: true, status: 200, headers: [["content-type", "text/event-stream"]] }));
-          }
+        mux!.enqueue(encode({ channel: opened.channel, open: true, status: 200, headers: [["content-type", "text/event-stream"]] }));
+        const deliver = (frame: unknown) => {
           mux!.enqueue(encode({ channel: opened.channel, chunk: `data: ${JSON.stringify(frame)}
 
 `, enc: "utf8" }));
-        });
+        };
+        controllers.set(channelUrl, deliver);
+        if (opened.path === "/api/events/stream" || opened.path.includes("path=%2Fapi%2Fevents%2Fstream")) {
+          deliver({ event_type: "placement-stream-ready", data: { stream_id: `stream-${requests.length}` } });
+        }
         return Response.json({ accepted: true }, { status: 202 });
       }
       return Response.json({ ok: true });
@@ -71,12 +73,13 @@ function emitChat(
     boot: "web-chat-boot",
     seq: 1,
     event_type: `tab-chat-msg-${eventTabId}`,
-    data: {
-      tab_id: payloadTabId,
-      source_session_id: "session-1",
-      session_binding_nonce: "binding-1",
-      messages: [{ id: `${eventTabId}-message`, type: "assistant", content, timestamp: "1" }],
-    },
+    data: hostTranscript.hostChatEvent(
+      payloadTabId,
+      hostTranscript.hostChange(2, {
+        epoch: "web-chat-epoch",
+        upserts: [hostTranscript.hostRow(`${eventTabId}-message`, 1, content, { type: "assistant", timestamp: "1" })],
+      }),
+    ),
   };
   const deliver = stream.controllers.get(streamUrl);
   expect(deliver !== undefined).toBe(true);
@@ -84,18 +87,15 @@ function emitChat(
 }
 
 async function mountChat(tabId: string): Promise<MountedChat> {
-  bridge.__setInvokeForTest(async (command) => {
+  let resolveStart!: () => void;
+  const started = new Promise<void>((resolve) => { resolveStart = resolve; });
+  bridge.__setInvokeForTest(async (command, args) => {
     if (command === "chat_start") {
-      return {
-        text: "",
-        start_offset: 0,
-        offset: 0,
-        pending: false,
-        messages: [],
-        source_session_id: "session-1",
-        session_binding_nonce: "binding-1",
-        subscription_id: "subscription-1",
-      } as never;
+      resolveStart();
+      return hostTranscript.hostStartPage(
+        String(args?.subscriptionId ?? ""),
+        hostTranscript.hostPage([], { epoch: "web-chat-epoch", revision: 1 }),
+      ) as never;
     }
     if (command === "chat_send_status") return [] as never;
     return {} as never;
@@ -115,6 +115,7 @@ async function mountChat(tabId: string): Promise<MountedChat> {
   const root = createRoot(host);
   await act(async () => {
     root.render(<Harness />);
+    await started;
     await Promise.resolve();
     await Promise.resolve();
   });
@@ -147,7 +148,9 @@ async function main(): Promise<void> {
   bridge = await import("../../lib/bridge");
   webApi = await import("../../lib/webApi");
   webEvents = await import("../../lib/webEvents");
-  transcriptStore = await import("./transcriptStore");
+  eventStreamReady = await import("../../lib/eventStreamReady");
+  hostChatPictures = await import("./hostChatPictures");
+  hostTranscript = await import("./hostTranscript.testSupport");
   ({ useChatSession } = await import("./useChatSession"));
 
   afterEach(async () => {
@@ -155,7 +158,8 @@ async function main(): Promise<void> {
     bridge.__setListenForTest(null);
     sessionStorage.clear();
     webEvents.__resetWebEventsForTest();
-    transcriptStore.clearTranscriptWindows();
+    hostChatPictures.clearHostChatPictures();
+    eventStreamReady.setEventStreamId(null);
     webApi.clearRelayTarget();
     localStorage.clear();
     document.body.replaceChildren();

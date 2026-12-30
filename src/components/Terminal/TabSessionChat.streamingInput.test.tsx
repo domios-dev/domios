@@ -9,7 +9,9 @@ import { MuxStateStoreContext, MultiplexerActionsContext, type MultiplexerAction
 import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import { TabContent } from "./TabContent";
-import { clearTranscriptWindows } from "./transcriptStore";
+import { clearHostChatPictures } from "./hostChatPictures";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { hostChange, hostChatEvent, hostPage, hostStartPage } from "./hostTranscript.testSupport";
 import { insertIntoComposer } from "./composerInsertion";
 import { openChatStatus } from "./chatStatus.testSupport";
 
@@ -36,19 +38,22 @@ it("same-tab streaming assistant growth preserves immediate composer edits witho
   const store = createMuxStateStore(() => state);
   const listeners = new Map<string, Set<(event: { payload: unknown }) => void>>();
   const calls: Array<{ command: string; args?: Record<string, unknown> }> = [];
-  const message = (content: string): NormalizedChatMessage => ({ id: "answer", type: "assistant", content, timestamp: "1700000001000", seq: 2 });
-  const intent: NormalizedChatMessage = { id: "goal", type: "assistant", content: "", timestamp: "1700000000000", seq: 1,
-    sessionIntent: { title: "Fixture", goal: "Initial objective", goalStatus: "active" } };
-  let goal = intent.sessionIntent;
+  const epoch = "stream-epoch";
+  let revision = 1;
+  const message = (content: string) => ({ id: "answer", type: "assistant" as const, content, timestamp: "1700000001000", seq: 2 });
+  const intent = { id: "goal", type: "assistant" as const, content: "", timestamp: "1700000000000", seq: 1,
+    sessionIntent: { title: "Fixture", goal: "Initial objective", goalStatus: "active" as const } };
+  let goal: NormalizedChatMessage["sessionIntent"] = intent.sessionIntent;
   let finishDelayed!: (value: unknown) => void;
   const delayed = new Promise<unknown>(resolve => { finishDelayed = resolve; });
+  setEventStreamId("fixture-stream");
   __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
     calls.push({ command, args });
     if (command === "delayed_send_list") return await delayed as T;
     if (["list_agent_providers", "cron_list", "list_shell_profiles"].includes(command)) return [] as T;
     if (command === "chat_send_status") return [] as T;
-    if (command === "chat_start") return { messages: [intent, message("start")], pending: false, text: "", start_offset: 0, offset: 2,
-      source_session_id: "thread", session_binding_nonce: "binding", subscription_id: args?.subscriptionId } as T;
+    if (command === "chat_start") return hostStartPage(String(args?.subscriptionId ?? ""),
+      hostPage([intent, message("start")], { epoch, revision })) as T;
     if (command === "plugin_manager_snapshot") return { plugins: [], channels: [], diff: [], marketplace: [] } as T;
     if (command === "plugin_tab_menu") return { items: [], receiverTargets: {} } as T;
     if (command === "agent_runtime_goal") return { supported: true, binding: { threadId: "thread", bindingNonce: "binding", epoch: 1 }, intent: goal, actions: ["read"] } as T;
@@ -121,8 +126,7 @@ it("same-tab streaming assistant growth preserves immediate composer edits witho
       const beforeBackground = window.__composerPerf.renderCounts[tabId];
       if (mode !== "snapshot") {
         growing += " growth";
-        await emit(`tab-chat-msg-${tabId}`, { tab_id: tabId, messages: [message(growing)],
-          source_session_id: "thread", session_binding_nonce: "binding" });
+        await emit(`tab-chat-msg-${tabId}`, hostChatEvent(tabId, hostChange(++revision, { epoch, upserts: [message(growing)] })));
       }
       if (mode !== "transcript") await act(async () => {
         state = { ...structuredClone(state), generation: state.generation + 1 }; store.notify();
@@ -143,7 +147,7 @@ it("same-tab streaming assistant growth preserves immediate composer edits witho
     await edit(editor, `${editor.value} 文`);
     const composed = editor.value;
     growing += " composition growth";
-    await emit(`tab-chat-msg-${tabId}`, { tab_id: tabId, messages: [message(growing)], source_session_id: "thread", session_binding_nonce: "binding" });
+    await emit(`tab-chat-msg-${tabId}`, hostChatEvent(tabId, hostChange(++revision, { epoch, upserts: [message(growing)] })));
     await frame();
     expect(editor.value).toBe(composed);
     await act(async () => {
@@ -160,7 +164,7 @@ it("same-tab streaming assistant growth preserves immediate composer edits witho
     await act(async () => status.querySelector<HTMLButtonElement>('button[aria-label="Session goal"]')!.click());
     expect(status.querySelector('[role="dialog"][aria-label="Session goal"]')?.textContent).toContain("Initial objective");
     goal = { title: "Updated title", goal: "Updated objective", goalStatus: "paused" };
-    await emit(`tab-chat-msg-${tabId}`, { tab_id: tabId, messages: [{ ...intent, sessionIntent: goal }], source_session_id: "thread", session_binding_nonce: "binding" });
+    await emit(`tab-chat-msg-${tabId}`, hostChatEvent(tabId, hostChange(++revision, { epoch, upserts: [{ ...intent, sessionIntent: goal }] })));
     await frame();
     const goalDialog = status.querySelector('[role="dialog"][aria-label="Session goal"]');
     expect(goalDialog?.textContent).toContain("Updated objective");
@@ -200,7 +204,7 @@ it("same-tab streaming assistant growth preserves immediate composer edits witho
     expect(editor.value).toBe(composed);
     expect(host.textContent).toContain(growing);
     expect([...host.querySelectorAll('[data-testid="chat-message"]')].filter(row => row.textContent?.includes(growing))).toHaveLength(1);
-    await emit(`tab-chat-msg-${tabId}`, { tab_id: tabId, messages: [message("Foreign binding content")], source_session_id: "thread", session_binding_nonce: "foreign" });
+    await emit(`tab-chat-msg-${tabId}`, hostChatEvent("foreign-tab", hostChange(revision + 1, { epoch: "foreign-epoch", upserts: [message("Foreign binding content")] })));
     await frame();
     expect(host.textContent).not.toContain("Foreign binding content");
     expect(host.textContent).toContain(growing);
@@ -214,7 +218,7 @@ it("same-tab streaming assistant growth preserves immediate composer edits witho
   } finally {
     finishDelayed([]);
     await act(async () => root.unmount()); host.remove();
-    clearTranscriptWindows(); setAgentDescriptors([], false);
+    clearHostChatPictures(); setEventStreamId(null); setAgentDescriptors([], false);
     __setInvokeForTest(null); __setListenForTest(null);
     delete window.__composerPerf; vi.unstubAllGlobals(); vi.restoreAllMocks();
   }

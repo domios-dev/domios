@@ -1,6 +1,6 @@
 import { act, StrictMode, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { PeerTabRelayError } from "../../lib/remoteChatState";
 import type { AgentRuntimeStateEvent } from "../../lib/agentRuntimeState";
@@ -18,8 +18,9 @@ import { setClientTabUiMode } from "../../lib/clientTabUiMode";
 import { TabContent } from "./TabContent";
 import { freeLimitGate } from "../billing/freeLimitGate";
 import { getPersistedChatScrollState } from "./chatViewport";
-import { readTranscriptWindow, transcriptWindowKey } from "./transcriptStore";
-import type { ChatStartResult } from "./chatSessionAuthority";
+import { clearHostChatPictures, hostChatScope, readHostChatPicture } from "./hostChatPictures";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { hostPage, hostStartPage } from "./hostTranscript.testSupport";
 import { reconnectTabSession } from "./tabSessionActions";
 import { openChatStatus } from "./chatStatus.testSupport";
 import * as daemonBootstrap from "../../lib/daemonBootstrap";
@@ -35,6 +36,8 @@ vi.mock("./TerminalTab", async () => {
   };
 });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+beforeEach(() => { setEventStreamId("fixture-stream"); clearHostChatPictures(); });
+afterEach(() => { clearHostChatPictures(); setEventStreamId(null); });
 
 it.each([true, false])("updates General's sign-in card and composer from the current runtime (session bound: %s)", async (bound) => {
   const sessionId = bound ? "general-session" : null;
@@ -61,10 +64,9 @@ it.each([true, false])("updates General's sign-in card and composer from the cur
   });
   __setInvokeForTest(<T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
     calls.push(command);
-    if (command === "chat_start") return Promise.resolve({
-      text: "", offset: 0, start_offset: 0, pending: false, messages: [], source_session_id: sessionId,
-      session_binding_nonce: nonce, subscription_id: args?.subscriptionId,
-    } as T);
+    if (command === "chat_start") return Promise.resolve(
+      hostStartPage(String(args?.subscriptionId ?? ""), hostPage([], { epoch: `epoch-general-${bound}` })) as T,
+    );
     const value = command === "delayed_send_list" || command === "list_agent_providers" ? []
       : command === "plugin_manager_snapshot" ? { plugins: [], channels: [], diff: [], marketplace: [] } : {};
     return Promise.resolve(value as T);
@@ -151,9 +153,9 @@ it("keeps recovery outside the cached transcript with the diagnostic behind Deta
   }], false);
   __setListenForTest(async () => () => {});
   __setInvokeForTest(<T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
-    if (command === "chat_start") return Promise.resolve({ text: "", offset: 1, start_offset: 0, pending: false,
-      source_session_id: "docked-session", session_binding_nonce: "docked-binding", subscription_id: String(args?.subscriptionId),
-      messages: [{ id: "docked-row", type: "assistant", content: "opaque retained reply" }] } as T);
+    if (command === "chat_start") return Promise.resolve(hostStartPage(String(args?.subscriptionId ?? ""), hostPage(
+      [{ id: "docked-row", seq: 1, type: "assistant", content: "opaque retained reply" }], { epoch: "epoch-docked" },
+    )) as T);
     const value = command === "provider_model_usage" ? [{ group: "deepseek", spend_remaining_cents: 917 }]
       : command === "delayed_send_list" || command === "list_agent_providers" ? []
       : command === "plugin_manager_snapshot" ? { plugins: [], channels: [], diff: [], marketplace: [] } : {};
@@ -203,7 +205,7 @@ it("keeps recovery outside the cached transcript with the diagnostic behind Deta
 });
 
 it.each([
-  ["a kept conversation", [{ id: "kept-row", type: "assistant", content: "opaque retained reply" }]],
+  ["a kept conversation", [{ id: "kept-row", seq: 1, type: "assistant" as const, content: "opaque retained reply" }]],
   ["an empty conversation", []],
 ])("keeps a launched session readable with a transcript Restart after its relaunch failed, with %s", async (_name, messages) => {
   const reason = "opaque: Interrupt completion deadline exceeded; runtime recovery required";
@@ -219,8 +221,8 @@ it.each([
   __setListenForTest(async () => () => {});
   __setInvokeForTest(<T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
     if (command === "restart_agent_tab") restarts.push(args);
-    if (command === "chat_start") return Promise.resolve({ text: "", offset: messages.length, start_offset: 0, pending: false,
-      source_session_id: "kept-session", session_binding_nonce: "kept-binding", subscription_id: String(args?.subscriptionId), messages } as T);
+    if (command === "chat_start") return Promise.resolve(hostStartPage(String(args?.subscriptionId ?? ""),
+      hostPage(messages, { epoch: `epoch-${tab.id}` })) as T);
     const value = command === "delayed_send_list" || command === "list_agent_providers" ? []
       : command === "plugin_manager_snapshot" ? { plugins: [], channels: [], diff: [], marketplace: [] } : {};
     return Promise.resolve(value as T);
@@ -265,13 +267,12 @@ it.each(["agent_launching", "spawn_failed"] as const)("keeps saved chat visible 
   const state: ExtendedState = { workspaces:[],tabs:{[tab.id]:tab},teams:[],active_workspace_id:null,
     focused_tab_id:tab.id,notifications:[],tabStatuses:{},toasts:[],activeTabIds:{},generation:1,pendingCloses:[] };
   const requests: Array<{command:string;args?:Record<string,unknown>}> = [];
-  const saved = ["user", "status", "system", "user", "status", "user", "status", "system"]
+  const saved = (["user", "status", "system", "user", "status", "user", "status", "system"] as const)
     .map((type, seq) => ({id:`saved-row-${seq}`, type, content:`opaque saved turn ${seq}`, seq}));
   __setListenForTest(async () => () => {});
   __setInvokeForTest(async <T,>(command:string,args?:Record<string,unknown>) => {
     requests.push({command,args});
-    const value = command === "chat_start" ? {messages:saved,
-      pending:false,text:"",offset:8,offset_kind:"items",source_session_id:"saved-thread",session_binding_nonce:"saved-binding"}
+    const value = command === "chat_start" ? hostStartPage(String(args?.subscriptionId ?? ""), hostPage(saved, { epoch: `epoch-${tab.id}` }))
       : command === "delayed_send_list" || command === "list_agent_providers" ? []
       : command === "plugin_manager_snapshot" ? {plugins:[],channels:[],diff:[],marketplace:[]} : {};
     return value as T;
@@ -372,8 +373,7 @@ it("makes the previous kept-alive composer inert and releases focus in the tab-s
     activeTabIds: {}, generation: 1, pendingCloses: [] };
   __setListenForTest(async () => () => {});
   __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
-    const value = command === "chat_start" ? { messages: [], pending: false, text: "", offset: 0,
-      session_binding_nonce: args?.tabId }
+    const value = command === "chat_start" ? hostStartPage(String(args?.subscriptionId ?? ""), hostPage([], { epoch: `epoch-${String(args?.tabId ?? "")}` }))
       : command === "delayed_send_list" || command === "list_agent_providers" ? []
       : command === "plugin_manager_snapshot" ? { plugins: [], channels: [], diff: [], marketplace: [] } : {};
     return value as T;
@@ -514,10 +514,10 @@ it("keeps the composer draft and attachment through runtime status changes", asy
     handlers.set(event, handler as (event: { payload: unknown }) => void);
     return () => { handlers.delete(event); };
   });
-  __setInvokeForTest(async <T,>(command: string) => {
+  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
     const value = command === "delayed_send_list" || command === "list_agent_providers" ? []
       : command === "plugin_manager_snapshot" ? { plugins: [], channels: [], diff: [], marketplace: [] }
-      : command === "chat_start" ? { messages: [], pending: false, text: "", offset: 0, source_session_id: null, session_binding_nonce: "binding" }
+      : command === "chat_start" ? hostStartPage(String(args?.subscriptionId ?? ""), hostPage([], { epoch: "epoch-runtime-layout" }))
       : {};
     return value as T;
   });
@@ -638,11 +638,9 @@ it("requests one wake when a sleeping tab becomes visible without awaiting mater
       calls.push(String(args?.tabId));
       return new Promise<T>(() => {});
     }
-    if (command === "chat_start") return Promise.resolve({
-      text: "", pending: false, start_offset: 0, offset: 1,
-      source_session_id: "saved", session_binding_nonce: "sleep-binding", subscription_id: args?.subscriptionId,
-      messages: [{ id: "saved-row", type: "assistant", content: "persisted-fixture-content" }],
-    } as T);
+    if (command === "chat_start") return Promise.resolve(hostStartPage(String(args?.subscriptionId ?? ""), hostPage(
+      [{ id: "saved-row", seq: 1, type: "assistant", content: "persisted-fixture-content" }], { epoch: "epoch-wake-visible" },
+    )) as T);
     return Promise.resolve((command === "delayed_send_list" ? [] : {}) as T);
   });
   __setListenForTest(async () => () => {});
@@ -717,11 +715,9 @@ it("offers Resume and a new session in the bottom dock when a sleeping tab would
     if (command === "wake_tab") {
       return Promise.reject(new PeerTabRelayError(403, "/api/mesh/relay-to", "Opaque wake refusal", "peer_relay_not_authorized"));
     }
-    if (command === "chat_start") return Promise.resolve({
-      text: "", pending: false, start_offset: 0, offset: 1,
-      source_session_id: "saved", session_binding_nonce: "sleep-binding", subscription_id: args?.subscriptionId,
-      messages: [{ id: "saved-row", type: "assistant", content: "persisted-fixture-content" }],
-    } as T);
+    if (command === "chat_start") return Promise.resolve(hostStartPage(String(args?.subscriptionId ?? ""), hostPage(
+      [{ id: "saved-row", seq: 1, type: "assistant", content: "persisted-fixture-content" }], { epoch: "epoch-wake-visible" },
+    )) as T);
     return Promise.resolve((command === "delayed_send_list" ? [] : {}) as T);
   });
   __setListenForTest(async () => () => {});
@@ -777,9 +773,13 @@ it("releases a restored PTY Chat on its own agent_ready lifecycle without PTY ou
   __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
     if (command === "chat_start") {
       const pending = state.tabs[tab.id].frozen;
-      return { messages: [], pending, text: "", start_offset: 0, offset: 0,
-        source_session_id: "own-session", session_binding_nonce: pending ? "old-binding" : "restored-binding",
-        subscription_id: args?.subscriptionId } as T;
+      return {
+        ...hostStartPage(String(args?.subscriptionId ?? ""), hostPage([], {
+          epoch: pending ? `unbound:${tab.id}:old-binding` : `epoch:${tab.id}:restored-binding`,
+          revision: pending ? 0 : 1,
+        })),
+        ...(pending ? { pending: true } : {}),
+      } as T;
     }
     const value = command === "delayed_send_list" || command === "list_agent_providers" ? []
       : command === "plugin_manager_snapshot" ? { plugins: [], channels: [], diff: [], marketplace: [] }
@@ -872,13 +872,15 @@ it("refreshes only its chat attachment while retaining draft, authority, transcr
   const store = createMuxStateStore(() => state);
   const calls: Array<{ command: string; args?: Record<string, unknown> }> = [];
   const subscriptions = new Set<string>();
-  let completeRefresh: ((result: ChatStartResult) => void) | undefined;
+  let completeRefresh: ((result: ReturnType<typeof hostStartPage>) => void) | undefined;
   let refreshedSubscription = "";
-  const snapshot = (sessionId: string, nonce: string, subscriptionId: string): ChatStartResult => ({
-    text: "", offset: 1, start_offset: 0, pending: false, source_session_id: sessionId,
-    session_binding_nonce: nonce, subscription_id: subscriptionId,
-    messages: [{ id: `${sessionId}-row`, type: "assistant", content: `${sessionId} retained reply` }],
-  });
+  const snapshot = (sessionId: string, nonce: string, subscriptionId: string) => hostStartPage(
+    subscriptionId,
+    hostPage(
+      [{ id: `${sessionId}-row`, seq: 1, type: "assistant", content: `${sessionId} retained reply` }],
+      { epoch: `epoch:${sessionId}:${nonce}`, revision: 1 },
+    ),
+  );
   __setListenForTest(async () => () => {});
   __setInvokeForTest(<T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
     calls.push({ command, args });
@@ -887,7 +889,7 @@ it("refreshes only its chat attachment while retaining draft, authority, transcr
       const subscriptionId = String(args?.subscriptionId);
       if (own && calls.filter(call => call.command === "chat_start" && call.args?.tabId === tab.id).length === 2) {
         refreshedSubscription = subscriptionId;
-        return new Promise<ChatStartResult>(resolve => { completeRefresh = resolve; }) as Promise<T>;
+        return new Promise<ReturnType<typeof hostStartPage>>(resolve => { completeRefresh = resolve; }) as Promise<T>;
       }
       subscriptions.add(subscriptionId);
       return Promise.resolve(snapshot(own ? "refresh-session" : "other-session", own ? "refresh-binding" : "other-binding", subscriptionId) as T);
@@ -943,8 +945,8 @@ it("refreshes only its chat attachment while retaining draft, authority, transcr
     });
     const scrollKey = `${tab.id}:refresh-session`;
     expect(getPersistedChatScrollState(scrollKey)?.mode).toBe("detached");
-    const authority = readTranscriptWindow(transcriptWindowKey(tab.id, "refresh-session")).transcript.authority;
-    expect(authority).toEqual({ sourceSessionId: "refresh-session", sessionBindingNonce: "refresh-binding" });
+    const authority = readHostChatPicture(hostChatScope(tab.id, "refresh-session", "refresh-binding")).epoch;
+    expect(authority).toBe("epoch:refresh-session:refresh-binding");
     await act(async () => reconnectTabSession(tab.id));
     expect(completeRefresh).toBeDefined();
     expect(ownSurface().querySelector("textarea")).toBe(composer);
@@ -957,10 +959,10 @@ it("refreshes only its chat attachment while retaining draft, authority, transcr
       completeRefresh!(snapshot("refresh-session", "refresh-binding", refreshedSubscription));
     });
     expect(subscriptions.size).toBe(2);
-    expect(calls.filter(call => call.command === "chat_start").map(call => [call.args?.tabId, call.args?.agentSessionId])).toEqual([
-      [tab.id, "refresh-session"], [other.id, "other-session"], [tab.id, "refresh-session"],
+    expect(calls.filter(call => call.command === "chat_start").map(call => call.args?.tabId)).toEqual([
+      tab.id, other.id, tab.id,
     ]);
-    expect(readTranscriptWindow(transcriptWindowKey(tab.id, "refresh-session")).transcript.authority).toEqual(authority);
+    expect(readHostChatPicture(hostChatScope(tab.id, "refresh-session", "refresh-binding")).epoch).toBe(authority);
     expect(composer.value).toBe("unsent refresh draft");
     expect(ownSurface().querySelector('[data-testid="chat-message"]')).toBe(row);
     expect(ownSurface().querySelector('[data-testid="tab-session-chat-messages"]')).toBe(scroll);
@@ -1008,7 +1010,10 @@ it("keeps silent recovering quiet on the composer and surfaces store_mismatch wi
   __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
     requests.push({ command, args });
     const value = command === "chat_start"
-      ? { messages: [{ id: "saved-1", type: "assistant", content: "opaque retained history", seq: 1 }], pending: false, text: "", offset: 1, offset_kind: "items", source_session_id: "kept-session", session_binding_nonce: "kept-binding" }
+      ? hostStartPage(String(args?.subscriptionId ?? ""), hostPage(
+        [{ id: "saved-1", type: "assistant", content: "opaque retained history", seq: 1 }],
+        { epoch: `epoch-${tab.id}` },
+      ))
       : command === "delayed_send_list" || command === "list_agent_providers" ? []
         : command === "plugin_manager_snapshot" ? { plugins: [], channels: [], diff: [], marketplace: [] } : {};
     return value as T;
