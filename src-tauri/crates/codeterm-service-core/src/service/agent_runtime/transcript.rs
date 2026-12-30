@@ -49,6 +49,7 @@ pub(super) struct TranscriptIo {
     last_archive_tick_ms: AtomicU64,
     archive_running: AtomicBool,
     archive_progress: tokio::sync::Notify,
+    archive_wait_failed_epoch: Mutex<Option<String>>,
 }
 
 impl TranscriptIo {
@@ -195,6 +196,15 @@ pub(super) fn history_lost_at(session: &Session, cache: &ItemCache) -> bool {
         return true;
     }
     let epoch = cache.counting_epoch();
+    if session
+        .transcript_io
+        .archive_wait_failed_epoch
+        .lock()
+        .as_deref()
+        == Some(epoch)
+    {
+        return true;
+    }
     {
         let pending = session.transcript_io.pending_withdrawals.lock();
         if pending.epoch == epoch && pending.lost {
