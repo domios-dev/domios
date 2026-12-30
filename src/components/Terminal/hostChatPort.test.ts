@@ -175,9 +175,10 @@ test("a cancelled Around read never retires a named handoff; only a later attach
     assert.deepEqual(projection.project(reader.snapshot(), [delivered], undefined, true).tail, [delivered]);
     const controller = new AbortController();
     const locating = reader.locate({ epoch: page.epoch, id: "older" }, controller.signal);
+    const cancelled = assert.rejects(locating, error => error === controller.signal.reason);
     await requested.promise;
     assert.deepEqual(projection.project(reader.snapshot(), [delivered], undefined, true).tail, [delivered]);
-    controller.abort(); reply.resolve({ transcript: { kind: "unavailable", reason: "history_unavailable" } }); await locating;
+    controller.abort(); reply.resolve({ transcript: { kind: "unavailable", reason: "history_unavailable" } }); await cancelled;
     assert.deepEqual(projection.project(reader.snapshot(), [delivered], undefined, true).tail, [delivered]);
     await reader.attach();
     const after = projection.project(reader.snapshot(), [delivered], undefined, true);
