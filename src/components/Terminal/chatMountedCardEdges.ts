@@ -16,14 +16,8 @@ export function syncChatCardEdges(rows: readonly HTMLElement[], transcript: Chat
     const position = transcript.byId.get(row.dataset.chatWindowRow!);
     const before = index === 0 && position != null && position > 0
       && kinds.get(transcript.messages[position - 1].id) === true;
-    const after = index === rows.length - 1 && position != null && position + 1 < transcript.messages.length
-      && kinds.get(transcript.messages[position + 1].id) === true;
     if (row.hasAttribute("data-card-before") !== before) {
       row.toggleAttribute("data-card-before", before);
-      changed = true;
-    }
-    if (row.hasAttribute("data-card-after") !== after) {
-      row.toggleAttribute("data-card-after", after);
       changed = true;
     }
   }

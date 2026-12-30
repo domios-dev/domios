@@ -20,29 +20,25 @@ import { clearPersistedChatScrollState, setPersistedChatScrollState } from "./ch
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const SESSION = "window-wiring";
-it("keeps measured card neighbours at the edges and clears facts on interior rows", () => {
-  const elements = ["card", "body", "last"].map(id => {
+it("keeps a measured card above the first mounted row and clears facts on interior rows", () => {
+  const elements = ["card", "body"].map(id => {
     const row = document.createElement("div");
     row.dataset.chatWindowRow = id;
     return row;
   });
   elements[0].append(Object.assign(document.createElement("div"), { className: "ct-communication" }));
-  elements[2].append(Object.assign(document.createElement("div"), { className: "ct-edit-summary" }));
   const transcript = indexChatTranscript(elements.map(row => ({ id: row.dataset.chatWindowRow! })), new Map());
   const facts = new Map<string, boolean>();
   rememberChatCardKinds(elements, facts);
   expect(syncChatCardEdges([elements[1]], transcript, facts)).toBe(true);
   expect(elements[1].hasAttribute("data-card-before")).toBe(true);
-  expect(elements[1].hasAttribute("data-card-after")).toBe(true);
   expect(syncChatCardEdges([elements[1]], transcript, facts)).toBe(false);
   expect(syncChatCardEdges(elements, transcript, facts)).toBe(true);
   expect(elements[1].hasAttribute("data-card-before")).toBe(false);
-  expect(elements[1].hasAttribute("data-card-after")).toBe(false);
   elements[0].replaceChildren();
   rememberChatCardKinds([elements[0]], facts);
   syncChatCardEdges([elements[1]], transcript, facts);
   expect(elements[1].hasAttribute("data-card-before")).toBe(false);
-  expect(elements[1].hasAttribute("data-card-after")).toBe(true);
 });
 const VIEWPORT = 500;
 let followTail = { current: true };
