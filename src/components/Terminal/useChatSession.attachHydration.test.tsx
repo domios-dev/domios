@@ -92,6 +92,7 @@ class FakeChatServer {
         this.statusListeners += 1;
         return () => { this.statusListeners -= 1; };
       }
+      if (event === "chat-send-queue-changed") return () => {};
       assert(event === "tab-chat-msg-tab", `unexpected event ${event}`);
       this.listens += 1;
       this.handler = handler;
