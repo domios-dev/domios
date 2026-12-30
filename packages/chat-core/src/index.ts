@@ -23,6 +23,10 @@ export type {
 } from "./types";
 export type { ChatMsg } from "./gen/ChatMsg";
 export type { HostTranscriptOlder, HostTranscriptRow, HostTranscriptPage, HostTranscriptChange, HostTranscriptRead } from "./hostTranscript";
+export { createHostList, beginHostAttach, failHostAttach, failHostList, focusHostList, HOST_LOADED_ROW_LIMIT, receiveHostPage, receiveHostCatchup, receiveHostChange,
+  beginHostBackfill, receiveHostBackfill, cancelHostBackfill, resolveHostRowTarget, closeHostList } from "./hostTranscriptModel";
+export type { HostListState, HostBackfillToken, HostRowTarget } from "./hostTranscriptModel";
+export { HostTranscriptReader, type HostTranscriptPort } from "./hostTranscriptReader";
 export type { FrameKind } from "./gen/FrameKind";
 export type { SystemSend } from "./gen/SystemSend";
 export { sessionChanges, fileDiffFromEdit, type SessionChanges, type ChangesTurn, type RecordedFileChange } from "./sessionChanges";
