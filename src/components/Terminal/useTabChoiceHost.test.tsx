@@ -189,7 +189,7 @@ it.each(["assistant", "incoming", "first-run"] as const)("keeps %s choices bound
     const sends = useChatSends(tabId);
     const questions = newest ? [first, second, third] : later ? [first, second] : [first];
     const messages: NormalizedChatMessage[] = [...questions, ...sends.filter(send => !send.dismissed).map(send => ({
-      id: send.id, correlationId: send.correlationId, type: "user" as const, content: send.content, timestamp: new Date(send.sentAtMs).toISOString(),
+      id: send.status?.send_id ?? send.id, correlationId: send.correlationId, type: "user" as const, content: send.content, timestamp: new Date(send.sentAtMs).toISOString(),
     }))];
     const bound = useTabChoiceHost(tabId, { messages, sends, addOptimistic: content => {
       const id = `choice-opt-${variant}-${++sendCount}`;
@@ -302,8 +302,8 @@ it.each([
   const earlier = question("earlier");
   const first = question("A");
   const second = question("B");
-  const typed: NormalizedChatMessage = { id: "typed-answer", correlationId: "typed-answer", type: "user", content: "Opaque typed answer" };
-  addChatSend(tabId, { id: typed.id, correlationId: typed.id, content: typed.content, sentAtMs: Date.now(),
+  const typed: NormalizedChatMessage = { id: "typed-native", correlationId: "typed-answer", type: "user", content: "Opaque typed answer" };
+  addChatSend(tabId, { id: "typed-answer", correlationId: "typed-answer", content: typed.content, sentAtMs: Date.now(),
     status: { tab_id: tabId, send_id: "typed-native", correlationId: typed.id, state, error: state === "failed" ? "launch_degraded_before_write" : null, ledger_id: "typed-ledger", sequence: 1, retained_from: 0 } });
   resetChatRowUiState();
   forgetChatSendsInMemory();

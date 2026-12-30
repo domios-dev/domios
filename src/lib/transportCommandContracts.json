@@ -322,6 +322,12 @@
         "/api/tabs/tab/chat-raw/backfill"
       ]
     ],
+    "chat_page": [
+      [
+        "POST",
+        "/api/tabs/tab/chat-raw/page"
+      ]
+    ],
     "chat_send_text": [
       [
         "POST",
