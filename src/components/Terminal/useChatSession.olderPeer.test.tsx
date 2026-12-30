@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { __setInvokeForTest } from "../../lib/bridge";
+import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { decideBuildDrift } from "../../lib/buildDriftReload";
 import { configureDaemonTransport } from "../../lib/daemonBootstrap";
 import { frontendApiCompatible } from "../../lib/frontendApiContract";
@@ -56,7 +56,7 @@ interface StreamHandle {
 
 function installRemoteCarrier(): StreamHandle[] {
   const streams: StreamHandle[] = [];
-  const transport = createTransportClient({ origin: "http://fixture.invalid", token: "fixture" });
+  const transport = createTransportClient({ origin: window.location.origin, token: "fixture" });
   bindRemoteTabEventsTransport({
     ...transport,
     subscribe(_path, receive, options = {}) {
@@ -151,7 +151,8 @@ function RemoteChatHarness() {
 }
 
 beforeEach(() => {
-  configureDaemonTransport({ origin: "http://fixture.invalid", token: "fixture" });
+  configureDaemonTransport({ origin: window.location.origin, token: "fixture" });
+  __setListenForTest(async () => () => {});
   clearHostChatPictures();
   forgetChatSendsInMemory();
   resetRemoteChatStatus();
@@ -161,7 +162,7 @@ beforeEach(() => {
     paired: [{
       instance_id: PEER_ID,
       instance_name: PEER_NAME,
-      addresses: ["127.0.0.1:7685"],
+      addresses: [],
       api_port: 7685,
       public_key: "pk-old",
       paired_at: "2026-01-01T00:00:00Z",
@@ -169,6 +170,8 @@ beforeEach(() => {
       online: true,
       is_primary: false,
       access_level: "full",
+      web_ui: null,
+      last_active_ms: null,
       relay_protocol_version: 3,
       domios_version: "1.25.5",
     }],
@@ -182,9 +185,10 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await act(async () => root.unmount());
-  host.remove();
+  if (root) await act(async () => root.unmount());
+  host?.remove();
   __setInvokeForTest(null);
+  __setListenForTest(null);
   clearHostChatPictures();
   forgetChatSendsInMemory();
   resetRemoteChatStatus();
