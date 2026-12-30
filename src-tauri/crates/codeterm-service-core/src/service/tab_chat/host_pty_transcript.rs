@@ -12,8 +12,10 @@ use std::{
     sync::Arc,
 };
 
+mod claims;
 mod file;
 mod structured;
+pub use claims::remap_claims;
 pub use structured::{publish_structured, seed_structured};
 
 const MAX_ROWS: usize = 8192;
@@ -72,6 +74,7 @@ fn validate_binding(
 
 struct Source {
     identity: String,
+    binding: Option<(String, Option<String>)>,
     epoch: String,
     revision: u64,
     rows: BTreeMap<i64, ChatMsg>,
@@ -80,6 +83,7 @@ struct Source {
     bytes: usize,
     journal: HostChangeLog,
     results: ToolResults,
+    seed_boundary: Option<u64>,
     through: u64,
     cursor: Option<String>,
     older: HostTranscriptOlder,
@@ -91,6 +95,7 @@ impl Source {
     fn new(identity: String, older: HostTranscriptOlder, file_backed: bool) -> Self {
         Self {
             identity,
+            binding: None,
             epoch: uuid::Uuid::new_v4().to_string(),
             revision: 0,
             rows: BTreeMap::new(),
@@ -99,6 +104,7 @@ impl Source {
             bytes: 0,
             journal: HostChangeLog::default(),
             results: ToolResults::default(),
+            seed_boundary: None,
             through: 0,
             cursor: None,
             older,
@@ -116,6 +122,16 @@ impl Source {
             end: self.rows.keys().next_back().copied().unwrap_or(0).max(0) as u64,
             older: self.older,
         }
+    }
+
+    fn validate_backfill(&self, epoch: &str, identity: &str, end: u64) -> Result<(), String> {
+        if self.epoch != epoch || self.identity != identity {
+            return Err("Transcript source changed while reading older records".into());
+        }
+        if self.seed_boundary.is_none_or(|boundary| end > boundary) {
+            return Err("Older transcript read crossed its immutable source cut".into());
+        }
+        Ok(())
     }
 
     fn changes(&self, revision: u64) -> Option<Vec<HostTranscriptChange>> {
@@ -153,6 +169,15 @@ impl Source {
     }
 
     fn upsert(&mut self, mut row: ChatMsg, preserve: bool) -> Result<(), String> {
+        if let Some(current) = self.rows.get(&row.seq).filter(|current| {
+            current.kind == "user"
+                && current.runtime_source_item_id.as_deref() == Some(row.id.as_str())
+                && current.source_record == row.source_record
+        }) {
+            row.runtime_source_item_id
+                .clone_from(&current.runtime_source_item_id);
+            row.id.clone_from(&current.id);
+        }
         if let Some(seq) = self.positions.get(&row.id).copied() {
             if preserve {
                 return Ok(());
@@ -176,6 +201,7 @@ impl Source {
             let latest = self.rows.pop_last().map(|(_, row)| row);
             let mut fresh = Self::new(self.identity.clone(), HostTranscriptOlder::Lost, false);
             fresh.cursor.clone_from(&self.cursor);
+            fresh.binding.clone_from(&self.binding);
             if let Some(row) = latest.filter(|row| {
                 self.sizes
                     .get(&row.seq)
@@ -316,19 +342,27 @@ pub fn seed_sourced(
     cut: &ReadCut,
 ) -> Result<HostTranscriptPage, String> {
     let identity = file::identity(session, nonce, range)?;
-    let rows = file::rows(svc, tab, session, messages)?;
+    let rows = file::rows(svc, tab, session, messages, range)?;
     let mux = svc.mux.read();
     validate_binding(mux.get_tab(tab), session, nonce)?;
     let slot = slot(svc, tab);
     let mut owner = slot.lock();
     validate_cut(owner.as_ref(), cut, &identity)?;
+    let previous = owner
+        .as_ref()
+        .map(|source| (source.epoch.clone(), source.revision));
     let source = owner.get_or_insert_with(|| Source::new(identity.clone(), older, true));
     if source.identity != identity {
         *source = Source::new(identity, older, true);
     }
     source.older = older;
+    source.binding = Some((session.into(), nonce.map(str::to_owned)));
     source.ingest(rows, true)?;
+    source.seed_boundary.get_or_insert(range.start_offset);
     source.through = source.through.max(range.offset);
+    drop(mux);
+    let (epoch, revision) = previous.unwrap_or_default();
+    source.emit_since(svc, tab, &epoch, revision);
     Ok(source.page())
 }
 
@@ -341,7 +375,7 @@ pub fn publish_sourced(
     range: &SourceRange,
 ) -> Result<(), String> {
     let identity = file::identity(session, nonce, range)?;
-    let rows = file::rows(svc, tab, session, messages)?;
+    let rows = file::rows(svc, tab, session, messages, range)?;
     let mux = svc.mux.read();
     validate_binding(mux.get_tab(tab), session, nonce)?;
     let slot = slot(svc, tab);
@@ -358,6 +392,7 @@ pub fn publish_sourced(
         return Err("Transcript source skipped a record range; attach again".into());
     }
     let (epoch, revision) = previous.unwrap_or_default();
+    source.binding = Some((session.into(), nonce.map(str::to_owned)));
     source.ingest(rows, false)?;
     source.through = source.through.max(range.offset);
     drop(mux);
@@ -365,27 +400,33 @@ pub fn publish_sourced(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn backfill_sourced(
     svc: &ServiceContext,
     tab: &str,
     session: &str,
+    nonce: Option<&str>,
     expected_epoch: &str,
     messages: &[RichMessage],
     range: &SourceRange,
     older: HostTranscriptOlder,
 ) -> Result<HostTranscriptPage, String> {
-    let rows = file::rows(svc, tab, session, messages)?;
+    let rows = file::rows(svc, tab, session, messages, range)?;
+    let identity = file::identity(session, nonce, range)?;
+    let mux = svc.mux.read();
+    validate_binding(mux.get_tab(tab), session, nonce)?;
     let slot = slot(svc, tab);
     let mut owner = slot.lock();
     let source = owner
         .as_mut()
-        .filter(|source| source.epoch == expected_epoch)
         .ok_or("Transcript source changed while reading older records")?;
-    if range.offset > source.through {
-        return Err("Older transcript read crossed its source cut".into());
-    }
+    source.validate_backfill(expected_epoch, &identity, range.offset)?;
+    let epoch = source.epoch.clone();
+    let revision = source.revision;
     source.older = older;
     let rows = source.ingest_with_page(rows, true, true)?;
+    drop(mux);
+    source.emit_since(svc, tab, &epoch, revision);
     let mut page = source.page();
     page.start = rows.first().map_or(0, |row| row.seq.max(0) as u64);
     page.end = rows.last().map_or(0, |row| row.seq.max(0) as u64);
