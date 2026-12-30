@@ -87,7 +87,7 @@ it.each(["all", "current", "none", "orphan-loaded", "orphan-unloaded", "orphan-r
       const position = view!.enrichedMessages.findIndex(entry => entry === currentUsers[index]);
       expect(position).toBeLessThan(ids.indexOf(`answer-${n}`));
     }
-    if (partialLegacy) {
+    const loadOlder = async () => {
       const older: NormalizedChatMessage[] = [1, 2].flatMap(n => [
         { id: `disk-${n}`, type: "user", content: wire(`relay ${n}`), segments: segments(`relay ${n}`),
           timestamp: new Date(Date.parse(`2026-12-30T13:3${n}:00Z`)).toISOString() },
@@ -103,13 +103,17 @@ it.each(["all", "current", "none", "orphan-loaded", "orphan-unloaded", "orphan-r
       const restored = view!.enrichedMessages.filter(entry => entry.msg.type === "user" && !entry.msg.id.startsWith("provider-session:"));
       expect(restored.map(entry => entry.msg.id)).toEqual(["starter-1", "starter-2", "starter-3"]);
       expect(new Set(view!.enrichedMessages.map(entry => entry.msg.id)).size).toBe(view!.enrichedMessages.length);
-    }
+    };
+    if (partialLegacy) await loadOlder();
     if (legacy) {
       await act(async () => root.render(<Harness key="history-remount" />));
-      expect(view!.allMessages.filter(row => row.id === "disk-1" || row.id === "disk-2").map(row => row.id)).toEqual(["disk-1", "disk-2"]);
+      // A remount at the tail unloads backfilled pages, so their receipts wait for the page again.
+      const loaded = partialLegacy ? [3] : [1, 2, 3];
+      expect(view!.allMessages.filter(row => /^disk-\d$/.test(row.id)).map(row => row.id)).toEqual(loaded.map(n => `disk-${n}`));
       const restored = view!.enrichedMessages.filter(entry => entry.msg.type === "user" && !entry.msg.id.startsWith("provider-session:"));
-      expect(restored.map(entry => entry.msg.id)).toEqual(["starter-1", "starter-2", "starter-3"]);
+      expect(restored.map(entry => entry.msg.id)).toEqual(loaded.map(n => `starter-${n}`));
       expect(new Set(view!.enrichedMessages.map(entry => entry.msg.id)).size).toBe(view!.enrichedMessages.length);
+      if (partialLegacy) await loadOlder();
     }
   } finally {
     await act(async () => root.unmount()); host.remove(); clearTranscriptWindows(); __resetWebEventsForTest();
