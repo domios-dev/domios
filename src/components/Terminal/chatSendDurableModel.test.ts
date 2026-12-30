@@ -225,7 +225,7 @@ test("synthetic multi-tab records serialize a changed send independently", (t) =
   t.diagnostic(`synthetic records: global collection bytes=${globalCollectionBytes}; one changed record bytes=${durableRecordByteLength(changed)}`);
 });
 
-test("settled local sends are pruned by age while active and recent sends survive", () => {
+test("delivered local sends are pruned by age while undelivered and recent sends survive", () => {
   const now = 1_800_000_000_000;
   const expiredAt = now - SETTLED_SEND_MAX_AGE_MS;
   const freshAt = now - SETTLED_SEND_MAX_AGE_MS + 1;
@@ -266,7 +266,7 @@ test("settled local sends are pruned by age while active and recent sends surviv
 
   assert.equal(isSettledSendExpired(oldDelivered, now), true);
   assert.equal(isSettledSendExpired(freshDelivered, now), false);
-  assert.equal(isSettledSendExpired(oldFailed, now), true);
+  assert.equal(isSettledSendExpired(oldFailed, now), false);
   assert.equal(isSettledSendExpired(legacyExpired, now), true);
   assert.equal(isSettledSendExpired(legacyRetriedFresh, now), false);
   assert.equal(isSettledSendExpired(oldActiveUnconfirmed, now), false);
@@ -277,16 +277,19 @@ test("settled local sends are pruned by age while active and recent sends surviv
   ], now);
   assert.deepEqual(
     retained.map((send) => send.id),
-    ["fresh-delivered", "legacy-retried-fresh", "old-uncertain", "old-held"],
+    ["fresh-delivered", "old-failed", "legacy-retried-fresh", "old-uncertain", "old-held"],
   );
   assert.equal(decodeChatSend(encodeChatSend("tab", freshDelivered))?.settledAtMs, freshAt);
 
-  // Once a submit_unconfirmed send reconciles to a transcript echo, it becomes settled and expires normally.
+  // An old local echo cannot settle a send; only its own host ledger delivery can.
   const reconciledUnconfirmed: DeliverySend = {
     ...oldActiveUnconfirmed,
     id: "reconciled-uncertain",
     echo: { content: "uncertain", timestampMs: oldActiveUnconfirmed.sentAtMs + 500 },
   };
-  assert.equal(isSettledSendExpired(reconciledUnconfirmed, now), true);
-  assert.deepEqual(retainChatSends([reconciledUnconfirmed], now), []);
+  assert.equal(isSettledSendExpired(reconciledUnconfirmed, now), false);
+  assert.deepEqual(retainChatSends([reconciledUnconfirmed], now), [reconciledUnconfirmed]);
+  const delivered = { ...reconciledUnconfirmed, status: makeStatus("old-uncertain", "delivered") };
+  assert.equal(isSettledSendExpired(delivered, now), true);
+  assert.deepEqual(retainChatSends([delivered], now), []);
 });

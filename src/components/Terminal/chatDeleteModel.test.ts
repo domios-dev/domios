@@ -1,7 +1,7 @@
 import "./ChatComposer.composition.harness";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { HostTranscriptRow } from "@codeterm/chat-core";
+import type { HostTranscriptRow, NormalizedChatMessage } from "@codeterm/chat-core";
 import { canDeleteChatSend, deliveryPresentation, deliverySendForRow, deliveryState, type DeliverySend } from "./chatDeliveryModel";
 import { HostDeliveryProjection } from "./hostDeliveryRows";
 import { addChatSend, observeChatSendDismissal, observeDeliveryStatus, forgetChatSendsInMemory, readChatSends, beginChatSendRetry,
@@ -89,7 +89,7 @@ test("a message the agent kept unread keeps its warning beside the host's row un
   const projection = new HostDeliveryProjection();
   const shown = () => {
     const sends = readChatSends(tab);
-    return projection.project(attached([hostRow]), sends).rows.map(({ row }) => deliveryState(deliverySendForRow(sends, row)!));
+    return projection.project(attached([hostRow]), sends).rows.map(({ row }) => deliveryState(deliverySendForRow(sends, row as NormalizedChatMessage)!));
   };
   observe("written", 1);
   assert.deepEqual(shown(), ["sending"]);
@@ -113,7 +113,7 @@ test("a message sent into a running turn waits beside the host's row until it is
       const sends = readChatSends(tab);
       const result = projection.project(attached([...rows, reply]), sends);
       return [
-        ...result.rows.filter(({ row: item }) => item.type === "user").map(({ row: item }) => deliveryPresentation(deliverySendForRow(sends, item)!)),
+        ...result.rows.filter(({ row: item }) => item.type === "user").map(({ row: item }) => deliveryPresentation(deliverySendForRow(sends, item as NormalizedChatMessage)!)),
         ...result.tail.map(item => deliveryPresentation(item)),
       ];
     };

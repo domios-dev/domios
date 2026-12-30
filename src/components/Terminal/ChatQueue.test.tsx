@@ -9,8 +9,8 @@ import type { DeliverySend } from "./chatDeliveryModel";
 
 const row = (id: string): { msg: NormalizedChatMessage } => ({ msg: { id, type: "user", content: id } });
 const send = (id: string, state: "held" | "delivered" | "written"): DeliverySend => ({
-  id, correlationId: `c-${id}`, content: id, sentAtMs: 1,
-  status: { tab_id: "t", send_id: `s-${id}`, correlationId: `c-${id}`, state, ledger_id: "l", sequence: 1, retained_from: 1, error: null },
+  id: `local-${id}`, correlationId: `c-${id}`, content: id, sentAtMs: 1,
+  status: { tab_id: "t", send_id: id, correlationId: `c-${id}`, state, ledger_id: "l", sequence: 1, retained_from: 1, error: null },
 } as DeliverySend);
 
 let host: HTMLDivElement | null = null;
@@ -27,7 +27,7 @@ describe("chat queue", () => {
     const rows = [row("a"), row("b"), row("c"), row("d")];
     const sends = [send("a", "delivered"), send("b", "held"), send("c", "held"), send("d", "written")];
     expect(queuedRowIds(rows, sends, [])).toEqual(["b", "c"]);
-    expect(queuedRowIds(rows, sends, ["s-b"])).toEqual(["c"]);
+    expect(queuedRowIds(rows, sends, ["b"])).toEqual(["c"]);
     expect(queuedRowIds(rows, [], [])).toEqual([]);
   });
 

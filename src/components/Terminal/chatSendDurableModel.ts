@@ -306,7 +306,7 @@ export function chatSendRetention(send: DeliverySend): "active" | "settled" {
     || send.status?.state === "submit_unconfirmed" || send.requestUncertain === true;
   if (unresolvedStatus) return "active";
   if (send.dismissed) return "settled";
-  return state === "failed" ? "settled" : "active";
+  return "active";
 }
 
 export function settledSendTimestampMs(
