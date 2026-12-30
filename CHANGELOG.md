@@ -7,6 +7,13 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.25.6]
+
+### Changed
+
+- Messages that simply wait for a busy agent no longer look like a warning. Your own waiting messages are a little calmer, and several waiting messages share one small grey dot. Yellow now only means that delivery is not confirmed, red that a message was not sent, blue that your answer is needed.
+- A running command shows its time and no extra mark.
+
 ## [1.25.5]
 
 ### Highlights
