@@ -130,7 +130,10 @@ export class HostTranscriptReader {
           if (page?.epoch === change.epoch) {
             if (change.revision <= page.revision) return;
             const base = beginHostAttach(createHostList());
-            const next = receiveHostChange(receiveHostPage(base, base.generation, page), change);
+            const retained = previous.epoch === page.epoch && previous.revision === page.revision;
+            const source = retained ? { ...previous, phase: "attached" as const, buffered: [] }
+              : receiveHostPage(base, base.generation, page);
+            const next = receiveHostChange(source, change);
             if (next.phase === "attached") {
               this.pendingPage = null; this.replacements = 0; this.interruptedRetried = false;
               this.ownEpoch(next.epoch!);
