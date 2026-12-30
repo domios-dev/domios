@@ -348,8 +348,8 @@ it("keeps a cold remote wake restoring and admits one older read per settled att
 
     const awake: Tab = { ...tab, frozen: false, boot_stage: "agent_ready" };
     await render(awake, loading);
-    const chatStream = await nextPost("remote chat stream", isEventStream);
-    await act(async () => f.head(chatStream, 200, [["content-type", "text/event-stream"]]));
+    // daemonBootstrap shares this acknowledged /events/stream carrier across runtime and chat consumers.
+    const chatStream = runtimeStream;
     const cold = await nextPath("/chat-raw/start");
     await act(async () => finish(cold, { ...hostStartPage(
       JSON.parse(String(cold.init.body)).body.subscriptionId,
@@ -363,11 +363,12 @@ it("keeps a cold remote wake restoring and admits one older read per settled att
     expect(f.posted.filter(post => pathOf(post).endsWith("/chat-raw/start"))).toHaveLength(1);
     expect(rendered()).toEqual(tail.map(row => row.content));
     await act(async () => f.text(chatStream, `data: ${JSON.stringify({
-      event_type: "tab-chat-msg-cold", boot: "peer-boot", seq: 1,
+      event_type: "tab-chat-msg-cold", boot: "peer-boot", seq: 2,
       data: { tab_id: "cold", transcript_change: { epoch: coldEpoch, revision: 1, upserts: [], appends: [], removals: [] } },
     })}\n\n`));
     const settled = await nextPath("/chat-raw/start");
-    for (let seq = 2; seq <= 3; seq++) {
+    expect(f.posted.filter(isEventStream)).toHaveLength(1);
+    for (let seq = 3; seq <= 4; seq++) {
       await act(async () => {
         runtimeEvent(runtimeStream, seq, loading);
         window.dispatchEvent(new Event(TERMINAL_VIEWER_RECONNECTED_EVENT));
