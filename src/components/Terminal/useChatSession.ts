@@ -87,7 +87,7 @@ export function useChatSession(options: ChatSessionOptions) {
   }, [view.allMessages, options.diagnosticSink, tabId, agentSessionId, sessionBindingNonce]);
   return {
     ...view, attachmentState, epoch: state.epoch, snapshotReady: state.phase === "attached",
-    hasHeldWindow: state.epoch != null && state.rows.length > 0,
+    hasHeldWindow: view.allMessages.length > 0,
     loading: state.phase !== "attached" && state.phase !== "failed", recovering: state.phase === "attaching" && state.rows.length > 0,
     holdingSwitchWindow: false, transcriptUnavailable: null as ChatUnavailableReason | null,
     error: notice.scope === scope ? notice.message : null, retry, observeChatSendStatus,

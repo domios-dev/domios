@@ -28,7 +28,7 @@ export function useHostChatWindowView({ tabId, scope, state, session, cwd, follo
 }) {
   const { sends } = useChatSendSnapshot(tabId);
   useChatSendDismissals(tabId);
-  const delivery = useMemo(() => new HostDeliveryProjection(state.rows), [session]);
+  const delivery = useMemo(() => new HostDeliveryProjection(state.rows, sends), [session]);
   const projection = useMemo(() => delivery.project(state, sends), [delivery, state, sends]);
   const displayRows = useMemo(() => new WeakMap<object, { draft: DeliverySend["draft"]; message: NormalizedChatMessage }>(), [session]);
   const allMessages = useMemo(() => [...projection.rows.map(({ row, receipt }) => {
@@ -111,10 +111,10 @@ export function useHostChatWindowView({ tabId, scope, state, session, cwd, follo
     readInFlight.current = true;
     void reader.newer().catch(error => onError?.(error)).finally(() => { if (session.current() === reader) readInFlight.current = false; });
   }, [session]);
-  const prepareMessage = useLatestCallback(async (id: string, epoch = state.epoch): Promise<boolean> => {
+  const prepareMessage = useLatestCallback(async (id: string, epoch = state.epoch, signal?: AbortSignal): Promise<boolean> => {
     const reader = session.current();
     if (!reader || epoch == null) return false;
-    const result = await reader.locate({ epoch, id });
+    const result = await reader.locate({ epoch, id }, signal);
     if (result === "history_unavailable") {
       setNotice({ scope, value: "lost" });
       throw new Error(t("Older messages are no longer available"));
