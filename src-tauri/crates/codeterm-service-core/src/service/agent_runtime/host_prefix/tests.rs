@@ -1,5 +1,89 @@
 use super::*;
 use crate::service::agent_runtime::engine::{self, sync_fixture};
+use crate::service::agent_runtime::model::ItemCache;
+
+#[test]
+fn failed_prefix_pair_commit_is_retryable_and_updates_both_readers_once() {
+    let orphan = ChatMsg {
+        id: "tool:result".into(),
+        seq: -1,
+        kind: "tool_result".into(),
+        tool_id: Some("exact-tool".into()),
+        tool_result: Some("opaque result".into()),
+        tool_status: Some("completed".into()),
+        ..Default::default()
+    };
+    let mut state = State::default();
+    state
+        .ingest(vec![orphan.clone()], 2000, 3000, |_, _| Ok(()))
+        .unwrap();
+    let mut cache = ItemCache::default();
+    cache.seed_prefix(vec![orphan.clone()]).unwrap();
+    let epoch = cache.counting_epoch().to_owned();
+    let reader_a = cache.revision();
+    let reader_b = reader_a;
+    let mut page = vec![ChatMsg {
+        id: "tool".into(),
+        seq: -1000,
+        kind: "tool_call".into(),
+        tool_id: Some("exact-tool".into()),
+        tool_status: Some("running".into()),
+        ..Default::default()
+    }];
+    page.extend((0..513).map(|index| ChatMsg {
+        id: format!("earlier-{index}"),
+        seq: -999 + index,
+        kind: "assistant".into(),
+        content: "opaque".into(),
+        ..Default::default()
+    }));
+    let previous_bytes = state.bytes;
+    assert!(state
+        .ingest(page.clone(), 0, 2000, |upserts, removals| {
+            assert_eq!(upserts.len(), 1);
+            assert_eq!(removals, [orphan.id.clone()]);
+            Err("injected canonical commit failure".into())
+        })
+        .is_err());
+    assert!(state.results.contains("exact-tool"));
+    assert!(!state.removed.contains(&orphan.id));
+    assert!(!state.locations.contains_key("tool"));
+    assert!(!state.rows.contains_key("tool"));
+    assert_eq!(state.bytes, previous_bytes);
+    assert_eq!(state.first_window, Some((2000, 3000)));
+    assert_eq!(cache.revision(), reader_a);
+
+    let output = state
+        .ingest(page.clone(), 0, 2000, |upserts, removals| {
+            cache.publish_prefix_changes(upserts, removals)
+        })
+        .unwrap();
+    assert_eq!(output.len(), 514);
+    assert_eq!(output[0].tool_status.as_deref(), Some("completed"));
+    assert_eq!(output[0].tool_result.as_deref(), Some("opaque result"));
+    assert!(!state.results.contains("exact-tool"));
+    assert!(state.removed.contains(&orphan.id));
+    for reader in [reader_a, reader_b] {
+        let changes = cache.transcript_changes(&epoch, reader).unwrap();
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0].removals, [orphan.id.clone()]);
+        assert_eq!(changes[1].upserts.len(), 1);
+        assert_eq!(changes[1].upserts[0].id, "tool");
+        assert_eq!(
+            changes[1].upserts[0].tool_result.as_deref(),
+            Some("opaque result")
+        );
+    }
+    let revision = cache.revision();
+    state
+        .ingest(page, 0, 2000, |upserts, removals| {
+            assert!(upserts.is_empty());
+            assert!(removals.is_empty());
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(cache.revision(), revision);
+}
 
 #[test]
 fn same_binding_replacement_gets_a_new_prefix_epoch_but_reconnect_keeps_it() {

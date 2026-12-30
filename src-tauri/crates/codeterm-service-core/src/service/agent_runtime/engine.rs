@@ -682,7 +682,9 @@ async fn start_locked_inner(
             let prefix_svc = svc.clone();
             let prefix_session = session.clone();
             codeterm_plugin::js_runtime::spawn_blocking(move || {
-                super::host_prefix::prepare(&prefix_svc, &prefix_session)
+                let seeded = super::host_prefix::prepare(&prefix_svc, &prefix_session)?;
+                super::host_transcript::announce_binding(&prefix_svc, &prefix_session);
+                Ok::<bool, String>(seeded)
             })
             .await
             .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))?
@@ -1146,6 +1148,7 @@ async fn start_locked_inner(
     }
     svc.emit_state_changed(MuxEmitCause::TabLifecycle);
     svc.on_turn_resume_binding_changed(tab);
+    super::host_transcript::announce_on_worker(svc, session).await?;
     let _ = process.capture_session_baseline().await;
     process.background_changed.notify_one();
     Ok(())
