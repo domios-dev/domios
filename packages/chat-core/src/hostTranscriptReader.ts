@@ -197,9 +197,17 @@ export class HostTranscriptReader {
       if (controller.signal.aborted || this.closed) { unsubscribe(); return; }
       this.unsubscribe = unsubscribe;
       pageRequested = true;
-      const read = await this.port.page(controller.signal, known);
+      const reading = this.port.page(controller.signal, known);
+      if (invalidated && this.current.phase === "resync") {
+        // Subscribe may synchronously deliver more than the attach buffer can retain.
+        // Retire that first read immediately; its response cannot restore the lost cut.
+        controller.abort();
+        void reading.catch(() => {});
+        await this.replace();
+        return;
+      }
+      const read = await reading;
       if (!controller.signal.aborted && !this.closed) {
-        if (invalidated && this.current.phase === "resync") { await this.replace(); return; }
         if (read.kind === "unavailable") {
           if (invalidated || unknownOverflow || unknownEpochs.size > 0) { await this.replace(); return; }
           this.fail({ reason: read.reason, detail: read.detail ?? null }); this.port.onReadSuccess?.(); return;
