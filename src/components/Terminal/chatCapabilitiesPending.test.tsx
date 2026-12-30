@@ -8,7 +8,9 @@ import { setAgentDescriptors } from "../../lib/agentDescriptorCache";
 import { tabChatCapable } from "../../lib/chatUiMode";
 import { invalidateAgentProviders, useAgentProviders } from "../../hooks/useAgentProviders";
 import { chatBodyView } from "./chatBodyVisibility";
-import { clearTranscriptWindows } from "./transcriptStore";
+import { clearHostChatPictures } from "./hostChatPictures";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { hostPage, hostStartPage } from "./hostTranscript.testSupport";
 import { useChatSession } from "./useChatSession";
 
 test("an unknown capability descriptor leaves an attached transcript visible", () => {
@@ -22,18 +24,21 @@ test("a pending provider catalogue does not delay chat attachment or rendered ro
   const browser = new Window();
   Object.defineProperties(globalThis, {
     window: { configurable: true, value: browser }, document: { configurable: true, value: browser.document },
-    navigator: { configurable: true, value: browser.navigator }, IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+    navigator: { configurable: true, value: browser.navigator }, Event: { configurable: true, value: browser.Event },
+    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
   });
   let catalogRequests = 0;
   let chatRequests = 0;
+  setEventStreamId("fixture-stream");
   __setListenForTest(async () => () => {});
   __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
     if (command === "list_agent_providers") { catalogRequests++; return new Promise(() => {}); }
     if (command === "chat_start") {
       chatRequests++;
-      return { text: "", pending: false, start_offset: 0, offset: 100,
-        source_session_id: "session", session_binding_nonce: "nonce", subscription_id: args?.subscriptionId,
-        messages: [{ id: "owned-row", type: "assistant", content: "visible-content" }] };
+      return hostStartPage(args?.subscriptionId, hostPage(
+        [{ id: "owned-row", seq: 1, type: "assistant", content: "visible-content" }],
+        { epoch: "epoch-cap" },
+      ));
     }
     return [];
   }) as Parameters<typeof __setInvokeForTest>[0]);
@@ -55,7 +60,8 @@ test("a pending provider catalogue does not delay chat attachment or rendered ro
     assert.equal(host.textContent, "visible-content");
   } finally {
     await act(async () => root.unmount());
-    clearTranscriptWindows();
+    clearHostChatPictures();
+    setEventStreamId(null);
     invalidateAgentProviders();
     __setInvokeForTest(null);
     __setListenForTest(null);

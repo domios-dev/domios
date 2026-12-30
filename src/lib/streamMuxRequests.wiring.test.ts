@@ -14,7 +14,9 @@ import { useWakeOnOpen } from "../components/Terminal/useWakeOnOpen";
 import { RestoreStatePanel } from "../components/Terminal/RestoreStatePanel";
 import { chatBodyView } from "../components/Terminal/chatBodyVisibility";
 import { ChatSetupState } from "../components/Terminal/ChatSetupState";
-import { clearTranscriptWindows } from "../components/Terminal/transcriptStore";
+import { clearHostChatPictures } from "../components/Terminal/hostChatPictures";
+import { setEventStreamId } from "./eventStreamReady";
+import { hostBackfillPage, hostPage, hostStartPage } from "../components/Terminal/hostTranscript.testSupport";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { __resetStreamMuxesForTest, MuxDeadlineError, OutcomeUnknown, RetryableMuxError, streamMuxDiagnostics, withStreamMux } from "./streamMux";
 import { MUX_CAPACITY_WAIT, MUX_REQUEST_TIMEOUT, type MuxRequestInit } from "./streamMuxRequestModel";
@@ -201,7 +203,8 @@ it("attaches a declared large snapshot received before acknowledgement and repea
   __setListenForTest(async () => () => {});
   __setInvokeForTest((async (command: string, args: Record<string, unknown>) => command === "chat_start"
     ? f.client.localJson("POST", "/api/tabs/large/chat-raw/start", args) : []) as never);
-  clearTranscriptWindows();
+  clearHostChatPictures();
+  setEventStreamId("fixture-stream");
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   let latest: ReturnType<typeof useChatSession> | undefined;
@@ -219,8 +222,10 @@ it("attaches a declared large snapshot received before acknowledgement and repea
     const content = "x".repeat(820_000);
     for (let round = 0; round < 2; round++) {
       const post = await f.next();
-      const body = JSON.stringify({ source_session_id: "own", session_binding_nonce: "nonce", subscription_id: JSON.parse(String(post.init.body)).subscriptionId,
-        messages: [{ id: "answer", type: "assistant", content }], text: "", start_offset: 0, offset: content.length, pending: false });
+      const body = JSON.stringify(hostStartPage(
+        JSON.parse(String(post.init.body)).subscriptionId,
+        hostPage([{ id: "answer", seq: 1, type: "assistant", content }], { epoch: "epoch-large", revision: round + 1 }),
+      ));
       f.head(post, 200, [["content-type", "application/json"], ["content-length", String(new TextEncoder().encode(body).byteLength)]]);
       for (let index = 0; index < body.length; index += 16 * 1024) f.text(post, body.slice(index, index + 16 * 1024));
       f.end(post);
@@ -239,7 +244,7 @@ it("attaches a declared large snapshot received before acknowledgement and repea
     }
   } finally {
     await act(async () => root.unmount()); host.remove();
-    __setInvokeForTest(null); __setListenForTest(null); clearTranscriptWindows();
+    __setInvokeForTest(null); __setListenForTest(null); clearHostChatPictures(); setEventStreamId(null);
   }
 });
 
@@ -255,10 +260,10 @@ it("keeps a cold remote wake restoring and admits one older read per settled att
   vi.stubGlobal("fetch", f.fetch);
   configureDaemonTransport({ origin: window.location.origin, token: "cold-chat-fixture" });
   __setListenForTest(async () => () => {});
-  clearTranscriptWindows();
+  clearHostChatPictures();
 
-  const authority = { source_session_id: "own", session_binding_nonce: "nonce", offset_kind: "items" };
   const tabId = "mesh:peer/cold";
+  const coldEpoch = "epoch-cold-remote";
   const loading: AgentRuntimeState = { state: "loaded", epoch: 2, history: "loading", historyPages: 1 };
   const complete: AgentRuntimeState = { ...loading, history: "complete", historyPages: 2 };
   const tab: Tab = { id: tabId, title: "Fixture", tab_type: "Terminal", pty_id: null, cwd: null,
@@ -299,16 +304,16 @@ it("keeps a cold remote wake restoring and admits one older read per settled att
       data: { tab_id: "cold", session_binding_nonce: "nonce", state } })}\n\n`);
   };
 
-  const message = (content: string, seq: number) => ({ id: content, content, type: "assistant", seq });
+  const message = (content: string, seq: number) => ({ id: content, content, type: "assistant" as const, seq });
   // Keep the fixture tail below CHAT_INITIAL_FILL_SIZE (20) so the headless Probe without a scrollRef runs one initial backfill per settled attach.
   const tail = Array.from({ length: 10 }, (_, index) => message(`tail-${index}`, index + 1));
-  const snapshot = (post: Posted) => finish(post, {
-    ...authority, subscription_id: JSON.parse(String(post.init.body)).body.subscriptionId,
-    kind: "snapshot", pending: false, start_offset: 1, offset: tail.length + 1, messages: tail,
-  });
-  const backfill = (post: Posted, content: string) => finish(post, {
-    ...authority, start_offset: 0, end_offset: 1, messages: [message(content, 0)],
-  });
+  const snapshot = (post: Posted) => finish(post, hostStartPage(
+    JSON.parse(String(post.init.body)).body.subscriptionId,
+    hostPage(tail, { epoch: coldEpoch, revision: 1, start: 1, end: tail.length + 1, older: "available" }),
+  ));
+  const backfill = (post: Posted, content: string) => finish(post, hostBackfillPage(
+    hostPage([message(content, 0)], { epoch: coldEpoch, revision: 1, start: 0, end: 1, older: "complete" }),
+  ));
 
   const host = document.createElement("main");
   document.body.append(host);
@@ -341,6 +346,8 @@ it("keeps a cold remote wake restoring and admits one older read per settled att
 
     const awake: Tab = { ...tab, frozen: false, boot_stage: "agent_ready" };
     await render(awake, loading);
+    const chatStream = await nextPost("remote chat stream", isEventStream);
+    await act(async () => f.head(chatStream, 200, [["content-type", "text/event-stream"]]));
     const cold = await nextPath("/chat-raw/start");
     await act(async () => snapshot(cold));
     expect(rendered()).toEqual(tail.map(row => row.content));
@@ -386,7 +393,7 @@ it("keeps a cold remote wake restoring and admits one older read per settled att
     await act(async () => root.unmount());
     host.remove();
     __setListenForTest(null);
-    clearTranscriptWindows();
+    clearHostChatPictures();
   }
 });
 
