@@ -31,11 +31,19 @@ const MAX_RESULTS: usize = 1024;
 const MAX_RESULT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_RETIRED_RESULTS: usize = 8192;
 const MAX_RETIRED_RESULT_BYTES: usize = 1024 * 1024;
+const MAX_CHANGED_CALLS: usize = 8192;
+const MAX_CHANGED_CALL_BYTES: usize = 1024 * 1024;
 const RETIREMENT_BUDGET_ERROR: &str =
     "Transcript retired tool-result identities exceeded their epoch bound";
+const CANONICAL_CALL_UNAVAILABLE: &str =
+    "Transcript completed call is no longer resident at its canonical revision";
 
 pub(crate) fn is_retirement_budget_error(error: &str) -> bool {
     error == RETIREMENT_BUDGET_ERROR
+}
+
+pub(crate) fn is_canonical_call_unavailable(error: &str) -> bool {
+    error == CANONICAL_CALL_UNAVAILABLE
 }
 
 #[derive(Default)]
@@ -112,6 +120,8 @@ struct Source {
     results: ToolResults,
     retired_results: std::collections::HashSet<String>,
     retired_result_bytes: usize,
+    changed_calls: std::collections::HashSet<String>,
+    changed_call_bytes: usize,
     through: u64,
     cursor: Option<String>,
     older: HostTranscriptOlder,
@@ -125,6 +135,7 @@ struct ToolReconciliation {
     removals: Vec<String>,
     calls: std::collections::HashSet<String>,
     retired_bytes: usize,
+    changed_call_bytes: usize,
 }
 
 fn paired_calls(results: &ToolResults, rows: &[ChatMsg]) -> std::collections::HashSet<String> {
@@ -171,6 +182,8 @@ impl Source {
             results: ToolResults::default(),
             retired_results: Default::default(),
             retired_result_bytes: 0,
+            changed_calls: Default::default(),
+            changed_call_bytes: 0,
             through: 0,
             cursor: None,
             older,
@@ -412,6 +425,13 @@ impl Source {
         publish: bool,
         before: Option<i64>,
     ) -> Result<(Vec<ChatMsg>, bool), String> {
+        if self.file_backed
+            && rows.iter().any(|row| {
+                self.changed_calls.contains(&row.id) && !self.positions.contains_key(&row.id)
+            })
+        {
+            return Err(CANONICAL_CALL_UNAVAILABLE.into());
+        }
         rows.retain(|row| !self.retired_results.contains(&row.id));
         if preserve {
             for row in &mut rows {
@@ -461,6 +481,8 @@ impl Source {
         if let Some(pairing) = reconciliation.filter(|pairing| pairing.epoch == self.epoch) {
             self.results = pairing.results;
             self.retired_result_bytes = pairing.retired_bytes;
+            self.changed_call_bytes = pairing.changed_call_bytes;
+            self.changed_calls.extend(pairing.calls);
             self.retired_results
                 .extend(pairing.removals.iter().cloned());
             for id in pairing.removals {
@@ -522,6 +544,18 @@ impl Source {
         {
             return Err(RETIREMENT_BUDGET_ERROR.into());
         }
+        let changed: Vec<_> = calls
+            .iter()
+            .filter(|id| !self.changed_calls.contains(*id))
+            .collect();
+        let changed_call_bytes = changed.iter().fold(self.changed_call_bytes, |total, id| {
+            total.saturating_add(id.len())
+        });
+        if self.changed_calls.len().saturating_add(changed.len()) > MAX_CHANGED_CALLS
+            || changed_call_bytes > MAX_CHANGED_CALL_BYTES
+        {
+            return Err(RETIREMENT_BUDGET_ERROR.into());
+        }
         for row in rows.iter() {
             super::host_page_edge::row_bytes(row)?;
         }
@@ -531,6 +565,7 @@ impl Source {
             removals,
             calls,
             retired_bytes,
+            changed_call_bytes,
         })
     }
 }
