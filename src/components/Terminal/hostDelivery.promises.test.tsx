@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, createElement, useRef, useState } from "react";
+import { act, createElement, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
 import {
@@ -38,6 +38,7 @@ import {
 import {
   __setChatSendClockForTest,
   __setChatSendRepositoryForTest,
+  addChatSend,
   beginChatSendRetry,
   ensureChatSendTabHydrated,
   forgetChatSendsInMemory,
@@ -55,9 +56,11 @@ import {
   retainHostChatPicture,
 } from "./hostChatPictures";
 import { useHostChatReader } from "./useHostChatReader";
+import { resetHostChatFrameNotifierForTest } from "./hostChatFrameNotifier";
 import { useChatSession } from "./useChatSession";
 import { HoldWhileHidden } from "./HoldWhileHidden";
 import type { MountedEnrichRange } from "./chatViewportEnrichment";
+import type { TabActivity } from "../../lib/tabActivity";
 
 const NOW = 1_798_655_400_000;
 
@@ -732,6 +735,203 @@ test("useHostChatWindowView enriches deferred rows when viewport moves onto them
     } finally {
       await act(async () => { root.unmount(); });
       host.remove();
+    }
+  });
+});
+
+test("unmatched new user rows pace at most one frame even under typing and cooldown, and never pace for delivered-in-history, foreign-binding, failed, represented, or inherited rows", async () => {
+  await withDom(async () => {
+    const g = globalThis as Record<string, unknown>;
+    const prevRaf = g.requestAnimationFrame, prevCaf = g.cancelAnimationFrame;
+    const prevNow = performance.now.bind(performance);
+    let clock = 10_000;
+    let slowCommitMs = 0;
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextFrame = 1;
+    g.requestAnimationFrame = (cb: FrameRequestCallback) => { const id = nextFrame++; frames.set(id, cb); return id; };
+    g.cancelAnimationFrame = (id: number) => { frames.delete(id); };
+    Object.defineProperty(performance, "now", { configurable: true, value: () => clock });
+    const pendingFrames = () => frames.size;
+    const runFrames = async () => {
+      await act(async () => {
+        const pending = [...frames.entries()];
+        frames.clear();
+        for (const [, cb] of pending) cb(clock);
+      });
+    };
+
+    const tabId = "tab-unmatched-handoff", sessionId = "session-relay";
+    resetHostChatFrameNotifierForTest();
+    __setChatSendRepositoryForTest(new MemoryChatSendRepository(() => NOW));
+    const { emit } = listenChat(tabId);
+    let currentRevision = 1;
+    __setInvokeForTest((async (command: string, args: Record<string, unknown>) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
+      if (command === "chat_start") {
+        return hostStartPage(args.subscriptionId, hostPage([hostRow("m0", 0, "seed")], { epoch: DEFAULT_HOST_EPOCH, revision: 1, start: 0, end: 1 }));
+      }
+      return {};
+    }) as Parameters<typeof __setInvokeForTest>[0]);
+
+    const commits: string[][] = [];
+    const commitCount = () => commits.length;
+    let sessionRef!: ReturnType<typeof useChatSession>;
+    let setActivity!: (next: TabActivity["kind"]) => void;
+    function Harness() {
+      const [activityKind, setActivityKind] = useState<TabActivity["kind"]>("working");
+      setActivity = setActivityKind;
+      const session = useChatSession({
+        tabId, agentSessionId: sessionId, sessionBindingNonce: "nonce-relay", active: true, activityKind,
+      });
+      sessionRef = session;
+      if (slowCommitMs > 0) { clock += slowCommitMs; slowCommitMs = 0; }
+      useEffect(() => { commits.push(session.allMessages.map((row) => `${row.id}:${row.content}`)); }, [session.allMessages]);
+      return null;
+    }
+
+    const host = document.createElement("main");
+    document.body.append(host);
+    const root = createRoot(host);
+    const relayRow = (id: string, seq: number, content: string, itemId: string, extra: Partial<Omit<HostTranscriptRow, "id" | "seq" | "content">> = {}): HostTranscriptRow => ({
+      id, seq, type: "user", content, timestamp: String(seq), sourceSessionId: sessionId, runtimeSourceItemId: itemId, ...extra,
+    });
+    const matched = (itemId: string) => ({
+      ordinal: 0,
+      source: { source_session_id: sessionId, record: { kind: "structured" as const, thread_id: sessionId, item_id: itemId } },
+    });
+    const countText = (entries: string[], text: string) => entries.filter((item) => item.endsWith(`:${text}`)).length;
+    const emitRow = (row: HostTranscriptRow) => emit(hostChange(++currentRevision, { epoch: DEFAULT_HOST_EPOCH, upserts: [row] }));
+
+    try {
+      await act(async () => { root.render(createElement(Harness)); });
+
+      // 1. Row then status in the same task before the frame: never two copies, row + removal land in one commit on the frame.
+      await act(async () => {
+        sessionRef.observeChatSendStatus(statusOf(tabId, "tx-relay-12", "corr-12", "written", 1, {
+          system_send: { content: "relay 12", sent_at_ms: NOW },
+        }));
+      });
+      const start1 = commitCount();
+      await act(async () => {
+        emitRow(relayRow("provider-12", 1, "relay 12", "item-12"));
+        sessionRef.observeChatSendStatus(statusOf(tabId, "tx-relay-12", "corr-12", "delivered", 2, {
+          matched_row: matched("item-12"), system_send: { content: "relay 12", sent_at_ms: NOW },
+        }));
+      });
+      assert.equal(pendingFrames(), 1);
+      const beforeFrame1 = commitCount();
+      await runFrames();
+      assert.equal(commitCount(), beforeFrame1 + 1);
+      for (const snap of commits.slice(start1)) assert.equal(countText(snap, "relay 12"), 1);
+      assert.ok(commits[commits.length - 1].includes("provider-12:relay 12") && !commits[commits.length - 1].includes("tx-relay-12:relay 12"));
+
+      // 2. Row then status in the NEXT task under active cooldown + typing: still lands on the very first rAF, never two copies.
+      slowCommitMs = 200;
+      await act(async () => { emit(hostChange(++currentRevision, { epoch: DEFAULT_HOST_EPOCH, upserts: [hostRow("prose-slow", 2, "chunk")] })); });
+      await runFrames();
+      await new Promise<void>((resolve) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => { channel.port1.close(); channel.port2.close(); resolve(); };
+        channel.port2.postMessage(null);
+      });
+      await act(async () => { emit(hostChange(++currentRevision, { epoch: DEFAULT_HOST_EPOCH, upserts: [hostRow("prose-slow", 2, "chunk-2")] })); });
+      assert.equal(pendingFrames(), 0, "sanity check: ordinary prose waits on the 200ms duty-cycle cooldown timer");
+      await act(async () => {
+        sessionRef.observeChatSendStatus(statusOf(tabId, "tx-relay-13", "corr-13", "delivered", 3, {
+          system_send: { content: "relay 13", sent_at_ms: NOW + 1 },
+        }));
+      });
+      const start2 = commitCount();
+      document.dispatchEvent(new Event("keydown"));
+      await act(async () => { emitRow(relayRow("provider-13", 3, "relay 13", "item-13")); });
+      assert.equal(commitCount(), start2, "next-task unmatched row waits for the next frame");
+      assert.equal(pendingFrames(), 1, "bypasses 200ms prose cooldown timer to schedule the immediate next rAF");
+      await act(async () => {
+        sessionRef.observeChatSendStatus(statusOf(tabId, "tx-relay-13", "corr-13", "delivered", 4, {
+          matched_row: matched("item-13"), system_send: { content: "relay 13", sent_at_ms: NOW + 1 },
+        }));
+      });
+      document.dispatchEvent(new Event("keydown"));
+      const beforeFrame2 = commitCount();
+      await runFrames();
+      assert.equal(commitCount(), beforeFrame2 + 1, "first rAF delivers even after keydown (no second-frame input yield)");
+      for (const snap of commits.slice(start2)) assert.equal(countText(snap, "relay 13"), 1);
+      assert.ok(commits[commits.length - 1].includes("provider-13:relay 13") && !commits[commits.length - 1].includes("tx-relay-13:relay 13"));
+
+      // 3. Status first, then row: matched receipt flushes immediately (0 frames queued).
+      await act(async () => {
+        sessionRef.observeChatSendStatus(statusOf(tabId, "tx-relay-14", "corr-14", "delivered", 5, {
+          matched_row: matched("item-14"), system_send: { content: "relay 14", sent_at_ms: NOW + 2 },
+        }));
+      });
+      const start3 = commitCount();
+      await act(async () => { emitRow(relayRow("provider-14", 4, "relay 14", "item-14")); });
+      assert.equal(pendingFrames(), 0);
+      assert.equal(commitCount(), start3 + 1);
+      assert.equal(countText(commits[commits.length - 1], "relay 14"), 1);
+
+      // 4. Unnamed live delivered confirmed while already idle (moved into closed Delivered history) never paces later rows.
+      await act(async () => { setActivity("idle"); });
+      await act(async () => {
+        sessionRef.observeChatSendStatus(statusOf(tabId, "tx-idle-delivered", "corr-idle", "delivered", 6, {
+          system_send: { content: "idle delivered", sent_at_ms: NOW + 3 },
+        }));
+      });
+      assert.ok(sessionRef.unresolvedHistory?.some((send) => send.id === "tx-idle-delivered"), "idle unnamed delivery lives in closed history");
+      const startIdle = commitCount();
+      await act(async () => { emitRow(relayRow("provider-after-idle", 5, "unrelated after idle", "item-idle")); });
+      assert.equal(pendingFrames(), 0, "delivered-in-history does not pace unrelated new user rows");
+      assert.equal(commitCount(), startIdle + 1);
+
+      // 5. Unnamed live delivered confirmed while working then moved to history on idle never paces later rows.
+      await act(async () => { setActivity("working"); });
+      await act(async () => {
+        sessionRef.observeChatSendStatus(statusOf(tabId, "tx-work-delivered", "corr-work", "delivered", 7, {
+          system_send: { content: "work delivered", sent_at_ms: NOW + 4 },
+        }));
+      });
+      await act(async () => { setActivity("idle"); });
+      assert.ok(sessionRef.unresolvedHistory?.some((send) => send.id === "tx-work-delivered"));
+      const startPostIdle = commitCount();
+      await act(async () => { emitRow(relayRow("provider-post-idle", 6, "unrelated post idle", "item-post-idle")); });
+      assert.equal(pendingFrames(), 0, "expired delivery in closed history does not pace later rows");
+      assert.equal(commitCount(), startPostIdle + 1);
+
+      // 6. Same-session foreign-binding active receipt + failed receipt never pace new user rows.
+      await act(async () => {
+        addChatSend(tabId, {
+          id: "foreign-binding-send", correlationId: "foreign-binding-send", content: "old launch", sentAtMs: NOW + 5,
+          localAttempt: { ptyId: "old-pty", bindingNonce: "old-nonce" },
+          target: { expectedRecipient: { provider_id: "claude", session_id: sessionId, binding_nonce: "old-nonce" } },
+        });
+        sessionRef.observeChatSendStatus(statusOf(tabId, "tx-failed", "corr-failed", "failed", 8, {
+          system_send: { content: "failed msg", sent_at_ms: NOW + 6 },
+        }));
+      });
+      const startForeign = commitCount();
+      await act(async () => { emitRow(relayRow("provider-15", 7, "no current standing", "item-15")); });
+      assert.equal(pendingFrames(), 0, "foreign-binding active and failed receipts never pace");
+      assert.equal(commitCount(), startForeign + 1);
+
+      // 7. Inherited user row paints immediately even while an active waiting receipt stands below.
+      await act(async () => {
+        sessionRef.observeChatSendStatus(statusOf(tabId, "tx-wait-16", "corr-16", "written", 9, {
+          system_send: { content: "waiting 16", sent_at_ms: NOW + 7 },
+        }));
+      });
+      const startInherited = commitCount();
+      await act(async () => {
+        emitRow(relayRow("inherited-1", 8, "from parent", "item-parent", { inheritedFromSessionId: "parent-session" }));
+      });
+      assert.equal(pendingFrames(), 0, "inherited user rows never defer");
+      assert.equal(commitCount(), startInherited + 1);
+    } finally {
+      await act(async () => { root.unmount(); });
+      host.remove();
+      resetHostChatFrameNotifierForTest();
+      Object.defineProperty(performance, "now", { configurable: true, value: prevNow });
+      g.requestAnimationFrame = prevRaf;
+      g.cancelAnimationFrame = prevCaf;
     }
   });
 });

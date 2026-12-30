@@ -6,7 +6,7 @@ import type { RuntimeHistoryState } from "../../lib/agentRuntimeState";
 import type { TabActivity } from "../../lib/tabActivity";
 import type { ChatAttachmentState, ChatUnavailableReason } from "./chatSessionAuthority";
 import type { DeliverySend } from "./chatDeliveryModel";
-import { observeDeliveryStatus } from "./chatSendStore";
+import { observeDeliveryStatus, readChatSends } from "./chatSendStore";
 import { normalizeChatSendStatusTab, useChatSendStatusSubscription, type ChatSendStatus } from "./chatSendStatus";
 import type { ChatSessionDiagnosticSink } from "./chatSessionDiagnostics";
 import { tailSignatureOf } from "./chatSessionDiagnostics";
@@ -51,9 +51,11 @@ interface ChatSessionOptions {
 
 export function useChatSession(options: ChatSessionOptions) {
   const { tabId, agentSessionId, sessionBindingNonce, active = true, live = true, pauseAttachment = false } = options;
+  const working = options.activityKind == null ? undefined : options.activityKind === "working";
+  const receiptNonce = options.receiptBindingNonce ?? sessionBindingNonce;
   const ownFollowTail = useRef(true), followTailRef = options.followTailRef ?? ownFollowTail;
   const { scope, state, session, wanted } = useHostChatReader({ tabId, sessionId: agentSessionId, nonce: sessionBindingNonce,
-    active, retain: options.retainAttachment, paused: pauseAttachment, live,
+    receiptNonce, working, active, retain: options.retainAttachment, paused: pauseAttachment, live,
     switching: options.switchHandoff?.active });
   const [notice, setNotice] = useState<{ scope: string; message: string | null }>({ scope, message: null });
   const setError = useLatestCallback((message: string | null) => setNotice(previous => previous.scope === scope && previous.message === message ? previous : { scope, message }), [scope]);
@@ -89,10 +91,17 @@ export function useChatSession(options: ChatSessionOptions) {
     if (normalized) observeDeliveryStatus(normalized);
   }, [tabId]);
   useChatSendStatusSubscription(tabId, observeChatSendStatus);
+  const projectedSends = readChatSends(tabId);
   const view = useHostChatWindowView({ tabId, scope, state, session, cwd: options.cwd, followTailRef,
-    working: options.activityKind == null ? undefined : options.activityKind === "working",
+    working,
     mountedRangeKeysRef: options.mountedRangeKeysRef, localAttempt: options.localAttempt, visible: options.visible ?? active, onError: reportError,
-    binding: { sessionId: agentSessionId, nonce: options.receiptBindingNonce ?? sessionBindingNonce } });
+    binding: { sessionId: agentSessionId, nonce: receiptNonce } });
+  useLayoutEffect(() => {
+    const tailIds = state.phase === "attached"
+      ? new Set(view.allMessages.slice(view.committedRows.length).map(row => row.id))
+      : null;
+    session.syncReceiptProjection(projectedSends, tailIds, { sessionId: agentSessionId, nonce: receiptNonce }, working);
+  }, [session, projectedSends, state.phase, view.allMessages, view.committedRows.length, agentSessionId, receiptNonce, working]);
   const attachmentState: ChatAttachmentState = state.phase === "attached" ? "attached" : state.phase === "failed" ? "failed"
     : state.phase === "pending" ? (agentSessionId != null ? "awaiting_store" : "awaiting_session")
       : state.phase === "attaching" || state.phase === "resync" ? "attaching" : "idle";
