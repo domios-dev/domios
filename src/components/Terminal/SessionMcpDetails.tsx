@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import type { HostTranscriptChange } from "@codeterm/chat-core";
 import { listen, type UnlistenFn } from "../../lib/bridge";
 import { Button } from "../shared/Button";
 import { UrlElicitationDock } from "./ComposerApprovalDock";
@@ -63,8 +64,8 @@ export function SessionMcpDetails({
     let closed = false;
     let stop: UnlistenFn | undefined;
     // Codex tells in the chat that a sign-in ended, which can be after the person came back.
-    void listen<{ messages: { id?: string }[] }>(`tab-chat-msg-${tabId}`, ({ payload }) => {
-      if (payload.messages.some((message) => message.id?.startsWith("mcp-sign-in:"))) setStale(true);
+    void listen<{ tab_id?: string; transcript_change?: HostTranscriptChange }>(`tab-chat-msg-${tabId}`, ({ payload }) => {
+      if (payload.transcript_change?.upserts.some((message) => message.id.startsWith("mcp-sign-in:"))) setStale(true);
     }).then((unlisten) => { if (closed) unlisten(); else stop = unlisten; }, () => undefined);
     return () => { closed = true; stop?.(); };
   }, [tabId]);
