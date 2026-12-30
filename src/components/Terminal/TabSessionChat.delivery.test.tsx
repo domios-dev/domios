@@ -1,5 +1,5 @@
 import { act } from "react";
-import { Window } from "happy-dom";
+import { setupDeliveryDom } from "./deliveryDom.testSupport";
 import type { Root } from "react-dom/client";
 import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
 import type { Tab, ProviderDescriptor } from "../../lib/types";
@@ -51,24 +51,6 @@ test("a local preparation failure exposes its retained reason under the original
     assert(deliveryMarker(bubble)?.getAttribute("aria-label")?.includes("Image upload could not be read"), "local reason reaches the accessible marker");
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
-
-function setupDom() {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const window = new Window({ url: "http://localhost/" });
-  Object.defineProperty(window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 900 });
-  Object.defineProperty(globalThis, "window", { value: window, configurable: true });
-  for (const name of ["document", "navigator", "HTMLElement", "HTMLButtonElement", "HTMLTextAreaElement", "SVGElement",
-    "Element", "Node", "Event", "CustomEvent", "KeyboardEvent", "InputEvent"] as const) {
-    Object.defineProperty(globalThis, name, { value: window[name], configurable: true });
-  }
-  Object.defineProperty(globalThis, "requestAnimationFrame", {
-    configurable: true, value: (callback: FrameRequestCallback) => { callback(0); return 0; },
-  });
-  Object.defineProperty(globalThis, "cancelAnimationFrame", { configurable: true, value: () => {} });
-  Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: class { observe() {} unobserve() {} disconnect() {} } });
-  setEventStreamId("fixture-stream");
-  return window;
-}
 
 function tabState(tabId: string, runtimeState?: AgentRuntimeState, working = false): ExtendedState {
   const tab = {
@@ -1174,7 +1156,7 @@ test("credential loss offers explicit in-chat sign-in while preserving the draft
   }
 });
 async function main() {
-  const window = setupDom();
+  const window = setupDeliveryDom();
   try {
     for (const [name, fn] of tests) {
       try {
