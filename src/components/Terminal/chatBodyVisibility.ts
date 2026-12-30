@@ -159,7 +159,7 @@ export function placeChatRails<M>(args: {
   hiddenBefore: boolean;
   /** Newer transcript rows exist below the drawn window. */
   hiddenAfter: boolean;
-  messages: M[];
+  messages: readonly M[];
   messageTimeMs: (message: M) => number | null;
   reportTimes: Array<number | null>;
   reportPositions?: { sourceMessageIds: string[]; messageId: (message: M) => string; reportMessageIds: Array<string | null> };

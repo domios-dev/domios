@@ -115,6 +115,7 @@ import { chatPlanRefView } from "./chatPlanRef";
 import { useChatLayoutInsets } from "./useChatLayoutInsets";
 import { ChatHighlightBudgetProvider, ownerStopEchoIds } from "@codeterm/chat-ui";
 import { useMountedChatWindow } from "./useMountedChatWindow";
+import { useChatScrollRestore } from "./useChatScrollRestore";
 import { useChatScroll } from "./useChatScroll";
 import { resolveTabNavigationTarget } from "./tabNavigation";
 import { useMeshPeerNameResolver } from "./useMeshPeerNameResolver";
@@ -413,12 +414,14 @@ function TabSessionChatBody({
   });
   // A Stop the owner pressed shows once, as their note; the runtime's "Response was interrupted" echo of it hides.
   const ownerStopEchoes = useMemo(() => ownerStopEchoIds(enrichedMessages.map(({ msg }) => msg)), [enrichedMessages]);
-  const renderedEnrichedMessages = useMemo(
+  const projectedEnrichedMessages = useMemo(
     () => transientChatRows(enrichedMessages.filter(({ msg }) => !ownerStopEchoes.has(msg.id)
       && (setupView.kind !== "none" || !isSessionIntentOnlyMessage(msg))
       && chatRowVisible(msg, { setupView, snapshotReady, hasHeldWindow, attachmentState, showRemoteState, preSnapshotSends })), transientChat),
     [enrichedMessages, ownerStopEchoes, setupView, snapshotReady, hasHeldWindow, attachmentState, showRemoteState, preSnapshotSends, transientChat],
   );
+  const scrollRestore = useChatScrollRestore({ tabId, sessionId: agentSessionId, epoch, sessionKey: displaySessionKey, ready: snapshotReady, active: isActive, rows: projectedEnrichedMessages, prepareMessage });
+  const renderedEnrichedMessages = scrollRestore.rows;
   const setupInLog = setupFlowsInLog(setupView, restoreLoadRefused, renderedEnrichedMessages.length > 0);
   const transcriptActivityAvailable = !showRemoteState && setupView.kind === "none" && !chatLoading && !runtimeFailed;
   const chatTranscriptActivity = useMemo(
@@ -436,7 +439,7 @@ function TabSessionChatBody({
     [committedRows, deliverySends, hostAccountRows]);
   const mountedWindow = useMountedChatWindow({ rows: renderedEnrichedMessages, scrollRef: sharedScrollRef,
     sourceRevision: mountedSourceRevision,
-    active: transcriptMounted, followTailRef: chatFollowTailRef, sessionKey: displaySessionKey, prependVersion,
+    active: transcriptMounted && scrollRestore.ready, followTailRef: chatFollowTailRef, sessionKey: scrollRestore.sessionKey, scrollMemoryKey: scrollRestore.memoryKey, prependVersion,
     userScrollingRef: chatUserScrollingRef, mountedRangeKeysRef });
   const mountedContentVersion = useMemo(() => ({ enrichedMessages, start: mountedWindow.range.start,
     end: mountedWindow.range.end, revision: mountedWindow.revision }),
@@ -465,12 +468,12 @@ function TabSessionChatBody({
       showLatest();
       mountedWindow.jumpToTail();
     },
-    sessionKey: displaySessionKey, active: isActive, loading,
+    sessionKey: scrollRestore.sessionKey, scrollMemoryKey: scrollRestore.memoryKey, active: isActive && scrollRestore.ready, loading: (loading && renderedEnrichedMessages.length === 0) || !scrollRestore.ready,
     messageCount: enrichedMessages.length,
     contentVersion: mountedContentVersion,
     prependVersion,
     followTailRef: chatFollowTailRef,
-    onModeChange: (mode) => setHistoryReading(mode === "detached"),
+    onModeChange: (mode) => { scrollRestore.onModeChange(mode); setHistoryReading(mode === "detached"); },
     newerCount: hasNewerMessages ? Math.max(1, newerMessageCount) : 0, onNewerEdge: revealNewer, journalTabId: tabId,
   });
   useChatMessageReveal({
@@ -483,12 +486,10 @@ function TabSessionChatBody({
     revealMessage: (id, alignment, observer) => revealMessage(id, alignment, observer) || mountedWindow.prepareMessage(id),
     prepareMessage: (id, targetEpoch, signal) => prepareMessage(id, targetEpoch ?? undefined, signal),
   });
-
   const handleLoadOlder = useLatestCallback((source: ChatHistoryLoadSource) => {
     if (source === "scroll" || source === "manual") detachScroll();
     return loadOlder(isAutoFillLoadSource(source, chatFollowTailRef.current)) !== false;
   }, [tabId]);
-
   const followSentMessage = useLatestCallback(() => {
     showLatest();
     rawFollowSentMessage();
@@ -1052,6 +1053,7 @@ function TabSessionChatBody({
           </span>
         </div>
       )}
+      {scrollRestore.loader}
       <CompactToolRowsProvider surfaceRef={scrollRef}>
       <div
         ref={scrollRef}
@@ -1077,7 +1079,7 @@ function TabSessionChatBody({
         )}
         <ChatHistoryTopSentinel
           scrollRef={scrollRef}
-          active={isActive && !loading && !chatLoading && renderedEnrichedMessages.length > 0}
+          active={isActive && scrollRestore.ready && !loading && !chatLoading && renderedEnrichedMessages.length > 0}
           railsVisible={railsVisible}
           hasMore={hasHiddenOlder || canBackfillOlder}
           loading={backfillLoading}
@@ -1091,11 +1093,11 @@ function TabSessionChatBody({
         {isActive && (reportPlacement.afterIndex.get(-1) ?? []).map(renderOutboundReport)}
         {isActive && (askPlacement.afterIndex.get(-1) ?? []).map(renderAsk)}
         {isActive && railsVisible && <BlueprintChatCards tabId={tabId} workspaceId={workspaceId} />}
-        <div ref={mountedWindow.topSpacerRef} aria-hidden="true" />
-        <div ref={mountedWindow.rowsRef}>
+        <div ref={mountedWindow.topSpacerRef} aria-hidden="true" style={{ visibility: scrollRestore.ready ? undefined : "hidden" }} />
+        <div ref={mountedWindow.rowsRef} style={{ visibility: scrollRestore.ready ? undefined : "hidden" }}>
         <ReportPresentationScope ownedCallIds={ownedReportCallIds}>
         <MountedChatRows
-          epoch={epoch}
+          epoch={scrollRestore.epoch}
           visible={transcriptMounted} queueTray={!closedChatReadOnly && !(isWatcherTab && watcherSpec) && sendFeedback.items.length > 0 ? queuePresentation.slot : undefined}
           rows={renderedEnrichedMessages}
           start={mountedWindow.range.start}
@@ -1130,7 +1132,7 @@ function TabSessionChatBody({
         />
         </ReportPresentationScope>
         </div>
-        <div ref={mountedWindow.bottomSpacerRef} aria-hidden="true" />
+        <div ref={mountedWindow.bottomSpacerRef} aria-hidden="true" style={{ visibility: scrollRestore.ready ? undefined : "hidden" }} />
         {Boolean(unresolvedHistory?.length) && <UndeliveredHistory key={displaySessionKey} sends={unresolvedHistory!} context={rowContext}
           expanded={historyDisclosure.expanded} entries={historyDisclosure.entries} selecting={messageSelection.active}
           onToggle={historyDisclosure.toggle} />}
