@@ -6,6 +6,8 @@ const PRESSURE_DEADLINE: Duration = Duration::from_secs(2);
 struct ArchiveProgress {
     session: Arc<Session>,
     epoch: String,
+    revision: u64,
+    persist: bool,
     recovered: bool,
 }
 
@@ -16,6 +18,9 @@ impl Drop for ArchiveProgress {
             let cache = self.session.cache.lock();
             if cache.counting_epoch() == self.epoch {
                 *io.archive_wait_failed_epoch.lock() = None;
+                if self.persist && !history_lost_at(&self.session, &cache) {
+                    *io.archive_committed.lock() = Some((self.epoch.clone(), self.revision));
+                }
             }
         }
         io.archive_running.store(false, Ordering::Release);
@@ -49,28 +54,34 @@ fn pending(io: &TranscriptIo) -> bool {
 }
 
 fn run_worker(session: Arc<Session>) {
+    let (epoch, revision) = {
+        let cache = session.cache.lock();
+        (cache.counting_epoch().to_owned(), cache.revision())
+    };
     let mut progress = ArchiveProgress {
-        epoch: session.cache.lock().counting_epoch().to_owned(),
+        epoch,
+        revision,
+        persist: false,
         session: session.clone(),
         recovered: false,
     };
     let io = &session.transcript_io;
     let persist = io.archive_persist_requested.swap(false, Ordering::AcqRel);
+    progress.persist = persist;
     let handoff = io.archive_handoff_requested.swap(false, Ordering::AcqRel);
-    if persist && selected(&session) {
-        persist_snapshot_now(&session);
-    }
-    progress.recovered = if selected(&session) || has_epoch_log(&session) {
+    let mut recovered = !persist || !selected(&session) || persist_snapshot_now(&session);
+    recovered &= if selected(&session) || has_epoch_log(&session) {
         archive_now(&session)
     } else {
         true
     };
     if handoff || (persist && !selected(&session)) {
-        preserve_stored_handoff_now(&session);
+        recovered &= preserve_stored_handoff_now(&session);
         if !selected(&session) {
-            persist_fallback_now(&session);
+            recovered &= persist_fallback_now(&session);
         }
     }
+    progress.recovered = recovered;
 }
 
 fn wait_failed(session: &Session) -> bool {
@@ -119,6 +130,47 @@ pub(in crate::service::agent_runtime) async fn pressure_checkpoint(session: &Arc
 
 pub(super) async fn flush_checkpoint(session: &Arc<Session>) {
     checkpoint_with_deadline(session, PRESSURE_DEADLINE, true).await;
+}
+
+pub(in crate::service::agent_runtime) async fn persist_final(
+    session: &Arc<Session>,
+    deadline: tokio::time::Instant,
+) -> bool {
+    let target = {
+        let cache = session.cache.lock();
+        (cache.counting_epoch().to_owned(), cache.revision())
+    };
+    let io = &session.transcript_io;
+    io.final_flush_uncommitted.store(true, Ordering::Release);
+    io.archive_persist_requested.store(true, Ordering::Release);
+    let committed = tokio::time::timeout_at(deadline, async {
+        for _ in 0..3 {
+            let progress = io.archive_progress.notified();
+            tokio::pin!(progress);
+            progress.as_mut().enable();
+            start_archive_worker(session);
+            progress.await;
+            if io
+                .archive_committed
+                .lock()
+                .as_ref()
+                .is_some_and(|(epoch, revision)| epoch == &target.0 && *revision >= target.1)
+                && !pending(io)
+                && !io.archive_running.load(Ordering::Acquire)
+            {
+                return true;
+            }
+            if session.cache.lock().counting_epoch() != target.0 {
+                return false;
+            }
+        }
+        false
+    })
+    .await
+    .unwrap_or(false);
+    io.final_flush_uncommitted
+        .store(!committed, Ordering::Release);
+    committed
 }
 
 async fn checkpoint_with_deadline(session: &Arc<Session>, deadline: Duration, force: bool) {
