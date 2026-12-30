@@ -14,7 +14,9 @@ import { MuxStateStoreContext, MultiplexerActionsContext, type MultiplexerAction
 import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import { TabContent } from "./TabContent";
-import { commitTranscriptBatch, clearTranscriptWindows, transcriptWindowKey } from "./transcriptStore";
+import { clearHostChatPictures } from "./hostChatPictures";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { hostPage, hostRow, hostStartPage, seedHostPicture } from "./hostTranscript.testSupport";
 import { RestoreStatePanel } from "./RestoreStatePanel";
 import { useWakeOnOpen } from "./useWakeOnOpen";
 import type { Terminal } from "@xterm/xterm";
@@ -319,9 +321,7 @@ it("keeps cached rows mounted with a restoring pill instead of a full-pane loade
   let tab = { id: "startup-cached-fixture", title: "Fixture", tab_type: "Terminal", pty_id: null,
     frozen: true, slept_at_ms: null, backing: { kind: "pty" }, agent_type: "fixture",
     agent_session_id: "cached-session", session_binding_nonce: "cached-binding", boot_stage: "pty_starting" } as Tab;
-  const key = transcriptWindowKey(tab.id, tab.agent_session_id!);
-  commitTranscriptBatch(key, { kind: "snapshot", authority: { sourceSessionId: "cached-session", sessionBindingNonce: "cached-binding" },
-    range: null, rows: [{ id: "cached", type: "assistant", content: "opaque cached content" }] });
+  seedHostPicture(tab.id, tab.agent_session_id!, tab.session_binding_nonce, hostPage([hostRow("cached", 0, "opaque cached content")]));
   let state: ExtendedState = { workspaces: [], tabs: { [tab.id]: tab }, teams: [], active_workspace_id: null,
     focused_tab_id: tab.id, notifications: [], tabStatuses: {}, toasts: [], activeTabIds: {}, generation: 1, pendingCloses: [] };
   const store = createMuxStateStore(() => state);
@@ -359,13 +359,14 @@ it("keeps cached rows mounted with a restoring pill instead of a full-pane loade
     host.remove();
     __setInvokeForTest(null);
     __setListenForTest(null);
-    clearTranscriptWindows();
+    clearHostChatPictures();
     content.cached = false;
     content.ready = false;
   }
 });
 
 it.each(["terminal", "chat"] as const)("keeps a real %s attachment loading through startup and connects on readiness", async pane => {
+  setEventStreamId("startup-fixture");
   let subscribed!: () => void;
   const opening = new Promise<void>(resolve => { subscribed = resolve; });
   let ready!: () => void;
@@ -383,8 +384,7 @@ it.each(["terminal", "chat"] as const)("keeps a real %s attachment loading throu
     if (!routesReady) return Response.json({ error: { code: "starting", subsystem: "service", request_executed: false } }, { status: 503 });
     if (path.endsWith("/chat-raw/start")) {
       const body = JSON.parse(String(init?.body)) as { subscriptionId: string };
-      return Response.json({ subscription_id: body.subscriptionId, source_session_id: "own-session", session_binding_nonce: "own-binding",
-        messages: [{ id: "own-row", type: "assistant", content: "opaque connected chat" }], text: "", pending: false, start_offset: 0, offset: 20 });
+      return Response.json(hostStartPage(body.subscriptionId, hostPage([hostRow("own-row", 0, "opaque connected chat")])));
     }
     return new Response(new ReadableStream<Uint8Array>({ start(controller) {
       if (path === "/api/output/stream") controller.enqueue(new TextEncoder().encode(
@@ -447,7 +447,8 @@ it.each(["terminal", "chat"] as const)("keeps a real %s attachment loading throu
     resetOutputStream();
     __setInvokeForTest(null);
     __setListenForTest(null);
-    clearTranscriptWindows();
+    clearHostChatPictures();
+    setEventStreamId(null);
     host.remove();
   }
 });
