@@ -1,23 +1,26 @@
 // Caller: scripts bench-chat-stream.mjs
-import React, { useDeferredValue, useMemo } from "react";
+import React, { useDeferredValue, useMemo, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { MessageBubble, MessagePartsContext } from "@codeterm/chat-ui";
-import { transcriptRows, type NormalizedChatMessage } from "@codeterm/chat-core";
-import { commitTranscriptBatch, readTranscriptWindow, useTranscriptWindow } from "../src/components/Terminal/transcriptStore";
+import { beginHostAttach, createHostList, receiveHostChange, receiveHostPage, type HostTranscriptRow, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { hostChatScope, readHostChatPicture, rememberHostChatPicture, retainHostChatPicture, subscribeHostChatPicture } from "../src/components/Terminal/hostChatPictures";
 import { indexMessageParts } from "../src/components/Terminal/messagePartSelection";
 
-const key = "benchmark:stream";
-const authority = { sourceSessionId: "stream", sessionBindingNonce: "nonce" };
+const scope = hostChatScope("benchmark", "stream", "nonce");
+const releasePicture = retainHostChatPicture(scope, "benchmark");
 let renders = 0;
 
 function Chat({ streaming = true }: { streaming?: boolean }) {
   const renderingStream = useDeferredValue(streaming);
-  const { transcript } = useTranscriptWindow(key);
-  const rows = transcriptRows(transcript);
+  const picture = useSyncExternalStore(
+    (changed) => subscribeHostChatPicture(scope, changed),
+    () => readHostChatPicture(scope),
+  );
+  const rows = picture.rows as readonly NormalizedChatMessage[];
   const index = useMemo(() => indexMessageParts(rows.map((msg) => ({
     id: msg.id, role: "assistant" as const, source: msg.content, author: "Agent",
-  })), renderingStream ? rows.at(-1)?.id : null), [transcript, renderingStream]);
+  })), renderingStream ? rows.at(-1)?.id : null), [picture, renderingStream]);
   renders++;
   return <>{rows.map((message) => <MessagePartsContext.Provider key={message.id} value={{
     id: message.id, source: message.content, selecting: false,
@@ -46,16 +49,21 @@ async function run({ chunkSize = 64, cadence = "frame" }: { chunkSize?: number; 
   });
   observer.observe({ type: "longtask", buffered: false });
   const started = performance.now();
+  let revision = 1;
+  const attaching = beginHostAttach(createHostList());
+  let state = receiveHostPage(attaching, attaching.generation, { epoch: "bench", revision, rows: [], start: 0, end: 0, older: "complete" });
+  rememberHostChatPicture(scope, state);
   for (let end = chunkSize; end < source.length + chunkSize; end += chunkSize) {
-    const message: NormalizedChatMessage = { id: "answer", type: "assistant", content: source.slice(0, end), seq: 0 };
-    commitTranscriptBatch(key, { kind: "delta", authority, range: null, rows: [message] });
+    const message: HostTranscriptRow = { id: "answer", type: "assistant", content: source.slice(0, end), seq: 0 };
+    state = receiveHostChange(state, { epoch: "bench", revision: ++revision, upserts: [message], removals: [], appends: [] });
+    rememberHostChatPicture(scope, state);
     if (cadence === "frame") await frame();
     else await task();
   }
   await frame();
   await frame();
   await task();
-  if (transcriptRows(readTranscriptWindow(key).transcript)[0]?.content !== source) throw new Error("Streamed text was lost or reordered");
+  if (readHostChatPicture(scope).rows[0]?.content !== source) throw new Error("Streamed text was lost or reordered");
   if (host.textContent !== source) throw new Error("Visible streaming text was lost or reordered");
   const maxStreamingLongTaskMs = Math.max(0, ...longTasks);
   const elapsedMs = performance.now() - started;
@@ -71,6 +79,7 @@ async function run({ chunkSize = 64, cadence = "frame" }: { chunkSize?: number; 
   await frame();
   await task();
   observer.disconnect();
+  releasePicture();
   if (host.querySelectorAll("strong").length !== 600) throw new Error("Settled markdown missing");
   return { chars: source.length, renders, elapsedMs, settleMs: performance.now() - settleStart, maxStreamingLongTaskMs, longTasks, maxLongTaskMs: Math.max(0, ...longTasks) };
 }
