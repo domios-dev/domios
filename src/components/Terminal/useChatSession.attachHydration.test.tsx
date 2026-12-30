@@ -550,19 +550,16 @@ async function preAttachLiveNoticesDoNotPaintBeforeSnapshot(): Promise<void> {
   const capServer = new FakeChatServer();
   const capSnap = deferred<ReturnType<typeof hostPage>>();
   const recoverySnap = deferred<ReturnType<typeof hostPage>>();
-  let capListens = 0;
-  capServer.onListen = (handler) => {
-    if (++capListens > 1) return;
+  capServer.queueStart(async (subscriptionId) => {
+    // These changes follow the requested cut, while its response is still held.
     for (let index = 1; index <= 260; index += 1) {
-      handler({
-        payload: hostChatEvent("tab", hostChange(1 + index, {
-          epoch: "epoch-cap",
-          upserts: [hostRow("idle-stream", 2, `chunk-${index}`)],
-        })),
-      });
+      capServer.emit(hostChange(1 + index, {
+        epoch: "epoch-cap",
+        upserts: [hostRow("idle-stream", 2, `chunk-${index}`)],
+      }));
     }
-  };
-  capServer.queueStart(async (subscriptionId) => hostStartPage(subscriptionId, await capSnap.promise));
+    return hostStartPage(subscriptionId, await capSnap.promise);
+  });
   capServer.queueStart(async (subscriptionId) => hostStartPage(subscriptionId, await recoverySnap.promise));
   const capApp = await mount(capServer);
   try {
