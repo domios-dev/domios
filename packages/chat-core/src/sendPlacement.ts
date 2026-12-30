@@ -54,7 +54,7 @@ export function pendingSendPosition(committed: readonly NormalizedChatMessage[],
     if (at < floor) return false;
     if (record?.kind === "structured" && (row.sourceSessionId !== record.thread_id || row.inheritedFromSessionId != null)) return false;
     const time = rowTimeMs(row);
-    return time != null && time > flowAtMs;
+    return time != null && (time > flowAtMs || (send.currentTurn === true && time === flowAtMs));
   });
   if (send.afterTurn === "before_interrupt" || send.afterTurn === "between_interrupts") {
     const start = boundary.anchored ? floor : index;

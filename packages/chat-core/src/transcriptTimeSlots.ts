@@ -18,13 +18,13 @@ function indexSlots(slots: readonly TimedSlot[], start: number, end: number): Ti
   return { lastSlot: right.lastSlot, maxTime: Math.max(left.maxTime, right.maxTime), left, right };
 }
 
-function firstLaterSlot(index: TimeSlots, floor: number, at: number): number | undefined {
-  if (index.lastSlot < floor || index.maxTime <= at) return undefined;
+function firstLaterSlot(index: TimeSlots, floor: number, at: number, inclusive: boolean): number | undefined {
+  if (index.lastSlot < floor || (inclusive ? index.maxTime < at : index.maxTime <= at)) return undefined;
   if (!index.left || !index.right) return index.lastSlot;
-  return firstLaterSlot(index.left, floor, at) ?? firstLaterSlot(index.right, floor, at);
+  return firstLaterSlot(index.left, floor, at, inclusive) ?? firstLaterSlot(index.right, floor, at, inclusive);
 }
 
-export function indexTranscriptTimeSlots(slots: readonly TimedSlot[]): (floor: number, at: number) => number {
+export function indexTranscriptTimeSlots(slots: readonly TimedSlot[], inclusive = false): (floor: number, at: number) => number {
   const index = slots.length > 0 ? indexSlots(slots, 0, slots.length) : undefined;
-  return (floor, at) => (index && firstLaterSlot(index, floor, at)) ?? Number.POSITIVE_INFINITY;
+  return (floor, at) => (index && firstLaterSlot(index, floor, at, inclusive)) ?? Number.POSITIVE_INFINITY;
 }

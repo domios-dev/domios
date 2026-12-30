@@ -112,6 +112,8 @@ export function useChatWindowView({
   loadOlderPage,
   loadHistoryPage,
   queueSendsBehindTurn = false,
+  activeTurnFlowId = null,
+  turnRunning = queueSendsBehindTurn,
   hostRows,
   transcriptOrder,
   liveToolsScope = null,
@@ -120,6 +122,8 @@ export function useChatWindowView({
   tabId: string;
   cwd?: string | null;
   queueSendsBehindTurn?: boolean;
+  activeTurnFlowId?: string | null;
+  turnRunning?: boolean;
   hostRows?:readonly NormalizedChatMessage[];
   transcriptOrder?: TranscriptOrder;
   liveToolsScope?: string | null;
@@ -201,6 +205,8 @@ export function useChatWindowView({
     hostStatuses: typeof hostStatuses;
     queuedKey: string;
     deliveredAtKey: string;
+    activeTurnFlowId: string | null;
+    turnRunning: boolean;
     result: ReturnType<typeof deliveryProjectionSends>;
   } | null>(null);
   const liveSends = useMemo(() => {
@@ -217,13 +223,16 @@ export function useChatWindowView({
       && prev.hostStatuses === hostStatuses
       && prev.queuedKey === queuedKey
       && prev.deliveredAtKey === deliveredAtKey
+      && prev.activeTurnFlowId === activeTurnFlowId && prev.turnRunning === turnRunning
     ) {
       return prev.result;
     }
-    const result = deliveryProjectionSends(sends, resetCutoffMs, queued, deliveredAt, hostStatuses);
-    prevLiveSendsRef.current = { windowKey, sends, resetCutoffMs, hostStatuses, queuedKey, deliveredAtKey, result };
+    const sourceSessionId = transcript.authority?.sourceSessionId;
+    const currentTurn = turnRunning && sourceSessionId && activeTurnFlowId ? { sourceSessionId, toolFlowId: activeTurnFlowId } : null;
+    const result = deliveryProjectionSends(sends, resetCutoffMs, queued, deliveredAt, hostStatuses, currentTurn);
+    prevLiveSendsRef.current = { windowKey, sends, resetCutoffMs, hostStatuses, queuedKey, deliveredAtKey, activeTurnFlowId, turnRunning, result };
     return result;
-  }, [sends, resetCutoffMs, queueSendsBehindTurn, windowKey, hostStatuses, committedRows]);
+  }, [sends, resetCutoffMs, queueSendsBehindTurn, turnRunning, activeTurnFlowId, transcript.authority, windowKey, hostStatuses, committedRows]);
   const projection = useMemo(() => projectTranscript(transcript, liveSends, transcriptOrder), [transcript, liveSends, transcriptOrder]);
   const compactDismissals = useMemo(() => hydration === "ready"
     ? readChatSendDismissalMarkers(tabId, projection.rows)

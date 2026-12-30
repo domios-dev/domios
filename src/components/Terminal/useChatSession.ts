@@ -179,7 +179,7 @@ export function useChatSession({
   scrollRef,
   history,
   live = true,
-  queueSendsBehindTurn = false,
+  queueSendsBehindTurn = false, activeTurnFlowId = null,
   hostRows,
   transcriptOrder,
   showLiveTools = false,
@@ -206,7 +206,7 @@ export function useChatSession({
   history?: RuntimeHistoryState;
   /** Rows keep committing to the store; a held view renders them when live again. */
   live?: boolean;
-  queueSendsBehindTurn?: boolean;
+  queueSendsBehindTurn?: boolean; activeTurnFlowId?: string | null;
   hostRows?:readonly ChatMessage[];
   transcriptOrder?: TranscriptOrder;
   showLiveTools?: boolean;
@@ -665,10 +665,10 @@ export function useChatSession({
   const view = useChatWindowView({
     hostRows,
     transcriptOrder,
-    liveToolsScope: showLiveTools ? `${windowKey}|${sessionBindingNonce ?? ""}` : null,
+    liveToolsScope: showLiveTools ? `${windowKey}|${sessionBindingNonce ?? ""}` : null, turnRunning: activityKind != null ? activityKind === "working" : queueSendsBehindTurn,
     mountedRangeKeysRef,
     cwd,
-    queueSendsBehindTurn,
+    queueSendsBehindTurn, activeTurnFlowId,
     localAttempt,
     tabId,
     agentSessionId,

@@ -794,10 +794,9 @@ fn apply(
                     let same_turn = context.active_turn_id == turn_id
                         || (context.active_turn_id.is_none()
                             && session.state.lock().active_turn_started_at_ms.is_some());
-                    session
-                        .state
-                        .lock()
-                        .working(same_turn, at, request_start.or(started_at))
+                    let mut state = session.state.lock();
+                    state.working(same_turn, at, request_start.or(started_at));
+                    state.active_turn_flow_id = turn_id.clone();
                 }
                 RuntimeTurnState::Idle => {
                     if chat_backend {

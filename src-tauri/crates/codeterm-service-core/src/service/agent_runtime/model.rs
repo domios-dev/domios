@@ -335,6 +335,8 @@ pub struct RuntimeState {
     pub thread_id: Option<String>,
     pub phase: RuntimePhase,
     pub active_turn_started_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_turn_flow_id: Option<String>,
     #[serde(skip)]
     pub(in crate::service::agent_runtime) restored_active_turn_started_at_ms: Option<u64>,
     pub last_turn_duration_ms: Option<u64>,
@@ -399,6 +401,8 @@ pub struct RuntimeSnapshot {
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_turn_started_at_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_turn_flow_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_turn_duration_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -587,6 +591,7 @@ impl RuntimeState {
             epoch: self.epoch,
             reason,
             active_turn_started_at_ms: self.active_turn_started_at_ms,
+            active_turn_flow_id: self.active_turn_flow_id.clone(),
             last_turn_duration_ms: self.last_turn_duration_ms,
         }
     }
@@ -613,6 +618,7 @@ impl RuntimeState {
             thread_id,
             phase: RuntimePhase::Unloaded { reason: None },
             active_turn_started_at_ms: None,
+            active_turn_flow_id: None,
             restored_active_turn_started_at_ms: None,
             last_turn_duration_ms: None,
         }
@@ -668,16 +674,21 @@ impl RuntimeState {
         };
         self.epoch = safe("epoch").unwrap_or_default();
         self.active_turn_started_at_ms = safe("active_turn_started_at_ms");
+        self.active_turn_flow_id = self
+            .active_turn_started_at_ms
+            .and_then(|_| snapshot["active_turn_flow_id"].as_str().map(str::to_owned));
         self.restored_active_turn_started_at_ms = self.active_turn_started_at_ms;
         self.last_turn_duration_ms = safe("last_turn_duration_ms");
     }
     pub fn working(&mut self, same_turn: bool, at: u64, started_at: Option<u64>) {
         if !same_turn || self.active_turn_started_at_ms.is_none() {
             self.active_turn_started_at_ms = Some(started_at.unwrap_or(at));
+            self.active_turn_flow_id = None;
         }
         self.restored_active_turn_started_at_ms = None;
     }
     pub fn completed(&mut self, at: u64, completed_at: Option<u64>) -> bool {
+        self.active_turn_flow_id = None;
         self.restored_active_turn_started_at_ms = None;
         if let Some(start) = self.active_turn_started_at_ms.take() {
             let ms = completed_at.unwrap_or(at).saturating_sub(start);
@@ -689,6 +700,7 @@ impl RuntimeState {
         false
     }
     pub(in crate::service::agent_runtime) fn clear_active_turn(&mut self) {
+        self.active_turn_flow_id = None;
         self.active_turn_started_at_ms = None;
         self.restored_active_turn_started_at_ms = None;
     }
@@ -699,6 +711,7 @@ impl RuntimeState {
             return false;
         };
         if self.active_turn_started_at_ms == Some(restored) {
+            self.active_turn_flow_id = None;
             self.active_turn_started_at_ms = None;
             self.restored_active_turn_started_at_ms = None;
             return true;

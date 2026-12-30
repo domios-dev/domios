@@ -219,6 +219,7 @@ export interface AgentRuntimeState {
   unavailableModels?: string[];
   compaction?: { started_at: number; generation: number } | null;
   active_turn_started_at_ms?: number | null;
+  active_turn_flow_id?: string | null;
   last_turn_duration_ms?: number | null;
   history?: RuntimeHistoryState;
   historyPages?: number;
