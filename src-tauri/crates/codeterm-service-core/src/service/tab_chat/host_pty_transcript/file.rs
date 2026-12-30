@@ -24,6 +24,20 @@ pub(super) fn rows(
     range: &SourceRange,
 ) -> Result<Vec<ChatMsg>, String> {
     let mut rows = project_sourced_rows(svc, tab, session, messages, range)?;
+    let target = svc
+        .mux
+        .read()
+        .get_tab(tab)
+        .cloned()
+        .ok_or("Transcript tab has closed")?;
+    if !target.context_epoch_archives.is_empty() {
+        rows = super::super::session_segments::current_visit_prefix(
+            svc,
+            &target,
+            rows,
+            range.start_offset,
+        )?;
+    }
     if rows.iter().any(|row| row.kind == "user") {
         let claims = svc
             .pending_delivery_payloads

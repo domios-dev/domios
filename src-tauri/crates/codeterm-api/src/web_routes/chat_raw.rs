@@ -1,6 +1,5 @@
-//! Web-mirror chat-raw routes: JSONL window attach, stop, backfill, and cursor resume.
+//! Owning transcript attach, resume, exact-ID pages, and reader lease release.
 
-use crate::chat_history_routes::remote_page;
 use crate::routes::AppState;
 use axum::{
     extract::{Path, State as AxumState},
@@ -14,11 +13,29 @@ fn default_follow_tail() -> bool {
     true
 }
 
+fn require_host_transcript(marker: bool) -> Result<(), (StatusCode, String)> {
+    if marker {
+        Ok(())
+    } else {
+        Err((
+            StatusCode::UPGRADE_REQUIRED,
+            serde_json::json!({
+                "code": "version_unsupported",
+                "message": "Update this interface to open the owning host transcript"
+            })
+            .to_string(),
+        ))
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatSubscriptionBody {
+    #[serde(default, rename = "host_transcript")]
+    host_transcript: bool,
     subscription_id: String,
-    known_window: Option<codeterm_service_core::service::tab_chat::results::KnownChatWindow>,
+    #[serde(rename = "known_cut")]
+    known_cut: Option<codeterm_types::host_transcript::HostTranscriptCut>,
     #[serde(default = "default_follow_tail")]
     follow_tail: bool,
     #[serde(default)]
@@ -29,9 +46,7 @@ pub struct ChatSubscriptionBody {
     chat_tabs: Option<Vec<String>>,
 }
 
-/// Same semantics and result shape as the Tauri `chat_start`: returns the
-/// recent raw-JSONL window and installs the per-tab tailer whose deltas
-/// arrive as `tab-chat-msg-{id}` over the SSE stream.
+/// Subscribe first, then read the owning source's page or revision changes.
 pub async fn chat_raw_start(
     AxumState(state): AxumState<AppState>,
     caller: Option<axum::Extension<crate::auth::CallerIdentity>>,
@@ -39,14 +54,12 @@ pub async fn chat_raw_start(
     Json(body): Json<ChatSubscriptionBody>,
 ) -> Result<axum::response::Response, (StatusCode, String)> {
     use axum::response::IntoResponse;
+    require_host_transcript(body.host_transcript)?;
     let caller = caller.map(|extension| extension.0);
-    let remote = matches!(
-        caller.as_ref(),
-        Some(crate::auth::CallerIdentity::Peer { .. } | crate::auth::CallerIdentity::Relayed)
-    );
     let ChatSubscriptionBody {
+        host_transcript: _,
         subscription_id,
-        known_window,
+        known_cut,
         follow_tail,
         event_stream_id,
         chat_tab_generation,
@@ -67,32 +80,16 @@ pub async fn chat_raw_start(
     let queued = std::time::Instant::now();
     let payload = tokio::task::spawn_blocking(move || {
         let _slot = slot;
-        let binding = remote
-            .then(|| remote_page::Binding::read(&svc, &tab_id))
-            .transpose()?;
         let queue_us = queued.elapsed().as_micros();
-        let result = if remote {
-            commands::chat_start_core_remote(&svc, tab_id, subscription_id, known_window)
-        } else {
-            commands::chat_start_core_with_follow(
-                &svc,
-                tab_id,
-                subscription_id,
-                known_window,
-                follow_tail,
-                true,
-            )
-        };
+        let result =
+            commands::chat_start_host_core(&svc, tab_id, subscription_id, known_cut, follow_tail);
         log::debug!(
             "[chat_start.route] queue_us={} total_us={} ok={}",
             queue_us,
             queued.elapsed().as_micros(),
             result.is_ok()
         );
-        match binding {
-            Some(binding) => remote_page::snapshot(binding, result?),
-            None => serde_json::to_vec(&result?).map_err(|error| error.to_string()),
-        }
+        serde_json::to_vec(&result?).map_err(|error| error.to_string())
     })
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
@@ -116,6 +113,8 @@ pub async fn chat_raw_stop(
 
 #[derive(Deserialize)]
 pub struct ChatBackfillBody {
+    #[serde(default)]
+    host_transcript: bool,
     before_offset: u64,
     offset_kind: Option<codeterm_service_core::service::tab_chat::results::ChatOffsetKind>,
 }
@@ -123,7 +122,13 @@ pub struct ChatBackfillBody {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatResumeBody {
-    cursor: String,
+    #[serde(default, rename = "host_transcript")]
+    host_transcript: bool,
+    #[serde(default)]
+    cursor: Option<String>,
+    #[serde(rename = "known_cut")]
+    known_cut: Option<codeterm_types::host_transcript::HostTranscriptCut>,
+    subscription_id: Option<String>,
     #[serde(default)]
     event_stream_id: Option<String>,
     #[serde(default)]
@@ -141,9 +146,13 @@ pub async fn chat_raw_resume(
     Json<codeterm_service_core::service::tab_chat::resume::ChatResumeResult>,
     (StatusCode, String),
 > {
+    require_host_transcript(body.host_transcript)?;
     let caller = caller.map(|extension| extension.0);
     let ChatResumeBody {
+        host_transcript: _,
         cursor,
+        known_cut,
+        subscription_id,
         event_stream_id,
         chat_tab_generation,
         chat_tabs,
@@ -157,7 +166,17 @@ pub async fn chat_raw_resume(
     );
     let svc = state.svc.clone();
     let result = tokio::task::spawn_blocking(move || {
-        codeterm_service_core::service::tab_chat::resume::resume(&svc, &tab_id, &cursor)
+        let known_cut = known_cut.or_else(|| {
+            cursor
+                .as_deref()
+                .and_then(|cursor| serde_json::from_str(cursor).ok())
+        });
+        commands::chat_resume_host_core(
+            &svc,
+            &tab_id,
+            subscription_id.as_deref(),
+            known_cut.as_ref(),
+        )
     })
     .await
     .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
@@ -171,9 +190,11 @@ pub async fn chat_raw_backfill(
     Path(tab_id): Path<String>,
     Json(body): Json<ChatBackfillBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    require_host_transcript(body.host_transcript)?;
     let svc = state.svc.clone();
     let result = tokio::task::spawn_blocking(move || {
-        commands::chat_backfill_core(&svc, tab_id, body.before_offset, body.offset_kind)
+        let _ = body.offset_kind;
+        commands::chat_backfill_host_core(&svc, tab_id, body.before_offset)
             .map(|result| serde_json::to_value(result).unwrap_or_default())
     })
     .await
@@ -181,3 +202,31 @@ pub async fn chat_raw_backfill(
     .map_err(|e| (StatusCode::CONFLICT, e))?;
     Ok(Json(result))
 }
+
+#[derive(Deserialize)]
+pub struct ChatPageBody {
+    #[serde(default)]
+    host_transcript: bool,
+    epoch: String,
+    target: codeterm_types::host_transcript::HostTranscriptTarget,
+}
+
+pub async fn chat_raw_page(
+    AxumState(state): AxumState<AppState>,
+    Path(tab_id): Path<String>,
+    Json(body): Json<ChatPageBody>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    require_host_transcript(body.host_transcript)?;
+    let svc = state.svc.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        commands::chat_page_core(&svc, tab_id, body.epoch, body.target)
+            .and_then(|result| serde_json::to_value(result).map_err(|error| error.to_string()))
+    })
+    .await
+    .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+    .map_err(|error| (StatusCode::CONFLICT, error))?;
+    Ok(Json(result))
+}
+
+#[cfg(test)]
+mod tests;

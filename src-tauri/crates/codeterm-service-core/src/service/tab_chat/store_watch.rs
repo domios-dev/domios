@@ -46,6 +46,35 @@ pub struct PendingStoreWatch {
 }
 
 impl PendingStoreWatch {
+    pub(crate) fn register_current(
+        self,
+        svc: &crate::service::ServiceContext,
+        expected: &crate::multiplexer::types::Tab,
+        subscription_id: String,
+    ) -> bool {
+        let Self {
+            handle,
+            session_id,
+            session_binding_nonce,
+            promotion_authority,
+            wake,
+            ..
+        } = self;
+        let registered = svc.chat_registry.insert_current(
+            svc,
+            expected,
+            session_id,
+            session_binding_nonce,
+            subscription_id,
+            handle,
+        );
+        if registered {
+            promotion_authority.store(true, Ordering::Release);
+            let _ = wake.try_send(());
+        }
+        registered
+    }
+
     pub fn register(self, chat_registry: &ChatRegistry, subscription_id: String) -> bool {
         let Self {
             handle,
@@ -98,98 +127,101 @@ fn spawn_store_watch_inner(
     let session_binding_nonce = cfg.session_binding_nonce.clone();
     let (wake, events) = mpsc::sync_channel(1);
     let thread_wake = wake.clone();
+    let scope = super::reader_scope::ReaderScope::current();
     let join = thread::Builder::new()
         .name(format!("chat-store-{}", cfg.tab_id))
         .spawn(move || {
-            #[cfg(test)]
-            let mut test_hook = test_hook;
-            let signal = agent_registry
-                .with_provider(&cfg.provider_id, |provider| {
-                    provider.session_store_signal(&cfg.session_id)
-                })
-                .flatten();
-            let mut subscription = None;
-            let mut backoff = cfg.poll_interval;
-            while !stop.load(Ordering::Acquire) {
-                // Subscribe before looking, so a store created in between still wakes us.
-                if subscription.is_none() {
-                    subscription = signal
-                        .as_ref()
-                        .and_then(|signal| store_signal::subscribe(signal, thread_wake.clone()));
-                }
+            scope.run(|| {
                 #[cfg(test)]
-                if let Some((steps, _)) =
-                    test_hook.as_ref().and_then(|hook| hook.poll_steps.as_ref())
-                {
-                    if steps.recv_timeout(Duration::from_secs(2)).is_err() {
+                let mut test_hook = test_hook;
+                let signal = agent_registry
+                    .with_provider(&cfg.provider_id, |provider| {
+                        provider.session_store_signal(&cfg.session_id)
+                    })
+                    .flatten();
+                let mut subscription = None;
+                let mut backoff = cfg.poll_interval;
+                while !stop.load(Ordering::Acquire) {
+                    // Subscribe before looking, so a store created in between still wakes us.
+                    if subscription.is_none() {
+                        subscription = signal.as_ref().and_then(|signal| {
+                            store_signal::subscribe(signal, thread_wake.clone())
+                        });
+                    }
+                    #[cfg(test)]
+                    if let Some((steps, _)) =
+                        test_hook.as_ref().and_then(|hook| hook.poll_steps.as_ref())
+                    {
+                        if steps.recv_timeout(Duration::from_secs(2)).is_err() {
+                            return;
+                        }
+                    }
+                    let path = agent_registry
+                        .with_provider(&cfg.provider_id, |provider| {
+                            provider.session_jsonl_path(&cfg.cwd, &cfg.session_id)
+                        })
+                        .flatten()
+                        .filter(|path| path.exists());
+                    #[cfg(test)]
+                    if let Some((_, observed)) =
+                        test_hook.as_ref().and_then(|hook| hook.poll_steps.as_ref())
+                    {
+                        let _ = observed.send(());
+                    }
+                    if path.is_some() {
+                        #[cfg(test)]
+                        let first_store_seen = test_hook.take();
+                        #[cfg(test)]
+                        if let Some(hook) = first_store_seen.as_ref() {
+                            let _ = hook.store_seen.send(());
+                            hook.resume_after_store_seen.wait();
+                        }
+                        if !watcher_authority.load(Ordering::Acquire) {
+                            #[cfg(test)]
+                            if let Some(hook) = first_store_seen {
+                                let _ = hook.authority_rejected.send(());
+                            }
+                            let _ = events
+                                .recv_timeout(next_check(subscription.is_some(), &mut backoff));
+                            continue;
+                        }
+                        let tailer = super::tailer::spawn_sourced_tailer(
+                            TailConfig {
+                                tab_id: cfg.tab_id.clone(),
+                                provider_id: cfg.provider_id.clone(),
+                                cwd: cfg.cwd.clone(),
+                                session_id: cfg.session_id.clone(),
+                                start_offset: 0,
+                            },
+                            Some(chat_registry.jsonl_source(&cfg.tab_id)),
+                            agent_registry.clone(),
+                            sink.clone(),
+                        );
+                        chat_registry.replace_if_current(
+                            &cfg.tab_id,
+                            &cfg.session_id,
+                            cfg.session_binding_nonce.as_deref(),
+                            tailer,
+                        );
                         return;
                     }
-                }
-                let path = agent_registry
-                    .with_provider(&cfg.provider_id, |provider| {
-                        provider.session_jsonl_path(&cfg.cwd, &cfg.session_id)
-                    })
-                    .flatten()
-                    .filter(|path| path.exists());
-                #[cfg(test)]
-                if let Some((_, observed)) =
-                    test_hook.as_ref().and_then(|hook| hook.poll_steps.as_ref())
-                {
-                    let _ = observed.send(());
-                }
-                if path.is_some() {
                     #[cfg(test)]
-                    let first_store_seen = test_hook.take();
-                    #[cfg(test)]
-                    if let Some(hook) = first_store_seen.as_ref() {
-                        let _ = hook.store_seen.send(());
-                        hook.resume_after_store_seen.wait();
+                    if let Some(polls) = test_hook
+                        .as_ref()
+                        .and_then(|hook| hook.absent_polls.as_ref())
+                    {
+                        let _ = polls.send(());
                     }
-                    if !watcher_authority.load(Ordering::Acquire) {
-                        #[cfg(test)]
-                        if let Some(hook) = first_store_seen {
-                            let _ = hook.authority_rejected.send(());
-                        }
-                        let _ =
-                            events.recv_timeout(next_check(subscription.is_some(), &mut backoff));
+                    #[cfg(test)]
+                    if test_hook
+                        .as_ref()
+                        .is_some_and(|hook| hook.poll_steps.is_some())
+                    {
                         continue;
                     }
-                    let tailer = super::tailer::spawn_sourced_tailer(
-                        TailConfig {
-                            tab_id: cfg.tab_id.clone(),
-                            provider_id: cfg.provider_id.clone(),
-                            cwd: cfg.cwd.clone(),
-                            session_id: cfg.session_id.clone(),
-                            start_offset: 0,
-                        },
-                        Some(chat_registry.jsonl_source(&cfg.tab_id)),
-                        agent_registry.clone(),
-                        sink.clone(),
-                    );
-                    chat_registry.replace_if_current(
-                        &cfg.tab_id,
-                        &cfg.session_id,
-                        cfg.session_binding_nonce.as_deref(),
-                        tailer,
-                    );
-                    return;
+                    let _ = events.recv_timeout(next_check(subscription.is_some(), &mut backoff));
                 }
-                #[cfg(test)]
-                if let Some(polls) = test_hook
-                    .as_ref()
-                    .and_then(|hook| hook.absent_polls.as_ref())
-                {
-                    let _ = polls.send(());
-                }
-                #[cfg(test)]
-                if test_hook
-                    .as_ref()
-                    .is_some_and(|hook| hook.poll_steps.is_some())
-                {
-                    continue;
-                }
-                let _ = events.recv_timeout(next_check(subscription.is_some(), &mut backoff));
-            }
+            })
         })
         .expect("chat worker thread could not start");
 

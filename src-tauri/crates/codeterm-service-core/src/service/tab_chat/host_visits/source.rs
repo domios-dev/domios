@@ -66,13 +66,17 @@ impl Cursor {
                 else {
                     return Err("Invalid archived visit cursor".into());
                 };
-                let mut rows = session_segments::archived_history_page(
-                    svc,
-                    tab,
-                    source,
-                    &session_id,
-                    before_offset,
-                )?;
+                let mut rows = codeterm_plugin::provider_account::with_context(None, || {
+                    codeterm_plugin::provider_account::with_store_environment(None, || {
+                        session_segments::archived_history_page(
+                            svc,
+                            tab,
+                            source,
+                            &session_id,
+                            before_offset,
+                        )
+                    })
+                })?;
                 let mut next = None;
                 let mut lost = false;
                 rows.retain(|row| {
@@ -127,6 +131,9 @@ pub(super) struct Staged {
 }
 
 impl Source {
+    pub(super) fn owns_id(&self, id: &str) -> bool {
+        self.positions.contains_key(id) || self.retired.contains(id)
+    }
     pub(super) fn lost(&self) -> bool {
         self.lost
     }
