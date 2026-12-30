@@ -25,6 +25,8 @@ const MAX_ROWS: usize = 8192;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_RESULTS: usize = 1024;
 const MAX_RESULT_BYTES: usize = 4 * 1024 * 1024;
+const MAX_RETIRED_RESULTS: usize = 8192;
+const MAX_RETIRED_RESULT_BYTES: usize = 1024 * 1024;
 
 #[derive(Default)]
 struct Owners(Mutex<HashMap<String, SourceSlot>>);
@@ -93,6 +95,8 @@ struct Source {
     bytes: usize,
     journal: HostChangeLog,
     results: ToolResults,
+    retired_results: std::collections::HashSet<String>,
+    retired_result_bytes: usize,
     seed_boundary: Option<u64>,
     through: u64,
     cursor: Option<String>,
@@ -129,6 +133,8 @@ impl Source {
             bytes: 0,
             journal: HostChangeLog::default(),
             results: ToolResults::default(),
+            retired_results: Default::default(),
+            retired_result_bytes: 0,
             seed_boundary: None,
             through: 0,
             cursor: None,
@@ -324,45 +330,16 @@ impl Source {
         preserve: bool,
         capture: bool,
     ) -> Result<Vec<ChatMsg>, String> {
-        let result_ids: std::collections::HashSet<_> = rows
-            .iter()
-            .filter(|row| row.kind == "tool_result")
-            .filter_map(|row| row.tool_id.as_deref())
-            .collect();
-        let existing: Vec<_> = self
-            .rows
-            .values()
-            .filter(|row| {
-                row.kind == "tool_call"
+        rows.retain(|row| !self.retired_results.contains(&row.id));
+        if rows.iter().any(|row| {
+            row.kind == "tool_result"
+                || (row.kind == "tool_call"
                     && row
                         .tool_id
                         .as_deref()
-                        .is_some_and(|id| result_ids.contains(id))
-                    && !rows.iter().any(|incoming| incoming.id == row.id)
-            })
-            .cloned()
-            .collect();
-        let mut local = ToolResults::default();
-        local.retain_results(&rows, MAX_RESULTS, MAX_RESULT_BYTES)?;
-        rows.extend(existing);
-        let mut removals = local.reconcile(&mut rows);
-        rows.retain(|row| !removals.contains(&row.id));
-        self.results.retain(&rows, MAX_RESULTS, MAX_RESULT_BYTES)?;
-        removals.extend(self.results.reconcile(&mut rows));
-        for id in removals {
-            if let Some(seq) = self.positions.remove(&id) {
-                self.rows.remove(&seq);
-                self.aliases.retain(|_, members| {
-                    members.retain(|held| *held != seq);
-                    !members.is_empty()
-                });
-                self.groups.retain(|alias| self.aliases.contains_key(alias));
-                self.bytes = self
-                    .bytes
-                    .saturating_sub(self.sizes.remove(&seq).unwrap_or(0));
-                self.revision += 1;
-                self.journal.remove(&self.epoch, self.revision, &id);
-            }
+                        .is_some_and(|id| self.results.contains(id)))
+        }) {
+            self.reconcile_tool_results(&mut rows)?;
         }
         if preserve {
             for row in &mut rows {
@@ -389,6 +366,76 @@ impl Source {
         }
         page.sort_by_key(|row| row.seq);
         Ok(page)
+    }
+
+    fn reconcile_tool_results(&mut self, rows: &mut Vec<ChatMsg>) -> Result<(), String> {
+        let result_ids: std::collections::HashSet<_> = rows
+            .iter()
+            .filter(|row| row.kind == "tool_result")
+            .filter_map(|row| row.tool_id.as_deref())
+            .collect();
+        let existing: Vec<_> = self
+            .rows
+            .values()
+            .filter(|row| {
+                row.kind == "tool_call"
+                    && row
+                        .tool_id
+                        .as_deref()
+                        .is_some_and(|id| result_ids.contains(id))
+                    && !rows.iter().any(|incoming| incoming.id == row.id)
+            })
+            .cloned()
+            .collect();
+        let mut local = ToolResults::default();
+        local.retain_results(rows, MAX_RESULTS, MAX_RESULT_BYTES)?;
+        rows.extend(existing);
+        let mut removals = local.reconcile(rows);
+        rows.retain(|row| !removals.contains(&row.id));
+        let mut results = self.results.clone();
+        results.retain(rows, MAX_RESULTS, MAX_RESULT_BYTES)?;
+        removals.extend(results.reconcile(rows));
+        let mut removed_ids = std::collections::HashSet::new();
+        removals.retain(|id| removed_ids.insert(id.clone()));
+        rows.retain(|row| !removed_ids.contains(&row.id));
+        let additional: Vec<_> = removals
+            .iter()
+            .filter(|id| !self.retired_results.contains(*id))
+            .collect();
+        let retired_bytes = additional
+            .iter()
+            .fold(self.retired_result_bytes, |total, id| {
+                total.saturating_add(id.len())
+            });
+        if self.retired_results.len().saturating_add(additional.len()) > MAX_RETIRED_RESULTS
+            || retired_bytes > MAX_RETIRED_RESULT_BYTES
+        {
+            return Err(
+                "Transcript retired tool-result identities exceeded their epoch bound".into(),
+            );
+        }
+        for row in rows.iter() {
+            super::host_page_edge::row_bytes(row)?;
+        }
+        self.results = results;
+        self.retired_result_bytes = retired_bytes;
+        self.retired_results.extend(removals.iter().cloned());
+        for id in removals {
+            if let Some(seq) = self.positions.remove(&id) {
+                self.rows.remove(&seq);
+                self.aliases.retain(|_, members| {
+                    members.retain(|held| *held != seq);
+                    !members.is_empty()
+                });
+                self.groups.retain(|alias| self.aliases.contains_key(alias));
+                self.bytes = self
+                    .bytes
+                    .saturating_sub(self.sizes.remove(&seq).unwrap_or(0));
+            }
+            self.revision += 1;
+            self.journal.remove(&self.epoch, self.revision, &id);
+        }
+        Ok(())
     }
 }
 
