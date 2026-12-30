@@ -48,6 +48,7 @@ impl HistoryLog {
             Operation::Meta(config) => self.ensure_meta(config),
             Operation::Upsert(messages) => self.upsert(messages),
             Operation::Remove(id) => self.remove(&id),
+            Operation::Tombstone(id) => self.tombstone(&id),
             Operation::Compact => self.compact().map(|()| true),
             Operation::Snapshot(rows) => {
                 if self.path.is_file() {
@@ -268,6 +269,10 @@ impl HistoryLog {
         if !self.live.contains_key(id) {
             return Ok(false);
         }
+        self.tombstone(id)
+    }
+
+    fn tombstone(&mut self, id: &str) -> io::Result<bool> {
         let line = serde_json::to_string(&serde_json::json!({ REMOVED_KEY: id }))
             .map_err(io::Error::other)?;
         self.append(&line)?;

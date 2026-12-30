@@ -145,7 +145,7 @@ fn backfill_publishes_orphan_replacement_to_both_readers_before_returning_page()
                 .iter()
                 .filter_map(|change| change["upserts"].as_array())
                 .flatten()
-                .any(|row| row["tool_result"] == "opaque result"),
+                .any(|row| row["toolResult"] == "opaque result"),
             "each attached reader receives the exact completed call"
         );
         assert_eq!(changes.last().unwrap()["revision"], page.revision);
