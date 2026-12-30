@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn shared_read_pressure_is_a_retryable_transport_failure_instead_of_source_loss() {
+    let (mux, _) = codeterm_service_core::multiplexer::state::MultiplexerState::new();
+    let fixture = codeterm_service_core::service::test_fixture::ServiceFixture::new(mux);
+    let _held: Vec<_> = (0..4)
+        .map(|_| host_reader::try_admit_read(&fixture.service).unwrap())
+        .collect();
+    let error = host_reader::try_admit_read(&fixture.service).err().unwrap();
+    let (status, body) = read_failure(error);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["code"], "request_busy");
+    assert_eq!(body["retryable"], true);
+    assert_eq!(body["resource"], "host_transcript");
+    assert_eq!(
+        read_failure("opaque source error".into()).0,
+        StatusCode::CONFLICT
+    );
+}
+
+#[test]
 fn start_accepts_the_host_cut_and_preserves_the_callers_close_lease() {
     let body: ChatSubscriptionBody = serde_json::from_value(serde_json::json!({
         "host_transcript":true, "subscriptionId":"own-reader", "known_cut":{"epoch":"owner-epoch","revision":17}

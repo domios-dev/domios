@@ -3,6 +3,46 @@ use super::*;
 mod paging;
 
 #[test]
+fn reader_admission_is_shared_across_tabs_and_a_worker_scope_reuses_its_permit() {
+    let (mut mux, first) = crate::multiplexer::state::MultiplexerState::new();
+    let workspace = mux.find_workspace_for_tab(&first).unwrap();
+    let second = mux.create_tab(&workspace).unwrap();
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    let mut held: Vec<_> = (0..4)
+        .map(|_| try_admit_read(&fixture.service).unwrap())
+        .collect();
+    for tab in [&first, &second] {
+        assert!(is_busy_error(
+            &read(&fixture.service, tab, "reader", false, None)
+                .err()
+                .unwrap()
+        ));
+        assert!(is_busy_error(
+            &page(
+                &fixture.service,
+                tab,
+                "unknown",
+                &HostTranscriptTarget::Around {
+                    id: "opaque".into()
+                }
+            )
+            .err()
+            .unwrap()
+        ));
+        assert!(host::cut(&fixture.service, tab).epoch.is_none());
+    }
+    let admitted = held.pop().unwrap();
+    assert!(matches!(
+        admitted
+            .run(|| read(&fixture.service, &first, "reader", false, None))
+            .unwrap(),
+        HostTranscriptRead::Page { .. }
+    ));
+    drop(held);
+    assert!(read(&fixture.service, &second, "reader", false, None).is_ok());
+}
+
+#[test]
 fn a_bootstrap_attach_and_resume_use_one_owner_without_creating_a_runtime() {
     let (mut mux, tab) = crate::multiplexer::state::MultiplexerState::new();
     mux.get_tab_mut(&tab).unwrap().pending_greeting = Some("opaque greeting".into());

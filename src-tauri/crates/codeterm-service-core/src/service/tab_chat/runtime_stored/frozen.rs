@@ -1,4 +1,5 @@
 use super::*;
+use crate::service::tab_chat::host_reader::admission::{self, Admission, ProjectionPermit};
 use crate::service::tab_chat::registry::{JsonlSource, SourceIncarnation, SourceObservation};
 use std::{path::PathBuf, sync::Arc};
 
@@ -10,6 +11,7 @@ fn read_page(
     session: &str,
     before: Option<u64>,
     budget: u64,
+    permit: &mut ProjectionPermit,
 ) -> Result<StoredWindow, String> {
     let end = before.unwrap_or(
         std::fs::metadata(path)
@@ -21,7 +23,7 @@ fn read_page(
     if page.end > 0 && page.start >= page.end {
         return Err("Frozen provider record exceeds the complete-record limit".into());
     }
-    project_range(provider, path, session, page.start, page.end)
+    project_range(provider, path, session, page.start, page.end, permit)
 }
 
 fn project_range(
@@ -30,10 +32,12 @@ fn project_range(
     session: &str,
     start: u64,
     end: u64,
+    permit: &mut ProjectionPermit,
 ) -> Result<StoredWindow, String> {
     if end.saturating_sub(start) > RECORD_BYTES {
         return Err("Frozen provider page exceeds the complete-record limit".into());
     }
+    permit.reserve(end.saturating_sub(start))?;
     let started = std::time::Instant::now();
     let input = if let Some(source) = provider.record_source("storedHistory") {
         let (bytes, from) = codeterm_plugin::jsonl_window::read_range(path, start, end)
@@ -75,6 +79,7 @@ pub(crate) struct Source {
     pub session: String,
     owner: Arc<JsonlSource>,
     incarnation: SourceIncarnation,
+    admission: Arc<Admission>,
 }
 
 pub(crate) struct Page {
@@ -90,6 +95,9 @@ pub(crate) fn open(
     cwd: &str,
     session: &str,
 ) -> Result<Option<(Source, Page)>, String> {
+    let admission = admission::for_service(svc);
+    let mut permit =
+        admission.try_projection(codeterm_plugin::jsonl_window::SCAN_BUF_BYTES as u64)?;
     let tab = svc
         .mux
         .read()
@@ -113,7 +121,14 @@ pub(crate) fn open(
     else {
         return Err("Provider prefix source incarnation is unavailable".into());
     };
-    let stored = read_page(provider, &path, session, None, INITIAL_WINDOW_BYTES)?;
+    let stored = read_page(
+        provider,
+        &path,
+        session,
+        None,
+        INITIAL_WINDOW_BYTES,
+        &mut permit,
+    )?;
     let lower = super::super::session_segments::current_visit_boundary(svc, &tab)?;
     let start = lower.map_or(0, |cut| match cut.after {
         Some(codeterm_types::agent::delivery::SourceRecord::Jsonl { record_start, .. }) => {
@@ -131,10 +146,11 @@ pub(crate) fn open(
         session: session.into(),
         owner,
         incarnation,
+        admission,
     };
     source.validate()?;
     let page = if stored.start < source.start {
-        source.range(provider, source.start, stored.end)?
+        source.range_admitted(provider, source.start, stored.end, &mut permit)?
     } else {
         Page {
             rows: stored.messages,
@@ -167,6 +183,9 @@ impl Source {
     }
 
     pub fn before(&self, provider: &dyn AgentProvider, before: u64) -> Result<Page, String> {
+        let mut permit = self
+            .admission
+            .try_projection(codeterm_plugin::jsonl_window::SCAN_BUF_BYTES as u64)?;
         self.validate()?;
         let stored = read_page(
             provider,
@@ -174,10 +193,11 @@ impl Source {
             &self.session,
             Some(before.min(self.end)),
             BACKFILL_WINDOW_BYTES,
+            &mut permit,
         )?;
         self.validate()?;
         if stored.start < self.start {
-            return self.range(provider, self.start, stored.end);
+            return self.range_admitted(provider, self.start, stored.end, &mut permit);
         }
         Ok(Page {
             rows: stored.messages,
@@ -192,6 +212,19 @@ impl Source {
         start: u64,
         end: u64,
     ) -> Result<Page, String> {
+        let mut permit = self
+            .admission
+            .try_projection(codeterm_plugin::jsonl_window::SCAN_BUF_BYTES as u64)?;
+        self.range_admitted(provider, start, end, &mut permit)
+    }
+
+    fn range_admitted(
+        &self,
+        provider: &dyn AgentProvider,
+        start: u64,
+        end: u64,
+        permit: &mut ProjectionPermit,
+    ) -> Result<Page, String> {
         if start < self.start
             || start > end
             || end > self.end
@@ -200,7 +233,7 @@ impl Source {
             return Err("Frozen provider page is outside its source cut".into());
         }
         self.validate()?;
-        let stored = project_range(provider, &self.path, &self.session, start, end)?;
+        let stored = project_range(provider, &self.path, &self.session, start, end, permit)?;
         self.validate()?;
         if stored.start != start || stored.end != end {
             return Err("Frozen provider page no longer covers its complete records".into());

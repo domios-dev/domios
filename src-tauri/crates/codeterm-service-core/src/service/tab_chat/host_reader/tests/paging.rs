@@ -10,6 +10,7 @@ struct Provider {
     path: PathBuf,
     stored: bool,
     records: Option<codeterm_plugin::jsonl_window::records::RecordSource>,
+    admission: Option<std::sync::Arc<admission::Admission>>,
 }
 
 fn projected_fixture_rows(value: &serde_json::Value) -> Result<Vec<ChatMsg>, String> {
@@ -103,6 +104,17 @@ impl AgentProvider for Provider {
         _: &str,
         window: &codeterm_plugin::jsonl_window::records::RecordWindow,
     ) -> Result<Vec<ChatMsg>, String> {
+        if let Some(admission) = &self.admission {
+            assert!(
+                is_busy_error(
+                    &admission
+                        .try_projection(codeterm_plugin::jsonl_window::MAX_RECORD_BYTES)
+                        .err()
+                        .unwrap()
+                ),
+                "raw reservation must remain held during provider conversion"
+            );
+        }
         let mut rows = Vec::new();
         for record in &window.records {
             rows.extend(projected_fixture_rows(&record.value)?);
@@ -153,6 +165,7 @@ fn fixture_with_records(stored: bool, records: bool) -> (ServiceFixture, String,
             records: records.then(|| {
                 serde_json::from_value(serde_json::json!({"format":"jsonl","filter":{}})).unwrap()
             }),
+            admission: None,
         }));
     (fixture, tab, path)
 }
@@ -459,6 +472,99 @@ fn a_cold_declared_record_source_preserves_an_accepted_inline_image() {
     assert_eq!(tail.rows.len(), 1);
     assert_eq!(tail.rows[0].id, "record-image");
     assert_eq!(tail.rows[0].image_data.as_deref(), Some(image.as_str()));
+}
+
+#[test]
+fn cold_read_pressure_keeps_the_owner_unchanged_and_recovers_the_same_image() {
+    let (fixture, tab, path) = fixture_with_records(true, true);
+    let admission = admission::for_service(&fixture.service);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(Provider {
+            path: path.clone(),
+            stored: true,
+            records: Some(
+                serde_json::from_value(serde_json::json!({"format":"jsonl","filter":{}})).unwrap(),
+            ),
+            admission: Some(admission.clone()),
+        }));
+    std::fs::write(
+        &path,
+        format!(
+            "{}\n",
+            serde_json::json!({"id":"pressure-image","imageData":"x".repeat(3*1024*1024)})
+        ),
+    )
+    .unwrap();
+    let held = admission
+        .try_projection(codeterm_plugin::jsonl_window::MAX_RECORD_BYTES)
+        .unwrap();
+    let provider = fixture
+        .service
+        .agent_registry
+        .provider_arc("page-fixture")
+        .unwrap();
+    assert!(is_busy_error(
+        &super::super::super::runtime_stored::frozen::open(
+            &fixture.service,
+            &tab,
+            provider.as_ref(),
+            "",
+            "own-session"
+        )
+        .err()
+        .unwrap()
+    ));
+    assert!(is_busy_error(
+        &read(&fixture.service, &tab, "reader", false, None)
+            .err()
+            .unwrap()
+    ));
+    assert!(host::cut(&fixture.service, &tab).epoch.is_none());
+    drop(held);
+    let HostTranscriptRead::Page { page: initial } =
+        read(&fixture.service, &tab, "reader", false, None).unwrap()
+    else {
+        panic!("expected image after admission becomes available")
+    };
+    assert_eq!(initial.rows[0].id, "pressure-image");
+    assert_eq!(
+        initial.rows[0].image_data.as_ref().unwrap().len(),
+        3 * 1024 * 1024
+    );
+    let before = host::cut(&fixture.service, &tab);
+    let held = admission
+        .try_projection(codeterm_plugin::jsonl_window::MAX_RECORD_BYTES)
+        .unwrap();
+    assert!(is_busy_error(
+        &page(
+            &fixture.service,
+            &tab,
+            &initial.epoch,
+            &HostTranscriptTarget::Around {
+                id: "pressure-image".into()
+            }
+        )
+        .err()
+        .unwrap()
+    ));
+    let after = host::cut(&fixture.service, &tab);
+    assert_eq!(after.epoch, before.epoch);
+    assert_eq!(after.revision, before.revision);
+    drop(held);
+    let HostTranscriptPageResult::Page { page: retried } = page(
+        &fixture.service,
+        &tab,
+        &initial.epoch,
+        &HostTranscriptTarget::Around {
+            id: "pressure-image".into(),
+        },
+    )
+    .unwrap() else {
+        panic!("expected exact image page after pressure clears")
+    };
+    assert_eq!(retried.rows, initial.rows);
 }
 fn message(start: u64, ordinal: u32) -> RichMessage {
     RichMessage {
