@@ -166,6 +166,19 @@ export function encodeChatSend(tabId: string, send: DeliverySend, revision = 0, 
     retention: chatSendRetention(send), bodies, send: encoded };
 }
 
+export function encodeChatSendForStorage(tabId: string, send: DeliverySend, revision = 0, order = 0): ChatSendDurableRecord {
+  if (!send.dismissed || chatSendRetention(send) === "active") return encodeChatSend(tabId, send, revision, order);
+  if (!send.choiceReply) return encodeChatSendTombstone(tabId, send.id, revision, order);
+  // Dismissing a bubble must not offer its possibly delivered answer again after reload.
+  return encodeChatSend(tabId, {
+    id: send.id, correlationId: send.correlationId, content: "", sentAtMs: send.sentAtMs,
+    dismissed: true, choiceReply: send.choiceReply, settledAtMs: send.settledAtMs, retriedAtMs: send.retriedAtMs,
+    status: send.status ? { ...send.status, system_send: undefined } : undefined,
+    requestFailed: send.requestFailed, requestUncertain: send.requestUncertain, requestError: send.requestError,
+    requestHadResponse: send.requestHadResponse, admissionSettled: send.admissionSettled,
+  }, revision, order);
+}
+
 export function encodeChatSendTombstone(tabId: string, sendId: string, revision = 0, order = 0): ChatSendDurableTombstone {
   return { format: "codeterm.chat-send", version: 1, tabId, sendId, revision, order,
     retention: "tombstone", deleted: true, bodies: [] };
@@ -300,11 +313,9 @@ export function isChatSendDismissalMarker(value: unknown): value is ChatSendDism
 }
 
 export function chatSendRetention(send: DeliverySend): "active" | "settled" {
+  if (send.status?.state === "held" || send.status?.state === "written") return "active";
   const state = deliveryState(send);
   if (state === "delivered" || state === "uncertain" || state === "failed") return "settled";
-  const unresolvedStatus = send.status?.state === "held" || send.status?.state === "written"
-    || send.status?.state === "submit_unconfirmed" || send.requestUncertain === true;
-  if (unresolvedStatus) return "active";
   if (send.dismissed) return "settled";
   return "active";
 }

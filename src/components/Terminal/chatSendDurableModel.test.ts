@@ -1,9 +1,32 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatSendDismissalIdentity, chatSendDismissalMatchesIdentity, decodeChatSend, durableRecordByteLength,
-  encodeChatSend, encodeChatSendDismissalMarker, isSettledSendExpired, mergeChatSendDismissalMarker,
+  encodeChatSend, encodeChatSendForStorage, encodeChatSendDismissalMarker, isSettledSendExpired, mergeChatSendDismissalMarker,
   mergeChatSendRecord, orderChatSendRecords, retainChatSends, sameDurableSend, SETTLED_SEND_MAX_AGE_MS } from "./chatSendDurableModel";
 import type { DeliverySend } from "./chatDeliveryModel";
+
+test("a dismissed uncertain choice retains only bounded answer evidence instead of reopening the question", () => {
+  const send: DeliverySend = {
+    id: "local-choice", correlationId: "local-choice", content: "private answer payload", sentAtMs: 100,
+    dismissed: true, requestUncertain: true, settledAtMs: 120,
+    choiceReply: { questionId: "question", key: "exact-question-source", label: "Accept" },
+    echo: { content: "private echo", timestampMs: 101 },
+    status: { tab_id: "tab", send_id: "native-choice", state: "submit_unconfirmed", error: null,
+      ledger_id: "ledger", sequence: 1, retained_from: 1,
+      system_send: { content: "private host payload", sent_at_ms: 100 } },
+  };
+  const record = encodeChatSendForStorage("tab", send);
+  const restored = decodeChatSend(record)!;
+  assert.deepEqual(restored.choiceReply, send.choiceReply);
+  assert.equal(restored.requestUncertain, true);
+  assert.equal(restored.status?.state, "submit_unconfirmed");
+  assert.equal(restored.status?.send_id, "native-choice");
+  assert.equal(restored.dismissed, true);
+  assert.deepEqual(record.bodies, [""]);
+  assert.equal(restored.echo, undefined); assert.equal(restored.status?.system_send, undefined);
+  assert.equal(isSettledSendExpired(restored, 120 + SETTLED_SEND_MAX_AGE_MS - 1), false);
+  assert.equal(isSettledSendExpired(restored, 120 + SETTLED_SEND_MAX_AGE_MS), true);
+});
 
 test("a send that was held keeps its place behind the turn across a reload", () => {
   const send: DeliverySend = { id: "held-once", correlationId: "held-once", content: "opaque", sentAtMs: 1, wasHeld: true };

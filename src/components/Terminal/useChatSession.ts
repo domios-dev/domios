@@ -26,6 +26,7 @@ interface ChatSessionOptions {
   cwd?: string | null;
   agentSessionId: string | null;
   sessionBindingNonce: string | null | undefined;
+  receiptBindingNonce?: string | null;
   onError?: (message: string) => void;
   active?: boolean;
   retainAttachment?: boolean;
@@ -84,7 +85,7 @@ export function useChatSession(options: ChatSessionOptions) {
   useChatSendStatusSubscription(tabId, observeChatSendStatus);
   const view = useHostChatWindowView({ tabId, scope, state, session, cwd: options.cwd, followTailRef,
     mountedRangeKeysRef: options.mountedRangeKeysRef, localAttempt: options.localAttempt, visible: options.visible ?? active, onError: reportError,
-    binding: { sessionId: agentSessionId, nonce: sessionBindingNonce } });
+    binding: { sessionId: agentSessionId, nonce: options.receiptBindingNonce ?? sessionBindingNonce } });
   const attachmentState: ChatAttachmentState = state.phase === "attached" ? "attached" : state.phase === "failed" ? "failed"
     : state.phase === "pending" ? (agentSessionId != null ? "awaiting_store" : "awaiting_session")
       : state.phase === "attaching" || state.phase === "resync" ? "attaching" : "idle";
