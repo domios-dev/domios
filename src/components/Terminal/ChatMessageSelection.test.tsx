@@ -540,10 +540,10 @@ for (const touch of [false, true]) it(`selects, copies and quotes an expanded un
       error: null, ledger_id: "ledger", sequence: index + 1, retained_from: 1 },
   }));
   await render("history-selection", [], history);
-  await act(async () => host!.querySelector<HTMLButtonElement>('[data-testid="chat-unresolved-sends"] button[aria-expanded]')!.click());
+  await act(async () => host!.querySelector<HTMLElement>('[data-testid="chat-unresolved-sends"] summary[aria-expanded]')!.click());
   if (touch) {
     vi.useFakeTimers();
-    const text = row("native-0").querySelector("p")!;
+    const text = row("native-0").querySelector("p, pre")!;
     const pointer = (type: string) => text.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true,
       pointerType: "touch", pointerId: 1, isPrimary: true, clientX: 20, clientY: 20 }));
     await act(async () => { pointer("pointerdown"); });
@@ -555,7 +555,7 @@ for (const touch of [false, true]) it(`selects, copies and quotes an expanded un
   await act(async () => item("native-0", "Select")!.click());
   expect(bar()?.textContent).toContain("1 message");
   await act(async () => barButton("Copy").click());
-  expect(clipboard.at(-1)?.["text/plain"]).toContain("retained outcome 0");
+  expect(clipboard[clipboard.length - 1]?.["text/plain"]).toContain("retained outcome 0");
   await act(async () => barButton("Ask about these").click());
   await settle();
   expect(replyBlock()?.textContent).toContain("retained outcome 0");

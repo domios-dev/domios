@@ -46,13 +46,14 @@ export function UndeliveredHistory({ sends, context, expanded: controlled, onTog
     return { ...context, handlers: { ...context.handlers, clipFor: (id: string) => context.handlers.clipFor(id) ?? clips.get(id) ?? null } };
   }, [entries, context]);
   const count = tp("{count} message", "{count} messages", sends.length);
-  const title = sends.every(send => deliveryState(send) === "failed")
-    ? t("Not delivered") : t("Delivery unconfirmed; may have reached the agent");
+  const title = sends.every(send => deliveryState(send) === "failed") ? t("Not delivered")
+    : sends.some(send => deliveryState(send) === "uncertain") ? t("Delivery unconfirmed; may have reached the agent")
+      : sends.every(send => deliveryState(send) === "delivered") ? t("Delivered") : t("Messages");
   return <ChatColumn data-testid="chat-unresolved-sends">
     <CommunicationRow name={title} label={`${title} · ${count}`} preview={count} expanded={expanded}
       onToggle={onToggle ?? (() => setExpanded(value => !value))}>
       {entries.map(({ entry, send }) => <ChatTranscriptRow key={JSON.stringify([send.id, entry.msg.id])}
-        entry={entry} reports={[]} asks={[]} deliverySend={send} deliveryView={deliveryPresentation(send)}
+        entry={entry} reports={[]} asks={[]} deliverySend={send} deliveryView={deliveryPresentation(send)} historyOutcome
         selected={context.handlers.selectedFor(entry.msg.id)} joinNext={context.handlers.joinNextFor(entry.msg.id)}
         selecting={selecting} cursor={context.handlers.cursorFor(entry.msg.id)} streaming={false}
         latestFailedToolCall={false} forkable={false} revertible={false} context={rowContext} />)}

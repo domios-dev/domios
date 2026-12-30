@@ -239,7 +239,7 @@ export class HostTranscriptReader {
               this.replacing = null;
               this.pendingPage = null; this.replacements = 0; this.interruptedRetried = false;
               this.ownEpoch(next.epoch!);
-              this.publish({ ...next, generation: previous.generation });
+              this.publish({ ...next, generation: previous.generation, attachIdentity: previous.attachIdentity });
               return;
             }
           }

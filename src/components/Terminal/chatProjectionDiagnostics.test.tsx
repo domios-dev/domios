@@ -686,6 +686,7 @@ async function testFrameCoalescingOwnRowAndHiddenDocument(): Promise<void> {
 
   const commits: string[][] = [];
   const commitCount = () => commits.length;
+  const renderedText = () => host.textContent ?? "";
   let sessionRef: ReturnType<typeof useChatSession> | null = null;
   function Harness() {
     const session = useChatSession({
@@ -726,7 +727,7 @@ async function testFrameCoalescingOwnRowAndHiddenDocument(): Promise<void> {
     assert(readHostChatPicture(scope).rows[1]?.content === "chunk-100", "latest picture updates synchronously before paint");
     await runFrames();
     assert(commitCount() === commitsBeforeBurst + 1, "100 deltas in one frame produce exactly one commit");
-    assert(host.textContent === "seed|chunk-100", "the single coalesced commit paints the final text");
+    assert(renderedText() === "seed|chunk-100", "the single coalesced commit paints the final text");
 
     // 2. Own user row + receipt flush pending prose and settle together in one commit with no missing-bubble frame.
     await act(async () => {
@@ -788,7 +789,7 @@ async function testFrameCoalescingOwnRowAndHiddenDocument(): Promise<void> {
     });
     await flush();
     assert(commitCount() === commitsAtHide + 1, "returning visible delivers all held deltas in one commit");
-    assert(host.textContent === "seed|hidden-50|my prompt", "returning visible renders the final text");
+    assert(renderedText() === "seed|hidden-50|my prompt", "returning visible renders the final text");
   } finally {
     await act(async () => root.unmount());
     await flush();

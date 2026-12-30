@@ -15,5 +15,5 @@ export function sendsOfCurrentAttempt(sends: readonly DeliverySend[], ptyId: str
 
 /** The row is exactly one of these sends' own local bubbles, not a transcript row with similar content. */
 export function isLocalSendRow(row: NormalizedChatMessage, sends: readonly DeliverySend[]): boolean {
-  return row.type === "user" && hostReceiptForRow(sends, row) != null;
+  return row.type === "user" && row.sourceSessionId == null && hostReceiptForRow(sends, row) != null;
 }
