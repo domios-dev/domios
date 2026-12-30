@@ -18,7 +18,7 @@ const WHOLE_TRANSCRIPT: DrawnWindowBounds = { hiddenBefore: false, hiddenAfter: 
 /** A report outside the drawn window belongs to a page not shown yet; it renders
  *  when that page is revealed, never stacked at the window's edge. */
 export function placeOutboundReports<M>(
-  messages: M[],
+  messages: readonly M[],
   messageTimeMs: (message: M) => number | null,
   reportTimes: Array<number | null>,
   positions?: { sourceMessageIds: string[]; messageId: (message: M) => string; reportMessageIds: Array<string | null> },

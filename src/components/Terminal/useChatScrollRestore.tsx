@@ -13,7 +13,7 @@ export function useChatScrollRestore<Row extends ScrollRow>({ tabId, sessionId, 
 }) {
   const memoryKey = `${tabId}:${sessionId ?? ""}`;
   const attempt = useMemo(() => ({ initial: getPersistedChatScrollState(memoryKey), stage: "idle" as "idle" | "reading" | "assess" | "done",
-    reads: 0, failed: false, requested: "", controller: null as AbortController | null }), [memoryKey, epoch]);
+    reads: 0, failed: false, requested: "", controller: null as AbortController | null }), [memoryKey, epoch, active]);
   const picture = useRef<{ scope: string; epoch: string | null; sessionKey: string; rows: readonly Row[] } | null>(null);
   if (picture.current?.scope !== memoryKey) picture.current = null;
   const [, update] = useReducer((value: number) => value + 1, 0);
