@@ -2,7 +2,7 @@ import type { HostTranscriptChange, HostTranscriptPage, HostTranscriptRead, Host
 import { isHostSourceUnavailable } from "./hostTranscript";
 import { beginHostAttach, beginHostBackfill, beginHostNewer, beginHostTarget, cancelHostBackfill, closeHostList, createHostList, failHostList, focusHostList,
   receiveHostBackfill, receiveHostNewer, receiveHostTarget, receiveHostCatchup, receiveHostChange, receiveHostPage, receiveHostPending,
-  type HostListFailure, type HostListState, type HostRowTarget } from "./hostTranscriptModel";
+  hostPageNeedsRefresh, type HostListFailure, type HostListState, type HostRowTarget } from "./hostTranscriptModel";
 
 /** Pending is explicit command metadata carried beside its mandatory transcript envelope. */
 export type HostTranscriptReadOutcome = HostTranscriptRead & { pending?: boolean };
@@ -51,7 +51,7 @@ export class HostTranscriptReader {
     this.trustedResume = options?.trustedResume === true;
     if (picture?.epoch != null && picture.phase !== "closed") {
       this.current = { ...picture, generation: 0, phase: "empty", failure: null, focus: null,
-        buffered: [], backfills: new Map(), removals: new Map(), nextRequest: 0 };
+        buffered: [], backfills: new Map(), removals: new Map(), skippedChanges: new Map(), skippedOverflow: -1, nextRequest: 0 };
       this.painted = this.current;
       this.ownerEpoch = picture.epoch;
     }
@@ -189,12 +189,24 @@ export class HostTranscriptReader {
         }
         const next = receiveHostChange(previous, change);
         this.publish(next);
-        if (next !== previous && next.phase === "resync") void this.replace();
+        if (next !== previous && next.phase === "resync") {
+          invalidated = true;
+          if (pageRequested) void this.replace();
+        }
       }, controller.signal, recover);
       if (controller.signal.aborted || this.closed) { unsubscribe(); return; }
       this.unsubscribe = unsubscribe;
       pageRequested = true;
-      const read = await this.port.page(controller.signal, known);
+      const reading = this.port.page(controller.signal, known);
+      if (invalidated && this.current.phase === "resync") {
+        // Subscribe may synchronously deliver more than the attach buffer can retain.
+        // Retire that first read immediately; its response cannot restore the lost cut.
+        controller.abort();
+        void reading.catch(() => {});
+        await this.replace();
+        return;
+      }
+      const read = await reading;
       if (!controller.signal.aborted && !this.closed) {
         if (read.kind === "unavailable") {
           if (invalidated || unknownOverflow || unknownEpochs.size > 0) { await this.replace(); return; }
@@ -267,7 +279,14 @@ export class HostTranscriptReader {
     if (signal?.aborted) abort();
     try {
       controller.signal.throwIfAborted();
-      const result = await this.port.around(target.id, target.epoch, controller.signal);
+      let result = await this.port.around(target.id, target.epoch, controller.signal);
+      if (!controller.signal.aborted && result.kind === "page" && hostPageNeedsRefresh(this.current, token, result.page)) {
+        result = await this.port.around(target.id, target.epoch, controller.signal);
+      }
+      if (result.kind === "page" && hostPageNeedsRefresh(this.current, token, result.page)) {
+        this.publish(cancelHostBackfill(this.current, token));
+        return "history_unavailable";
+      }
       if (controller.signal.aborted || this.closed || this.current.generation !== token.generation) return "epoch_changed";
       if (result.kind === "unavailable") {
         this.publish(cancelHostBackfill(this.current, token));
@@ -295,8 +314,14 @@ export class HostTranscriptReader {
     if (!token) return;
     const controller = new AbortController(); this.reads.add(controller);
     try {
-      const page = direction === "older" ? await this.port.backfill(token.before, token.epoch, controller.signal, token.beforeId)
-        : await this.port.newer(token.afterId!, token.epoch, controller.signal);
+      const readPage = () => direction === "older" ? this.port.backfill(token.before, token.epoch, controller.signal, token.beforeId)
+        : this.port.newer(token.afterId!, token.epoch, controller.signal);
+      let page = await readPage();
+      if (!controller.signal.aborted && hostPageNeedsRefresh(this.current, token, page)) page = await readPage();
+      if (hostPageNeedsRefresh(this.current, token, page)) {
+        this.publish(cancelHostBackfill(this.current, token));
+        return;
+      }
       if (!controller.signal.aborted && !this.closed) {
         const next = direction === "older" ? receiveHostBackfill(this.current, token, page) : receiveHostNewer(this.current, token, page);
         this.publish(next);

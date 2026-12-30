@@ -43,7 +43,8 @@ async function main() {
     if (command === "chat_page") {
       backfills++;
       assert.deepEqual(args?.target, { kind: "before", id: "tail-0" });
-      return { transcript: { kind: "page", page: await pendingBackfill } };
+      return { transcript: { kind: "page", page: backfills === 1 ? await pendingBackfill
+        : { ...page([{ ...row, id: "older-i", content: "already live", seq: 0 }]), start: 0, end: 1, older: "complete" } } };
     }
     return {};
   }) as Parameters<typeof __setInvokeForTest>[0]);
