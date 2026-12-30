@@ -2,8 +2,9 @@
 import type { ChatMsg } from "./ChatMsg";
 import type { ChatOffsetKind } from "./ChatOffsetKind";
 import type { ChatStartKind } from "./ChatStartKind";
+import type { HostTranscriptRead } from "./HostTranscriptRead";
 
-export type ChatStartResult = { kind: ChatStartKind, file_length?: number,
+export type ChatStartResult = { transcript?: HostTranscriptRead, kind: ChatStartKind, file_length?: number,
 /**
  * Vestigial raw-text channel; chat_start returns parsed `messages` today.
  */
