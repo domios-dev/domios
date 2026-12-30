@@ -679,6 +679,14 @@ async fn start_locked_inner(
                 .ok_or(RuntimeFailure::Superseded)?;
             let capability = adapter.agent_runtime().ok_or(RuntimeFailure::Superseded)?;
             *session.adapter.lock() = Some(adapter.clone());
+            let prefix_svc = svc.clone();
+            let prefix_session = session.clone();
+            codeterm_plugin::js_runtime::spawn_blocking(move || {
+                super::host_prefix::prepare(&prefix_svc, &prefix_session)
+            })
+            .await
+            .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))?
+            .map_err(RuntimeFailure::HookFailed)?;
             let owner = svc.clone();
             let provider_id = provider.to_string();
             let cli_context = session.context.lock().clone();
@@ -1061,17 +1069,18 @@ async fn start_locked_inner(
     .map_err(RuntimeFailure::HookFailed)?;
     super::question_delivery::publish(svc, tab, session, questions)
         .map_err(RuntimeFailure::HookFailed)?;
-    let remote_history = session
-        .adapter
-        .lock()
-        .as_ref()
-        .and_then(|adapter| adapter.agent_runtime())
-        .is_some_and(|capability| {
-            capability
-                .request_methods
-                .get("readHistory")
-                .is_some_and(|methods| !methods.is_empty())
-        });
+    let remote_history = super::host_prefix::current(session).is_none()
+        && session
+            .adapter
+            .lock()
+            .as_ref()
+            .and_then(|adapter| adapter.agent_runtime())
+            .is_some_and(|capability| {
+                capability
+                    .request_methods
+                    .get("readHistory")
+                    .is_some_and(|methods| !methods.is_empty())
+            });
     session.older_history.clear();
     let generation = {
         let mut checkpoint = session.history_retry.lock();
@@ -1084,23 +1093,7 @@ async fn start_locked_inner(
     };
     let mut port = backfill::RpcPort::new(svc, session, &process, tab, &thread_id);
     let mut replay = backfill::Replay::new(context.epoch, generation, &thread_id);
-    let history_adapter = session.adapter.lock().clone();
-    let history_cwd = context.cwd.clone();
-    let history_thread = thread_id.clone();
-    let (history_svc, history_tab) = (svc.clone(), tab.to_owned());
-    let stored_history = codeterm_plugin::js_runtime::spawn_blocking(move || {
-        history_adapter.is_some_and(|adapter| {
-            crate::service::tab_chat::runtime_stored::readable(
-                &history_svc,
-                &history_tab,
-                adapter.as_ref(),
-                &history_cwd,
-                &history_thread,
-            )
-        })
-    })
-    .await
-    .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))?;
+    let stored_history = super::host_prefix::current(session).is_some();
     log::debug!("[chat_backfill] tab={tab} thread={thread_id} stored_history={stored_history}");
     if stored_history {
         session.cache.lock().bound_rereadable();

@@ -63,6 +63,85 @@ pub struct RetainedPage {
     pub lost: bool,
 }
 
+/// A consecutive canonical interval, selected by an exact row identity.
+pub fn page_at_id(
+    paths: &[PathBuf],
+    target: &codeterm_types::host_transcript::HostTranscriptTarget,
+    limit: usize,
+    budget: u64,
+    first_sequence: i64,
+) -> io::Result<Option<RetainedPage>> {
+    use codeterm_types::host_transcript::HostTranscriptTarget;
+    let Some((mut files, index)) = open(paths, None)? else {
+        return Ok(None);
+    };
+    let (rows, withdrawn) = canonical(&index);
+    let mut ordered: Vec<_> = rows
+        .into_iter()
+        .map(|(id, (seq, file, at))| (seq, id, file, at))
+        .collect();
+    ordered.sort_unstable();
+    let id = match target {
+        HostTranscriptTarget::Before { id }
+        | HostTranscriptTarget::After { id }
+        | HostTranscriptTarget::Around { id } => id,
+    };
+    let Some(anchor) = ordered
+        .iter()
+        .position(|(_, candidate, ..)| *candidate == id)
+    else {
+        return Ok(None);
+    };
+    let (mut start, end, reverse) = match target {
+        HostTranscriptTarget::Before { .. } => (anchor.saturating_sub(limit), anchor, true),
+        HostTranscriptTarget::After { .. } => (
+            anchor + 1,
+            (anchor + 1).saturating_add(limit).min(ordered.len()),
+            false,
+        ),
+        HostTranscriptTarget::Around { .. } => {
+            let start = anchor;
+            (start, start.saturating_add(limit).min(ordered.len()), false)
+        }
+    };
+    let mut messages = Vec::new();
+    let mut bytes = 0;
+    let positions: Box<dyn Iterator<Item = usize>> = if reverse {
+        Box::new((start..end).rev())
+    } else {
+        Box::new(start..end)
+    };
+    for position in positions {
+        let (_, id, number, at) = ordered[position];
+        let file = files[number]
+            .as_mut()
+            .ok_or_else(|| io::Error::other("history file is gone"))?;
+        let line = versions::resolve(file, at, id)?;
+        if !messages.is_empty() && bytes + line.len() as u64 > budget {
+            break;
+        }
+        bytes += line.len() as u64;
+        messages.push(
+            serde_json::from_str::<ChatMsg>(&line)
+                .map_err(io::Error::other)?
+                .with_segments(),
+        );
+        if reverse {
+            start = position;
+        }
+    }
+    if reverse {
+        messages.reverse();
+    }
+    let oldest = ordered.first().map_or(first_sequence, |(seq, ..)| *seq);
+    let withdrawn: HashSet<_> = withdrawn.into_values().collect();
+    Ok(Some(RetainedPage {
+        messages,
+        more: start > 0,
+        lost: start == 0 && (first_sequence..oldest).any(|seq| !withdrawn.contains(&seq)),
+    }))
+}
+
 /// Every row of `paths`, oldest file first; the newest record of a row wins. `None` when no file exists.
 pub fn all(paths: &[PathBuf]) -> io::Result<Option<Vec<ChatMsg>>> {
     let Some((mut files, index)) = open(paths, None)? else {
@@ -211,20 +290,7 @@ fn page_of(
     budget: u64,
     first_sequence: i64,
 ) -> io::Result<RetainedPage> {
-    let mut rows: HashMap<&str, (i64, usize, u64)> = HashMap::new();
-    let mut withdrawn: HashMap<&str, i64> = HashMap::new();
-    for (number, file) in index.files.iter().enumerate() {
-        for (id, seq) in &file.removed {
-            let placed = rows.remove(id.as_str()).map(|(seq, ..)| seq);
-            if let Some(seq) = seq.or(placed) {
-                withdrawn.insert(id, seq);
-            }
-        }
-        for (id, (seq, at)) in &file.places {
-            withdrawn.remove(id.as_str());
-            rows.insert(id, (*seq, number, *at));
-        }
-    }
+    let (rows, withdrawn) = canonical(index);
     let first = loaded.first.as_ref().map(|(seq, id)| (*seq, id.as_str()));
     let mut older: Vec<(i64, &str, usize, u64)> = rows
         .into_iter()
@@ -252,7 +318,6 @@ fn page_of(
         );
     }
     messages.reverse();
-    // Rows are numbered from zero: a lower number than the oldest row's that nobody took back was dropped.
     let oldest = older
         .iter()
         .find(|(seq, ..)| *seq >= first_sequence)
@@ -267,4 +332,24 @@ fn page_of(
         more: start > 0,
         lost: start == 0 && (first_sequence..oldest).any(|seq| !withdrawn.contains(&seq)),
     })
+}
+
+type Places<'a> = HashMap<&'a str, (i64, usize, u64)>;
+
+fn canonical(index: &Index) -> (Places<'_>, HashMap<&str, i64>) {
+    let mut rows: HashMap<&str, (i64, usize, u64)> = HashMap::new();
+    let mut withdrawn: HashMap<&str, i64> = HashMap::new();
+    for (number, file) in index.files.iter().enumerate() {
+        for (id, seq) in &file.removed {
+            let placed = rows.remove(id.as_str()).map(|(seq, ..)| seq);
+            if let Some(seq) = seq.or(placed) {
+                withdrawn.insert(id, seq);
+            }
+        }
+        for (id, (seq, at)) in &file.places {
+            withdrawn.remove(id.as_str());
+            rows.insert(id, (*seq, number, *at));
+        }
+    }
+    (rows, withdrawn)
 }

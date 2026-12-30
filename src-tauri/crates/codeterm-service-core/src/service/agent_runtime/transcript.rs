@@ -25,7 +25,7 @@ use std::{
 const ARCHIVE_TICK_MS: u64 = 5_000;
 
 mod archive;
-pub(super) use archive::older_session_rows;
+pub(super) use archive::{older_session_rows, session_page_at_id};
 mod epoch_log;
 pub(crate) use epoch_log::cleanup_epoch_logs;
 pub(crate) use epoch_log::{has_epoch_log, start_epoch_log};
