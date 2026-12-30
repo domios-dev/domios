@@ -4,4 +4,4 @@ import type { ResumeDelta } from "./ResumeDelta";
 import type { ResumeResetReason } from "./ResumeResetReason";
 import type { ResumeSourceKind } from "./ResumeSourceKind";
 
-export type ChatResumeResult = { "kind": "host_transcript", transcript: HostTranscriptRead, } | { "kind": "resumed", deltas: Array<ResumeDelta>, caught_up: boolean, } | { "kind": "reset_required", reason: ResumeResetReason, } | { "kind": "unsupported", source_kind: ResumeSourceKind, };
+export type ChatResumeResult = { "kind": "host_transcript", transcript: HostTranscriptRead, pending: boolean, } | { "kind": "resumed", deltas: Array<ResumeDelta>, caught_up: boolean, } | { "kind": "reset_required", reason: ResumeResetReason, } | { "kind": "unsupported", source_kind: ResumeSourceKind, };
