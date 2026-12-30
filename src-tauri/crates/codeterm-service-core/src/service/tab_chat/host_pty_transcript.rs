@@ -48,7 +48,11 @@ pub fn cut(svc: &ServiceContext, tab: &str) -> ReadCut {
 
 fn validate_cut(source: Option<&Source>, cut: &ReadCut, identity: &str) -> Result<(), String> {
     match (source, cut.epoch.as_deref()) {
-        (Some(source), Some(epoch)) if source.epoch == epoch => Ok(()),
+        (Some(source), Some(epoch))
+            if source.epoch == epoch && source.rows.keys().next().copied() == cut.first =>
+        {
+            Ok(())
+        }
         (Some(source), None) if source.identity == identity => Ok(()),
         (None, None) => Ok(()),
         _ => Err("Transcript source changed during its read; attach again".into()),
@@ -79,6 +83,7 @@ struct Source {
     revision: u64,
     rows: BTreeMap<i64, ChatMsg>,
     positions: HashMap<String, i64>,
+    aliases: HashMap<String, i64>,
     sizes: HashMap<i64, usize>,
     bytes: usize,
     journal: HostChangeLog,
@@ -100,6 +105,7 @@ impl Source {
             revision: 0,
             rows: BTreeMap::new(),
             positions: HashMap::new(),
+            aliases: HashMap::new(),
             sizes: HashMap::new(),
             bytes: 0,
             journal: HostChangeLog::default(),
@@ -122,6 +128,13 @@ impl Source {
             end: self.rows.keys().next_back().copied().unwrap_or(0).max(0) as u64,
             older: self.older,
         }
+    }
+
+    fn canonical_row(&self, id: &str) -> Option<&ChatMsg> {
+        self.positions
+            .get(id)
+            .or_else(|| self.aliases.get(id))
+            .and_then(|seq| self.rows.get(seq))
     }
 
     fn validate_backfill(&self, epoch: &str, identity: &str, end: u64) -> Result<(), String> {
@@ -215,6 +228,7 @@ impl Source {
         while self.rows.len() > MAX_ROWS || self.bytes > MAX_BYTES {
             if let Some((_, row)) = self.rows.pop_first() {
                 self.positions.remove(&row.id);
+                self.aliases.retain(|_, seq| *seq != row.seq);
                 self.bytes = self
                     .bytes
                     .saturating_sub(self.sizes.remove(&row.seq).unwrap_or(0));
@@ -266,6 +280,7 @@ impl Source {
         for id in removals {
             if let Some(seq) = self.positions.remove(&id) {
                 self.rows.remove(&seq);
+                self.aliases.retain(|_, held| *held != seq);
                 self.bytes = self
                     .bytes
                     .saturating_sub(self.sizes.remove(&seq).unwrap_or(0));
@@ -279,6 +294,14 @@ impl Source {
                     .positions
                     .get(&row.id)
                     .and_then(|seq| self.rows.get(seq))
+                    .or_else(|| {
+                        self.rows.get(&row.seq).filter(|current| {
+                            current.kind == "user"
+                                && current.runtime_source_item_id.as_deref()
+                                    == Some(row.id.as_str())
+                                && current.source_record == row.source_record
+                        })
+                    })
                 {
                     *row = current.clone();
                 }
