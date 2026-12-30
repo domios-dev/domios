@@ -5,14 +5,9 @@ fn host_attach_echoes_the_reader_lease_and_keeps_all_rows_inside_the_owner_envel
     let (mut mux, tab) = codeterm_service_core::multiplexer::state::MultiplexerState::new();
     mux.get_tab_mut(&tab).unwrap().pending_greeting = Some("opaque greeting".into());
     let fixture = codeterm_service_core::service::test_fixture::ServiceFixture::new(mux);
-    let result = chat_start_host_core(
-        &fixture.service,
-        tab.clone(),
-        "reader-A".into(),
-        None,
-        false,
-    )
-    .unwrap();
+    let service = std::sync::Arc::new(fixture.service.clone());
+    let result =
+        chat_start_host_core(&service, tab.clone(), "reader-A".into(), None, false).unwrap();
     assert_eq!(result.subscription_id.as_deref(), Some("reader-A"));
     assert!(result.messages.is_none());
     assert!(result.archived_messages.is_none());
@@ -31,7 +26,7 @@ fn host_attach_echoes_the_reader_lease_and_keeps_all_rows_inside_the_owner_envel
         revision: page.revision,
     };
     let second =
-        chat_start_host_core(&fixture.service, tab, "reader-B".into(), Some(known), false).unwrap();
+        chat_start_host_core(&service, tab, "reader-B".into(), Some(known), false).unwrap();
     assert_eq!(second.subscription_id.as_deref(), Some("reader-B"));
     assert!(
         matches!(second.transcript, Some(HostTranscriptRead::Page { page }) if page.rows.is_empty())
