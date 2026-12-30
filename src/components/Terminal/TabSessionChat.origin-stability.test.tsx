@@ -279,7 +279,7 @@ async function main() {
     }];
     const startUser = { id: "start-user", type: "user", content: "initial task", timestamp: String(baseAt), seq: 0, provider: "test", sourceSessionId: sessionId };
     const earlyWork = { id: "early-work", type: "assistant", content: "investigating", timestamp: String(baseAt + 1000), seq: 1, provider: "test", sourceSessionId: sessionId };
-    const dumasRow = { id: "dumas-send", type: "user", content: dumasWire, timestamp: String(baseAt + 2000), seq: 2, provider: "test", sourceSessionId: sessionId };
+    const dumasRow = { id: "dumas-send", type: "user", content: dumasWire, segments: dumasSegments, timestamp: String(baseAt + 2000), seq: 2, provider: "test", sourceSessionId: sessionId };
     const laterAssistant = { id: "later-assistant", type: "assistant", content: "new progress", timestamp: String(baseAt + 3000), seq: 3, provider: "test", sourceSessionId: sessionId };
     const laterTool = {
       id: "later-tool", type: "tool_call", content: "", toolId: "later-tool", toolKind: "command",
@@ -368,11 +368,11 @@ async function main() {
 
       const log = host.querySelector('[role="log"]');
       const earlyEl = log?.querySelector<HTMLElement>('[data-message-id="early-work"]');
-      const dumasEl = log?.querySelector<HTMLElement>('[data-message-id="dumas-send"]');
+      const dumasEl = log?.querySelector<HTMLElement>('[data-source-message-id="dumas-send"]');
       const laterAssistantEl = log?.querySelector<HTMLElement>('[data-message-id="later-assistant"]');
       const laterToolEl = log?.querySelector<HTMLElement>('[data-chat-window-row="later-tool"]');
       const outboundEl = log?.querySelector<HTMLElement>('[data-message-id="outbound-send"]');
-      assert(log?.querySelectorAll('[data-message-id="dumas-send"]').length === 1, "one Dumas DOM row");
+      assert(log?.querySelectorAll('[data-source-message-id="dumas-send"]').length === 1, "one Dumas DOM row");
       assert(dumasEl?.textContent?.includes("Dumas"), "Dumas sender label rendered");
       assert(dumasEl?.textContent?.includes(dumasBody), "Dumas body rendered cleanly");
       assert(!dumasEl?.textContent?.includes("<domios"), "Dumas row is not raw envelope XML");
@@ -388,8 +388,8 @@ async function main() {
         })));
         await Promise.resolve();
       });
-      assert(log?.querySelector('[data-message-id="dumas-send"]') === dumasEl, "tool patch preserves the same Dumas DOM node");
-      assert(log?.querySelectorAll('[data-message-id="dumas-send"]').length === 1, "no duplicate Dumas row after tool patch");
+      assert(log?.querySelector('[data-source-message-id="dumas-send"]') === dumasEl, "tool patch preserves the same Dumas DOM node");
+      assert(log?.querySelectorAll('[data-source-message-id="dumas-send"]').length === 1, "no duplicate Dumas row after tool patch");
       assert(dumasEl && laterToolEl && Boolean(dumasEl.compareDocumentPosition(laterToolEl) & Node.DOCUMENT_POSITION_FOLLOWING), "Dumas stays above patched tool row");
 
       chatStartOverride = (args) => hostStartPage(args?.subscriptionId, hostPage([startUser, earlyWork, dumasRow, laterAssistant, patchedTool] as never, { epoch: ritchieEpoch, revision: 3 }));
@@ -404,11 +404,11 @@ async function main() {
 
       const reentryLog = host.querySelector('[role="log"]');
       const reentryEarly = reentryLog?.querySelector<HTMLElement>('[data-message-id="early-work"]');
-      const reentryDumas = reentryLog?.querySelector<HTMLElement>('[data-message-id="dumas-send"]');
+      const reentryDumas = reentryLog?.querySelector<HTMLElement>('[data-source-message-id="dumas-send"]');
       const reentryAssistant = reentryLog?.querySelector<HTMLElement>('[data-message-id="later-assistant"]');
       const reentryTool = reentryLog?.querySelector<HTMLElement>('[data-chat-window-row="later-tool"]');
       const reentryOutbound = reentryLog?.querySelector<HTMLElement>('[data-message-id="outbound-send"]');
-      assert(reentryLog?.querySelectorAll('[data-message-id="dumas-send"]').length === 1, "one Dumas DOM row after reentry");
+      assert(reentryLog?.querySelectorAll('[data-source-message-id="dumas-send"]').length === 1, "one Dumas DOM row after reentry");
       assert(reentryDumas?.textContent?.includes("Dumas"), "Dumas sender preserved after reentry");
       assert(reentryDumas?.textContent?.includes(dumasBody), "Dumas body preserved after reentry");
       assert(!reentryDumas?.textContent?.includes("<domios"), "Dumas row stays clean after reentry");

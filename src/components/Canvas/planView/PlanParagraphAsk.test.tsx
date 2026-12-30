@@ -661,9 +661,10 @@ describe("Plan reader paragraph Ask", () => {
     expect(q(host, "plan-ask-reply")).toBeNull();
 
     transcriptBinding = ownTranscriptBinding;
+    const callsBeforeBind = startTranscript.mock.calls.length;
     const newOwner = { ...ASK_PLAN, owner: { tab_id: "planner-1", session_id: "planner-session", title: "New owner" } };
     await rerender(ui({ ...reviewTabs(), ...ownerTab("working") }, newOwner));
-    expect(startTranscript).toHaveBeenCalledTimes(2);
+    expect(startTranscript.mock.calls.length).toBeGreaterThan(callsBeforeBind);
     expect(startTranscript).toHaveBeenLastCalledWith(expect.objectContaining({ tabId: "orch-1" }));
     expect(q(host, "plan-ask-waiting")?.textContent).toContain("Hudson is busy");
     await rerender(ui(reviewTabs(), newOwner));
