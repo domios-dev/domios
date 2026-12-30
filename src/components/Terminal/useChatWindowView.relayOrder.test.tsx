@@ -87,12 +87,12 @@ it.each(["all", "current", "none", "orphan-loaded", "orphan-unloaded", "orphan-r
       const position = view!.enrichedMessages.findIndex(entry => entry === currentUsers[index]);
       expect(position).toBeLessThan(ids.indexOf(`answer-${n}`));
     }
+    const older: NormalizedChatMessage[] = [1, 2].flatMap(n => [
+      { id: `disk-${n}`, type: "user", content: wire(`relay ${n}`), segments: segments(`relay ${n}`),
+        timestamp: new Date(Date.parse(`2026-12-30T13:3${n}:00Z`)).toISOString() },
+      { id: `answer-${n}`, type: "assistant", content: `answer ${n}` },
+    ]);
     if (partialLegacy) {
-      const older: NormalizedChatMessage[] = [1, 2].flatMap(n => [
-        { id: `disk-${n}`, type: "user", content: wire(`relay ${n}`), segments: segments(`relay ${n}`),
-          timestamp: new Date(Date.parse(`2026-12-30T13:3${n}:00Z`)).toISOString() },
-        { id: `answer-${n}`, type: "assistant", content: `answer ${n}` },
-      ]);
       await act(async () => {
         const outcome = reconcileTranscriptWindow(key, { kind: "backfill", authority, range: { unit: "bytes", start: 0, end: 100 }, rows: older });
         expect(outcome).toBe("adopted");
@@ -106,6 +106,16 @@ it.each(["all", "current", "none", "orphan-loaded", "orphan-unloaded", "orphan-r
     }
     if (legacy) {
       await act(async () => root.render(<Harness key="history-remount" />));
+      if (partialLegacy) {
+        expect(view!.allMessages.filter(row => row.id === "disk-1" || row.id === "disk-2")).toHaveLength(0);
+        expect(view!.enrichedMessages.filter(entry => entry.msg.type === "user" && !entry.msg.id.startsWith("provider-session:"))
+          .map(entry => entry.msg.id)).toEqual(["starter-3"]);
+        await act(async () => {
+          expect(reconcileTranscriptWindow(key, { kind: "backfill", authority,
+            range: { unit: "bytes", start: 0, end: 100 }, rows: older })).toBe("adopted");
+          root.render(<Harness key="history-remount" />);
+        });
+      }
       expect(view!.allMessages.filter(row => row.id === "disk-1" || row.id === "disk-2").map(row => row.id)).toEqual(["disk-1", "disk-2"]);
       const restored = view!.enrichedMessages.filter(entry => entry.msg.type === "user" && !entry.msg.id.startsWith("provider-session:"));
       expect(restored.map(entry => entry.msg.id)).toEqual(["starter-1", "starter-2", "starter-3"]);
