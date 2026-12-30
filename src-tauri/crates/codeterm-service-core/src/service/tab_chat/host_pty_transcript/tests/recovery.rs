@@ -16,6 +16,133 @@ fn message(record: u64, kind: &str, data: serde_json::Value) -> RichMessage {
 }
 
 #[test]
+fn an_evicted_completed_call_cannot_be_restored_from_its_running_record() {
+    let (mut mux, tab) = crate::multiplexer::state::MultiplexerState::new();
+    mux.get_tab_mut(&tab).unwrap().session_binding_nonce = None;
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    let session = "own-session";
+    let call = message(
+        10,
+        "tool_use",
+        serde_json::json!({"id":"exact","name":"opaque-tool","input":{},"tool_status":"running"}),
+    );
+    let initial = seed_sourced(
+        &fixture.service,
+        &tab,
+        session,
+        None,
+        std::slice::from_ref(&call),
+        &range("file", 0, 20),
+        HostTranscriptOlder::Complete,
+        &cut(&fixture.service, &tab),
+    )
+    .unwrap();
+    let call_id = initial.rows[0].id.clone();
+    let result = message(
+        30,
+        "tool_result",
+        serde_json::json!({"tool_use_id":"exact","content":"opaque completion"}),
+    );
+    publish_sourced(
+        &fixture.service,
+        &tab,
+        session,
+        None,
+        std::slice::from_ref(&result),
+        &range("file", 20, 40),
+    )
+    .unwrap();
+    let HostTranscriptRead::Page { page } = read(&fixture.service, &tab, None, None).unwrap()
+    else {
+        panic!("canonical owner page expected")
+    };
+    assert_eq!(page.rows[0].id, call_id);
+    assert_eq!(page.rows[0].tool_status.as_deref(), Some("completed"));
+    publish_sourced_rows(
+        &fixture.service,
+        &tab,
+        session,
+        None,
+        (0..MAX_ROWS)
+            .map(|index| {
+                row(
+                    &format!("later-{index}"),
+                    (100 + index as i64) * 1024,
+                    "assistant",
+                )
+            })
+            .collect(),
+        &range("file", 40, 100 + MAX_ROWS as u64),
+    )
+    .unwrap();
+    let readers = [
+        Arc::new(Mutex::new(Vec::new())),
+        Arc::new(Mutex::new(Vec::new())),
+    ];
+    let listeners: Vec<_> = readers
+        .iter()
+        .map(|reader| {
+            let reader = reader.clone();
+            fixture
+                .ui
+                .listen(&format!("tab-chat-msg-{tab}"), move |payload| {
+                    reader.lock().push(payload["transcript_change"].clone());
+                })
+        })
+        .collect();
+    assert!(!slot(&fixture.service, &tab)
+        .lock()
+        .as_ref()
+        .unwrap()
+        .positions
+        .contains_key(&call_id));
+    let captured = cut(&fixture.service, &tab);
+    let error = backfill_sourced_at_cut(
+        &fixture.service,
+        &tab,
+        session,
+        None,
+        &initial.epoch,
+        &[call],
+        &range("file", 0, 20),
+        HostTranscriptOlder::Complete,
+        &captured,
+        None,
+    )
+    .unwrap_err();
+    assert!(is_canonical_call_unavailable(&error));
+    assert_eq!(cut(&fixture.service, &tab).revision, captured.revision);
+    let page = backfill_sourced_at_cut(
+        &fixture.service,
+        &tab,
+        session,
+        None,
+        &initial.epoch,
+        &[result],
+        &range("file", 20, 40),
+        HostTranscriptOlder::Complete,
+        &cut(&fixture.service, &tab),
+        None,
+    )
+    .unwrap();
+    assert!(page.rows.is_empty());
+    assert_eq!(page.revision, captured.revision);
+    let owner = slot(&fixture.service, &tab);
+    let held = owner.lock();
+    let source = held.as_ref().unwrap();
+    assert!(!source.positions.contains_key(&call_id));
+    assert!(source.changed_calls.contains(&call_id));
+    assert!(!source.results.contains("exact"));
+    drop(held);
+    for reader in &readers {
+        assert!(reader.lock().is_empty());
+    }
+    for listener in listeners {
+        fixture.ui.unlisten(listener);
+    }
+}
+
+#[test]
 fn reseeding_a_resident_call_adopts_completion_before_retiring_delayed_result() {
     let (mut mux, tab) = crate::multiplexer::state::MultiplexerState::new();
     mux.get_tab_mut(&tab).unwrap().session_binding_nonce = None;
