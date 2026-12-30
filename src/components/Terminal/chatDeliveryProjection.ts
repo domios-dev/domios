@@ -17,12 +17,14 @@ export interface DeliveryProjectionMemory {
    *  instead of jumping back to their send time above the work that ran while they waited. */
   deliveredAt: Map<string, number>;
   pending: Map<string, EnrichedChatEntry>;
+  completedTurns: number;
+  handoffs: Map<string, { before?: string; after?: string; index: number; completedTurns: number }>;
   /** Re-keyed entries reused across renders while their source entry and attachment names stay identical. */
   stabilized: Map<string, { source: EnrichedChatEntry; namesKey: string; entry: EnrichedChatEntry }>;
 }
 
 export function createDeliveryProjectionMemory(key: string): DeliveryProjectionMemory {
-  return { key, seen: new Set(), queued: new Set(), turnEnds: new Map(), turnRunning: false, released: new Set(), releasedAttempt: new Map(), deliveredAt: new Map(), pending: new Map(), stabilized: new Map() };
+  return { key, seen: new Set(), queued: new Set(), turnEnds: new Map(), turnRunning: false, released: new Set(), releasedAttempt: new Map(), deliveredAt: new Map(), pending: new Map(), completedTurns: 0, handoffs: new Map(), stabilized: new Map() };
 }
 
 // The turn it queued behind ends first; queued input is submitted then, so only a
@@ -65,6 +67,7 @@ export function queuedDeliveryIds(
 ): ReadonlySet<string> {
   const current = new Set(sends.map(send => send.id));
   const turnEnded = memory.turnRunning && !turnRunning;
+  if (turnEnded) memory.completedTurns += 1;
   memory.turnRunning = turnRunning;
   for (const id of memory.queued) if (!current.has(id)) memory.queued.delete(id);
   for (const id of memory.turnEnds.keys()) if (!memory.queued.has(id)) memory.turnEnds.delete(id);
@@ -179,7 +182,7 @@ export function stableDeliveryEntries(
   const reconciled = sends.map(send => ({ ...send, echo: send.echo ?? echoes.get(send.id) }));
   const existingIds = new Set(entries.map(entry => entry.msg.id));
   const present = new Set<string>();
-  const rows = entries.map(entry => {
+  const rows = entries.map((entry, index) => {
     if (entry.msg.type !== "user" && entry.msg.type !== "local_command") return entry;
     const send = sendForRow(reconciled, entry.msg) ?? reconciled.find(candidate => {
       if (present.has(candidate.id) || candidate.matchedRow || !candidate.echo || entry.msg.type !== "user" || entry.msg.inheritedFromSessionId != null) return false;
@@ -210,7 +213,16 @@ export function stableDeliveryEntries(
         memory.stabilized.set(send.id, { source: entry, namesKey, entry: stable });
       }
     }
-    if (entry.msg.id === send.id && entry.msg.sourceMessageId == null) memory.pending.set(send.id, stable);
+    if (send.status?.system_send) {
+      if (deliveryState(send) !== "delivered") {
+        memory.pending.set(send.id, stable);
+        memory.handoffs.set(send.id, { before: entries[index - 1]?.msg.id, after: entries[index + 1]?.msg.id,
+          index, completedTurns: memory.completedTurns });
+      } else {
+        memory.pending.delete(send.id);
+        memory.handoffs.delete(send.id);
+      }
+    } else if (entry.msg.id === send.id && entry.msg.sourceMessageId == null) memory.pending.set(send.id, stable);
     else memory.pending.delete(send.id);
     return stable;
   });
@@ -218,10 +230,28 @@ export function stableDeliveryEntries(
     if (!present.has(id)) memory.stabilized.delete(id);
   }
   const byId = new Map(reconciled.map(send => [send.id, send]));
+  for (const id of memory.handoffs.keys()) if (!memory.pending.has(id)) memory.handoffs.delete(id);
   for (const [id, entry] of memory.pending) {
     const send = byId.get(id);
-    if (!send || send.dismissed || outside.has(id)) { memory.pending.delete(id); continue; }
+    const handoff = memory.handoffs.get(id);
+    const awaitingRow = send?.status?.system_send && deliveryState(send) === "delivered"
+      && handoff && handoff.completedTurns === memory.completedTurns;
+    if (!send || send.dismissed || (outside.has(id) && !awaitingRow)) {
+      memory.pending.delete(id); memory.handoffs.delete(id); continue;
+    }
     if (present.has(id)) continue;
+    if (send.status?.system_send && deliveryState(send) === "delivered") {
+      if (awaitingRow && handoff) {
+        const after = rows.findIndex(row => row.msg.id === handoff.after);
+        const before = rows.findIndex(row => row.msg.id === handoff.before);
+        const index = after >= 0 ? after : before >= 0 ? before + 1 : Math.min(handoff.index, rows.length);
+        rows.splice(index, 0, entry);
+        continue;
+      }
+      memory.pending.delete(id);
+      memory.handoffs.delete(id);
+      continue;
+    }
     if (echoes.has(id) && entries.some(entry => sendMatchesRow(send, entry.msg, reconciled))) {
       memory.pending.delete(id);
       continue;

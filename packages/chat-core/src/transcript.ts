@@ -3,13 +3,13 @@ import { foldCompactionRows, followsCompactCommand } from "./compactionFold";
 import { projectTranscriptParts } from "./messageParts";
 import { placePendingSends } from "./sendPlacement";
 import { placeQueuedRows } from "./queuedPlacement";
-import { inputFlowPlacement, storedTwinId } from "./inputFlowPlacement";
+import { inputFlowPlacement, receiptInputIdentity, storedTwinId, supersededLiveInputs } from "./inputFlowPlacement";
 import { inServerOrder, mergeBatchesById, mergeOldestArchivedRows, reconcileRow, type ReconcileMode } from "./merge";
-import { matchesMatchedRow, reconcileSends, sendIsPositivelyOutside, type ChatSend, type SendEcho, type UnloadedHistoryWindow } from "./sendOrder";
+import { matchesMatchedRow, reconcileSends, sendIsPositivelyOutside, type ChatSend, type SendEcho } from "./sendOrder";
 import { timestampMs } from "./time";
 import { orderTimelineItems } from "./timelineOrder";
 import { isRoutedInput, orderTiedRoutes } from "./routedPresentation";
-import { refillShedPage } from "./transcriptReading";
+import { refillShedPage, unloadedHistoryWindow } from "./transcriptReading";
 import { indexTranscriptTimeSlots } from "./transcriptTimeSlots";
 import {
   collectUnsupersededLiveTail,
@@ -451,11 +451,12 @@ function unplacedLiveRows(
   const cursor = transcriptBackfillCursor(state);
   const unloaded = cursor != null ? cursor > 0 || state.segments.some((segment) => segment.shed) : state.evictedOlder > 0;
   const live = state.segments.filter(isLiveSegment);
-  if (!unloaded || live.length === 0) return unplaced;
+  if (live.length === 0) return unplaced;
   const loaded = segmentRowIds(state.segments);
   const storedSegments = orderedSegments(state.segments.filter((segment) => !isLiveSegment(segment)));
   const stored = segmentRowIds(storedSegments);
   const flowPlacement = inputFlowPlacement(storedSegments.flatMap(segment => segment.rows), stored, new Map());
+  const isSuperseded = supersededLiveInputs(orderedSegments(live).map(segment => segment.rows));
   const storedOrdinal = new Map<string, number>();
   let lastStoredUserOrd = -1;
   let ord = 0;
@@ -476,6 +477,11 @@ function unplacedLiveRows(
       const twin = storedTwinId(row);
       if (stored.has(row.id) || (twin != null && stored.has(twin))) continue;
       if (flowPlacement(row) !== undefined) continue;
+      if (storedSegments.length > 0 && twin != null && isSuperseded(row)) {
+        unplaced.add(row.id);
+        continue;
+      }
+      if (!unloaded) continue;
       const place = segment.places?.get(row.id);
       if (place && !loaded.has(place.order[place.held])) {
         unplaced.add(row.id);
@@ -1066,47 +1072,6 @@ export interface TranscriptProjection {
   outside: ReadonlySet<string>;
 }
 
-function finiteTimeMs(value: number | undefined): number | null {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
-}
-
-function rowTimeMs(row: NormalizedChatMessage): number | null {
-  let oldest = timestampMs(row.timestamp);
-  for (const candidate of [finiteTimeMs(row.toolStartedAtMs), finiteTimeMs(row.toolCompletedAtMs)]) {
-    if (candidate != null && (oldest == null || candidate < oldest)) oldest = candidate;
-  }
-  return oldest;
-}
-
-/** Boundary of loaded own-session history while older history of it is still unloaded. */
-function unloadedHistoryWindow(
-  state: TranscriptState,
-  rows: readonly NormalizedChatMessage[],
-  unplaced?: ReadonlySet<string>,
-  providerSlots?: ReadonlyMap<string, string>,
-): UnloadedHistoryWindow | null {
-  const session = state.authority?.sourceSessionId;
-  const backfillCursor = transcriptBackfillCursor(state);
-  const hasCurrentGap = rows.some(row => row.timelineMarker?.kind === "history_gap" && row.timelineMarker.cursor !== "archived_visit");
-  if (session == null || ((backfillCursor ?? 0) <= 0 && state.evictedOlder === 0 && !hasCurrentGap)) return null;
-  const ranged = state.segments.filter(segment => segment.range != null && !segment.shed);
-  const held = ranged.length > 0 ? segmentRowIds(ranged) : null;
-  let oldest: number | null = null;
-  let hasOwnRow = false;
-  for (const row of rows) {
-    if (row.sourceSessionId !== session || row.archivedSourceItemId != null || row.inheritedFromSessionId != null) continue;
-    if (unplaced?.has(providerSlots?.get(row.id) ?? row.id)) continue;
-    if (held && !held.has(row.id) && !(row.runtimeSourceItemId && held.has(row.runtimeSourceItemId))) continue;
-    hasOwnRow = true;
-    const at = rowTimeMs(row);
-    if (at != null && (oldest == null || at < oldest)) oldest = at;
-  }
-  const byteStart = transcriptOffsetKind(state) === "bytes" && backfillCursor != null && backfillCursor > 0
-    && backfillCursor !== SOURCE_END ? backfillCursor : null;
-  if (oldest == null && byteStart == null && !hasOwnRow) return null;
-  return { startMs: oldest, byteStart, untimed: hasOwnRow && oldest == null };
-}
-
 export function projectTranscript(
   state: TranscriptState,
   sends: readonly ChatSend[] = [],
@@ -1118,16 +1083,18 @@ export function projectTranscript(
   const ownInput = (row: NormalizedChatMessage) => sourceSession != null && row.sourceSessionId === sourceSession
     && row.archivedSourceItemId == null && row.inheritedFromSessionId == null && row.type === "user";
   const loadedRows = transcriptSourceRows(state);
+  const receiptIdentity = receiptInputIdentity(sends, sourceSession);
   const routedTwins = new Map<string, NormalizedChatMessage>();
   const providerIds = new Set<string>();
   const inputTimes = new Map<string, string | undefined>();
   let needsRewrite = false;
-  for (const row of loadedRows) {
+  for (const raw of loadedRows) {
+    const row = receiptIdentity(raw);
     if (!ownInput(row)) continue;
     inputTimes.set(row.id, row.timestamp);
     if (row.runtimeSourceItemId && row.runtimeSourceItemId !== row.id) {
       providerIds.add(row.runtimeSourceItemId);
-      if (isRoutedInput(row)) {
+      if (isRoutedInput(row) || row !== raw) {
         routedTwins.set(row.runtimeSourceItemId, row);
       }
       needsRewrite = true;
@@ -1136,7 +1103,8 @@ export function projectTranscript(
   const retiredIds = new Set(sends.flatMap(send => send.retiredSendIds ?? []));
   const providerSlots = new Map<string, string>();
   const committedRows = needsRewrite || retiredIds.size > 0
-    ? loadedRows.flatMap(row => {
+    ? loadedRows.flatMap(raw => {
+      const row = receiptIdentity(raw);
       if (retiredIds.has(row.id)) return [];
       if (!ownInput(row)) return [row];
       const routed = routedTwins.get(row.id);
