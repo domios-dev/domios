@@ -16,3 +16,5 @@
   .ct-command-inline .ct-command-inline__head.ct-tool-heading > .ct-tool-heading__subject { height: 44px; min-height: 44px; padding: 0; gap: 6px; }
   .ct-tool-heading__menu { width: 44px; height: 44px; }
 }
+/* Running headings already own a time field; retain their menu and status reason. */
+[data-waiting-command] > .ct-tool-heading .ct-message-marker[data-state="waiting"] { opacity: 0; }

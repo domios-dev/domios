@@ -216,7 +216,9 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   const marker = mergeMessageMarkers(deliveryPresentation?.marker, notices);
   const markerActions = [...(deliveryPresentation?.actions ?? []), ...(uploadAction ? [uploadAction] : []), ...(transcriber.action ? [transcriber.action] : [])];
   return (
-    <ChatWindowRow message={msg} liveActivityLabel={liveActivityLabel}>
+    <ChatWindowRow message={msg} liveActivityLabel={liveActivityLabel}
+      waitingRow={marker?.state === "waiting" && item.kind !== "tool"}
+      waitingRunStart={Boolean(daySeparator || queueHead)} waitingRunEnd={Boolean(reports.length || asks.length)}>
       <ChatDaySeparator label={daySeparator} />
       {queueHead && <ChatQueueDivider {...queueHead} tray={queueTray} />}
       <div className={queued ? "ct-chat-queued" : undefined} data-fresh={queued && queueFresh ? "" : undefined}>

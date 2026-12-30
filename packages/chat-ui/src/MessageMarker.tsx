@@ -26,7 +26,7 @@ export function mergeMessageMarkers(first?: MessageMarkerState, second?: Message
 
 export function MessageMarkerGlyph({ marker }: { marker?: MessageMarkerState }) {
   return <svg aria-hidden="true" className="ct-message-marker" data-state={marker?.state} width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5">
-    {marker?.state === "waiting" && <circle cx="6" cy="6" r="3.5" />}
+    {marker?.state === "waiting" && <circle cx="6" cy="6" r="2" fill="currentColor" stroke="none" />}
     {marker?.state === "uncertain" && <path d="M6 1.5 10.5 6 6 10.5 1.5 6Z" />}
     {marker?.state === "question" && <rect x="2" y="2" width="8" height="8" rx=".5" />}
     {marker?.state === "failed" && <><path d="M6 1 11 10H1Z" fill="currentColor" stroke="none" /><path d="M6 4v2.5m0 1v1" stroke="var(--ct-surface)" /></>}

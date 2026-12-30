@@ -141,6 +141,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, del
       data-has-parts={parts.length > 1 || undefined}
       data-actions-open={menuOpen || undefined}
       data-marker-state={msg.type === "assistant" ? undefined : marker?.state}
+      data-normal-waiting={marker?.state === "waiting" || undefined}
       data-preview-whole={menuOpen && (whole || parts.length <= 1) || undefined}
       role="article"
       aria-label={rowLabel}

@@ -117,6 +117,7 @@ export function ToolActivityStream({ event, expanded, onToggle, renderAction }: 
     <ExpandableReader label={t("Tool activity")} openerPlacement="header" ownsMenu>{(fullscreen, _opener, _openReader, readerItems) => (
     <section
       data-testid="chat-tool-stream"
+      data-waiting-command={event.status === "pending" || undefined}
       data-flow-active={stream.active ? "true" : "false"}
       data-tool-status={event.status}
       aria-label={t("Tool activity, {countLabel}", { countLabel })}
