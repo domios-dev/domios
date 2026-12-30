@@ -18,6 +18,7 @@ use std::{
 
 pub(crate) mod bootstrap_origin;
 pub(crate) mod compact_origin;
+pub(crate) mod frozen;
 pub(crate) mod handoff_origin;
 pub(super) mod history_window;
 mod projection;
