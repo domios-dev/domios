@@ -10,6 +10,7 @@ import {
   ensureChatSendTabHydrated,
   failChatSendRequest,
   forgetChatSendsInMemory,
+  observeChatSendDismissal,
   observeDeliveryStatus,
   readChatSends,
 } from "./chatSendStore";
@@ -563,7 +564,7 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     expect(reconnectLoader!.getAttribute("aria-label")).toBe("Claude Code loading chat");
   });
 
-  it("38 old unresolved sends (30 agent + 8 owner): newest messages fill the tail, fresh failed owner send stays reachable with Retry, and old sends appear only when their page loads", async () => {
+  it("38 old unresolved sends (30 agent + 8 owner): undelivered earlier-session records stay once below the list with Retry/dismissal and exact-ID backfill, delivered never reappear", async () => {
     setEventStreamId("fixture-stream");
     const repo = new MemoryChatSendRepository();
     __setChatSendRepositoryForTest(repo);
@@ -588,7 +589,7 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
           older: "available",
         })) as T;
       }
-      if (command === "chat_backfill") {
+      if (command === "chat_backfill" || command === "chat_page") {
         return hostBackfillPage(hostPage(yesterdayRows, {
           epoch,
           revision: 1,
@@ -651,8 +652,24 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
         });
       }
     }
-    // Also a send that failed seconds before reload / cache eviction (client clock 10 min behind, no boundary row or offset):
-    // must stay visible with Retry alongside the live tail after reload, while all 38 old sends stay hidden!
+    // A historical delivered receipt must never reappear below the host list after reload.
+    addChatSend(tabId, {
+      id: "old-delivered-hist",
+      correlationId: "old-delivered-hist",
+      content: "already delivered yesterday",
+      sentAtMs: yesterday,
+    });
+    await observeDeliveryStatus({
+      tab_id: tabId,
+      send_id: "tx-old-delivered-hist",
+      correlationId: "old-delivered-hist",
+      state: "delivered",
+      error: null,
+      ledger_id: "old-ledger",
+      sequence: 150,
+      retained_from: 1,
+    });
+    // Also a send that failed seconds before reload / cache eviction (client clock 10 min behind, no boundary row or offset).
     addChatSend(tabId, {
       id: "failed-before-reload-skewed",
       correlationId: "failed-before-reload-skewed",
@@ -661,7 +678,7 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
       echoBoundary: { sourceSessionId: currentSession, sessionBindingNonce: "prior-launch", lastRowId: null },
     });
     failChatSendRequest(tabId, "failed-before-reload-skewed", new Error("pty_unavailable"));
-    // Persist the 38 old sends + the just-failed send and evict/reload the tab cache (clears ownedLocally, sets restored: true).
+    // Persist receipts and evict/reload the tab cache (clears ownedLocally, sets restored: true).
     await Promise.resolve();
     forgetChatSendsInMemory();
     await ensureChatSendTabHydrated(tabId);
@@ -708,14 +725,24 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     await act(async () => { root!.render(createElement(Harness)); });
     await flush();
 
+    const expectedUndeliveredIds = [
+      ...Array.from({ length: 30 }, (_, i) => `tx-old-agent-${i}`),
+      ...Array.from({ length: 8 }, (_, i) => (i % 2 === 0 ? `old-owner-${i}` : `tx-old-owner-${i}`)),
+      "failed-before-reload-skewed",
+      "fresh-failed-now",
+    ];
     const shownIds = latest.enrichedMessages.map(({ msg }) => msg.id);
-    // All 24 newest tail rows + the skewed just-before-reload failed send + the 1 fresh failed owner send; ZERO of the 38 old unresolved sends!
-    expect(shownIds).toEqual(["failed-before-reload-skewed", ...tailRows.map((r) => r.id), "fresh-failed-now"]);
+    // Host rows stay in exact order first; every undelivered receipt stays visible once below the list; historical delivered never appears.
+    expect(shownIds.slice(0, tailRows.length)).toEqual(tailRows.map((r) => r.id));
+    expect(new Set(shownIds).size).toBe(shownIds.length);
+    expect(new Set(shownIds.slice(tailRows.length))).toEqual(new Set(expectedUndeliveredIds));
+    expect(shownIds).not.toContain("old-delivered-hist");
+    expect(shownIds).not.toContain("tx-old-delivered-hist");
     expect(canRetryChatSend(readChatSends(tabId).find((item) => item.id === "failed-before-reload-skewed")!)).toBe(true);
     expect(host.querySelector('[data-testid="chat-unresolved-sends"]')).toBeNull();
     expect(host.textContent).not.toContain("Earlier messages needing attention");
 
-    // Delivery state of all 38 hidden sends is untouched (never confirmed).
+    // Delivery state of all 38 old undelivered sends is untouched (never falsely confirmed).
     const allSends = readChatSends(tabId);
     for (let i = 0; i < 30; i++) {
       const s = allSends.find((item) => item.correlationId === `old-agent-${i}`)!;
@@ -741,19 +768,26 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     await act(async () => { retryBtn!.click(); });
     expect(retriedIds).toEqual(["fresh-failed-now"]);
 
-    // When yesterday's page loads, ONLY yesterday's own old send (`old-owner-7`) appears at its own chronological slot.
+    // Dismissing an undelivered receipt hides it immediately and permanently across older-page loads.
+    const dismissedTarget = allSends.find((item) => item.id === "old-owner-0")!;
+    await act(async () => {
+      observeChatSendDismissal(tabId, { send_id: dismissedTarget.id, send: dismissedTarget });
+    });
+    expect(latest.enrichedMessages.map(({ msg }) => msg.id)).not.toContain("old-owner-0");
+
+    // Loading yesterday's page prepends yesterdayRows in exact host order before tailRows; remaining undelivered stay once below the list.
     await act(async () => { latest.loadOlder(false); });
     await flush();
     const afterIds = latest.enrichedMessages.map(({ msg }) => msg.id);
-    const idxPrev = afterIds.indexOf("yest-a-4");
-    const idxOld7 = afterIds.indexOf("old-owner-7");
-    const idxNext = afterIds.indexOf("yest-u-5");
-    expect(idxPrev).toBeGreaterThanOrEqual(0);
-    expect(idxOld7).toBe(idxPrev + 1);
-    expect(idxNext).toBe(idxOld7 + 1);
+    const hostRowIds = [...yesterdayRows.map((r) => r.id), ...tailRows.map((r) => r.id)];
+    expect(afterIds.slice(0, hostRowIds.length)).toEqual(hostRowIds);
+    expect(new Set(afterIds).size).toBe(afterIds.length);
+    expect(new Set(afterIds.slice(hostRowIds.length))).toEqual(
+      new Set(expectedUndeliveredIds.filter((id) => id !== "old-owner-0")),
+    );
+    expect(afterIds).not.toContain("old-owner-0");
+    expect(afterIds).not.toContain("tx-old-delivered-hist");
     expect(canEditChatSend(readChatSends(tabId).find((item) => item.id === "old-owner-7")!)).toBe(true);
-    // Earlier-session sends stay hidden because their sessions are not loaded.
-    for (let i = 0; i < 7; i++) expect(afterIds).not.toContain(`old-owner-${i}`);
   });
 
   it("failed snapshot with 38 old unresolved sends shows the error state and hides all 38 old sends while keeping a just-sent message visible", async () => {
@@ -862,7 +896,7 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     expect(host.querySelector('[data-testid="chat-recovery-error"]')).not.toBeNull();
   });
 
-  it("3 really queued sends + 38 old unresolved sends: the 3 queued stay visible at the tail and counted on Stop (running, stopped, compacting, after reload), none of the 38 does", async () => {
+  it("3 really queued sends + 38 old unresolved sends: only the 3 queued are counted on Stop, while undelivered records stay once below the list (running, stopped, compacting, after reload) and delivered never reappear", async () => {
     setEventStreamId("fixture-stream");
     const repo = new MemoryChatSendRepository();
     __setChatSendRepositoryForTest(repo);
@@ -914,7 +948,7 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
       return {} as T;
     });
 
-    // Seed 38 old unresolved sends + 3 really queued sends, persist, and reload (simulating window reload).
+    // Seed 38 old unresolved sends + 1 historical delivered receipt + 3 really queued sends, persist, and reload.
     await ensureChatSendTabHydrated(tabId);
     for (let i = 0; i < 30; i++) {
       const sentAtMs = today - (20 - Math.floor(i / 2)) * DAY_MS;
@@ -938,6 +972,11 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
         });
       }
     }
+    addChatSend(tabId, { id: "q38-delivered", correlationId: "q38-delivered", content: "old delivered", sentAtMs: today - 2 * DAY_MS });
+    await observeDeliveryStatus({
+      tab_id: tabId, send_id: "tx-q38-delivered", correlationId: "q38-delivered",
+      state: "delivered", error: null, ledger_id: "old-ledger", sequence: 90, retained_from: 1,
+    });
     for (let i = 0; i < 3; i++) {
       const id = `queued-live-${i}`;
       addChatSend(tabId, {
@@ -960,6 +999,23 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
       expect(counted).toEqual(["queued-live-0", "queued-live-1", "queued-live-2"]);
     }
 
+    const expectedTailIds = [
+      ...Array.from({ length: 30 }, (_, i) => `tx-q38-agent-${i}`),
+      ...Array.from({ length: 8 }, (_, i) => (i % 2 === 0 ? `q38-owner-${i}` : `tx-q38-owner-${i}`)),
+      "tx-held-0",
+      "tx-held-1",
+      "tx-held-2",
+    ];
+    const expectHostThenTailOnce = (hostRows: readonly HostTranscriptRow[]) => {
+      const ids = latest.enrichedMessages.map(({ msg }) => msg.id);
+      expect(ids.slice(0, hostRows.length)).toEqual(hostRows.map((r) => r.id));
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(new Set(ids.slice(hostRows.length))).toEqual(new Set(expectedTailIds));
+      expect(ids.slice(-3)).toEqual(["tx-held-0", "tx-held-1", "tx-held-2"]);
+      expect(ids).not.toContain("q38-delivered");
+      expect(ids).not.toContain("tx-q38-delivered");
+    };
+
     let latest!: ReturnType<typeof useChatSession>;
     function Harness({ queueSendsBehindTurn }: { queueSendsBehindTurn: boolean }) {
       latest = useChatSession({ tabId, agentSessionId: session, sessionBindingNonce: nonce, active: true, queueSendsBehindTurn });
@@ -970,26 +1026,23 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     document.body.append(host);
     root = createRoot(host);
 
-    // 1. Running chat after reload: the 3 queued sends sit at the tail; ZERO of the 38 old sends appear.
+    // 1. Running chat after reload: host rows first, undelivered once below, 3 queued at the tail.
     await act(async () => { root!.render(createElement(Harness, { queueSendsBehindTurn: true })); });
     await flush();
-    expect(latest.enrichedMessages.slice(-3).map(({ msg }) => msg.id)).toEqual(["tx-held-0", "tx-held-1", "tx-held-2"]);
-    expect(latest.enrichedMessages.map(({ msg }) => msg.id)).toEqual([...tailRows.map((r) => r.id), "tx-held-0", "tx-held-1", "tx-held-2"]);
+    expectHostThenTailOnce(tailRows);
 
-    // 2. Stopped/idle chat after reload: the 3 held sends stay visible at the tail; ZERO of the 38 old sends appear.
+    // 2. Stopped/idle chat after reload: same exact host rows + undelivered once + 3 queued at the tail.
     await act(async () => { root!.render(createElement(Harness, { queueSendsBehindTurn: false })); });
     await flush();
-    expect(latest.enrichedMessages.slice(-3).map(({ msg }) => msg.id)).toEqual(["tx-held-0", "tx-held-1", "tx-held-2"]);
-    expect(latest.enrichedMessages.some(({ msg }) => msg.id.startsWith("q38-"))).toBe(false);
+    expectHostThenTailOnce(tailRows);
 
-    // 3. Compacting chat after reload: the 3 held sends stay visible at the tail after the compaction boundary; ZERO of the 38 old sends appear.
+    // 3. Compacting chat after reload: compaction boundary stays in host rows, undelivered once below, 3 queued at the tail.
     useCompactedRows = true;
     clearHostChatPictures();
     await act(async () => { root!.unmount(); });
     root = createRoot(host);
     await act(async () => { root!.render(createElement(Harness, { queueSendsBehindTurn: true })); });
     await flush();
-    expect(latest.enrichedMessages.slice(-3).map(({ msg }) => msg.id)).toEqual(["tx-held-0", "tx-held-1", "tx-held-2"]);
-    expect(latest.enrichedMessages.some(({ msg }) => msg.id.startsWith("q38-"))).toBe(false);
+    expectHostThenTailOnce(compactingTailRows);
   });
 });
