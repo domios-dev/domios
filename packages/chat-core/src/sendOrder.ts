@@ -48,6 +48,7 @@ export interface ChatSend {
   echo?: SendEcho;
   matchedRow?: MatchedRow;
   delivered?: boolean;
+  currentTurn?: boolean;
   /** The host gave a reason to doubt that the agent read it. Its echo may be the host's own row, which no page holds. */
   unconfirmed?: boolean;
   /** Written without delivery confirmation and without an unread verdict, so a loaded own-session echo settles it. */
@@ -642,6 +643,7 @@ export function reconcileSends(
   // Pass 2: resolve remaining sends without ever stealing a Pass-1 reserved row or guessing from timestamps.
   for (const send of sends) {
     if (resolved.has(send.id)) continue;
+    if (send.currentTurn) { pending.push(send); continue; }
     if (send.routed && send.delivered && !send.unconfirmed && !send.held && !send.neverWritten) {
       outside.add(send.id);
       continue;

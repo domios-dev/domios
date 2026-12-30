@@ -47,7 +47,7 @@ test("an older joined receipt's exact disk claim removes the second representati
   }
 });
 
-test("delivered status before its row keeps the already drawn bubble until the row or turn end, but never across remount", () => {
+test("delivered status before its row stays visible only in its running flow, including remount", () => {
   for (const outcome of ["row", "turn-end"] as const) {
     const memory = createDeliveryProjectionMemory("receipt-tab");
     const delivered = receipt(1);
@@ -55,7 +55,8 @@ test("delivered status before its row keeps the already drawn bubble until the r
     const writing = { ...delivered, status: { ...delivered.status!, state: "written" as const } };
     const render = (messages: NormalizedChatMessage[], send: DeliverySend, running: boolean, active = memory) => {
       const queued = queuedDeliveryIds([send], running, active);
-      const sends = deliveryProjectionSends([send], null, queued);
+      const currentTurn = running ? { sourceSessionId: authority.sourceSessionId, toolFlowId: "flow-1" } : null;
+      const sends = deliveryProjectionSends([send], null, queued, new Map(), undefined, currentTurn);
       const projection = projectTranscript(state(messages), sends);
       return stableDeliveryEntries(conversationEntries(projection.rows), sends, projection.echoes, active, projection.outside)
         .map(entry => entry.msg.id);
@@ -64,7 +65,10 @@ test("delivered status before its row keeps the already drawn bubble until the r
     assert.equal(before.filter(id => id === delivered.id).length, 1);
     assert.deepEqual(render(rows, delivered, true), before);
     const remounted = createDeliveryProjectionMemory("receipt-tab");
-    assert.deepEqual(render(rows, delivered, true, remounted), rows.map(row => row.id));
+    assert.deepEqual(render(rows, delivered, true, remounted), before);
+    const old = deliveryProjectionSends([delivered], null, new Set(), new Map(), undefined,
+      { sourceSessionId: authority.sourceSessionId, toolFlowId: "next-flow" });
+    assert.deepEqual(projectTranscript(state(rows), old).rows.map(row => row.id), rows.map(row => row.id));
     if (outcome === "row") {
       const actual: NormalizedChatMessage = { id: "disk-1", type: "user", content: delivered.content };
       assert.deepEqual(render([actual, ...rows], delivered, true), before);
@@ -80,6 +84,14 @@ test("delivered receipts do not create rows beside stored replies, before or aft
     const real = expected.map(id => rows.find(row => row.id === id) ?? { id, type: "user" as const, content: id });
     assert.deepEqual(projectTranscript(state(real), deliveryProjectionSends(restored)).rows.map(row => row.id), expected);
   }
+});
+
+test("a joined receipt stays in the same running flow and retires when that flow changes without idle", () => {
+  const send = receipt(1, true);
+  const project = (flow: string) => projectTranscript(state(rows), deliveryProjectionSends([send], null, new Set(), new Map(), undefined,
+    { sourceSessionId: authority.sourceSessionId, toolFlowId: flow })).rows.map(row => row.id);
+  assert.deepEqual(project("flow-1"), ["tool-1", "joined", ...rows.slice(1).map(row => row.id)]);
+  assert.deepEqual(project("flow-2"), rows.map(row => row.id));
 });
 
 test("a later receipt without placement keeps the known one, and one that brings it is taken at the same sequence", () => {

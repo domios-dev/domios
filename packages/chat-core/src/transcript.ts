@@ -462,6 +462,7 @@ function placeLiveRows(
 function unplacedLiveRows(
   state: TranscriptState,
   routedTwins: ReadonlyMap<string, NormalizedChatMessage>,
+  identity: (row: NormalizedChatMessage) => NormalizedChatMessage,
 ): ReadonlySet<string> {
   const unplaced = new Set<string>();
   const cursor = transcriptBackfillCursor(state);
@@ -489,7 +490,7 @@ function unplacedLiveRows(
   }
   for (const segment of live) {
     for (let index = 0; index < segment.rows.length; index += 1) {
-      const row = segment.rows[index];
+      const row = identity(segment.rows[index]);
       const twin = storedTwinId(row);
       if (stored.has(row.id) || (twin != null && stored.has(twin))) continue;
       if (flowPlacement(row) !== undefined) continue;
@@ -1143,7 +1144,7 @@ export function projectTranscript(
       for (const row of segment.rows) rowStarts.set(row.id, Math.min(rowStarts.get(row.id) ?? Infinity, segment.range.start));
     }
   }
-  const unplaced = unplacedLiveRows(state, routedTwins);
+  const unplaced = unplacedLiveRows(state, routedTwins, receiptIdentity);
   const unloadedWindow = sends.length > 0 ? unloadedHistoryWindow(state, committedRows, unplaced, providerSlots) : null;
   const keepUnplaced = unplaced.size === 0 ? [] : sends.filter(send =>
     send.held === true

@@ -36,6 +36,7 @@ async fn publish(scene: &fixtures::Scene, events: Vec<AgentRuntimeEvent>, at: u6
 }
 
 fn assert_idle(scene: &fixtures::Scene) {
+    assert!(scene.session.state.lock().active_turn_flow_id.is_none());
     assert!(scene.session.context.lock().active_turn_id.is_none());
     assert!(scene.session.context.lock().active_turns.is_empty());
     assert!(scene
@@ -51,6 +52,7 @@ fn assert_idle(scene: &fixtures::Scene) {
     assert_eq!(live.state, TimelineState::Idle);
     assert!(live.status_line.is_none());
     assert!(target.agent_runtime_state.as_ref().unwrap()["active_turn_started_at_ms"].is_null());
+    assert!(target.agent_runtime_state.as_ref().unwrap()["active_turn_flow_id"].is_null());
 }
 
 #[tokio::test]
@@ -95,6 +97,20 @@ async fn runtime_turn_start_and_completion_publish_tab_status() {
             .expect("tab status listener stays connected");
         assert_eq!(published, format!("{expected:?}"));
         let mux = svc.mux.read();
+        let expected_flow = if expected == TabStatus::Working {
+            Some("first")
+        } else {
+            None
+        };
+        assert_eq!(
+            mux.get_tab(&tab_id)
+                .unwrap()
+                .agent_runtime_state
+                .as_ref()
+                .unwrap()["active_turn_flow_id"]
+                .as_str(),
+            expected_flow
+        );
         assert_eq!(
             svc.resolved_tab_status(mux.get_tab(&tab_id).unwrap()),
             Some(expected)

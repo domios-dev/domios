@@ -423,6 +423,7 @@ export function isStaleSystemHold(send: DeliverySend, statuses: readonly ChatSen
 export function deliveryProjectionSends(
   sends: readonly DeliverySend[], resetCutoffMs: number | null = null, queuedIds: ReadonlySet<string> = new Set(),
   deliveredAt: ReadonlyMap<string, number> = new Map(), ledger?: HostSendLedger,
+  currentTurn?: { sourceSessionId: string; toolFlowId: string } | null,
 ): readonly (DeliverySend & { echoEligible: boolean })[] {
   return sends.filter((send) => send.dismissed || resetCutoffMs == null || deliveryState(send) !== "delivered" || send.sentAtMs >= resetCutoffMs)
     .map((send) => {
@@ -442,6 +443,8 @@ export function deliveryProjectionSends(
           : frame ? [{ type: "frame" as const, kind: (frame.attrs.from === "cli" ? "system" : frame.attrs.from) as FrameKind, from: frame.attrs.from, attrs: frame.attrs, body: frame.body,
             tip: frame.content.slice(frame.body.length).match(/<tip>([\s\S]*?)<\/tip>/)?.[1] ?? null }] : send.segments,
         delivered: state === "delivered",
+        currentTurn: state === "delivered" && currentTurn != null && send.status?.system_send?.placement?.toolFlowId === currentTurn.toolFlowId
+          && send.status?.system_send?.placement?.sourceSessionId === currentTurn.sourceSessionId,
         unconfirmed: hostDoubtsDelivery(send),
         uncertain: state === "uncertain" && !hostSaysUnread(send),
         // Beside this verdict an echo is only the host's own row, so it must not stand for a delivered message.

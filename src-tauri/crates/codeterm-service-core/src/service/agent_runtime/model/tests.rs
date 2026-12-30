@@ -415,13 +415,16 @@ fn timing_survives_snapshot_restore_and_completion_is_recorded_once() {
     let mut state = RuntimeState::unloaded(Some("own".into()));
     state.begin();
     state.working(false, 1000, Some(900));
+    state.active_turn_flow_id = Some("opaque-flow".into());
     state.working(true, 1500, None);
     assert_eq!(state.active_turn_started_at_ms, Some(900));
     let saved = serde_json::to_value(state.snapshot()).unwrap();
     let mut restored = RuntimeState::unloaded(Some("own".into()));
     restored.restore_timing(Some(&saved));
+    assert_eq!(restored.active_turn_flow_id.as_deref(), Some("opaque-flow"));
     assert_eq!(restored.begin(), 2);
     restored.completed(3000, Some(2900));
+    assert!(restored.snapshot().active_turn_flow_id.is_none());
     assert_eq!(restored.last_turn_duration_ms, Some(2000));
     restored.completed(4000, None);
     assert_eq!(restored.last_turn_duration_ms, Some(2000));

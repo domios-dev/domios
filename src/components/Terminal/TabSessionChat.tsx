@@ -324,7 +324,7 @@ function TabSessionChatBody({
       ? { ptyId: tab.pty_id, bindingNonce: tab.session_binding_nonce } : undefined,
     followTailRef: chatFollowTailRef, scrollRef: sharedScrollRef,
     mountedRangeKeysRef,
-    history: runtime.state?.history,
+    history: runtime.state?.history, activeTurnFlowId: runtime.state?.active_turn_flow_id ?? null,
     live: isActive || awaitsTranscriptEcho(deliverySends),
     queueSendsBehindTurn: agentActivity.kind === "working" && (tab?.backing?.kind === "pty"
       || descriptor?.transport === "pty"
