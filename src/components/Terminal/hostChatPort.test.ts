@@ -192,7 +192,7 @@ test("a failed or cancelled attachment releases only its own minted subscription
   const started = new Promise<void>(next => { captured = next; });
   const late = new Promise<unknown>(next => { resolve = next; });
   let delayed = false;
-  const calls = callsWith((command, args) => {
+  const calls = callsWith(command => {
     if (command !== "chat_start") return;
     if (delayed) { captured(); return late; }
     return { transcript: { kind: "page", page }, subscription_id: "foreign-reader", source_session_id: "session", session_binding_nonce: null };
@@ -208,7 +208,8 @@ test("a failed or cancelled attachment releases only its own minted subscription
   const reading = port.page(second.signal, null);
   await started; second.abort();
   await assert.rejects(reading, error => error instanceof Error && error.name === "AbortError");
-  const latest = calls.filter(value => value.command === "chat_start").at(-1)!.args.subscriptionId;
+  const starts = calls.filter(value => value.command === "chat_start");
+  const latest = starts[starts.length - 1].args.subscriptionId;
   resolve({ transcript: { kind: "page", page }, subscription_id: latest, source_session_id: "session", session_binding_nonce: null });
   await late;
   release();
