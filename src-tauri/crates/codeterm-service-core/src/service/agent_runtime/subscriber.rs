@@ -497,7 +497,7 @@ fn publish_runtime_ended(
             .collect::<Vec<_>>()
     };
     for (row, cursor) in rows {
-        crate::service::tab_chat::structured_sink::emit_chat_msgs(
+        crate::service::tab_chat::structured_sink::emit_cached_runtime_chat_msgs(
             svc.ui.as_ref(),
             &expired.tab_id,
             &[row],

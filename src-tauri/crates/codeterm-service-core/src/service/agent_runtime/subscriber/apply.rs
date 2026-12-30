@@ -639,6 +639,7 @@ fn apply(
                 let cursor = shown.as_ref().map(|item| cache.items_cursor_for(item));
                 (shown, cursor)
             };
+            drop(terminal_maps);
             if let Some(item) = shown.filter(|_| public) {
                 crate::flow_trace::SourceCursor::rpc(
                     &context.tab_id,
@@ -657,7 +658,6 @@ fn apply(
                     origin.as_ref(),
                 );
             }
-            drop(terminal_maps);
             if let Some(observation) = observation {
                 super::super::turn_requests::observe_item(svc, session, &context, &observation);
             }

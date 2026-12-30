@@ -38,6 +38,7 @@ fn session() -> (Session, u64) {
         completions: Mutex::new(Default::default()),
         state: TimedMutex::new("session.state", state),
         cache: Mutex::new(ItemCache::default()),
+        host_publisher: Default::default(),
         auth: Mutex::new(RuntimeAuthState::SignedIn),
         login: TimedMutex::new("session.login", Default::default()),
         credential_stamp: Mutex::new(None),

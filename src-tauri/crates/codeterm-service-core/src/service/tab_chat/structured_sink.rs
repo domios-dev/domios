@@ -30,6 +30,15 @@ pub(super) fn clear_tab(tab: &str) {
 pub trait StructuredSink: Send + Sync {
     fn observe(&self, _tab: &str, _records: &[crate::agent::chat_types::RichMessage]) {}
     fn emit(&self, tab_id: &str, messages: Vec<ChatMsg>, cursor: Option<String>);
+    fn emit_from(
+        &self,
+        tab_id: &str,
+        messages: Vec<ChatMsg>,
+        _from: Option<String>,
+        cursor: Option<String>,
+    ) {
+        self.emit(tab_id, messages, cursor);
+    }
 }
 
 pub(crate) use codeterm_types::api_contracts::LiveRuntimeOrigin;
@@ -72,6 +81,16 @@ pub fn emit_chat_msgs(
     source_session_id: Option<&str>,
     session_binding_nonce: Option<&str>,
 ) {
+    if let Some(session) = runtime_owner(tab_id, source_session_id, session_binding_nonce) {
+        {
+            let mut cache = session.cache.lock();
+            for message in messages {
+                cache.reconcile(message.clone());
+            }
+        }
+        crate::service::agent_runtime::host_transcript::publish_to(ui, &session, None);
+        return;
+    }
     let mut messages: Vec<_> = messages
         .iter()
         .cloned()
@@ -100,6 +119,20 @@ pub fn emit_chat_msgs(
         session_binding_nonce,
         None,
     );
+}
+
+/// Flushes committed rows without reapplying a producer's potentially older copy.
+pub(crate) fn emit_cached_runtime_chat_msgs(
+    ui: &dyn UiEvents,
+    tab_id: &str,
+    _messages: &[ChatMsg],
+    _cursor: Option<&str>,
+    source_session_id: Option<&str>,
+    session_binding_nonce: Option<&str>,
+) {
+    if let Some(session) = runtime_owner(tab_id, source_session_id, session_binding_nonce) {
+        crate::service::agent_runtime::host_transcript::publish_to(ui, &session, None);
+    }
 }
 
 /// For sources that re-send every revised row (chat backends, structured pollers): a row
@@ -159,45 +192,26 @@ fn emit_tracked_chat_msgs(
 pub(crate) fn emit_live_runtime_chat_msg(
     ui: &dyn UiEvents,
     tab_id: &str,
-    message: &ChatMsg,
-    cursor: Option<&str>,
+    _message: &ChatMsg,
+    _cursor: Option<&str>,
     source_session_id: Option<&str>,
     session_binding_nonce: Option<&str>,
     origin: Option<&LiveRuntimeOrigin>,
 ) {
-    let mut row = message.clone().with_segments();
-    sequence::assign(
-        tab_id,
-        source_session_id,
-        session_binding_nonce,
-        std::slice::from_mut(&mut row),
-    );
-    let append = append::track(
-        sequence::Stream::new(tab_id, source_session_id, session_binding_nonce),
-        &mut row,
-    );
-    let rows = std::slice::from_ref(&row);
-    let emission = match &append {
-        Some(append) => ChatEmission {
-            traced: rows,
-            messages: &[],
-            appends: Some(std::slice::from_ref(append)),
-        },
-        None => ChatEmission {
-            traced: rows,
-            messages: rows,
-            appends: None,
-        },
-    };
-    publish_chat_msgs(
-        ui,
-        tab_id,
-        emission,
-        cursor,
-        source_session_id,
-        session_binding_nonce,
-        origin,
-    );
+    if let Some(session) = runtime_owner(tab_id, source_session_id, session_binding_nonce) {
+        crate::service::agent_runtime::host_transcript::publish_to(ui, &session, origin);
+    }
+}
+
+fn runtime_owner(
+    tab: &str,
+    thread: Option<&str>,
+    nonce: Option<&str>,
+) -> Option<Arc<crate::service::agent_runtime::engine::Session>> {
+    crate::service::agent_runtime::engine::for_tab(tab).filter(|session| {
+        let context = session.context.lock();
+        context.thread_id.as_deref() == thread && Some(context.binding_nonce.as_str()) == nonce
+    })
 }
 
 struct ChatEmission<'a> {

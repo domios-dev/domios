@@ -500,6 +500,7 @@ pub(super) fn withdraw(session: &Arc<Session>, id: &str) {
         cache.withdraw(id);
         row
     };
+    super::host_transcript::publish_retained(session);
     let (thread, tab) = {
         let context = session.context.lock();
         (context.thread_id.clone(), context.tab_id.clone())

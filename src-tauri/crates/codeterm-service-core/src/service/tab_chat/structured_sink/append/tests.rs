@@ -173,18 +173,17 @@ fn a_snapshot_makes_the_next_live_row_full() {
 }
 
 #[test]
-fn live_runtime_events_carry_one_full_row_then_appends_only() {
+fn tracked_source_events_carry_one_full_row_then_appends_only() {
     let tab = "append-emit";
     let ui = Events::default();
     for content in ["Hel", "Hello", "Hello!"] {
-        super::super::emit_live_runtime_chat_msg(
+        super::super::emit_tracked_chat_msgs(
             &ui,
             tab,
-            &assistant(content, 0),
+            vec![assistant(content, 0)],
             None,
             Some("thread"),
             Some("nonce"),
-            None,
         );
     }
     let events = ui.0.lock();
@@ -208,14 +207,13 @@ fn live_runtime_events_carry_one_full_row_then_appends_only() {
         Some("thread"),
         Some("nonce"),
     );
-    super::super::emit_live_runtime_chat_msg(
+    super::super::emit_tracked_chat_msgs(
         &ui,
         tab,
-        &assistant("Hello!!", 0),
+        vec![assistant("Hello!!", 0)],
         None,
         Some("thread"),
         Some("nonce"),
-        None,
     );
     assert_eq!(
         ui.0.lock()[1]["messages"][0]["content"],

@@ -31,8 +31,31 @@ pub(in crate::service::agent_runtime) fn next_counting_epoch() -> String {
     )
 }
 
-pub(in crate::service::agent_runtime) fn kept_counting_epoch(tab: &str) -> String {
-    format!("kept-{}-{tab}", *BOOT_COUNTING_PREFIX)
+pub(in crate::service::agent_runtime) fn kept_counting_epoch(
+    tab: &crate::multiplexer::types::Tab,
+) -> String {
+    let visits: Vec<_> = tab
+        .context_epoch_archives
+        .iter()
+        .map(|archive| {
+            (
+                &archive.provider,
+                &archive.session_id,
+                archive.visit.as_ref().map(|visit| &visit.id),
+            )
+        })
+        .collect();
+    format!(
+        "kept-{}-{:?}",
+        *BOOT_COUNTING_PREFIX,
+        (
+            &tab.id,
+            &tab.session_binding_nonce,
+            &tab.agent_type,
+            &tab.agent_session_id,
+            visits,
+        )
+    )
 }
 
 pub(in crate::service::agent_runtime) fn seq_to_offset(seq: i64) -> u64 {
@@ -139,6 +162,18 @@ impl ItemCache {
         revision: u64,
     ) -> Option<Vec<std::sync::Arc<codeterm_types::host_transcript::HostTranscriptChange>>> {
         self.publication.since(epoch, revision, self.revision)
+    }
+    pub(in crate::service::agent_runtime) fn publication_gap(
+        &mut self,
+    ) -> codeterm_types::host_transcript::HostTranscriptChange {
+        self.bump_revision();
+        codeterm_types::host_transcript::HostTranscriptChange {
+            epoch: self.counting_epoch.clone(),
+            revision: self.revision,
+            upserts: Vec::new(),
+            removals: Vec::new(),
+            appends: Vec::new(),
+        }
     }
     fn publish_row(&mut self, row: &mut ChatMsg) {
         self.revision = self.revision.wrapping_add(1);
