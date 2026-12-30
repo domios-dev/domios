@@ -327,13 +327,41 @@ async fn client_health_render_crash_accepts_sanitized_frames_and_bounds_the_reco
         ("duplicateIds", json!(401), StatusCode::BAD_REQUEST),
         ("mountedStart", json!(31), StatusCode::BAD_REQUEST),
         ("mountedTotal", json!(1_000_001), StatusCode::BAD_REQUEST),
-        ("mode", json!("private sentinel"), StatusCode::UNPROCESSABLE_ENTITY),
-        ("counts", json!([{"writer":"private sentinel","changed":1,"unchanged":0}]), StatusCode::UNPROCESSABLE_ENTITY),
-        ("counts", json!([{"writer":"window/size","changed":61,"unchanged":0}]), StatusCode::BAD_REQUEST),
-        ("last", json!(vec![json!({"writer":"window/size","changed":true}); 9]), StatusCode::BAD_REQUEST),
-        ("alternating", json!({"writer":"window/size","first":118,"second":118}), StatusCode::BAD_REQUEST),
-        ("alternating", json!({"writer":"window/size","first":-1,"second":118}), StatusCode::BAD_REQUEST),
-        ("alternating", json!({"writer":"private sentinel","first":118,"second":121}), StatusCode::UNPROCESSABLE_ENTITY),
+        (
+            "mode",
+            json!("private sentinel"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "counts",
+            json!([{"writer":"private sentinel","changed":1,"unchanged":0}]),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "counts",
+            json!([{"writer":"window/size","changed":61,"unchanged":0}]),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "last",
+            json!(vec![json!({"writer":"window/size","changed":true}); 9]),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "alternating",
+            json!({"writer":"window/size","first":118,"second":118}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "alternating",
+            json!({"writer":"window/size","first":-1,"second":118}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "alternating",
+            json!({"writer":"private sentinel","first":118,"second":121}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
     ] {
         let mut body = with_state.clone();
         body["crash"]["chatState"][field] = value;
