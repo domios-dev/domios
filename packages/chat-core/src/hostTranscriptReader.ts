@@ -212,7 +212,8 @@ export class HostTranscriptReader {
           this.replacements = 0; this.interruptedRetried = false; this.liveRecoveryUsed = false;
           this.parkedCut = null; this.interruptedCut = null; this.pendingPage = null; this.ownEpoch(next.epoch!);
         }
-        if (next.phase === "pending" && read.kind === "page") { this.pendingPage = read.page; this.ownEpoch(read.page.epoch); }
+        // An unbound pending cut is private readiness metadata, not a new authoritative owner.
+        if (next.phase === "pending" && read.kind === "page") this.pendingPage = read.page;
         this.publish(next);
         if (next.phase === "attached" || next.phase === "pending") this.port.onReadSuccess?.();
         if (next.phase === "resync") await this.replace();
