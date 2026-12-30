@@ -1,5 +1,5 @@
 // Run: pnpm exec tsx src/components/Terminal/chatProjectionDiagnostics.test.tsx
-import type { NormalizedChatMessage } from "@codeterm/chat-core";
+import type { HostTranscriptRow } from "@codeterm/chat-core";
 import {
   act,
   createElement,
@@ -12,6 +12,10 @@ import { Window } from "happy-dom";
 import { ChatProjectionMonitor, ChatResponsivenessTrace, scheduleAfterPaint } from "./chatProjectionDiagnostics";
 import { paintTailSignature, tailSignatureOf } from "./useChatSession";
 import type { ChatSessionDiagnosticEvent } from "./useChatSession";
+import { hostChange, hostChatEvent, hostPage, hostStartPage } from "./hostTranscript.testSupport";
+import { clearHostChatPictures } from "./hostChatPictures";
+import { __setChatSendRepositoryForTest, forgetChatSendsInMemory } from "./chatSendStore";
+import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 
 function assert(condition: unknown, label: string): asserts condition {
   if (!condition) throw new Error(label);
@@ -392,13 +396,16 @@ function setupHookDom(): void {
   Object.defineProperty(globalThis, "window", { configurable: true, value: hookWindow });
   Object.defineProperty(globalThis, "document", { configurable: true, value: hookWindow.document });
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: hookWindow.navigator });
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: hookWindow.localStorage });
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: hookWindow.sessionStorage });
   Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: hookWindow.HTMLElement });
+  Object.defineProperty(globalThis, "Node", { configurable: true, value: hookWindow.Node });
   Object.defineProperty(globalThis, "Event", { configurable: true, value: hookWindow.Event });
   Object.defineProperty(globalThis, "CustomEvent", { configurable: true, value: hookWindow.CustomEvent });
 }
 
-function msg(id: string, content = id): NormalizedChatMessage {
-  return { id, type: "assistant", content, timestamp: id.slice(1) || "0" };
+function msg(id: string, content = id, seq = 0): HostTranscriptRow {
+  return { id, seq, type: "assistant", content, timestamp: id.slice(1) || "0" };
 }
 
 async function flush(): Promise<void> {
@@ -413,25 +420,25 @@ type ChatHandler = (event: { payload: unknown }) => void;
 
 async function testFrozenTailSignatureIntegration(): Promise<void> {
   setupHookDom();
+  clearHostChatPictures();
+  forgetChatSendsInMemory();
+  __setChatSendRepositoryForTest(new MemoryChatSendRepository());
   const bridge = await import("../../lib/bridge");
   const { useChatSession } = await import("./useChatSession");
 
-  const snapshot: NormalizedChatMessage[] = [msg("m0")];
+  const snapshot: HostTranscriptRow[] = [msg("m0", "m0", 0)];
   let handler: ChatHandler | null = null;
   (bridge as never as { __setListenForTest: (fn: unknown) => void }).__setListenForTest(
-    async (_event: string, next: ChatHandler) => {
-      handler = next;
-      return () => { handler = null; };
+    async (event: string, next: ChatHandler) => {
+      if (event === `tab-chat-msg-${TAB_ID}`) handler = next;
+      return () => { if (event === `tab-chat-msg-${TAB_ID}` && handler === next) handler = null; };
     },
   );
   (bridge as never as { __setInvokeForTest: (fn: unknown) => void }).__setInvokeForTest(
     async (command: string, args: Record<string, unknown>) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       if (command === "chat_start") {
-        return {
-          text: "", start_offset: 0, offset: snapshot.length, pending: false,
-          messages: [...snapshot], source_session_id: "session-own",
-          session_binding_nonce: "nonce-a", subscription_id: String(args.subscriptionId ?? ""),
-        };
+        return hostStartPage(args.subscriptionId, hostPage(snapshot, { epoch: "epoch-1", revision: 1, start: 0, end: snapshot.length }));
       }
       return {};
     },
@@ -477,10 +484,10 @@ async function testFrozenTailSignatureIntegration(): Promise<void> {
   await act(async () => {
     for (let i = 0; i < streamCount; i += 1) {
       handler?.({
-        payload: {
-          tab_id: TAB_ID, messages: [msg("m1", "x".repeat(i + 1))],
-          source_session_id: "session-own", session_binding_nonce: "nonce-a",
-        },
+        payload: hostChatEvent(TAB_ID, hostChange(i + 2, {
+          epoch: "epoch-1",
+          upserts: [msg("m1", "x".repeat(i + 1), 1)],
+        })),
       });
       flushSync(bumpUrgent!);
       const edge = monitor.firstStalledEdge(TAB_ID);
@@ -505,6 +512,9 @@ async function testFrozenTailSignatureIntegration(): Promise<void> {
 
   await act(async () => root.unmount());
   await flush();
+  clearHostChatPictures();
+  forgetChatSendsInMemory();
+  __setChatSendRepositoryForTest(null);
   (bridge as never as { __setInvokeForTest: (fn: unknown) => void }).__setInvokeForTest(null as never);
   (bridge as never as { __setListenForTest: (fn: unknown) => void }).__setListenForTest(null as never);
 }
@@ -512,28 +522,28 @@ async function testFrozenTailSignatureIntegration(): Promise<void> {
 // Proves the archived tail survives real teardown and the reactivated snapshot is attributed as a clean, cursor/signature-gated recovery — end to end, not just through the monitor's own API.
 async function testActivationRemountIntegration(): Promise<void> {
   setupHookDom();
+  clearHostChatPictures();
+  forgetChatSendsInMemory();
+  __setChatSendRepositoryForTest(new MemoryChatSendRepository());
   const bridge = await import("../../lib/bridge");
   const { useChatSession } = await import("./useChatSession");
 
   // The backend transcript the tailer would replay on re-attach. It grows as the
   // stream commits, so a remount recovers the full content (clean recovery).
-  const backend: NormalizedChatMessage[] = [msg("m0")];
-  let cursor = "cur-0";
+  const backend: HostTranscriptRow[] = [msg("m0", "m0", 0)];
+  let revision = 1;
   let handler: ChatHandler | null = null;
   (bridge as never as { __setListenForTest: (fn: unknown) => void }).__setListenForTest(
-    async (_event: string, next: ChatHandler) => {
-      handler = next;
-      return () => { handler = null; };
+    async (event: string, next: ChatHandler) => {
+      if (event === `tab-chat-msg-${TAB_ID}`) handler = next;
+      return () => { if (event === `tab-chat-msg-${TAB_ID}` && handler === next) handler = null; };
     },
   );
   (bridge as never as { __setInvokeForTest: (fn: unknown) => void }).__setInvokeForTest(
     async (command: string, args: Record<string, unknown>) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       if (command === "chat_start") {
-        return {
-          text: "", start_offset: 0, offset: backend.length, cursor, pending: false,
-          messages: [...backend], source_session_id: "session-own",
-          session_binding_nonce: "nonce-a", subscription_id: String(args.subscriptionId ?? ""),
-        };
+        return hostStartPage(args.subscriptionId, hostPage([...backend], { epoch: "epoch-1", revision, start: 0, end: backend.length }));
       }
       return {};
     },
@@ -571,13 +581,14 @@ async function testActivationRemountIntegration(): Promise<void> {
   const streamCount = 24;
   await act(async () => {
     for (let i = 0; i < streamCount; i += 1) {
-      const grown = msg("m1", "x".repeat(i + 1));
+      revision += 1;
+      const grown = msg("m1", "x".repeat(i + 1), 1);
       backend[1] = grown;
       handler?.({
-        payload: {
-          tab_id: TAB_ID, messages: [grown],
-          source_session_id: "session-own", session_binding_nonce: "nonce-a",
-        },
+        payload: hostChatEvent(TAB_ID, hostChange(revision, {
+          epoch: "epoch-1",
+          upserts: [grown],
+        })),
       });
     }
   });
@@ -591,16 +602,18 @@ async function testActivationRemountIntegration(): Promise<void> {
   assert(monitor.priorActivation(TAB_ID)!.committedTail === `m1#${streamCount}`, "prior committed tail survives real unmount teardown");
 
   // Back to Chat: remount re-runs chat_start, which replays the full transcript.
-  cursor = "cur-1";
   const root2 = createRoot(host);
   await act(async () => { root2.render(createElement(Harness)); });
   await flush();
   assert(monitor.snapshot(TAB_ID)!.snapshotTail === `m1#${streamCount}`, "reactivated snapshot recovered the full committed tail");
-  assert(monitor.snapshot(TAB_ID)!.snapshotCursor === "cur-1", "reactivated snapshot recorded the fresh backend cursor");
+  assert(monitor.snapshot(TAB_ID)!.snapshotCursor === `epoch-1@${revision}`, "reactivated snapshot recorded the fresh host cut");
   assert(monitor.activationRecovery(TAB_ID) === "recovered", "away→back reconcile is a clean signature-gated recovery end to end");
 
   await act(async () => root2.unmount());
   await flush();
+  clearHostChatPictures();
+  forgetChatSendsInMemory();
+  __setChatSendRepositoryForTest(null);
   (bridge as never as { __setInvokeForTest: (fn: unknown) => void }).__setInvokeForTest(null as never);
   (bridge as never as { __setListenForTest: (fn: unknown) => void }).__setListenForTest(null as never);
 }

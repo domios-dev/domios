@@ -87,6 +87,18 @@ export function useChatSession(options: ChatSessionOptions) {
     : state.phase === "pending" ? (agentSessionId != null ? "awaiting_store" : "awaiting_session")
       : state.phase === "attaching" || state.phase === "resync" ? "attaching" : "idle";
   useLayoutEffect(() => {
+    if (state.phase !== "attached") return;
+    options.diagnosticSink?.({
+      edge: "snapshot_arrival", tabId, sourceSessionId: agentSessionId, sessionBindingNonce: sessionBindingNonce ?? null,
+      messageIds: state.rows.map(message => message.id), subscriptionId: null,
+      tailSignature: tailSignatureOf(state.rows),
+      cursor: state.epoch != null ? `${state.epoch}@${state.revision}` : null,
+      offset: state.revision, startOffset: state.start,
+    });
+    // Record once per settled attach generation so subsequent live changes do not masquerade as re-attaches.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.phase, state.generation, options.diagnosticSink, tabId, agentSessionId, sessionBindingNonce]);
+  useLayoutEffect(() => {
     options.diagnosticSink?.({ edge: "state_commit", tabId, sourceSessionId: agentSessionId,
       sessionBindingNonce: sessionBindingNonce ?? null, messageIds: view.allMessages.map(message => message.id), tailSignature: tailSignatureOf(view.allMessages) });
   }, [view.allMessages, options.diagnosticSink, tabId, agentSessionId, sessionBindingNonce]);
