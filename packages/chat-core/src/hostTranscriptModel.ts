@@ -99,8 +99,16 @@ export function hostPageNeedsRefresh(state: HostListState, token: HostBackfillTo
   if (state.epoch !== page.epoch || state.backfills.get(token.request) !== token) return false;
   if (state.skippedOverflow > page.revision) return true;
   const cut = hostPageCut(page.rows, page.revision, token.direction === "around" ? undefined : token.direction, token.edgeSeq);
-  return page.rows.some(row => (state.skippedChanges.get(row.id)?.revision ?? -1) > page.revision)
-    || Boolean(cut && Array.from(state.skippedChanges.values()).some(value => value.revision > page.revision && cutContains(cut, value.seq)));
+  const uncovered = (id: string, revision: number) => {
+    const index = state.index.get(id);
+    return index == null || state.versions[index] < revision;
+  };
+  return page.rows.some(row => {
+    const revision = state.skippedChanges.get(row.id)?.revision ?? -1;
+    return revision > page.revision && uncovered(row.id, revision);
+  }) || Array.from(state.skippedChanges).some(([id, value]) => value.revision > page.revision && uncovered(id, value.revision) && (cut ? cutContains(cut, value.seq)
+      : token.direction === "around" ? id === token.targetId : token.edgeSeq != null
+        && (token.direction === "older" ? value.seq < token.edgeSeq : value.seq > token.edgeSeq)));
 }
 
 function applyChange(state: HostListState, change: HostTranscriptChange): HostListState {
