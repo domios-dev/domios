@@ -25,6 +25,71 @@ fn row(id: &str, body: &str) -> ChatMsg {
 }
 
 #[test]
+fn quiet_binding_and_ready_transitions_request_attach_without_a_row() {
+    let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
+    let session = engine::for_tab(&tab).unwrap();
+    session
+        .thread_loaded
+        .store(false, std::sync::atomic::Ordering::Release);
+    let event = format!("tab-chat-msg-{tab}");
+    announce_binding(&fixture.service, &session);
+    let first = fixture
+        .ui
+        .0
+        .lock()
+        .iter()
+        .filter(|(name, _)| *name == event)
+        .map(|(_, payload)| payload.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(first.len(), 1);
+    let cut = session.cache.lock().revision();
+    assert_eq!(
+        first[0]["transcript_change"]["epoch"],
+        session.cache.lock().counting_epoch()
+    );
+    assert_eq!(first[0]["transcript_change"]["revision"], cut);
+    assert!(first[0]["transcript_change"]["upserts"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(session.cache.lock().rows().next().is_none());
+    announce_binding(&fixture.service, &session);
+    assert_eq!(
+        fixture
+            .ui
+            .0
+            .lock()
+            .iter()
+            .filter(|(name, _)| *name == event)
+            .count(),
+        1
+    );
+    session
+        .thread_loaded
+        .store(true, std::sync::atomic::Ordering::Release);
+    announce_binding(&fixture.service, &session);
+    let ready = fixture
+        .ui
+        .0
+        .lock()
+        .iter()
+        .filter(|(name, _)| *name == event)
+        .map(|(_, payload)| payload.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(ready.len(), 2);
+    assert!(ready[1]["transcript_change"]["revision"].as_u64().unwrap() > cut + 1);
+    assert!(ready[1]["transcript_change"]["upserts"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let cache = session.cache.lock();
+    assert!(cache
+        .transcript_changes(cache.counting_epoch(), cut)
+        .is_none());
+    assert!(cache.rows().next().is_none());
+}
+
+#[test]
 fn runtime_stream_uses_cache_identity_and_revision_and_publishes_removal_once() {
     let (_fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
     let session = engine::for_tab(&tab).unwrap();

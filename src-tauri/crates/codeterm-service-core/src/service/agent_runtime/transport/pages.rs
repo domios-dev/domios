@@ -71,6 +71,9 @@ pub fn host_read(
             HostTranscriptPageResult::Unavailable { .. } => {
                 Err("Archived transcript is unavailable at the current cut".into())
             }
+            HostTranscriptPageResult::SourceUnavailable { reason, detail } => {
+                Ok(HostTranscriptRead::Unavailable { reason, detail })
+            }
         };
     }
     Ok(HostTranscriptRead::Page {

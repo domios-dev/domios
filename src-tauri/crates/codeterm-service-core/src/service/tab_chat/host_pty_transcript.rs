@@ -14,6 +14,7 @@ use std::{
 
 mod claims;
 mod file;
+pub mod reader;
 pub use file::project_sourced_rows;
 mod history;
 mod structured;
