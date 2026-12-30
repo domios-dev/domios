@@ -52,7 +52,8 @@ export function useChatSession(options: ChatSessionOptions) {
   const { tabId, agentSessionId, sessionBindingNonce, active = true, live = true, pauseAttachment = false } = options;
   const ownFollowTail = useRef(true), followTailRef = options.followTailRef ?? ownFollowTail;
   const { scope, state, session, wanted } = useHostChatReader({ tabId, sessionId: agentSessionId, nonce: sessionBindingNonce,
-    active, retain: options.retainAttachment, paused: pauseAttachment, live });
+    active, retain: options.retainAttachment, paused: pauseAttachment, live,
+    switching: options.switchHandoff?.active || options.switchHandoff?.lastBoundary === "provider_handoff" });
   const [notice, setNotice] = useState<{ scope: string; message: string | null }>({ scope, message: null });
   const setError = useLatestCallback((message: string | null) => setNotice(previous => previous.scope === scope && previous.message === message ? previous : { scope, message }), [scope]);
   const reportError = useLatestCallback((error: unknown) => {

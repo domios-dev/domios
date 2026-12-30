@@ -100,7 +100,9 @@ for (const changedBinding of [false, true]) test(`a remounted session keeps its 
   first.subscribe(() => { if (first.snapshot().phase === "attached") firstAttached.resolve(); });
   first.open(); await firstAttached.promise; first.close();
   const nextScope = changedBinding ? hostChatScope("remount", null, "changed-binding") : scope;
-  const next = new HostChatSessionReader(nextScope, "remount", port), attached = deferred<void>();
+  const next = new HostChatSessionReader(nextScope, "remount", port, undefined, changedBinding), attached = deferred<void>();
+  if (changedBinding) assert.deepEqual(new HostChatSessionReader(nextScope, "remount", port).snapshot().rows, [],
+    "a cold unrelated binding cannot borrow an older binding's cached rows");
   assert.deepEqual(new HostChatSessionReader(hostChatScope("unrelated", null, null), "unrelated", port).snapshot().rows, [],
     "a kept picture never crosses tab ownership");
   const projection = new HostDeliveryProjection(next.snapshot().rows);
@@ -118,7 +120,7 @@ for (const changedBinding of [false, true]) test(`a remounted session keeps its 
     assert.deepEqual(afterPage.rows.map(value => value.row.id), ["current"]);
     assert.deepEqual(afterPage.tail.map(value => value.id), ["local"]);
     const releaseEarlier = retainHostChatPicture(scope, "remount"); releaseEarlier();
-    assert.deepEqual(new HostChatSessionReader(hostChatScope("remount", null, "third-binding"), "remount", port).snapshot().rows.map(row => row.id), ["current"],
+    assert.deepEqual(new HostChatSessionReader(hostChatScope("remount", null, "third-binding"), "remount", port, undefined, true).snapshot().rows.map(row => row.id), ["current"],
       "releasing an earlier reader cannot revive its older picture");
     assert.deepEqual(new HostChatSessionReader(scope, "remount", port, next.snapshot()).snapshot().rows.map(row => row.id), ["current"],
       "returning to an old UI scope keeps the currently painted cut instead of reviving its stale cached visit");

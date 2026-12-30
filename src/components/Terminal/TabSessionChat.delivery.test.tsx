@@ -746,8 +746,8 @@ for (const pty of [true, false]) {
         segments: [{ type: "text", text: "opaque-send" }] };
       await act(async () => emit([echo]));
       handoffPositions.push(position());
-      assert(host.querySelector('[data-message-id="turn-tx"]') === bubble, "a segmented source echo takes over the same bubble node");
-      assert(host.querySelectorAll('[data-message-id="turn-tx"]').length === 1, "handoff renders exactly one bubble");
+      assert(host.querySelector('[data-source-message-id="turn-tx"]') === bubble, "a segmented source echo takes over the same bubble node");
+      assert(host.querySelectorAll('[data-source-message-id="turn-tx"]').length === 1, "handoff renders exactly one bubble");
       assert(host.querySelector('[data-chat-window-row="turn-tool"]') === toolRow, "source handoff keeps the finished tool row");
       const answer = host.querySelector('[data-message-id="turn-answer"]');
       assert(answer && answer.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -755,7 +755,7 @@ for (const pty of [true, false]) {
       await act(async () => dispatch("chat-send-status", latest));
       handoffPositions.push(position());
       assert(handoffPositions.every(index => index === handoffPositions[0]), "delivery and echo keep the same transcript slot without flicker");
-      assert(host.querySelector('[data-message-id="turn-tx"]') === bubble, "settled delivery keeps the original DOM node");
+      assert(host.querySelector('[data-source-message-id="turn-tx"]') === bubble, "settled delivery keeps the original DOM node");
     } finally { await act(async () => root.unmount()); host.remove(); }
   }));
 }
@@ -1027,8 +1027,8 @@ test("hydrated tokenless input exposes recovery and stays removed after reload",
   }
 });
 
-test("failed image send with an early runtime row renders one bubble with visible recovery", async () => {
-  const tabId = "failed-image-identity";
+for (const state of ["failed", "submit_unconfirmed"] as const) test(`${state} image send with an early host row keeps its verdict and recovery`, async () => {
+  const tabId = `${state}-image-identity`;
   const { host, root, dispatch } = await renderChat(tabId);
   const content = 'inspect <domios type="attachment" kind="image" path="/opaque/first.png" /> <domios type="attachment" kind="image" path="/opaque/second.png" />';
   try {
@@ -1039,12 +1039,16 @@ test("failed image send with an early runtime row renders one bubble with visibl
         attachments: ["first", "second"].map(name => ({ id: name, mimeType: "image/png", path: `/opaque/${name}.png`, data: "AQID" })) }],
     }))));
     await act(async () => dispatch("chat-send-status", { tab_id: tabId, send_id: "image-tx", correlationId: "image-send",
-      state: "failed", error: null, sequence: 1, ledger_id: "ledger", retained_from: 1 }));
+      state, error: state === "submit_unconfirmed" ? "agent_may_have_read: opaque" : null, sequence: 1, ledger_id: "ledger", retained_from: 1 }));
     const bubbles = host.querySelectorAll('[data-testid="chat-message"][data-message-role="user"]');
     assert(bubbles.length === 1, "same identity stays one bubble after failure");
+    assert(deliveryMarker(bubbles[0])?.getAttribute("data-state") === (state === "failed" ? "failed" : "uncertain"),
+      "publishing a host row never substitutes delivered for the ledger's failed or uncertain verdict");
     await openDeliveryActions(bubbles[0]);
     const controls = [...document.querySelectorAll('[role="menu"][aria-label="Message actions"] button')].map(button => button.textContent);
-    assert(controls.includes("Retry") && controls.includes("Remove"), "failure offers both visible exits");
+    if (state === "failed") assert(controls.includes("Retry") && controls.includes("Remove"), "failure offers both visible exits");
+    else assert(!controls.includes("Retry") && controls.some(label => label?.startsWith("Edit and resend")) && controls.includes("Remove"),
+      "uncertainty exposes explicit recovery without claiming safe Retry");
     assert(bubbles[0].querySelector('[aria-label="Open image first.png"]'), "first image remains");
     assert(bubbles[0].querySelector('[aria-label="Open image second.png"]'), "second image remains");
   } finally { await act(async () => root.unmount()); host.remove(); }
