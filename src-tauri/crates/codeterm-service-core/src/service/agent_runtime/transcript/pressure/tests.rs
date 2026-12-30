@@ -6,7 +6,7 @@ use crate::service::agent_runtime::engine::test_support;
 async fn a_stalled_writer_stops_archive_waiting_without_stopping_live_events() {
     let (mut mux, tab) = MultiplexerState::new();
     let tab = mux.get_tab_mut(&tab).unwrap();
-    tab.agent_type = Some("pressure-fixture".into());
+    tab.agent_type = Some(format!("pressure-fixture-{}", uuid::Uuid::new_v4()));
     tab.agent_session_id = Some("own-thread".into());
     tab.session_binding_nonce = Some("own-nonce".into());
     let _runtime = test_support::loaded_runtime(tab, None);
@@ -74,15 +74,9 @@ async fn a_stalled_writer_stops_archive_waiting_without_stopping_live_events() {
             "a busy disk is not lost history"
         );
     }
-    // This fixture resumes the stalled archive job without writing ordinary provider snapshots.
-    session
-        .transcript_io
-        .archive_persist_requested
-        .store(false, Ordering::Release);
-    session
-        .transcript_io
-        .archive_handoff_requested
-        .store(false, Ordering::Release);
+    assert!(!persist_final(&session, tokio::time::Instant::now()).await);
+    assert!(final_flush_uncommitted(&session));
+    assert!(pending(&session.transcript_io));
     let worker = session.clone();
     tokio::task::spawn_blocking(move || run_worker(worker))
         .await
@@ -92,6 +86,18 @@ async fn a_stalled_writer_stops_archive_waiting_without_stopping_live_events() {
         .transcript_io
         .archive_running
         .load(Ordering::Acquire));
+    assert!(
+        !pending(&session.transcript_io),
+        "queued final work was actually consumed"
+    );
+    assert!(
+        persist_final(
+            &session,
+            tokio::time::Instant::now() + Duration::from_secs(2)
+        )
+        .await
+    );
+    assert!(!final_flush_uncommitted(&session));
     let log = super::super::epoch_log::current(&session).unwrap();
     assert!(!log.is_lost());
     let page = retained::page_at_id(
@@ -158,4 +164,9 @@ async fn a_stalled_writer_stops_archive_waiting_without_stopping_live_events() {
         .transcript_io
         .archive_running
         .load(Ordering::Acquire));
+    ChatBackendHistory::release_runtime(&session.provider, "own-thread");
+    let fallback = chatbackend_history::runtime_fallback_path(&session.provider, "own-thread");
+    if fallback.exists() {
+        std::fs::remove_file(fallback).unwrap();
+    }
 }
