@@ -1,4 +1,6 @@
-.ct-message-marker { display: block; flex: none; color: var(--ct-yellow); }
+.ct-message-marker { display: block; flex: none; color: var(--ct-muted-fg); }
+.ct-message-marker[data-state="uncertain"] { color: var(--ct-yellow); }
+.ct-message-marker[data-state="waiting"] { opacity: var(--ct-waiting-marker-opacity, 1); }
 .ct-message-marker[data-state="failed"] { color: var(--ct-red); }
 .ct-message-marker[data-state="question"] { color: var(--ct-accent); }
 .ct-message-marker:not([data-state]) { color: var(--ct-muted-fg); }

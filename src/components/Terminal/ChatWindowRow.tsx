@@ -2,14 +2,18 @@ import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import type { ReactNode } from "react";
 import { hasChatWindowRow } from "./chatWindowRowsModel";
 
-export function ChatWindowRow({ message, children, liveActivityLabel }: {
+export function ChatWindowRow({ message, children, liveActivityLabel, waitingRunStart, waitingRunEnd }: {
   message: NormalizedChatMessage;
   children: ReactNode;
   liveActivityLabel?: string;
+  waitingRunStart?: boolean;
+  waitingRunEnd?: boolean;
 }) {
   if (!hasChatWindowRow(message)) return null;
   return <div
     data-chat-window-row={message.id}
+    data-waiting-run-start={waitingRunStart || undefined}
+    data-waiting-run-end={waitingRunEnd || undefined}
     data-testid={liveActivityLabel ? "chat-live-operation" : undefined}
     role={liveActivityLabel ? "status" : undefined}
     aria-live={liveActivityLabel ? "polite" : undefined}

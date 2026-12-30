@@ -8,7 +8,6 @@ import type { PluginNameResolver } from "../codeterm/pluginAction";
 import { actionVisual, toolOutcomeVisual } from "./toolVisualModel";
 import { toolKindVisual, type ToolKindVisual } from "./toolKindVisual";
 import { effectiveToolStatus } from "./ToolOutcomeFacts";
-import { MotionSpinner } from "../motion/MotionSpinner";
 import { MessageMarkerGlyph } from "../MessageMarker";
 
 export const COMMAND_TREE_CAP = 3;
@@ -127,7 +126,7 @@ export function BranchList({ branches, cap, openIndex, onBranch, renderDetail, l
                   className={branch.status === "success" ? "sr-only" : "ml-auto flex shrink-0 items-center"}
                 >
                   {branch.status !== "success" && (branch.status === "error" ? <MessageMarkerGlyph marker={{ state: "failed", label: t(statusOutcome.label) }} /> : branch.status === "pending" ? (
-                    <MotionSpinner size={11} style={{ color: "var(--ct-muted-fg)" }} />
+                    <MessageMarkerGlyph marker={{ state: "waiting", label: t(statusOutcome.label) }} />
                   ) : (
                     <StatusIcon
                       aria-hidden="true"
