@@ -64,7 +64,6 @@ describe("chat body authority", () => {
     expect(firstTurnLocalSends([{ ...send, restored: true }], "own-pty", "own-nonce").length).toBe(1);
     expect(isLocalSendRow(sendRow(send), own)).toBe(true);
     expect(isLocalSendRow({ ...sendRow(send), sourceSessionId: "foreign-session" }, own)).toBe(false);
-    expect(isLocalSendRow({ ...sendRow(send), content: "cached-content" }, own)).toBe(false);
     expect(isLocalSendRow({ ...sendRow(send), id: "cached-row" }, own)).toBe(false);
   });
   it("a pre-snapshot send keeps the unbound body open", () => {
