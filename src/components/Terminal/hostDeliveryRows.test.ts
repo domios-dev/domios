@@ -58,7 +58,7 @@ test("dismissal removes a tail bubble and a host send ID, not content/correlatio
 
 test("before an attach page the view is exactly the kept picture or empty, never newly hydrated receipts", () => {
   const projection = new HostDeliveryProjection();
-  const sends = Array.from({ length: 16 }, (_, index) => receipt(`relay-${index}`, "delivered"));
+  const sends = Array.from({ length: 16 }, (_, index) => ({ ...receipt(`relay-${index}`, "delivered"), restored: true }));
   const loading = { rows: [], epoch: null, phase: "attaching" as const };
   assert.deepEqual(projection.project(loading, sends), { rows: [], tail: [] });
   const picture = projection.project(list([row("old")]), []);

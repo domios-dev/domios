@@ -399,7 +399,10 @@ describe("chatRowVisible", () => {
       state: "held" as const, tab_id: "tab", send_id: "tx-held", correlationId: "live-queued-tok",
       pending_reason: "held_active_turn", error: null, ledger_id: "ledger", sequence: 1, retained_from: 1,
     } };
-    const delivered = { ...priorAttemptSend, restored: true, echo: { content: priorAttemptSend.content, timestampMs: 500 } };
+    const delivered = { ...priorAttemptSend, restored: true, status: {
+      state: "delivered" as const, tab_id: "tab", send_id: priorAttemptSend.id, correlationId: priorAttemptSend.correlationId,
+      error: null, ledger_id: "ledger", sequence: 2, retained_from: 1,
+    } };
     const sends = [oldFailed, freshFailed, queued, delivered];
     const hostStatuses = new Map([["tx-held", { state: "held" as const }]]);
 

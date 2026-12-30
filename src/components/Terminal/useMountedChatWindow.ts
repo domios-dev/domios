@@ -53,7 +53,7 @@ function mountedRowTops(el: HTMLElement, elements: readonly HTMLElement[] = moun
   return { rows, heights };
 }
 
-interface ChatWindowRow { msg: { id: string; sourceMessageId?: string; inboundKind?: string }; item?: TimelineItem }
+interface ChatWindowRow { msg: { id: string; sourceMessageId?: string; presentationKey?: string; inboundKind?: string }; item?: TimelineItem }
 
 export function quietChatRowEstimate(row: ChatWindowRow, touch: boolean): number | undefined {
   const event = row.item?.kind === "tool" ? row.item.event : undefined;
