@@ -76,16 +76,9 @@ export function createHostChatPort(tabId: string): HostChatPort {
       }
       return { ...reply.transcript, pending: reply.pending === true };
     },
-    async backfill(before, epoch, signal, beforeId) {
-      if (beforeId) return adjacentPage(beforeId, epoch, "before", signal);
-      const reply = await readChatHistoryPage(signal, signal => invoke<{ transcript?: HostTranscriptRead }>("chat_backfill", {
-        tabId, beforeOffset: before, offsetKind: "items", signal,
-      }));
-      signal.throwIfAborted();
-      if (reply.transcript?.kind === "unavailable") throw new HostTranscriptUnavailableError(reply.transcript.reason, reply.transcript.detail);
-      if (reply.transcript?.kind !== "page") throw new Error("Chat history reply has no host page");
-      if (reply.transcript.page.epoch !== epoch) throw new HostTranscriptUnavailableError("epoch_changed");
-      return reply.transcript.page;
+    async backfill(_before, epoch, signal, beforeId) {
+      if (!beforeId) throw new HostTranscriptUnavailableError("history_unavailable");
+      return adjacentPage(beforeId, epoch, "before", signal);
     },
     newer: (id, epoch, signal) => adjacentPage(id, epoch, "after", signal),
     around: (id, epoch, signal) => targetPage(id, epoch, "around", signal),
