@@ -73,6 +73,12 @@ pub fn emit_chat_msgs(
     session_binding_nonce: Option<&str>,
 ) {
     if let Some(session) = runtime_owner(tab_id, source_session_id, session_binding_nonce) {
+        {
+            let mut cache = session.cache.lock();
+            for message in messages {
+                cache.reconcile(message.clone());
+            }
+        }
         crate::service::agent_runtime::host_transcript::publish_to(ui, &session, None);
         return;
     }
@@ -104,6 +110,20 @@ pub fn emit_chat_msgs(
         session_binding_nonce,
         None,
     );
+}
+
+/// Flushes committed rows without reapplying a producer's potentially older copy.
+pub(crate) fn emit_cached_runtime_chat_msgs(
+    ui: &dyn UiEvents,
+    tab_id: &str,
+    _messages: &[ChatMsg],
+    _cursor: Option<&str>,
+    source_session_id: Option<&str>,
+    session_binding_nonce: Option<&str>,
+) {
+    if let Some(session) = runtime_owner(tab_id, source_session_id, session_binding_nonce) {
+        crate::service::agent_runtime::host_transcript::publish_to(ui, &session, None);
+    }
 }
 
 /// For sources that re-send every revised row (chat backends, structured pollers): a row

@@ -72,6 +72,55 @@ fn runtime_stream_uses_cache_identity_and_revision_and_publishes_removal_once() 
 }
 
 #[test]
+fn host_warning_is_readable_and_emitted_once_and_cached_copies_cannot_regress_it() {
+    let (_fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
+    let session = engine::for_tab(&tab).unwrap();
+    let context = session.context.lock().clone();
+    let ui = CapturedUi::default();
+    let warning = ChatMsg {
+        id: "cloud-hours-exhausted-123".into(),
+        kind: "system".into(),
+        content: "Machine sleep notice".into(),
+        ..Default::default()
+    };
+    for _ in 0..2 {
+        crate::service::tab_chat::structured_sink::emit_chat_msgs(
+            &ui,
+            &tab,
+            std::slice::from_ref(&warning),
+            None,
+            context.thread_id.as_deref(),
+            Some(&context.binding_nonce),
+        );
+    }
+    assert_eq!(
+        session.cache.lock().get(&warning.id).unwrap().content,
+        warning.content
+    );
+    assert_eq!(ui.0.lock().len(), 1);
+    assert_eq!(
+        ui.0.lock()[0]["transcript_change"]["upserts"][0]["id"],
+        warning.id
+    );
+    let mut updated = warning.clone();
+    updated.content.push_str(" updated");
+    session.cache.lock().reconcile(updated.clone());
+    crate::service::tab_chat::structured_sink::emit_cached_runtime_chat_msgs(
+        &ui,
+        &tab,
+        &[warning],
+        None,
+        context.thread_id.as_deref(),
+        Some(&context.binding_nonce),
+    );
+    assert_eq!(
+        session.cache.lock().get(&updated.id).unwrap().content,
+        updated.content
+    );
+    assert_eq!(ui.0.lock().len(), 2);
+}
+
+#[test]
 fn unreplayable_mutation_skips_a_revision_instead_of_inventing_a_snapshot_patch() {
     let (_fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
     let session = engine::for_tab(&tab).unwrap();
