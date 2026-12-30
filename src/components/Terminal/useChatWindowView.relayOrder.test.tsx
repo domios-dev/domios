@@ -16,8 +16,9 @@ const segments = (body: string): MessageSegment[] => [{ type: "frame", kind: "ta
   attrs: { from: "tab", label: "Sender", tab: "sender" }, body, tip: null }];
 const wire = (body: string) => `<domios from="tab" label="Sender" tab="sender">${body}</domios>`;
 
-it.each(["all", "current", "none", "orphan-loaded", "orphan-unloaded", "orphan-receipt-only"])("does not replay delivered receipts below disk history with live turns=%s", async live => {
+it.each(["all", "current", "none", "orphan-loaded", "orphan-unloaded", "orphan-receipt-only", "legacy-full", "legacy-partial"])("does not replay delivered receipts below disk history with live turns=%s", async live => {
   const unloaded = live === "orphan-unloaded" || live === "orphan-receipt-only";
+  const legacy = live.startsWith("legacy"), partialLegacy = live === "legacy-partial";
   __setChatSendRepositoryForTest(new MemoryChatSendRepository());
   await ensureChatSendTabHydrated(tab);
   const host = document.createElement("main"); document.body.append(host);
@@ -27,20 +28,21 @@ it.each(["all", "current", "none", "orphan-loaded", "orphan-unloaded", "orphan-r
     const followTailRef = useRef(true);
     const { anchorKey } = useTranscriptWindow(key);
     view = useChatWindowView({ tabId: tab, windowKey: key, transcript: readTranscriptWindow(key).transcript,
-      transcriptOrder: "source", anchorKey, followTailRef, loadOlderPage: async () => null });
+      transcriptOrder: "source", anchorKey, followTailRef, turnRunning: partialLegacy,
+      activeTurnFlowId: partialLegacy ? "flow-3" : null, loadOlderPage: async () => null });
     return <ol>{view.enrichedMessages.map(entry => <li key={entry.msg.id}>{entry.msg.id}</li>)}</ol>;
   }
   try {
     const disk: NormalizedChatMessage[] = [];
     for (let n = 1; n <= 3; n++) {
       const at = Date.parse(`2026-12-30T13:3${n}:00Z`);
-      if (!unloaded) disk.push({ id: `disk-${n}`, type: "user", content: wire(`relay ${n}`), segments: segments(`relay ${n}`),
+      if (!unloaded && (!partialLegacy || n === 3)) disk.push({ id: `disk-${n}`, type: "user", content: wire(`relay ${n}`), segments: segments(`relay ${n}`),
         timestamp: new Date(at).toISOString() });
       if (live.startsWith("orphan")) for (let tool = 0; tool < 64; tool++) disk.push({
         id: `tool-${n}-${tool}`, type: "tool_call", content: "tool", toolName: "exec", toolStatus: "completed",
         toolCompletedAtMs: at + tool + 1,
       });
-      disk.push({ id: `answer-${n}`, type: "assistant", content: `answer ${n}`,
+      if (!partialLegacy || n === 3) disk.push({ id: `answer-${n}`, type: "assistant", content: `answer ${n}`,
         ...(live.startsWith("orphan") ? {} : { timestamp: new Date(at + 1000).toISOString() }) });
       addChatSend(tab, { id: `starter-${n}`, correlationId: `starter-${n}`, content: wire(`relay ${n}`), sentAtMs: at,
         status: { tab_id: tab, send_id: `starter-${n}`, correlationId: `starter-${n}`, state: "delivered", sequence: n,
@@ -48,7 +50,7 @@ it.each(["all", "current", "none", "orphan-loaded", "orphan-unloaded", "orphan-r
           matched_row: { ordinal: 1, source: { source_session_id: authority.sourceSessionId,
             record: { kind: "structured", thread_id: authority.sourceSessionId, item_id: live === "orphan-receipt-only" ? `disk-${n}` : `starter-${n}` } } },
           system_send: { content: wire(`relay ${n}`), sent_at_ms: at, segments: segments(`relay ${n}`), segments_version: 6,
-            ...(live === "orphan-receipt-only" ? {} : { runtime_source_item_id: `disk-${n}` }),
+            ...(live === "orphan-receipt-only" || legacy ? {} : { runtime_source_item_id: `disk-${n}` }),
             placement: { sourceSessionId: authority.sourceSessionId, toolFlowId: `flow-${n}`, inputMidTurn: false } } } });
     }
     if (live.startsWith("orphan")) disk.push({ id: "running", type: "tool_call", content: "tool",
@@ -70,7 +72,7 @@ it.each(["all", "current", "none", "orphan-loaded", "orphan-unloaded", "orphan-r
     await act(async () => root.render(<Harness />));
     const shown = view!.enrichedMessages.filter(entry => entry.msg.type === "user");
     const currentUsers = shown.filter(entry => !entry.msg.id.startsWith("provider-session:"));
-    expect(currentUsers).toHaveLength(unloaded ? 1 : 3);
+    expect(currentUsers).toHaveLength(unloaded || partialLegacy ? 1 : 3);
     if (unloaded) {
       expect(currentUsers[0].msg.id).toBe("starter-3");
       const newest = view!.enrichedMessages.findIndex(entry => entry.msg.id === "starter-3");
@@ -80,9 +82,30 @@ it.each(["all", "current", "none", "orphan-loaded", "orphan-unloaded", "orphan-r
     }
     const ids = view!.enrichedMessages.map(entry => entry.msg.sourceMessageId ?? entry.msg.id);
     expect(new Set(view!.enrichedMessages.map(entry => entry.msg.id)).size).toBe(view!.enrichedMessages.length);
-    for (let n = 1; !unloaded && n <= currentUsers.length; n++) {
-      const position = view!.enrichedMessages.findIndex(entry => entry === currentUsers[n - 1]);
+    for (let index = 0; !unloaded && index < currentUsers.length; index++) {
+      const n = partialLegacy ? 3 : index + 1;
+      const position = view!.enrichedMessages.findIndex(entry => entry === currentUsers[index]);
       expect(position).toBeLessThan(ids.indexOf(`answer-${n}`));
+    }
+    if (partialLegacy) {
+      const older: NormalizedChatMessage[] = [1, 2].flatMap(n => [
+        { id: `disk-${n}`, type: "user", content: wire(`relay ${n}`), segments: segments(`relay ${n}`),
+          timestamp: new Date(Date.parse(`2026-12-30T13:3${n}:00Z`)).toISOString() },
+        { id: `answer-${n}`, type: "assistant", content: `answer ${n}` },
+      ]);
+      await act(async () => {
+        reconcileTranscriptWindow(key, { kind: "backfill", authority, range: { unit: "bytes", start: 0, end: 100 }, rows: older });
+        root.render(<Harness />);
+      });
+      const restored = view!.enrichedMessages.filter(entry => entry.msg.type === "user" && !entry.msg.id.startsWith("provider-session:"));
+      expect(restored.map(entry => entry.msg.id)).toEqual(["starter-1", "starter-2", "starter-3"]);
+      expect(new Set(view!.enrichedMessages.map(entry => entry.msg.id)).size).toBe(view!.enrichedMessages.length);
+    }
+    if (legacy) {
+      await act(async () => root.render(<Harness key="history-remount" />));
+      const restored = view!.enrichedMessages.filter(entry => entry.msg.type === "user" && !entry.msg.id.startsWith("provider-session:"));
+      expect(restored.map(entry => entry.msg.id)).toEqual(["starter-1", "starter-2", "starter-3"]);
+      expect(new Set(view!.enrichedMessages.map(entry => entry.msg.id)).size).toBe(view!.enrichedMessages.length);
     }
   } finally {
     await act(async () => root.unmount()); host.remove(); clearTranscriptWindows(); __resetWebEventsForTest();

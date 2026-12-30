@@ -29,6 +29,8 @@ export function captureSendEchoBoundary(
 export interface SendEcho {
   content: string;
   timestampMs: number | null;
+  rowId?: string;
+  sourceSessionId?: string;
 }
 
 /** Proven unread by Stop: queued sends stay after the stopped turn, while turn-starters stay above their own Interrupted divider. */
@@ -45,6 +47,7 @@ export interface ChatSend {
   /** The host ledger's id for this send, which also keys the user row the host writes for it. */
   hostSendId?: string;
   routed?: boolean;
+  routedContent?: string;
   echo?: SendEcho;
   matchedRow?: MatchedRow;
   delivered?: boolean;
@@ -285,6 +288,7 @@ export function claimedRecordLoaded(rows: readonly NormalizedChatMessage[], matc
 }
 
 const rowEchoContentCache = new WeakMap<NormalizedChatMessage, { content: string; normalized: string }>();
+const relayContentCache = new WeakMap<ChatSend, { content: string; normalized: string }>();
 
 function rowEchoContent(row: NormalizedChatMessage): string {
   const cached = rowEchoContentCache.get(row);
@@ -615,7 +619,7 @@ export function reconcileSends(
         continue;
       }
     }
-    if (send.echo && !send.unconfirmed) {
+    if (send.echo && !send.unconfirmed && !(send.routed && send.delivered && !send.runtimeSourceItemId)) {
       const targetSession = sendSession ?? authority?.sourceSessionId ?? null;
       const matchesSession = (row: NormalizedChatMessage) => {
         const rowSession = rowSessionId(row);
@@ -640,14 +644,31 @@ export function reconcileSends(
     }
   }
 
-  // Pass 2: resolve remaining sends without ever stealing a Pass-1 reserved row or guessing from timestamps.
+  const legacyRelays = sends.filter(send => !resolved.has(send.id) && send.routed && send.delivered
+    && !send.runtimeSourceItemId && !send.held && !send.neverWritten && !send.unconfirmed && send.echoEligible !== false)
+    .sort((left, right) => (left.flowAtMs ?? left.sentAtMs) - (right.flowAtMs ?? right.sentAtMs));
+  for (const send of legacyRelays) {
+    const session = send.placement?.sourceSessionId ?? send.matchedRow?.source.source_session_id ?? send.echoBoundary?.sourceSessionId;
+    if (!session) continue;
+    const content = send.routedContent ?? send.content;
+    const cached = relayContentCache.get(send);
+    const text = cached?.content === content ? cached.normalized : normalizeChatText(content).toLowerCase();
+    if (cached?.content !== content) relayContentCache.set(send, { content, normalized: text });
+    const index = users.find(candidate => !recorded.has(candidate) && rows[candidate].type === "user" && rowSessionId(rows[candidate]) === session
+      && rowEchoContent(rows[candidate]) === text);
+    if (index == null) continue;
+    recorded.add(index);
+    markSameLaunchClaim(send, index);
+    claim(send, index);
+    const echo = echoes.get(send.id);
+    if (echo) echoes.set(send.id, { ...echo, rowId: rows[index].id, sourceSessionId: session });
+    resolved.add(send.id);
+  }
+
+  // Pass 2: resolve remaining sends without ever stealing a reserved row or guessing from timestamps.
   for (const send of sends) {
     if (resolved.has(send.id)) continue;
     if (send.currentTurn) { pending.push(send); continue; }
-    if (send.routed && send.delivered && !send.unconfirmed && !send.held && !send.neverWritten) {
-      outside.add(send.id);
-      continue;
-    }
     const sendSession = send.matchedRow?.source.source_session_id ?? send.echoBoundary?.sourceSessionId ?? null;
     const foreignSession = sendSession != null && authority?.sourceSessionId != null && sendSession !== authority.sourceSessionId;
     const ownBoundary = send.echoBoundary?.sourceSessionId === authority?.sourceSessionId ? send.echoBoundary : undefined;
