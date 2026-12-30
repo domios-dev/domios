@@ -23,13 +23,13 @@ export function createHostChatPort(tabId: string): HostChatPort {
   const remote = parseCompositeTabId(tabId);
   const leases = new WeakMap<AbortSignal, Lease>();
   const stop = (subscriptionId: string) => { void invoke("chat_stop", { tabId, subscriptionId }).catch(() => {}); };
-  const targetPage = async (id: string, epoch: string, kind: "before" | "after" | "around", signal: AbortSignal) => {
+  const targetPage = async (id: string, epoch: string, kind: "before" | "after" | "around", signal: AbortSignal): Promise<HostTranscriptPageResult> => {
     const reply = await readChatHistoryPage(signal, signal => invoke<{ transcript?: HostTranscriptPageResult }>("chat_page", {
-      tabId, epoch, target: { kind, id }, signal,
+      tabId, epoch, target: { kind, id }, hostTranscript: true, signal,
     }));
     signal.throwIfAborted();
     if (!reply.transcript) throw new Error("Chat history reply has no host transcript");
-    if (reply.transcript.kind === "page" && reply.transcript.page.epoch !== epoch) return { kind: "unavailable", reason: "epoch_changed" } as const;
+    if (reply.transcript.kind === "page" && reply.transcript.page.epoch !== epoch) return { kind: "unavailable", reason: "epoch_changed" };
     return reply.transcript;
   };
   const adjacentPage = async (id: string, epoch: string, kind: "before" | "after", signal: AbortSignal) => {
@@ -64,22 +64,29 @@ export function createHostChatPort(tabId: string): HostChatPort {
       const lease = leases.get(signal);
       if (!lease || signal.aborted) throw new Error("Chat reader is not subscribed");
       const reply = await readChatHistoryPage(signal, signal => invoke<StartReply>("chat_start", {
-        tabId, subscriptionId: lease.id, ...(known ? { knownCut: known } : {}), signal,
+        tabId, subscriptionId: lease.id, hostTranscript: true, ...(known ? { knownCut: known } : {}), signal,
       }).then(reply => {
         if (signal.aborted) stop(lease.id);
         return reply;
       }));
       signal.throwIfAborted();
-      if (reply.subscription_id !== lease.id || !reply.transcript) {
+      if (reply.subscription_id !== lease.id) {
         lease.release();
         throw new Error("Chat attachment does not belong to this reader");
+      }
+      if (!reply.transcript) {
+        lease.release();
+        throw Object.assign(new Error("version_unsupported: Remote host does not support this chat transcript version"), {
+          status: 426,
+          code: "version_unsupported",
+        });
       }
       return { ...reply.transcript, pending: reply.pending === true };
     },
     async backfill(before, epoch, signal, beforeId) {
       if (beforeId) return adjacentPage(beforeId, epoch, "before", signal);
       const reply = await readChatHistoryPage(signal, signal => invoke<{ transcript?: HostTranscriptRead }>("chat_backfill", {
-        tabId, beforeOffset: before, offsetKind: "items", signal,
+        tabId, beforeOffset: before, offsetKind: "items", hostTranscript: true, signal,
       }));
       signal.throwIfAborted();
       if (reply.transcript?.kind === "unavailable") throw new HostTranscriptUnavailableError(reply.transcript.reason, reply.transcript.detail);
