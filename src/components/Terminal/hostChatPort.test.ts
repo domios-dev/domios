@@ -270,6 +270,36 @@ for (const carrier of ["mesh-overflow", "local-resync", "local-reconnect", "loca
   }
 });
 
+test("mesh recovery bursts do not cancel a deferred replacement on separate event turns", async () => {
+  const streams = remoteCarrier(), captured = deferred<void>(), replacement = deferred<HostTranscriptPage>();
+  const attached = deferred<void>();
+  let starts = 0;
+  callsWith(async (command, args) => {
+    if (command !== "chat_start") return;
+    starts++;
+    const next = starts === 1 ? page : (captured.resolve(), await replacement.promise);
+    return { transcript: { kind: "page", page: next }, subscription_id: args.subscriptionId };
+  });
+  const reader = new HostTranscriptReader(createHostChatPort("mesh:peer/tab"));
+  reader.subscribe(() => {
+    if (reader.snapshot().phase === "attached" && reader.snapshot().epoch === "replacement") attached.resolve();
+  });
+  try {
+    await reader.attach();
+    await streams[streams.length - 1].receive("message", { event_type: "overflow", data: {} });
+    await captured.promise;
+    for (let turn = 0; turn < 3; turn++) {
+      await streams[streams.length - 1].receive("message", { event_type: "overflow", data: {} });
+      await Promise.resolve();
+      assert.equal(starts, 2);
+    }
+    replacement.resolve({ ...page, epoch: "replacement" });
+    await attached.promise;
+    assert.equal(starts, 2);
+    assert.equal(reader.snapshot().phase, "attached");
+  } finally { replacement.resolve(page); reader.close(); }
+});
+
 test("the real adapter subscribes before the cut and closing one reader leaves the other reader's lease and events intact", async () => {
   const handlers = new Set<(event: { payload: { tab_id: string; transcript_change?: HostTranscriptChange } }) => void>();
   __setListenForTest((async (event: string, handler: (event: { payload: { tab_id: string; transcript_change?: HostTranscriptChange } }) => void) => {
