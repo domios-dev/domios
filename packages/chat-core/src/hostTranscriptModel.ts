@@ -21,6 +21,7 @@ export interface HostListState {
   readonly beforeId: string | null;
   readonly afterId: string | null;
   readonly latestSeq: number | null;
+  readonly latestRevision: number;
   readonly removals: ReadonlyMap<string, number>;
   readonly buffered: readonly HostTranscriptChange[];
   readonly backfills: ReadonlyMap<number, HostBackfillToken>;
@@ -33,7 +34,7 @@ const rowValid = (row: HostTranscriptRow) => Boolean(row.id) && Number.isSafeInt
 
 export function createHostList(): HostListState {
   return { epoch: null, revision: 0, generation: 0, phase: "empty", rows: [], start: 0, end: 0, older: "complete",
-    versions: [], pageCuts: [], index: new Map(), focus: null, beforeId: null, afterId: null, latestSeq: null,
+    versions: [], pageCuts: [], index: new Map(), focus: null, beforeId: null, afterId: null, latestSeq: null, latestRevision: 0,
     removals: new Map(), buffered: [], backfills: new Map(), nextRequest: 0 };
 }
 
@@ -102,7 +103,7 @@ export function receiveHostPage(state: HostListState, generation: number, page: 
   let next: HostListState = { ...state, epoch: page.epoch, revision: page.revision, phase: "attached", rows,
     start: page.start, end: page.end, older: page.older, versions: rows.map(() => page.revision),
     index: new Map(rows.map((row, index) => [row.id, index])), beforeId: null, afterId: null,
-    latestSeq: rows[rows.length - 1]?.seq ?? null,
+    latestSeq: rows[rows.length - 1]?.seq ?? null, latestRevision: page.revision,
     focus: page.epoch === state.epoch ? state.focus : null,
     removals: new Map(), pageCuts: [], buffered: [], backfills: new Map() };
   for (const change of state.buffered) {
@@ -188,8 +189,10 @@ export function receiveHostTarget(state: HostListState, token: HostBackfillToken
   if (!token.targetId || !index.has(token.targetId)) return released;
   const latestSeq = Math.max(state.latestSeq ?? -Infinity, rows[rows.length - 1]?.seq ?? -Infinity);
   return retainHostList({ ...released, rows, versions: entries.map(value => value.version), index, start: page.start, end: page.end,
-    beforeId: null, older: page.older, latestSeq, pageCuts: rememberHostPageCut(state.pageCuts, cut, state.revision),
-    afterId: rows[rows.length - 1].seq < latestSeq ? rows[rows.length - 1].id : null,
+    beforeId: null, older: page.older, latestSeq,
+    latestRevision: rows[rows.length - 1].seq >= (state.latestSeq ?? -Infinity) ? Math.max(state.latestRevision, page.revision) : state.latestRevision,
+    pageCuts: rememberHostPageCut(state.pageCuts, cut, state.revision),
+    afterId: page.revision <= state.revision && rows[rows.length - 1].seq === state.latestSeq ? null : rows[rows.length - 1].id,
     focus: { first: token.targetId, last: token.targetId, following: false } });
 }
 
@@ -217,10 +220,15 @@ function receiveHistoryPage(state: HostListState, token: HostBackfillToken, page
   const entries = [...next.values()].sort((left, right) => left.row.seq - right.row.seq);
   const rows = entries.map(value => value.row);
   if (!coherentRows(rows)) return resync(state);
-  const atTail = page.rows.length === 0 || state.latestSeq == null || (rows[rows.length - 1]?.seq ?? -Infinity) >= state.latestSeq;
+  const incomingLatest = page.rows.reduce((latest, row) => Math.max(latest, row.seq), -Infinity);
+  const latestSeq = incomingLatest === -Infinity ? state.latestSeq : Math.max(state.latestSeq ?? -Infinity, incomingLatest);
+  const latestRevision = incomingLatest >= (state.latestSeq ?? -Infinity) && incomingLatest !== -Infinity
+    ? Math.max(state.latestRevision, page.revision) : state.latestRevision;
+  const atTail = page.rows.length === 0 ? page.revision >= Math.max(state.revision, state.latestRevision)
+    : page.revision <= state.revision && state.latestSeq != null && incomingLatest <= state.latestSeq && (rows[rows.length - 1]?.seq ?? -Infinity) >= state.latestSeq;
   const replacesLowerCursor = token.direction === "older" && state.beforeId != null;
   return retainHostList({ ...released, rows, versions: entries.map(value => value.version), index: new Map(rows.map((row, index) => [row.id, index])),
-    pageCuts: rememberHostPageCut(state.pageCuts, cut, state.revision),
+    pageCuts: rememberHostPageCut(state.pageCuts, cut, state.revision), latestSeq, latestRevision,
     beforeId: token.direction === "older" ? null : state.beforeId,
     afterId: token.direction === "newer" ? atTail ? null : rows[rows.length - 1]?.id ?? state.afterId : state.afterId,
     start: replacesLowerCursor ? page.start : Math.min(state.start, page.start), end: Math.max(state.end, page.end),

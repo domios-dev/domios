@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HostTranscriptChange, HostTranscriptPage, HostTranscriptRow } from "./hostTranscript";
-import { beginHostAttach, beginHostBackfill, closeHostList, createHostList, focusHostList, HOST_LOADED_ROW_LIMIT, receiveHostBackfill, receiveHostChange,
+import { beginHostAttach, beginHostBackfill, beginHostNewer, closeHostList, createHostList, focusHostList, HOST_LOADED_ROW_LIMIT, receiveHostBackfill, receiveHostNewer, receiveHostChange,
   receiveHostPage, receiveHostCatchup, resolveHostRowTarget } from "./hostTranscriptModel";
 import { HostTranscriptReader, type HostTranscriptPort } from "./hostTranscriptReader";
 import { liveRowHash, liveRowHashHex } from "./liveRowAppend";
@@ -402,6 +402,26 @@ test("an ahead older cut protects authoritative absence up to the exact adjacent
   const caughtUp = receiveHostChange(delayed, { ...change(13), removals: ["gone-before-cut"] });
   assert.equal(caughtUp.pageCuts.length, 0);
   assert.equal(caughtUp.index.has("gone-before-cut"), false);
+});
+
+test("an older empty forward answer cannot hide newer rows observed while that read was pending", () => {
+  const initial = focusHostList(attached([row("anchor", 100)]), "anchor", "anchor", false);
+  const firstTail = receiveHostChange(initial, change(2, [row("tail-200", 200)]));
+  const pending = beginHostNewer(firstTail);
+  assert.ok(pending.token);
+  const newer = receiveHostChange(pending.state, change(3, [row("tail-300", 300)]));
+  const staleEmpty = receiveHostNewer(newer, pending.token, page([], 2));
+  assert.equal(staleEmpty.afterId, "anchor");
+  const fresh = beginHostNewer(staleEmpty);
+  assert.ok(fresh.token);
+  const recovered = receiveHostNewer(fresh.state, fresh.token, page([row("tail-200", 200), row("tail-300", 300)], 3));
+  assert.equal(recovered.afterId, null);
+  assert.deepEqual(recovered.rows.map(row => row.id), ["anchor", "tail-200", "tail-300"]);
+  const bounded = beginHostNewer(firstTail);
+  assert.ok(bounded.token);
+  const ahead = receiveHostNewer(bounded.state, bounded.token, page([row("later", 400)], 4));
+  assert.equal(ahead.afterId, "later", "a bounded adjacent page with a newly known maximum does not prove it is the tail");
+  assert.equal(ahead.latestRevision, 4);
 });
 
 test("a delayed jump of a previous epoch never resolves to the same ID or sequence in the replacement visit", async () => {

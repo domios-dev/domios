@@ -11,6 +11,7 @@ import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "../../lib/terminalViewerEvent
 import { HostChatSessionReader } from "./useHostChatReader";
 import { clearHostChatPictures, hostChatScope, readHostChatPicture } from "./hostChatPictures";
 import { HostDeliveryProjection } from "./hostDeliveryRows";
+import { configureDaemonTransport } from "../../lib/daemonBootstrap";
 
 const page: HostTranscriptPage = { epoch: "source/visit", revision: 1, rows: [{ id: "row", seq: 1, type: "user", content: "opaque" }], start: 0, end: 2, older: "complete" };
 const change: HostTranscriptChange = { epoch: page.epoch, revision: 2, upserts: [{ id: "next", seq: 2, type: "assistant", content: "opaque" }], removals: [], appends: [] };
@@ -26,7 +27,8 @@ function callsWith(load: (command: string, args: Args) => unknown | Promise<unkn
 let previousWindow: PropertyDescriptor | undefined;
 beforeEach(() => {
   previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
-  Object.defineProperty(globalThis, "window", { configurable: true, value: new EventTarget() });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: Object.assign(new EventTarget(), { location: { origin: "http://fixture.invalid" } }) });
+  configureDaemonTransport({ origin: "http://fixture.invalid", token: "fixture" });
 });
 afterEach(() => {
   __setInvokeForTest(null); __setListenForTest(null);
