@@ -27,8 +27,8 @@ pub use plugin_view::{
 pub(crate) mod chat_interest;
 mod chat_raw;
 pub use chat_raw::{
-    chat_raw_backfill, chat_raw_resume, chat_raw_start, chat_raw_stop, ChatBackfillBody,
-    ChatResumeBody, ChatSubscriptionBody,
+    chat_raw_backfill, chat_raw_page, chat_raw_resume, chat_raw_start, chat_raw_stop,
+    ChatBackfillBody, ChatPageBody, ChatResumeBody, ChatSubscriptionBody,
 };
 mod session_transcript;
 pub use session_transcript::session_transcript;
