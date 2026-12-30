@@ -1,4 +1,5 @@
 import { remoteChatOpenFailure, remoteChatOpenNotice } from "./remoteChatOpenNotice";
+import { rememberCrashTab } from "../../lib/renderCrashJournal";
 import { createNoticePublisher } from "../../lib/notices";
 import { describeError } from "../../lib/describeError";
 import { agentTabSelection, recordProductEvent } from "../../lib/productAnalytics";
@@ -1180,6 +1181,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
     ],
   );
 
+  useEffect(() => rememberCrashTab(focused_tab_id), [focused_tab_id]);
   return (
     <MuxStateStoreContext.Provider value={muxStateStoreRef.current}>
       <MultiplexerActionsContext.Provider value={actions}>

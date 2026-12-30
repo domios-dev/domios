@@ -2,9 +2,18 @@ import { baseDaemonTransport } from "./daemonBootstrap";
 
 export type ChatViewportCause = "scroll" | "reveal" | "restore" | "hold" | "pin";
 
+export interface RenderCrash {
+  build: string;
+  scope: "chat" | "root";
+  tabIdentity: "owning" | "last-known" | "unknown";
+  code: string;
+  frames: { symbol: string; asset?: string; line?: number; column?: number }[];
+  truncated: boolean;
+}
+
 type ClientHealth = {
   event: "connection-lost" | "connection-restored" | "chat-connect-slow" | "preview-slow" | "preview-failed"
-    | "chat-viewport-detached" | "chat-newer-revealed";
+    | "chat-viewport-detached" | "chat-newer-revealed" | "render-crash";
   elapsedMs: number;
   cause?: ChatViewportCause;
   tabId?: string;
@@ -12,6 +21,7 @@ type ClientHealth = {
   responseMs?: number;
   adoptionMs?: number;
   paintMs?: number;
+  crash?: RenderCrash;
 };
 
 const pending: ClientHealth[] = [];
@@ -20,6 +30,12 @@ let windowStart = 0;
 let count = 0;
 
 export function recordClientHealth(event: ClientHealth): void {
+  if (event.event === "render-crash") {
+    try {
+      void baseDaemonTransport().localJson("POST", "/api/frontend/client-health", event, { timeoutMs: 5_000 }).catch(() => {});
+    } catch { /* A crashed view may have no transport yet. */ }
+    return;
+  }
   const now = Date.now();
   if (now - windowStart >= 60_000) { windowStart = now; count = 0; }
   if (++count > 30) {
