@@ -97,9 +97,11 @@ export class HostTranscriptReader {
     await this.startAttach(true);
   }
 
-  private async startAttach(full: boolean): Promise<void> {
+  private async startAttach(full: boolean, retainedCut?: { epoch: string; revision: number } | null): Promise<void> {
     if (this.closed) return;
-    const known = !full && this.current.afterId == null && this.current.phase === "attached" && this.current.epoch != null
+    const known = retainedCut !== undefined ? retainedCut : !full && this.current.epoch != null
+      && (this.current.phase === "attached" && this.current.afterId == null
+        || this.current.phase === "failed" && this.current.failure?.reason == null)
       ? { epoch: this.current.epoch, revision: this.current.revision } : null;
     this.controller?.abort();
     this.unsubscribe?.(); this.unsubscribe = null;
@@ -121,7 +123,7 @@ export class HostTranscriptReader {
     this.recovery = recover;
     try {
       const unsubscribe = await this.port.subscribe(change => {
-        if (controller.signal.aborted || this.closed) return;
+        if (controller.signal.aborted || this.closed || this.retiredEpochs.has(change.epoch)) return;
         const previous = this.current;
         if (previous.phase === "pending") {
           if (this.pendingCut?.epoch === change.epoch && change.revision <= this.pendingCut.revision) return;
@@ -158,7 +160,7 @@ export class HostTranscriptReader {
           : receiveHostCatchup(this.current, generation, read.epoch, read.revision, read.changes);
         const covered = read.kind === "page" && read.pending ? read.page : next;
         if ((next.phase === "attached" || next.phase === "pending") && (invalidated || unknownOverflow || [...unknownEpochs].some(([epoch, revision]) =>
-          epoch !== covered.epoch || revision > covered.revision))) { await this.replace(); return; }
+          epoch === covered.epoch ? revision > covered.revision : epoch !== this.ownerEpoch && !this.retiredEpochs.has(epoch)))) { await this.replace(); return; }
         if (next.phase === "attached") { this.replacements = 0; this.interruptedRetried = false; this.pendingCut = null; this.ownEpoch(next.epoch!); }
         if (next.phase === "pending" && read.kind === "page") { this.pendingCut = read.page; this.ownEpoch(read.page.epoch); }
         this.publish(next);
@@ -168,7 +170,7 @@ export class HostTranscriptReader {
     } catch (error) {
       if (!controller.signal.aborted && !this.closed) {
         if (!this.interruptedRetried && this.port.isInterruptedRead?.(error)) {
-          this.interruptedRetried = true; await this.startAttach(true); return;
+          this.interruptedRetried = true; await this.startAttach(false, known); return;
         }
         let detail = error instanceof Error ? error.message : typeof error === "string" ? error : "";
         if (!detail) { try { detail = JSON.stringify(error) ?? String(error); } catch { detail = String(error); } }
