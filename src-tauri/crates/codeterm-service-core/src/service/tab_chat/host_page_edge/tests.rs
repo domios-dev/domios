@@ -28,16 +28,20 @@ fn older_call_joins_only_the_exact_result_and_removes_its_served_identity() {
     let mut result = row("exact:result", "tool_result", Some("exact"));
     result.tool_result = Some("opaque result".into());
     result.tool_error = Some(false);
+    result.tool_completed_at_ms = Some(42);
     retained.retain(&[result], 4, 4096).unwrap();
     let mut calls = vec![
         row("other", "tool_call", Some("other")),
         row("call", "tool_call", Some("exact")),
     ];
     calls[1].seq = 17;
+    calls[1].tool_started_at_ms = Some(12);
     assert_eq!(retained.reconcile(&mut calls), vec!["exact:result"]);
     assert!(calls[0].tool_result.is_none());
     assert_eq!(calls[1].tool_result.as_deref(), Some("opaque result"));
     assert_eq!(calls[1].tool_status.as_deref(), Some("completed"));
+    assert_eq!(calls[1].tool_started_at_ms, Some(12));
+    assert_eq!(calls[1].tool_completed_at_ms, Some(42));
     assert_eq!((&calls[1].id, calls[1].seq), (&"call".to_owned(), 17));
     assert!(retained.reconcile(&mut calls).is_empty());
     assert!(ToolResults::default().reconcile(&mut calls).is_empty());

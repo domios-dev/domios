@@ -38,6 +38,8 @@ impl ToolResults {
             });
             row.tool_exit_code = result.tool_exit_code;
             row.tool_duration_ms = result.tool_duration_ms;
+            row.tool_started_at_ms = result.tool_started_at_ms.or(row.tool_started_at_ms);
+            row.tool_completed_at_ms = result.tool_completed_at_ms.or(row.tool_completed_at_ms);
             row.tool_interrupted = result.tool_interrupted;
             row.tool_background_task_id = result.tool_background_task_id;
             row.file_diffs = result.file_diffs;
