@@ -943,9 +943,10 @@ it("refreshes only its chat attachment while retaining draft, authority, transcr
       scroll.scrollTop = 200;
       scroll.dispatchEvent(new Event("scroll", { bubbles: true }));
     });
-    const scrollKey = `${tab.id}:refresh-session`;
+    const scope = hostChatScope(tab.id, "refresh-session", "refresh-binding");
+    const scrollKey = JSON.stringify([scope, "epoch:refresh-session:refresh-binding"]);
     expect(getPersistedChatScrollState(scrollKey)?.mode).toBe("detached");
-    const authority = readHostChatPicture(hostChatScope(tab.id, "refresh-session", "refresh-binding")).epoch;
+    const authority = readHostChatPicture(scope).epoch;
     expect(authority).toBe("epoch:refresh-session:refresh-binding");
     await act(async () => reconnectTabSession(tab.id));
     expect(completeRefresh).toBeDefined();

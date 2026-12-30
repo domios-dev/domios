@@ -11,6 +11,9 @@ import type { ExtendedState } from "../../store/multiplexer/tree";
 import { CHAT_TOOL_SHOW_DELAY_MS } from "./chatTranscriptActivity";
 import { withChatToolClock } from "./chatTranscriptActivity.testSupport";
 import { openMessageMenu, closeMessageMenu } from "../../../packages/chat-ui/src/messageMenu.testSupport";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { clearHostChatPictures } from "./hostChatPictures";
+import { hostChange, hostChatEvent, hostPage, hostStartPage } from "./hostTranscript.testSupport";
 
 type TestFn = () => void | Promise<void>;
 const tests: Array<[string, TestFn]> = [];
@@ -99,13 +102,13 @@ function originReport(id: string, shortId: string, seq: number) {
 
 async function main() {
   const testWindow = setupDom();
+  setEventStreamId("fixture-stream");
   const { __setInvokeForTest, __setListenForTest } = await import("../../lib/bridge");
   const { TabSessionChat } = await import("./TabSessionChat");
   const {
     addChatSend, ensureChatSendTabHydrated, forgetChatSendsInMemory, observeDeliveryStatus,
     __setChatSendRepositoryForTest,
   } = await import("./chatSendStore");
-  const { clearTranscriptWindows } = await import("./transcriptStore");
   const { MemoryChatSendRepository } = await import("./chatSendRepository.testSupport");
 
   const STABLE_COUNT = 6;
@@ -120,14 +123,14 @@ async function main() {
   }
   initial.push(assistant("tail", "streaming", STABLE_COUNT));
 
-  let chatStartOverride: (() => unknown) | null = null;
+  let chatStartOverride: ((args?: Record<string, unknown>) => unknown) | null = null;
   let chatSendStatusesOverride: unknown[] = [];
 
-  __setInvokeForTest((async (cmd: string) => {
+  __setInvokeForTest((async (cmd: string, args?: Record<string, unknown>) => {
     if (cmd === "chat_start") {
       return chatStartOverride
-        ? chatStartOverride()
-        : { text: "", offset: 0, messages: initial, pending: false, source_session_id: null, session_binding_nonce: null };
+        ? chatStartOverride(args)
+        : hostStartPage(args?.subscriptionId, hostPage(initial as never, { epoch: `epoch-${String(args?.tabId ?? "")}` }));
     }
     if (cmd === "chat_send_status") return chatSendStatusesOverride;
     if (cmd === "delayed_send_list") return [];
@@ -172,7 +175,10 @@ async function main() {
 
     for (let c = 0; c < CHUNKS; c++) {
       await act(async () => {
-        emit(`tab-chat-msg-${tabId}`, { tab_id: tabId, source_session_id: null, session_binding_nonce: null, messages: [assistant("tail", "streaming".padEnd(10 + c, "x"), STABLE_COUNT)] });
+        emit(`tab-chat-msg-${tabId}`, hostChatEvent(tabId, hostChange(c + 2, {
+          epoch: `epoch-${tabId}`,
+          upserts: [assistant("tail", "streaming".padEnd(10 + c, "x"), STABLE_COUNT) as never],
+        })));
         await Promise.resolve();
       });
     }
@@ -243,7 +249,10 @@ async function main() {
       await act(async () => {
         state = { ...state, tabStatuses: { [liveTabId]: "Working" }, tabs: { [liveTabId]: { ...state.tabs[liveTabId], agent_state: { state: "working" } } as Tab } };
         store.notify();
-        emit(`tab-chat-msg-${liveTabId}`, { tab_id: liveTabId, source_session_id: null, session_binding_nonce: null, messages: [{ ...operation, toolStatus: "completed", toolCompletedAtMs: Date.now() }] });
+        emit(`tab-chat-msg-${liveTabId}`, hostChatEvent(liveTabId, hostChange(2, {
+          epoch: `epoch-${liveTabId}`,
+          upserts: [{ ...operation, toolStatus: "completed", toolCompletedAtMs: Date.now() } as never],
+        })));
       });
       await act(async () => timers.runAll());
       assert(!log?.querySelector('[data-testid="chat-live-operation"]'), "completed operation clears its live marker");
@@ -270,7 +279,7 @@ async function main() {
     }];
     const startUser = { id: "start-user", type: "user", content: "initial task", timestamp: String(baseAt), seq: 0, provider: "test", sourceSessionId: sessionId };
     const earlyWork = { id: "early-work", type: "assistant", content: "investigating", timestamp: String(baseAt + 1000), seq: 1, provider: "test", sourceSessionId: sessionId };
-    const dumasEcho = { id: "provider-dumas", type: "user", content: dumasWire, correlationId: "dumas-token", timestamp: String(baseAt + 2000), seq: 2, provider: "test", sourceSessionId: sessionId };
+    const dumasRow = { id: "dumas-send", type: "user", content: dumasWire, segments: dumasSegments, correlationId: "dumas-token", timestamp: String(baseAt + 2000), seq: 2, provider: "test", sourceSessionId: sessionId };
     const laterAssistant = { id: "later-assistant", type: "assistant", content: "new progress", timestamp: String(baseAt + 3000), seq: 3, provider: "test", sourceSessionId: sessionId };
     const laterTool = {
       id: "later-tool", type: "tool_call", content: "", toolId: "later-tool", toolKind: "command",
@@ -329,13 +338,11 @@ async function main() {
       configurable: true,
       value: (id: number) => { cancelledRaf.add(id); },
     });
-    clearTranscriptWindows();
+    clearHostChatPictures();
 
     try {
-      chatStartOverride = () => ({
-        text: "", offset: 0, messages: [startUser, earlyWork],
-        pending: false, source_session_id: sessionId, session_binding_nonce: bindingNonce,
-      });
+      const ritchieEpoch = "epoch-ritchie";
+      chatStartOverride = (args) => hostStartPage(args?.subscriptionId, hostPage([startUser, earlyWork] as never, { epoch: ritchieEpoch, revision: 1 }));
       chatSendStatusesOverride = [];
       await act(async () => root.render(renderChat()));
       await act(async () => {
@@ -352,10 +359,10 @@ async function main() {
       });
 
       await act(async () => {
-        emit(`tab-chat-msg-${ritchieTabId}`, {
-          tab_id: ritchieTabId, source_session_id: sessionId, session_binding_nonce: bindingNonce,
-          messages: [laterAssistant, laterTool],
-        });
+        emit(`tab-chat-msg-${ritchieTabId}`, hostChatEvent(ritchieTabId, hostChange(2, {
+          epoch: ritchieEpoch,
+          upserts: [dumasRow, laterAssistant, laterTool] as never,
+        })));
         await Promise.resolve();
       });
 
@@ -375,20 +382,17 @@ async function main() {
       assert(laterToolEl && outboundEl && Boolean(laterToolEl.compareDocumentPosition(outboundEl) & Node.DOCUMENT_POSITION_FOLLOWING), "genuine outbound send stays held at tail");
 
       await act(async () => {
-        emit(`tab-chat-msg-${ritchieTabId}`, {
-          tab_id: ritchieTabId, source_session_id: sessionId, session_binding_nonce: bindingNonce,
-          messages: [patchedTool],
-        });
+        emit(`tab-chat-msg-${ritchieTabId}`, hostChatEvent(ritchieTabId, hostChange(3, {
+          epoch: ritchieEpoch,
+          upserts: [patchedTool] as never,
+        })));
         await Promise.resolve();
       });
       assert(log?.querySelector('[data-message-id="dumas-send"]') === dumasEl, "tool patch preserves the same Dumas DOM node");
       assert(log?.querySelectorAll('[data-message-id="dumas-send"]').length === 1, "no duplicate Dumas row after tool patch");
       assert(dumasEl && laterToolEl && Boolean(dumasEl.compareDocumentPosition(laterToolEl) & Node.DOCUMENT_POSITION_FOLLOWING), "Dumas stays above patched tool row");
 
-      chatStartOverride = () => ({
-        text: "", offset: 0, messages: [startUser, earlyWork, dumasEcho, laterAssistant, patchedTool],
-        pending: false, source_session_id: sessionId, session_binding_nonce: bindingNonce,
-      });
+      chatStartOverride = (args) => hostStartPage(args?.subscriptionId, hostPage([startUser, earlyWork, dumasRow, laterAssistant, patchedTool] as never, { epoch: ritchieEpoch, revision: 3 }));
       chatSendStatusesOverride = [dumasDeliveredStatus, outboundHeldStatus];
       await act(async () => root.unmount());
       root = createRoot(host);
@@ -419,7 +423,7 @@ async function main() {
       host.remove();
       __setChatSendRepositoryForTest(null);
       forgetChatSendsInMemory();
-      clearTranscriptWindows();
+      clearHostChatPictures();
       Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: originalRaf });
       Object.defineProperty(globalThis, "cancelAnimationFrame", { configurable: true, value: originalCancelRaf });
     }
@@ -497,14 +501,13 @@ async function main() {
       configurable: true,
       value: (id: number) => { cancelledRaf.add(id); },
     });
-    clearTranscriptWindows();
+    clearHostChatPictures();
 
     try {
-      // Part A: Partial tail window (start_offset=1461, offset=1481, offset_kind="items") — neither PHASE1 nor PHASE2 strands after C0450.
-      chatStartOverride = () => ({
-        text: "", offset_kind: "items", start_offset: 1461, offset: 1481,
-        messages: untimedTail, pending: false, source_session_id: sessionId, session_binding_nonce: bindingNonce,
-      });
+      // Part A: Partial tail window (start=1461, end=1481, older="available") — neither PHASE1 nor PHASE2 strands after C0450.
+      chatStartOverride = (args) => hostStartPage(args?.subscriptionId, hostPage(untimedTail as never, {
+        epoch: "epoch-heavy-tail", start: 1461, end: 1481, older: "available",
+      }));
       chatSendStatusesOverride = [phase1Status, phase2Status];
 
       await act(async () => root.render(renderChat()));
@@ -524,7 +527,7 @@ async function main() {
       // Cold reload (drop in-memory stores while keeping IndexedDB repository): tail order stays identical.
       await act(async () => root.unmount());
       forgetChatSendsInMemory();
-      clearTranscriptWindows();
+      clearHostChatPictures();
       root = createRoot(host);
       await act(async () => root.render(renderChat()));
       await act(async () => { await ensureChatSendTabHydrated(heavyTabId); await Promise.resolve(); await Promise.resolve(); });
@@ -542,13 +545,12 @@ async function main() {
           timestamp: "2026-11-21T14:45:57.864548800+00:00", seq: 126, provider: "acp", sourceSessionId: sessionId },
         { id: "acp-1480", type: "assistant", content: "SYNTH_A_PHASE2_GROWTH_A_C0450", seq: 1480, provider: "acp", sourceSessionId: sessionId },
       ];
-      chatStartOverride = () => ({
-        text: "", offset_kind: "items", start_offset: 0, offset: 4,
-        messages: fullRows, pending: false, source_session_id: sessionId, session_binding_nonce: bindingNonce,
-      });
+      chatStartOverride = (args) => hostStartPage(args?.subscriptionId, hostPage(fullRows as never, {
+        epoch: "epoch-heavy-full", start: 0, end: 4, older: "complete",
+      }));
 
       await act(async () => root.unmount());
-      clearTranscriptWindows();
+      clearHostChatPictures();
       root = createRoot(host);
       await act(async () => root.render(renderChat()));
       await act(async () => { await ensureChatSendTabHydrated(heavyTabId); await Promise.resolve(); await Promise.resolve(); });
@@ -557,7 +559,7 @@ async function main() {
       // Cold reload (also test pre-existing durable record without segments).
       await act(async () => root.unmount());
       forgetChatSendsInMemory();
-      clearTranscriptWindows();
+      clearHostChatPictures();
       chatSendStatusesOverride = [
         { ...phase1Status, system_send: { content: cliWire("PHASE1_SMALL_A"), sent_at_ms: phase1At } },
         { ...phase2Status, system_send: { content: cliWire("PHASE2_GROWTH_A"), sent_at_ms: phase2At } },
@@ -584,7 +586,7 @@ async function main() {
       host.remove();
       __setChatSendRepositoryForTest(null);
       forgetChatSendsInMemory();
-      clearTranscriptWindows();
+      clearHostChatPictures();
       Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: originalRaf });
       Object.defineProperty(globalThis, "cancelAnimationFrame", { configurable: true, value: originalCancelRaf });
     }
@@ -598,6 +600,8 @@ async function main() {
   if (failed > 0) throw new Error(`${failed} test(s) failed`);
   __setInvokeForTest(null);
   __setListenForTest(null);
+  clearHostChatPictures();
+  setEventStreamId(null);
   listeners.clear();
   await testWindow.happyDOM.abort();
   testWindow.close();

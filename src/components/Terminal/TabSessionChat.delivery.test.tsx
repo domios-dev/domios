@@ -594,7 +594,7 @@ test("three optimistic sends reconcile to ordered parts of one provider turn", a
   await act(async () => {
     dispatch(`tab-chat-msg-${tabId}`, hostChatEvent(tabId, hostChange(2, {
       epoch: `epoch-${tabId}`,
-      upserts: bodies.map((content, index) => ({ id: `send-${index}`, seq: index + 1, type: "user" as const, content, timestamp: String(sentAtMs + 100), correlationId: `send-${index}` })),
+      upserts: bodies.map((content, index) => ({ id: `send-${index}`, seq: index + 1, type: "user" as const, content, timestamp: String(sentAtMs + 100) })),
     })));
     await Promise.resolve();
     await Promise.resolve();
@@ -631,7 +631,7 @@ test("runtime early user row keeps two image chips through source echo", async (
       await act(async () => dispatch(`tab-chat-msg-${tabId}`, hostChatEvent(tabId, hostChange(++rev, {
         epoch: `epoch-${tabId}`,
         upserts: [{ id: "image-send", seq: 1, type: "user", content, attachments,
-          runtimeSourceItemId, correlationId: "image-send", timestamp: String(Date.now()) }],
+          runtimeSourceItemId, timestamp: String(Date.now()) }],
       }))));
       assertImages();
     }
@@ -707,8 +707,9 @@ for (const pty of [true, false]) {
       const bubble = host.querySelector('[data-message-id="turn-send"]');
       const toolRow = host.querySelector('[data-chat-window-row="turn-tool"]');
       assert(bubble && toolRow, "send and running tool render");
+      let expectedId = "turn-send";
       const stable = () => {
-        assert(host.querySelector('[data-message-id="turn-send"]') === bubble, "the bubble node never unmounts");
+        assert(host.querySelector(`[data-message-id="${expectedId}"]`) === bubble, "the bubble node never unmounts");
         assert(host.querySelector('[data-chat-window-row="turn-tool"]') === toolRow, "the tool keeps its source row");
         assert(toolRow.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING, "the running and finished tool stay before the send");
         const answer = host.querySelector('[data-message-id="turn-answer"]');
@@ -717,6 +718,7 @@ for (const pty of [true, false]) {
           "delivery receipts preserve placement until the source echo owns its transcript slot");
       };
       stable();
+      expectedId = "turn-tx";
       for (const [state, sequence] of [["written", 2], ["submit_unconfirmed", 3]] as const) {
         latest = status(state, sequence);
         await act(async () => dispatch("chat-send-status", latest));
@@ -740,12 +742,12 @@ for (const pty of [true, false]) {
       const position = () => [...host.querySelectorAll('[data-chat-window-row]')]
         .findIndex(row => row.contains(bubble));
       const handoffPositions = [position()];
-      const echo: HostTranscriptRow = { id: "turn-tx", seq: 4, type: "user", content: "opaque-send", sourceRecord: record(40), timestamp: String(at + 2000), correlationId: "turn-send",
-        segments: [{ type: "text", text: "opaque-send", correlationId: "turn-send" }] };
+      const echo: HostTranscriptRow = { id: "turn-tx", seq: 4, type: "user", content: "opaque-send", sourceRecord: record(40), timestamp: String(at + 2000),
+        segments: [{ type: "text", text: "opaque-send" }] };
       await act(async () => emit([echo]));
       handoffPositions.push(position());
-      assert(host.querySelector('[data-message-id="turn-send"]') === bubble, "a segmented source echo takes over the same bubble node");
-      assert(host.querySelectorAll('[data-message-id="turn-send"]').length === 1, "handoff renders exactly one bubble");
+      assert(host.querySelector('[data-message-id="turn-tx"]') === bubble, "a segmented source echo takes over the same bubble node");
+      assert(host.querySelectorAll('[data-message-id="turn-tx"]').length === 1, "handoff renders exactly one bubble");
       assert(host.querySelector('[data-chat-window-row="turn-tool"]') === toolRow, "source handoff keeps the finished tool row");
       const answer = host.querySelector('[data-message-id="turn-answer"]');
       assert(answer && answer.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -753,7 +755,7 @@ for (const pty of [true, false]) {
       await act(async () => dispatch("chat-send-status", latest));
       handoffPositions.push(position());
       assert(handoffPositions.every(index => index === handoffPositions[0]), "delivery and echo keep the same transcript slot without flicker");
-      assert(host.querySelector('[data-message-id="turn-send"]') === bubble, "settled delivery keeps the original DOM node");
+      assert(host.querySelector('[data-message-id="turn-tx"]') === bubble, "settled delivery keeps the original DOM node");
     } finally { await act(async () => root.unmount()); host.remove(); }
   }));
 }
@@ -761,7 +763,7 @@ for (const pty of [true, false]) {
 const degradedRuntime: AgentRuntimeState = { state: "degraded", epoch: 2, failureCode: "provider_refused",
   reason: "opaque deadline exceeded; runtime recovery required" };
 
-const heldBubble = (host: ParentNode) => host.querySelector('[data-testid="chat-message"][data-message-id="held-send"]');
+const heldBubble = (host: ParentNode) => host.querySelector('[data-testid="chat-message"][data-message-id="held-tx"]');
 
 test("a held send stays one Queued bubble across a degraded runtime and a reload", async () => {
   const tabId = "held-across-degrade";
@@ -781,7 +783,7 @@ test("a held send stays one Queued bubble across a degraded runtime and a reload
   const reloaded = await renderChat(tabId, degradedRuntime, undefined, undefined, { messages: [{ id: "row", type: "assistant", content: "opaque" }] });
   try {
     await act(async () => { await ensureChatSendTabHydrated(tabId); });
-    const bubbles = reloaded.host.querySelectorAll('[data-message-id="held-send"]');
+    const bubbles = reloaded.host.querySelectorAll('[data-message-id="held-tx"]');
     assert(bubbles.length === 1, "the reload restores one bubble");
     const queued = deliveryMarker(bubbles[0] ?? null);
     assert(queued, "the reloaded bubble still says Queued");
@@ -897,11 +899,12 @@ test("one bubble follows event state and Retry reuses it", async () => {
     await act(async () => addChatSend(tabId, { id: "bubble-one", correlationId: "bubble-one", content: "opaque-message", sentAtMs: Date.now() }));
     const bubble = () => host.querySelectorAll('[data-testid="chat-message"][data-message-role="user"]');
     assert(bubble().length === 1, "one optimistic row");
-    assert(bubble()[0]?.querySelector('[role="status"]')?.getAttribute("aria-live") === "polite", "subtle accessible status");
+    const initialBubble = bubble()[0];
+    assert(initialBubble?.querySelector('[role="status"]')?.getAttribute("aria-live") === "polite", "subtle accessible status");
     for (const [state, sequence] of [["held", 2], ["failed", 4]] as const) {
       latest = status(state, sequence);
       await act(async () => { dispatch("chat-send-status", latest); });
-      assert(bubble().length === 1, "state changes never add a row");
+      assert(bubble().length === 1 && bubble()[0] === initialBubble, "state changes never add or remount a row");
     }
     await openDeliveryActions(bubble()[0]);
     const retry = Array.from(document.querySelectorAll("button")).find((button) => button.textContent === "Retry");
@@ -909,13 +912,13 @@ test("one bubble follows event state and Retry reuses it", async () => {
     await act(async () => { retry.click(); retry.click(); });
     assert(requests === 1, "Retry admits once");
     assert(readChatSends(tabId).length === 1, "Retry keeps one send record");
-    assert(bubble()[0]?.getAttribute("data-message-id") === "bubble-one", "Retry retains bubble identity");
+    assert(bubble()[0] === initialBubble && bubble()[0]?.getAttribute("data-message-id") === "tx-two", "Retry retains the bubble DOM node under its canonical send id");
     latest = status("delivered", 6, "tx-two");
     await act(async () => { dispatch("chat-send-status", latest); });
     assert(!Array.from(document.querySelectorAll('[role="menu"][aria-label="Message actions"] button')).some((button) => button.textContent === "Retry"), "delivery removes Retry");
     await act(async () => dispatch(`tab-chat-msg-${tabId}`, hostChatEvent(tabId, hostChange(2, {
       epoch: `epoch-${tabId}`,
-      upserts: [{ id: "tx-two", seq: 1, type: "user", content: "opaque-message", timestamp: String(Date.now()), correlationId: latest.correlationId }],
+      upserts: [{ id: "tx-two", seq: 1, type: "user", content: "opaque-message", timestamp: String(Date.now()) }],
     }))));
     assert(bubble().length === 1, "provider echo reconciles to one row");
   } finally {
@@ -1032,7 +1035,7 @@ test("failed image send with an early runtime row renders one bubble with visibl
     await act(async () => addChatSend(tabId, { id: "image-send", correlationId: "image-send", content, sentAtMs: Date.now() }));
     await act(async () => dispatch(`tab-chat-msg-${tabId}`, hostChatEvent(tabId, hostChange(2, {
       epoch: `epoch-${tabId}`,
-      upserts: [{ id: "image-tx", seq: 1, type: "user", content, correlationId: "image-send", timestamp: String(Date.now()),
+      upserts: [{ id: "image-tx", seq: 1, type: "user", content, timestamp: String(Date.now()),
         attachments: ["first", "second"].map(name => ({ id: name, mimeType: "image/png", path: `/opaque/${name}.png`, data: "AQID" })) }],
     }))));
     await act(async () => dispatch("chat-send-status", { tab_id: tabId, send_id: "image-tx", correlationId: "image-send",
@@ -1070,7 +1073,7 @@ test("Edit and resend restores text and images without sending and submits a fre
       }
       return [] as T;
     });
-    await openDeliveryActions(host.querySelector('[data-message-id="original"]')!);
+    await openDeliveryActions(host.querySelector('[data-message-id="original-tx"]')!);
     const edit = [...document.querySelectorAll("button")].find(button => button.textContent === "Edit and resend");
     assert(edit, "uncertain bubble exposes edit");
     assert(![...host.querySelectorAll("button")].some(button => button.textContent === "Retry"), "no replay control");
