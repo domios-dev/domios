@@ -30,8 +30,9 @@ export class MountedLayoutChain {
     this.deferred = false;
   }
 
-  grow(next: MountedChatWindow, geometry: ChatRowGeometry): MountedChatWindow {
+  grow(next: MountedChatWindow, geometry: ChatRowGeometry, gestureOwned = false): MountedChatWindow {
     if (this.stopped && this.frozen) return this.frozen;
+    if (gestureOwned) return next;
     const start = Math.min(next.start, this.range?.start ?? next.start);
     const end = Math.min(geometry.count, Math.max(next.end, this.range?.end ?? next.end));
     if (start !== next.start || end !== next.end) this.deferred = true;
@@ -45,8 +46,9 @@ export class MountedLayoutChain {
     this.frozen = range;
   }
 
-  acceptHeight(id: string, height: number): boolean {
+  acceptHeight(id: string, height: number, gestureOwned = false): boolean {
     if (this.stopped || !Number.isFinite(height) || height < 0) return false;
+    if (gestureOwned) return true;
     const previous = this.measured.get(id);
     if (!previous) {
       this.measured.set(id, { height, corrected: false });

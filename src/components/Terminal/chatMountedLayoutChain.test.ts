@@ -41,4 +41,16 @@ describe("mounted layout termination", () => {
     chain.reset();
     expect(chain.publish()).toBe(true);
   });
+
+  it("leaves gesture ranges and measurements free while keeping the publication stop", () => {
+    const chain = new MountedLayoutChain();
+    chain.grow(range(3, 12), geometry());
+    expect(chain.grow(range(7, 10), geometry(), true)).toEqual(range(7, 10));
+    for (const height of [200, 100, 300, 100]) expect(chain.acceptHeight("opaque-row", height, true)).toBe(true);
+    for (let index = 0; index < 12; index++) expect(chain.publish()).toBe(true);
+    expect(chain.publish()).toBe(false);
+    chain.freeze(range(7, 10));
+    expect(chain.grow(range(0, 20), geometry(), true)).toEqual(range(7, 10));
+    expect(chain.acceptHeight("opaque-row", 400, true)).toBe(false);
+  });
 });

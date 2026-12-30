@@ -234,7 +234,7 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
     targetIndex: targetIndex >= 0 ? targetIndex
       : (viewport.current.height === 0 || !scrollRef.current || anchorFrameRef.current == null) && anchorIndex >= 0
         ? anchorIndex : undefined });
-  const range = layoutChain.current.grow(proposedRange, transcript.geometry);
+  const range = layoutChain.current.grow(proposedRange, transcript.geometry, scrollChain.current || userScrollingRef?.current);
   const writeMountedRangeKeys = useCallback((currentTranscript: ChatTranscriptIndex, currentRange: { start: number; end: number }) => {
     if (!mountedRangeKeysRef) return;
     const startMsg = currentTranscript.messages[currentRange.start];
@@ -496,7 +496,7 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
         targetIndex,
         velocity: 0,
       });
-      const next = layoutChain.current.grow(candidate, current.transcript.geometry);
+      const next = layoutChain.current.grow(candidate, current.transcript.geometry, scrollChain.current || userScrollingRef?.current);
       if (!sameMountedChatWindow(pendingRangeRef.current, next)) {
         pendingRangeRef.current = next;
         writeMountedRangeKeys(current.transcript, next);
@@ -542,7 +542,7 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
     }
     const candidate = mountedChatWindowFromGeometry({ geometry: current.transcript.geometry, scrollTop: anchoredTop,
       viewportHeight: clientHeight, active: current.active, pinned: captured.mode === "pinned", targetIndex, velocity });
-    const next = layoutChain.current.grow(candidate, current.transcript.geometry);
+    const next = layoutChain.current.grow(candidate, current.transcript.geometry, scrollChain.current || userScrollingRef?.current);
     if (!sameMountedChatWindow(pendingRangeRef.current, next)) {
       pendingRangeRef.current = next;
       writeMountedRangeKeys(current.transcript, next);
@@ -623,7 +623,7 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
     let changed = false;
     const deltas: number[] = [];
     for (const [id, height] of measured) {
-      if (!layoutChain.current.acceptHeight(id, height)) { scheduleSettlement(); continue; }
+      if (!layoutChain.current.acceptHeight(id, height, scrollChain.current || userScrollingRef?.current)) { scheduleSettlement(); continue; }
       // A mounted row outside the current transcript still records its height, so a retained stale height never
       // reads as an unreported resize and re-enters this repair.
       heights.current.set(id, height);
@@ -917,7 +917,7 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
     velocityRef.current = null;
     scrollChain.current = false;
     const deferred = layoutChain.current.deferred && !userScrollingRef?.current;
-    if (deferred) {
+    if (!userScrollingRef?.current) {
       if (settleFrame.current != null) window.cancelAnimationFrame(settleFrame.current);
       settleFrame.current = null;
       layoutChain.current.reset();
