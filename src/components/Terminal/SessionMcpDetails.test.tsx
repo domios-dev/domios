@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
+import { hostChange, hostRow } from "./hostTranscript.testSupport";
 import { SessionMcpDetails } from "./SessionMcpDetails";
 import { mcpSignInHost } from "./mcpModel";
 
@@ -66,7 +67,18 @@ it("signs in through the link dock, refreshes on return and reloads the settings
     expect(actions).toEqual(["status", "signIn", "status", "reload"]);
 
     signedIn = false;
-    await act(async () => { chat!({ payload: { messages: [{ id: "reply" }, { id: "mcp-sign-in:login" }] } }); });
+    await act(async () => {
+      chat!({ payload: { tab_id: "tab", transcript_change: hostChange(2, { upserts: [hostRow("reply", 1, "Other")] }) } });
+    });
+    expect(actions.length).toBe(4);
+    await act(async () => {
+      chat!({
+        payload: {
+          tab_id: "tab",
+          transcript_change: hostChange(3, { upserts: [hostRow("reply", 1, "Other"), hostRow("mcp-sign-in:login", 2, "Signed in")] }),
+        },
+      });
+    });
     expect([actions.length, status()]).toEqual([5, "Needs auth"]);
 
     refusal = "HTTP 409: MCP control timed out.";
