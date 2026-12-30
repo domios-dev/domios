@@ -205,8 +205,15 @@ export class HostTranscriptReader {
         const next = read.kind === "page" ? (read.pending ? receiveHostPending(this.current, generation, read.page) : receiveHostPage(this.current, generation, read.page))
           : receiveHostCatchup(this.current, generation, read.epoch, read.revision, read.changes);
         const covered = read.kind === "page" && read.pending ? read.page : next;
-        if ((next.phase === "attached" || next.phase === "pending") && (invalidated || unknownOverflow || [...unknownEpochs].some(([epoch, revision]) =>
-          epoch === covered.epoch ? revision > covered.revision : epoch !== this.ownerEpoch && !this.retiredEpochs.has(epoch)))) { await this.replace(); return; }
+        const uncoveredSignal = [...unknownEpochs].some(([epoch, revision]) => {
+          if (read.kind === "page" && read.pending) {
+            // A private pending cut cannot vouch for a newer signal of the retained owner.
+            return !(epoch === read.page.epoch && revision <= read.page.revision)
+              && !(known != null && epoch === known.epoch && revision <= known.revision);
+          }
+          return epoch === covered.epoch ? revision > covered.revision : epoch !== this.ownerEpoch && !this.retiredEpochs.has(epoch);
+        });
+        if ((next.phase === "attached" || next.phase === "pending") && (invalidated || unknownOverflow || uncoveredSignal)) { await this.replace(); return; }
         if (next.phase === "attached") {
           this.replacing = null;
           this.replacements = 0; this.interruptedRetried = false; this.liveRecoveryUsed = false;
