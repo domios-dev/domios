@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Check } from "lucide-react";
 import { AnchoredPopover } from "./AnchoredPopover";
 import { useChatBlockHost, type ChatCardMenuItem, type ChatCardMenuSpec } from "./blocks/ChatBlockHost";
@@ -93,9 +93,6 @@ export function ChatCardMenu({
   const inReader = Boolean(useFullscreenViewer());
   const row = useRowMenu(key, joinRow && !inReader);
   const combinedMarker = mergeMessageMarkers(row?.marker, marker);
-  const publishState = row?.onMarkerState;
-  useLayoutEffect(() => { publishState?.(marker?.state); }, [publishState, marker?.state]);
-  useLayoutEffect(() => () => publishState?.(undefined), [publishState]);
   if (items.length === 0 && !row && !combinedMarker) return null;
   if (!host.renderMenu) {
     return fallback || combinedMarker ? <FallbackCardMenu label={label} items={items} marker={combinedMarker} messageItems={row?.messageItems} /> : null;

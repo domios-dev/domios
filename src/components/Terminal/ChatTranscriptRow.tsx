@@ -1,6 +1,6 @@
-import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useMemo, type ReactNode } from "react";
 import { guideQuestionLabel, t } from "@codeterm/chat-core";
-import type { InteractiveAnswerHandler, MessageMarkerState, OutboundReportDescriptor } from "@codeterm/chat-ui";
+import type { InteractiveAnswerHandler, OutboundReportDescriptor } from "@codeterm/chat-ui";
 import { ChatDaySeparator, ChatHighlightRow, MessageBubble, MessageTimeFrame, OutboundReportCard, messageRowTime, mergeMessageMarkers } from "@codeterm/chat-ui";
 import type { Notification } from "../../lib/types";
 import type { ChatOrigin } from "../../lib/chatPrefixes";
@@ -161,7 +161,6 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   deliverySend, deliveryView, deliveryBehindTurn, waitsForLargeChat, waitsForStoppedAgent, queueHead, queueTray, queueFolded, queueFresh, queuePending, sourceOrdinal, selected, joinNext, selecting, cursor, streaming, latestFailedToolCall,
   canContinueTurn, forkable, revertible, ariaLabel, context }: ChatTranscriptRowProps) {
   const { msg, item, origin } = entry;
-  const [renderedMarkerState, setRenderedMarkerState] = useState<MessageMarkerState["state"]>();
   const guideQuestion = msg.type === "user" && !origin && !originProps?.origin && !msg.inboundKind && !msg.attachments?.length
     ? guideQuestionLabel(msg.content) : null;
   const pendingDelivery = deliverySend && deliveryView && deliveryView !== "delivered";
@@ -218,7 +217,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   const markerActions = [...(deliveryPresentation?.actions ?? []), ...(uploadAction ? [uploadAction] : []), ...(transcriber.action ? [transcriber.action] : [])];
   return (
     <ChatWindowRow message={msg} liveActivityLabel={liveActivityLabel}
-      waitingRow={renderedMarkerState === "waiting" && item.kind !== "tool"}
+      waitingRow={marker?.state === "waiting" && item.kind !== "tool"}
       waitingRunStart={Boolean(daySeparator || queueHead)} waitingRunEnd={Boolean(reports.length || asks.length)}>
       <ChatDaySeparator label={daySeparator} />
       {queueHead && <ChatQueueDivider {...queueHead} tray={queueTray} />}
@@ -229,7 +228,6 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
           timestamp={messageRowTime(msg, item, origin)?.timestamp}
           deliveryState={deliveryView}
           marker={marker}
-          onMarkerStateChange={setRenderedMarkerState}
           markerActions={markerActions}
           sourceOrdinal={sourceOrdinal}
           ariaLabel={guideQuestion ? t("Question from the Guide. {guideQuestion}", { guideQuestion }) : ariaLabel}
