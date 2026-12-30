@@ -52,7 +52,7 @@ test("the snapshot counts held sends this window has no record of, once its ledg
 
 test("cold hydration is explicitly pending while local sends remain synchronous", async () => {
   const tabId = "cold-hydration";
-  const persisted = encodeChatSend(tabId, { id: "restored", content: "stored", sentAtMs: 1 });
+  const persisted = encodeChatSend(tabId, { id: "restored", content: "stored", sentAtMs: Date.now() });
   let completeHydration!: (result: Awaited<ReturnType<ChatSendRepositoryPort["hydrateTab"]>>) => void;
   const repository: ChatSendRepositoryPort = {
     hydrateTab: () => new Promise((resolve) => { completeHydration = resolve; }),
@@ -648,7 +648,7 @@ test("restoring a system_send publishes atomically with status and accepts same-
   }
 });
 
-test("settled local sends are pruned by age across reconnect and reload while unresolved sends survive", async () => {
+test("settled and uncertain sends expire after seven days while waiting sends survive reconnect and reload", async () => {
   const tabId = "age-prune-store";
   let clock = 1_800_000_000_000;
   const repository = new MemoryChatSendRepository(() => clock);
@@ -667,18 +667,21 @@ test("settled local sends are pruned by age across reconnect and reload while un
       sequence: 2, ledger_id: "ledger", retained_from: 1, error: null,
     });
     assert.deepEqual(readChatSends(tabId).map((send) => send.id), ["done-send", "uncertain-send"]);
+    addChatSend(tabId, { id: "waiting-send", correlationId: "tok-held", content: "waiting text", sentAtMs: 1 });
+    observeDeliveryStatus({ tab_id: tabId, send_id: "tx-held", correlationId: "tok-held", state: "held",
+      sequence: 3, ledger_id: "ledger", retained_from: 1, error: null });
 
     clock += SETTLED_SEND_MAX_AGE_MS - 1;
     reconcileDeliveryStatuses(tabId, []);
-    assert.deepEqual(readChatSends(tabId).map((send) => send.id), ["done-send", "uncertain-send"]);
+    assert.deepEqual(readChatSends(tabId).map((send) => send.id), ["done-send", "uncertain-send", "waiting-send"]);
 
     clock += 1;
     reconcileDeliveryStatuses(tabId, []);
-    assert.deepEqual(readChatSends(tabId).map((send) => send.id), ["uncertain-send"]);
+    assert.deepEqual(readChatSends(tabId).map((send) => send.id), ["waiting-send"]);
 
     forgetChatSendsInMemory();
     await ensureChatSendTabHydrated(tabId);
-    assert.deepEqual(readChatSends(tabId).map((send) => send.id), ["uncertain-send"]);
+    assert.deepEqual(readChatSends(tabId).map((send) => send.id), ["waiting-send"]);
     assert.equal(repository.records.get(JSON.stringify([tabId, "done-send"]))?.deleted, true);
   } finally {
     __setChatSendClockForTest(null);

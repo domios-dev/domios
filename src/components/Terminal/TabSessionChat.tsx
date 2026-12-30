@@ -1,7 +1,7 @@
 import { ReportPresentationScope } from "@codeterm/chat-ui";
 import { useTranscriptBlockHost } from "./useTranscriptBlockHost";
 import { switchHandoffForTab } from "./useProviderSwitchHold";
-import { UndeliveredHistory } from "./UndeliveredHistory";
+import { UndeliveredHistory, useUndeliveredHistory } from "./UndeliveredHistory";
 import { tabProviderPlainName } from "../../lib/tabProvider";
 import { getLocale, t } from "../../i18n";
 import { createChatErrorNotice, type ChatErrorIssue } from "./chatErrorNotice";
@@ -122,7 +122,7 @@ import { useOutboundReportRows, useOutboundReportOwnership } from "./useOutbound
 import { anchorUnplacedReportRows } from "./outboundReportRows";
 import { AccountContinuationNoticeCard } from "./AccountContinuationNoticeCard";
 import { CHAT_BODY_NONE, chatBodyView, chatChannelLoadingRow, chatRailsVisible, chatRowsPartial, chatRowVisible, placeChatRails, preSnapshotDeliverySends, setupFlowsInLog } from "./chatBodyVisibility";
-import { chatSessionId, lazyFirstTurnComposerIsLive } from "../../lib/tabActivity";
+import { chatSessionId, hasExitedChatRecipient, lazyFirstTurnComposerIsLive } from "../../lib/tabActivity";
 import { firstTurnLocalSends, sendsOfCurrentAttempt } from "./firstTurnLocalRows";
 import { dockedTabFailure, type RestoreStageView } from "../../lib/restoreStageView";
 import { chatEntryTimeMs, normalizeEpochMs } from "./outboundReportPlacement";
@@ -309,6 +309,7 @@ function TabSessionChatBody({
     observeChatSendStatus,
   } = useChatSession({
     tabId, cwd, agentSessionId, sessionBindingNonce: tab?.session_binding_nonce,
+    receiptBindingNonce: hasExitedChatRecipient(tab) && !tab?.agent_booting ? tab?.exited_chat_recipient?.nonce : undefined,
     switchHandoff: !remoteChat.peerId ? switchHandoffForTab(tab) : undefined,
     visible: isActive,
     onError,
@@ -659,7 +660,8 @@ function TabSessionChatBody({
     mode: usesAssistantCursorFork ? "assistant-cursor" : "turn", expectedSessionId: agentSessionId, streamingId, turnActive: turnInProgress,
     readOnly: readOnly || Boolean(remoteChat.peerId) || runtimeUnavailable || runtimeFailed,
   }), [allMessages, supportsMessageFork, hasNewerMessages, usesAssistantCursorFork, agentSessionId, streamingId, turnInProgress, readOnly, remoteChat.peerId, runtimeUnavailable, runtimeFailed]));
-  const messageSelection = useChatMessageSelection({ tabId, rows: renderedEnrichedMessages, agent: tab?.title || provider?.displayName || "Agent", surfaceRef: scrollRef, streamingMessageId: streamingId, prepareMessage: mountedWindow.prepareMessage, revealElement, contentVersion: mountedContentVersion, visible: isActive, onCopyError: showComposerError });
+  const historyDisclosure = useUndeliveredHistory(displaySessionKey, unresolvedHistory, renderedEnrichedMessages);
+  const messageSelection = useChatMessageSelection({ tabId, rows: historyDisclosure.selectionRows, agent: tab?.title || provider?.displayName || "Agent", surfaceRef: scrollRef, streamingMessageId: streamingId, prepareMessage: mountedWindow.prepareMessage, revealElement, contentVersion: mountedContentVersion, visible: isActive, onCopyError: showComposerError });
   const chatBlockHost = useTranscriptBlockHost(tabBlockHost, choiceHost, appEmbedHost, closedChatReadOnly, messageSelection.previewClipFor, runtime.questions);
   const jumpToQuoted = useLatestCallback((messageId: string) => { requestChatMessageReveal(tabId, messageId); }, [tabId]);
   // The rails are content, so they answer to the same authority the setup view
@@ -1126,7 +1128,9 @@ function TabSessionChatBody({
         </ReportPresentationScope>
         </div>
         <div ref={mountedWindow.bottomSpacerRef} aria-hidden="true" />
-        {Boolean(unresolvedHistory?.length) && <UndeliveredHistory key={displaySessionKey} sends={unresolvedHistory!} context={rowContext} />}
+        {Boolean(unresolvedHistory?.length) && <UndeliveredHistory key={displaySessionKey} sends={unresolvedHistory!} context={rowContext}
+          expanded={historyDisclosure.expanded} entries={historyDisclosure.entries} selecting={messageSelection.active}
+          onToggle={historyDisclosure.toggle} />}
         {hostAccountRows.map(message => <AccountContinuationNoticeCard key={message.id} message={message} />)}
         {!closedChatReadOnly && runtime.questions.map((item) => <RuntimeQuestionCard key={JSON.stringify([tab?.session_binding_nonce, item.threadId, item.itemId])} tabId={tabId} item={item} onReceipt={observeChatSendStatus} />)}
         {!closedChatReadOnly && promptPart && <ChatMessageRow

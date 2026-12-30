@@ -44,17 +44,16 @@ export function changeHostRows(state: HostListState, change: HostTranscriptChang
     || change.upserts.some(row => !state.index.has(row.id) && version(state, row.id, row.seq) < change.revision && !outside(state, row.seq));
   let removals = state.removals;
   let skippedChanges = state.skippedChanges, skippedOverflow = state.skippedOverflow;
-  const rememberSkipped = (id: string, seq: number) => {
+  const rememberMutation = (id: string, seq: number) => {
     if (!state.backfills.size) return;
     if (skippedChanges === state.skippedChanges) skippedChanges = new Map(skippedChanges);
     if (skippedChanges.has(id) || skippedChanges.size < 1024) {
       (skippedChanges as Map<string, { seq: number; revision: number }>).set(id, { seq, revision: change.revision });
     } else skippedOverflow = Math.max(skippedOverflow, change.revision);
   };
-  for (const row of change.upserts) if (!state.index.has(row.id) && outside(state, row.seq)
-    && version(state, row.id, row.seq) < change.revision) rememberSkipped(row.id, row.seq);
-  for (const append of change.appends) if (!state.index.has(append.id) && outside(state, append.seq)
-    && version(state, append.id, append.seq) < change.revision) rememberSkipped(append.id, append.seq);
+  // Loaded rows can be evicted before an outstanding page returns, so retain their mutation cut too.
+  for (const row of change.upserts) if (version(state, row.id, row.seq) < change.revision) rememberMutation(row.id, row.seq);
+  for (const append of change.appends) if (version(state, append.id, append.seq) < change.revision) rememberMutation(append.id, append.seq);
   const rememberRemoval = (id: string) => {
     if (!state.backfills.size) return;
     if (removals === state.removals) removals = new Map(removals);

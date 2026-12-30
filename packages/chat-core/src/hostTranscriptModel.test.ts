@@ -595,8 +595,9 @@ test("an explicitly trusted resume advertises its retained authoritative cut", a
   } finally { reader.close(); }
 });
 
-for (const direction of ["older", "newer", "around"] as const) for (const mutation of ["upsert", "append"] as const) {
-  test(`${direction} page rereads once when an off-window ${mutation} overtakes its cut`, async () => {
+for (const direction of ["older", "newer", "around"] as const) for (const mutation of ["upsert", "append"] as const)
+for (const empty of direction === "newer" && mutation === "append" ? [false, true] : [false]) {
+  test(`${direction} ${empty ? "empty " : ""}page rereads once when an off-window ${mutation} overtakes its cut`, async () => {
     const first = deferred<HostTranscriptPage>(), requested = deferred<void>();
     let changed!: (change: HostTranscriptChange) => void, reads = 0, starts = 0;
     const seq = direction === "newer" ? 20 : 0;
@@ -624,7 +625,7 @@ for (const direction of ["older", "newer", "around"] as const) for (const mutati
     await requested.promise;
     changed(mutation === "upsert" ? change(12, [fresh]) : { ...change(12), appends: [{ id: old.id, seq,
       field: "content", base_len: old.content!.length, base_hash: liveRowHashHex(liveRowHash(old.content!)), append: " done" }] });
-    first.resolve(page([old], 11, "epoch-A", 0, 1));
+    first.resolve(page(empty ? [] : [old], 11, "epoch-A", 0, 1));
     await reading;
     assert.equal(reads, 2, "only the same page is read again once");
     assert.equal(starts, 1, "page recovery must not replace the transcript");
@@ -671,5 +672,68 @@ test("a page still behind after its single reread leaves the current picture and
   assert.equal(reader.snapshot().phase, "attached");
   assert.equal(reader.snapshot().backfills.size, 0);
   assert.equal(reader.snapshot().older, "available");
+  reader.close();
+});
+
+test("an Around read cannot restore a live completion evicted during its flight", async () => {
+  const all = Array.from({ length: 900 }, (_, index) => ({ ...row(`row-${index}`, index * 10), type: "tool", toolResult: "running" }));
+  const first = deferred<HostTranscriptPage>(), requested = deferred<void>();
+  let changed!: (change: HostTranscriptChange) => void, reads = 0, starts = 0;
+  const finished = { ...all[700], toolResult: "finished" };
+  const port: HostTranscriptPort = {
+    async subscribe(next) { changed = next; return () => {}; },
+    async page() { starts++; return { kind: "page", page: page(all.slice(0, 780), 10, "epoch-A", 0, 780) }; },
+    async backfill() { return page([]); }, async newer() { return page([]); },
+    async around() {
+      reads++;
+      if (reads === 1) { requested.resolve(); return { kind: "page", page: await first.promise }; }
+      return { kind: "page", page: page(all.slice(700).map(value => value.id === finished.id ? finished : value), 12, "epoch-A", 700, 900) };
+    },
+  };
+  const reader = new HostTranscriptReader(port), stale: boolean[] = [];
+  await reader.attach(); await reader.focus("row-100", "row-100", false);
+  const locating = reader.locate({ epoch: "epoch-A", id: "row-850" });
+  await requested.promise;
+  changed(change(11, [finished]));
+  changed(change(12, [row("interior", 3505)]));
+  assert.equal(reader.snapshot().index.has(finished.id), false, "retention evicts the previously loaded completed row");
+  reader.subscribe(() => stale.push(reader.snapshot().rows.some(value => value.id === finished.id && value.toolResult === "running")));
+  first.resolve(page(all.slice(700), 10, "epoch-A", 700, 900));
+  assert.equal(await locating, "found");
+  assert.equal(reads, 2); assert.equal(starts, 1);
+  assert.equal(reader.snapshot().rows.find(value => value.id === finished.id)?.toolResult, "finished");
+  assert.equal(stale.some(Boolean), false);
+  reader.close();
+});
+
+for (const beforeResponse of [false, true]) test(`an unbound pending cut cannot lose the kept authority signalled ${beforeResponse ? "before" : "after"} its response`, async () => {
+  const kept = attached([row("kept", 1)], 10);
+  const restored = deferred<void>(), requested = deferred<void>(), pending = deferred<HostTranscriptPage>();
+  let changed!: (change: HostTranscriptChange) => void, starts = 0;
+  const port: HostTranscriptPort = {
+    async subscribe(next) { changed = next; return () => {}; },
+    async page() {
+      starts++;
+      if (starts === 1) { requested.resolve(); return { kind: "page", pending: true, page: await pending.promise }; }
+      return { kind: "page", page: page([row("restored", 1)], 11) };
+    },
+    async backfill() { return page([]); }, async newer() { return page([]); }, around: unavailableTarget,
+  };
+  const reader = new HostTranscriptReader(port, kept, { trustedResume: true });
+  reader.subscribe(() => { if (reader.snapshot().phase === "attached") restored.resolve(); });
+  const attaching = reader.attach();
+  await requested.promise;
+  assert.equal(reader.snapshot().rows, kept.rows, "waiting for binding retains the reading picture");
+  if (beforeResponse) changed(change(11));
+  pending.resolve({ ...page([], 0, "private-unbound", 0, 0), older: "complete" });
+  await attaching;
+  if (!beforeResponse) {
+    assert.equal(reader.snapshot().phase, "pending");
+    assert.equal(reader.snapshot().rows, kept.rows);
+    changed(change(11));
+  }
+  await restored.promise;
+  assert.equal(starts, 2, "the restored binding requests one authoritative page without another wake");
+  assert.deepEqual(reader.snapshot().rows.map(value => value.id), ["restored"]);
   reader.close();
 });

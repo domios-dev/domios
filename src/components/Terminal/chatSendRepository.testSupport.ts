@@ -10,7 +10,7 @@ import {
   decodeChatSend,
   durableRecordByteLength,
   encodeChatSendDismissalMarker,
-  encodeChatSend,
+  encodeChatSendForStorage,
   encodeChatSendTombstone,
   isSettledRecordExpired,
   MAX_SETTLED_SENDS_PER_TAB,
@@ -160,9 +160,7 @@ export class MemoryChatSendDatabase implements ChatSendRecordDatabase {
       this.dismissalWrites.push({ tabId, sendId: send.id });
     }
     if (prior?.deleted) return markerChanged;
-    const durable = chatSendRetention(merged) === "active"
-      ? encodeChatSend(tabId, merged, (prior?.revision ?? -1) + 1, order)
-      : encodeChatSendTombstone(tabId, send.id, (prior?.revision ?? -1) + 1, order);
+    const durable = encodeChatSendForStorage(tabId, merged, (prior?.revision ?? -1) + 1, order);
     const recordChanged = !prior || !sameDurableRecord(prior, durable);
     if (recordChanged) {
       this.records.set(identity, durable);
@@ -210,9 +208,7 @@ export class MemoryChatSendDatabase implements ChatSendRecordDatabase {
         this.dismissalWrites.push({ tabId, sendId: next.id });
       }
     }
-    const durable = merged.dismissed && chatSendRetention(merged) === "settled"
-      ? encodeChatSendTombstone(tabId, next.id, revision, order)
-      : encodeChatSend(tabId, merged, revision, order);
+    const durable = encodeChatSendForStorage(tabId, merged, revision, order);
     if (prior && sameDurableRecord(prior, durable) && !markerChanged) return { record: prior, changed: false };
     if (!prior || !sameDurableRecord(prior, durable)) {
       this.records.set(identity, durable);
@@ -362,9 +358,7 @@ export class MemoryChatSendRepository implements ChatSendRepositoryPort {
         this.dismissalWrites.push({ tabId, sendId: next.id });
       }
     }
-    const record = merged.dismissed && chatSendRetention(merged) === "settled"
-      ? encodeChatSendTombstone(tabId, next.id, revision, order)
-      : encodeChatSend(tabId, merged, revision, order);
+    const record = encodeChatSendForStorage(tabId, merged, revision, order);
     const recordChanged = !prior || !sameDurableRecord(prior, record);
     if (recordChanged) {
       this.records.set(identity, record);
@@ -432,9 +426,7 @@ export class MemoryChatSendRepository implements ChatSendRepositoryPort {
       this.dismissalWrites.push({ tabId, sendId: send.id });
     }
     if (prior?.deleted) return markerChanged;
-    const durable = chatSendRetention(merged) === "active"
-      ? encodeChatSend(tabId, merged, revision, order)
-      : encodeChatSendTombstone(tabId, send.id, revision, order);
+    const durable = encodeChatSendForStorage(tabId, merged, revision, order);
     const recordChanged = !prior || !sameDurableRecord(prior, durable);
     if (recordChanged) {
       this.records.set(identity, durable);

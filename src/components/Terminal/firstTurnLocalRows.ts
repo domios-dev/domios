@@ -14,6 +14,8 @@ export function sendsOfCurrentAttempt(sends: readonly DeliverySend[], ptyId: str
 
 /** The row is exactly one of these sends' own local bubbles, not a transcript row with similar content. */
 export function isLocalSendRow(row: NormalizedChatMessage, sends: readonly DeliverySend[]): boolean {
-  return row.type === "user" && row.sourceSessionId == null && sends.some(send => row.id === send.id
-    && row.correlationId === send.correlationId && row.content === send.content);
+  return row.type === "user" && sends.some(send => {
+    const id = send.status?.send_id ?? send.id;
+    return row.id === id || row.sourceMessageId === id;
+  });
 }

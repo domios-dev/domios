@@ -1,4 +1,4 @@
-import type { HostTranscriptChange, HostTranscriptPage, HostTranscriptRead, HostTranscriptPageResult } from "./hostTranscript";
+import type { HostTranscriptChange, HostTranscriptPage, HostTranscriptRead, HostTranscriptPageResult, HostTranscriptRow } from "./hostTranscript";
 import { isHostSourceUnavailable } from "./hostTranscript";
 import { beginHostAttach, beginHostBackfill, beginHostNewer, beginHostTarget, cancelHostBackfill, closeHostList, createHostList, failHostList, focusHostList,
   receiveHostBackfill, receiveHostNewer, receiveHostTarget, receiveHostCatchup, receiveHostChange, receiveHostPage, receiveHostPending,
@@ -6,6 +6,49 @@ import { beginHostAttach, beginHostBackfill, beginHostNewer, beginHostTarget, ca
 
 /** Pending is explicit command metadata carried beside its mandatory transcript envelope. */
 export type HostTranscriptReadOutcome = HostTranscriptRead & { pending?: boolean };
+
+/** Optional frame-level notification coalescer supplied by the host UI; chat-core stays DOM-free. */
+export interface HostTranscriptNotifier {
+  enqueue(deliver: () => void): void;
+  immediate(deliver: () => void): void;
+  flush(): void;
+  dispose(): void;
+}
+
+/** Only pure assistant/thinking prose deltas may be paced; user/own-send rows, tools, choices,
+ *  errors, structured segments, attachments, markers, and removals flush immediately. */
+function isPaceableStreamRow(row: HostTranscriptRow): boolean {
+  if (row.type !== "assistant" && row.type !== "thinking") return false;
+  if (
+    row.interactive?.length
+    || row.segments?.length
+    || row.attachments?.length
+    || row.imageData
+    || row.toolId
+    || row.toolName
+    || row.toolError
+    || row.toolStatus
+    || row.timelineMarker
+    || row.sessionIntent
+    || row.systemSubtype
+    || row.inboundKind
+    || row.tagName
+    || row.content.includes("<ds-choice")
+  ) return false;
+  const extra = row as Record<string, unknown>;
+  return !extra.contextCompaction && extra.level !== "error" && !extra.isCompactSummary;
+}
+
+function isPaceableChange(change: HostTranscriptChange, next: HostListState): boolean {
+  if (change.removals.length > 0) return false;
+  if (change.upserts.length === 0 && change.appends.length === 0) return false;
+  for (const row of change.upserts) if (!isPaceableStreamRow(row)) return false;
+  for (const append of change.appends) {
+    const index = next.index.get(append.id);
+    if (index == null || !isPaceableStreamRow(next.rows[index])) return false;
+  }
+  return true;
+}
 
 export interface HostTranscriptPort {
   subscribe(changed: (change: HostTranscriptChange) => void, signal: AbortSignal, recover: (loss?: boolean, carrier?: string) => void): Promise<() => void>;
@@ -46,9 +89,17 @@ export class HostTranscriptReader {
   private retiredEpochs = new Set<string>();
   private unavailableNewer: { epoch: string; id: string } | null = null;
   private readonly trustedResume: boolean;
+  private readonly notifier: HostTranscriptNotifier | undefined;
+  private readonly onUpdate: ((state: HostListState) => void) | undefined;
 
-  constructor(private readonly port: HostTranscriptPort, picture?: HostListState, options?: { trustedResume?: boolean }) {
+  constructor(
+    private readonly port: HostTranscriptPort,
+    picture?: HostListState,
+    options?: { trustedResume?: boolean; notifier?: HostTranscriptNotifier; onUpdate?: (state: HostListState) => void },
+  ) {
     this.trustedResume = options?.trustedResume === true;
+    this.notifier = options?.notifier;
+    this.onUpdate = options?.onUpdate;
     if (picture?.epoch != null && picture.phase !== "closed") {
       this.current = { ...picture, generation: 0, phase: "empty", failure: null, focus: null,
         buffered: [], backfills: new Map(), removals: new Map(), skippedChanges: new Map(), skippedOverflow: -1, nextRequest: 0 };
@@ -58,20 +109,39 @@ export class HostTranscriptReader {
   }
 
   snapshot = (): HostListState => this.painted;
+  latest = (): HostListState => this.current;
   subscribe = (changed: () => void): (() => void) => {
     this.listeners.add(changed);
     return () => { this.listeners.delete(changed); };
   };
+  flush = (): void => {
+    if (this.closed) return;
+    if (this.notifier) this.notifier.flush();
+    else this.deliver();
+  };
 
-  private publish(next: HostListState): void {
-    if (next === this.current) return;
-    this.current = next;
-    if (next.rows === this.painted.rows && next.phase === this.painted.phase && next.epoch === this.painted.epoch
+  private samePainted(next: HostListState): boolean {
+    return next.rows === this.painted.rows && next.phase === this.painted.phase && next.epoch === this.painted.epoch
       && next.start === this.painted.start && next.end === this.painted.end && next.older === this.painted.older
       && next.afterId === this.painted.afterId && next.failure === this.painted.failure
-      && Boolean(next.backfills.size) === Boolean(this.painted.backfills.size)) return;
+      && Boolean(next.backfills.size) === Boolean(this.painted.backfills.size);
+  }
+
+  private deliver = (): void => {
+    const next = this.current;
+    if (this.samePainted(next)) return;
     this.painted = next;
     for (const listener of this.listeners) listener();
+  };
+
+  private publish(next: HostListState, coalesce = false): void {
+    if (next === this.current) return;
+    this.current = next;
+    this.onUpdate?.(next);
+    if (this.samePainted(next)) return;
+    if (coalesce && this.notifier) this.notifier.enqueue(this.deliver);
+    else if (this.notifier) this.notifier.immediate(this.deliver);
+    else this.deliver();
   }
 
   attach(): Promise<void> {
@@ -188,25 +258,15 @@ export class HostTranscriptReader {
           return;
         }
         const next = receiveHostChange(previous, change);
-        this.publish(next);
-        if (next !== previous && next.phase === "resync") {
-          invalidated = true;
-          if (pageRequested) void this.replace();
-        }
+        const coalesce = previous.phase === "attached" && next.phase === "attached"
+          && previous.epoch === next.epoch && isPaceableChange(change, next);
+        this.publish(next, coalesce);
+        if (next !== previous && next.phase === "resync") void this.replace();
       }, controller.signal, recover);
       if (controller.signal.aborted || this.closed) { unsubscribe(); return; }
       this.unsubscribe = unsubscribe;
       pageRequested = true;
-      const reading = this.port.page(controller.signal, known);
-      if (invalidated && this.current.phase === "resync") {
-        // Subscribe may synchronously deliver more than the attach buffer can retain.
-        // Retire that first read immediately; its response cannot restore the lost cut.
-        controller.abort();
-        void reading.catch(() => {});
-        await this.replace();
-        return;
-      }
-      const read = await reading;
+      const read = await this.port.page(controller.signal, known);
       if (!controller.signal.aborted && !this.closed) {
         if (read.kind === "unavailable") {
           if (invalidated || unknownOverflow || unknownEpochs.size > 0) { await this.replace(); return; }
@@ -217,14 +277,22 @@ export class HostTranscriptReader {
         const next = read.kind === "page" ? (read.pending ? receiveHostPending(this.current, generation, read.page) : receiveHostPage(this.current, generation, read.page))
           : receiveHostCatchup(this.current, generation, read.epoch, read.revision, read.changes);
         const covered = read.kind === "page" && read.pending ? read.page : next;
-        if ((next.phase === "attached" || next.phase === "pending") && (invalidated || unknownOverflow || [...unknownEpochs].some(([epoch, revision]) =>
-          epoch === covered.epoch ? revision > covered.revision : epoch !== this.ownerEpoch && !this.retiredEpochs.has(epoch)))) { await this.replace(); return; }
+        const uncoveredSignal = [...unknownEpochs].some(([epoch, revision]) => {
+          if (read.kind === "page" && read.pending) {
+            // A private pending cut cannot vouch for a newer signal of the retained owner.
+            return !(epoch === read.page.epoch && revision <= read.page.revision)
+              && !(known != null && epoch === known.epoch && revision <= known.revision);
+          }
+          return epoch === covered.epoch ? revision > covered.revision : epoch !== this.ownerEpoch && !this.retiredEpochs.has(epoch);
+        });
+        if ((next.phase === "attached" || next.phase === "pending") && (invalidated || unknownOverflow || uncoveredSignal)) { await this.replace(); return; }
         if (next.phase === "attached") {
           this.replacing = null;
           this.replacements = 0; this.interruptedRetried = false; this.liveRecoveryUsed = false;
           this.parkedCut = null; this.interruptedCut = null; this.pendingPage = null; this.ownEpoch(next.epoch!);
         }
-        if (next.phase === "pending" && read.kind === "page") { this.pendingPage = read.page; this.ownEpoch(read.page.epoch); }
+        // An unbound pending cut is private readiness metadata, not a new authoritative owner.
+        if (next.phase === "pending" && read.kind === "page") this.pendingPage = read.page;
         this.publish(next);
         if (next.phase === "attached" || next.phase === "pending") this.port.onReadSuccess?.();
         if (next.phase === "resync") await this.replace();
@@ -359,7 +427,13 @@ export class HostTranscriptReader {
     this.unsubscribe?.(); this.unsubscribe = null;
     for (const read of this.reads) read.abort();
     this.reads.clear();
-    this.publish(closeHostList(this.current));
+    this.notifier?.dispose();
+    const closed = closeHostList(this.current);
+    if (closed !== this.current) {
+      this.current = closed;
+      this.onUpdate?.(closed);
+      this.deliver();
+    }
     this.listeners.clear();
   }
 }

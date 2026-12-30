@@ -26,6 +26,7 @@ interface ChatSessionOptions {
   cwd?: string | null;
   agentSessionId: string | null;
   sessionBindingNonce: string | null | undefined;
+  receiptBindingNonce?: string | null;
   onError?: (message: string) => void;
   active?: boolean;
   retainAttachment?: boolean;
@@ -73,6 +74,12 @@ export function useChatSession(options: ChatSessionOptions) {
   }, [session]);
   useChatActivationReconcile(active && !pauseAttachment, reconcile);
   useHostChatRecovery(tabId, session, wanted);
+  const previousActivity = useRef(options.activityKind);
+  useLayoutEffect(() => {
+    const leftWorking = previousActivity.current === "working" && options.activityKind !== "working";
+    previousActivity.current = options.activityKind;
+    if (leftWorking) session.current()?.flush();
+  }, [session, options.activityKind]);
   useEffect(() => {
     if (state.phase === "failed") reportError(state.failure?.detail || t("Could not load {title}", { title: t("Conversation") }));
     else if (state.phase === "attached" || state.phase === "pending") setError(null);
@@ -84,7 +91,7 @@ export function useChatSession(options: ChatSessionOptions) {
   useChatSendStatusSubscription(tabId, observeChatSendStatus);
   const view = useHostChatWindowView({ tabId, scope, state, session, cwd: options.cwd, followTailRef,
     mountedRangeKeysRef: options.mountedRangeKeysRef, localAttempt: options.localAttempt, visible: options.visible ?? active, onError: reportError,
-    binding: { sessionId: agentSessionId, nonce: sessionBindingNonce } });
+    binding: { sessionId: agentSessionId, nonce: options.receiptBindingNonce ?? sessionBindingNonce } });
   const attachmentState: ChatAttachmentState = state.phase === "attached" ? "attached" : state.phase === "failed" ? "failed"
     : state.phase === "pending" ? (agentSessionId != null ? "awaiting_store" : "awaiting_session")
       : state.phase === "attaching" || state.phase === "resync" ? "attaching" : "idle";
