@@ -2,12 +2,15 @@ use super::*;
 use std::io::Write;
 
 const MAX_PENDING_ROWS: usize = 512;
+const MAX_PENDING_BYTES: usize =
+    REREADABLE_CACHE_BYTES + 2 * codeterm_plugin::agent_runtime::MAX_RUNTIME_VALUE_BYTES;
 
 #[derive(Default)]
 pub(super) struct PendingRows {
     epoch: String,
     rows: HashMap<String, (ChatMsg, usize)>,
     retired: HashSet<String>,
+    retired_bytes: usize,
     bytes: usize,
     lost: bool,
 }
@@ -17,7 +20,7 @@ struct CountBytes(usize);
 impl Write for CountBytes {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         self.0 = self.0.saturating_add(bytes.len());
-        if self.0 > REREADABLE_CACHE_BYTES {
+        if self.0 > MAX_PENDING_BYTES {
             return Err(std::io::ErrorKind::WriteZero.into());
         }
         Ok(bytes.len())
@@ -48,25 +51,33 @@ impl PendingRows {
         self.lost
     }
 
+    pub(super) fn pressure(&self) -> bool {
+        self.lost || self.bytes >= REREADABLE_CACHE_BYTES / 2
+    }
+
     fn admit(&mut self, row: &ChatMsg) -> Option<usize> {
         if self.lost || self.retired(&row.id) {
             return None;
         }
         let mut size = CountBytes(0);
-        if serde_json::to_writer(&mut size, &row).is_err()
-            || self.rows.len() + usize::from(!self.rows.contains_key(&row.id)) > MAX_PENDING_ROWS
+        let encoded = serde_json::to_writer(&mut size, &row);
+        let size = size
+            .0
+            .saturating_add(std::mem::size_of::<ChatMsg>())
+            .saturating_add(row.id.len())
+            .saturating_add(128);
+        if encoded.is_err()
             || self
                 .bytes
                 .saturating_sub(self.rows.get(&row.id).map_or(0, |(_, bytes)| *bytes))
-                .saturating_add(size.0)
-                > REREADABLE_CACHE_BYTES
+                .saturating_add(self.retired_bytes)
+                .saturating_add(size)
+                > MAX_PENDING_BYTES
         {
-            self.rows.clear();
-            self.bytes = 0;
             self.lost = true;
             return None;
         }
-        Some(size.0)
+        Some(size)
     }
 
     fn store(&mut self, row: ChatMsg, size: usize) {
@@ -97,12 +108,20 @@ impl PendingRows {
 
     pub(super) fn withdraw(&mut self, id: &str) {
         self.remove(id);
-        if self.retired.len() >= MAX_PENDING_ROWS && !self.retired(id) {
-            self.rows.clear();
-            self.bytes = 0;
+        if self.retired(id) {
+            return;
+        }
+        let bytes = id.len().saturating_add(std::mem::size_of::<String>() + 64);
+        if self
+            .bytes
+            .saturating_add(self.retired_bytes)
+            .saturating_add(bytes)
+            > MAX_PENDING_BYTES
+        {
             self.lost = true;
         } else if !self.lost {
             self.retired.insert(id.into());
+            self.retired_bytes += bytes;
         }
     }
 
@@ -115,6 +134,10 @@ impl PendingRows {
 impl ItemCache {
     pub(in crate::service::agent_runtime) fn archive_rows_lost(&self) -> bool {
         self.archive_pending.lost()
+    }
+
+    pub(in crate::service::agent_runtime) fn archive_pressure(&self) -> bool {
+        self.archive_tracking && self.archive_pending.pressure()
     }
 
     pub(in crate::service::agent_runtime) fn track_epoch_archive(&mut self) {

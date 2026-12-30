@@ -2,6 +2,9 @@ use super::*;
 
 const DIRECTORY: &str = "runtime-epoch-transcripts";
 
+mod budget;
+pub(super) use budget::{permanent_disk_limit, with_disk_budget};
+
 #[derive(Clone)]
 pub(super) struct EpochLog {
     pub(super) epoch: String,
@@ -12,6 +15,7 @@ pub(super) struct EpochLog {
 struct EpochFiles {
     root: PathBuf,
     lost: AtomicBool,
+    write_failed: AtomicBool,
 }
 
 impl Drop for EpochFiles {
@@ -29,6 +33,10 @@ impl Drop for EpochFiles {
 
 impl EpochLog {
     pub(super) fn is_lost(&self) -> bool {
+        self.files.lost.load(Ordering::Acquire) || self.files.write_failed.load(Ordering::Acquire)
+    }
+
+    pub(super) fn permanently_lost(&self) -> bool {
         self.files.lost.load(Ordering::Acquire)
     }
 
@@ -43,6 +51,22 @@ impl EpochLog {
 
     pub(super) fn mark_lost(&self) {
         self.files.lost.store(true, Ordering::Release);
+    }
+
+    pub(super) fn mark_write_failed(&self, io: &TranscriptIo, cache: &Mutex<ItemCache>) {
+        let lost = cache.lock().archive_rows_lost() || {
+            let pending = io.pending_withdrawals.lock();
+            pending.epoch == self.epoch && pending.lost
+        };
+        if lost {
+            self.mark_lost();
+        } else {
+            self.files.write_failed.store(true, Ordering::Release);
+        }
+    }
+
+    pub(super) fn mark_recovered(&self) {
+        self.files.write_failed.store(false, Ordering::Release);
     }
 }
 
@@ -118,6 +142,7 @@ fn activate(
         files: Arc::new(EpochFiles {
             root,
             lost: AtomicBool::new(false),
+            write_failed: AtomicBool::new(false),
         }),
     };
     *log = Some(activated.clone());
@@ -129,7 +154,7 @@ pub(super) fn older_rows(
     loaded: &LoadedRows,
     skip: usize,
 ) -> std::io::Result<RetainedPage> {
-    if log.files.lost.load(Ordering::Acquire) {
+    if log.is_lost() {
         return Ok(RetainedPage {
             messages: Vec::new(),
             more: false,
@@ -157,3 +182,6 @@ pub(super) fn older_rows(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod burst_tests;
