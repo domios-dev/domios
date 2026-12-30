@@ -5,6 +5,9 @@ use crate::{
 };
 
 mod archive_pages;
+mod current_visit;
+use current_visit::previous_current_visit;
+pub use current_visit::{current_visit_boundary, current_visit_prefix, CurrentVisitBoundary};
 mod missing_cache;
 mod visit_validation;
 pub use archive_pages::{
@@ -285,27 +288,10 @@ pub fn current_visit_rows(
     source: &crate::multiplexer::types::Tab,
     current: Vec<ChatMsg>,
 ) -> Result<CurrentVisitRows, String> {
-    let (provider, session) = super::snapshot_source::effective_tab_provider_session(source)
+    let (_, session) = super::snapshot_source::effective_tab_provider_session(source)
         .ok_or("provider_switch_history_unavailable: source session is missing")?;
     let session = session.as_str();
-    let previous = archives.iter().rev().find(|archive| {
-        archive.provider == provider
-            && archive.session_id == session
-            && archive.cwd == source.cwd.as_deref().unwrap_or_default()
-            && !is_retained_visit(archive)
-            && archive.visit.as_ref().is_some_and(|visit| {
-                visit.tab_id == source.id
-                    && visit.account_id
-                        == source
-                            .restorable_launch
-                            .account_id
-                            .clone()
-                            .filter(|id| id != "default")
-                    && visit.account_namespace == source.restorable_launch.account_namespace
-                    && visit.launch_profile
-                        == crate::service::agent_runtime::launch_profile::of_tab(source)
-            })
-    });
+    let previous = previous_current_visit(archives, source)?;
     let Some(previous) = previous else {
         return Ok(CurrentVisitRows {
             messages: current,
