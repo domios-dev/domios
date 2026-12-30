@@ -17,7 +17,7 @@ fn text_placeholder(text: &mut String) {
 }
 
 fn json_placeholder(value: &mut Value) {
-    codeterm_plugin::agent_runtime::history::sanitize_history_input(value);
+    codeterm_plugin::agent_runtime::sanitize_history_input(value);
 }
 
 fn project_to(row: &mut ChatMsg, limit: usize) -> Result<(), String> {
