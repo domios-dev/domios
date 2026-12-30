@@ -92,7 +92,7 @@ test("reopened history reads the bounded settled and retry window plus all unres
   }
   const unresolved: DeliverySend = {
     id: "unresolved", correlationId: "unresolved-token", content: "must survive", sentAtMs: 101,
-    status: { send_id: "unresolved-tx", tab_id: "tab", state: "submit_unconfirmed", error: null,
+    status: { send_id: "unresolved-tx", tab_id: "tab", state: "written", error: null,
       ledger_id: "ledger", sequence: 101, retained_from: 1, correlationId: "unresolved-token" },
   };
   await writer.persist("tab", undefined, unresolved);
@@ -116,7 +116,7 @@ test("reopened history reads the bounded settled and retry window plus all unres
   assert.equal(retryable?.content, "payload-99");
   assert.equal(retryable?.status?.state, "failed");
   assert.equal(decodeChatSend(hydrated.records.find((record) => record.sendId === "unresolved")!)?.status?.state,
-    "submit_unconfirmed");
+    "written");
   assert.equal(database.records.size, 102, "older settlement payloads compact into small anti-resurrection tombstones");
   const markers = await reopened.loadDismissals("tab", [{ id: "old-provider-row", sourceSessionId: "source-session" }]);
   assert.deepEqual(markers.map((marker) => marker.sendId), ["dismissed-history"]);
@@ -258,16 +258,23 @@ test("settled records older than the retention window are pruned on hydrate and 
   };
   await instance.persist("tab", undefined, recentDelivered);
   await instance.persist("tab", undefined, activeUncertain);
+  const held: DeliverySend = { id: "waiting-held", correlationId: "tok-held", content: "still waiting", sentAtMs: 1,
+    status: { send_id: "tx-held", tab_id: "tab", state: "held", error: null,
+      ledger_id: "ledger", sequence: 4, retained_from: 1, correlationId: "tok-held" } };
+  await instance.persist("tab", undefined, held);
 
   // Legacy record is already expired and compacted on write.
   assert.equal(database.records.get(JSON.stringify(["tab", "legacy-old"]))?.deleted, true);
 
-  // Advance clock past SETTLED_SEND_MAX_AGE_MS: recentDelivered expires, activeUncertain survives.
+  const beforeExpiry = await instance.hydrateTab("tab");
+  assert.ok(beforeExpiry.records.some(record => record.sendId === activeUncertain.id), "uncertain evidence survives inside seven days");
+  // Only waiting outcomes remain active indefinitely; uncertain outcomes share the seven-day bound.
   clock += SETTLED_SEND_MAX_AGE_MS;
   const hydrated = await instance.hydrateTab("tab");
-  assert.deepEqual(hydrated.records.map((record) => record.sendId), ["active-uncertain"]);
+  assert.deepEqual(hydrated.records.map((record) => record.sendId), ["waiting-held"]);
   // Background prune compacted the expired settled record to an anti-resurrection tombstone.
   await Promise.resolve();
   assert.equal(database.records.get(JSON.stringify(["tab", "recent"]))?.deleted, true);
-  assert.equal(database.records.get(JSON.stringify(["tab", "active-uncertain"]))?.deleted, undefined);
+  assert.equal(database.records.get(JSON.stringify(["tab", "active-uncertain"]))?.deleted, true);
+  assert.equal(database.records.get(JSON.stringify(["tab", "waiting-held"]))?.deleted, undefined);
 });

@@ -65,7 +65,7 @@ test("before an attach page the view is exactly the kept picture or empty, never
     ...receipt(`unsettled-${index}`, state as "held" | "failed" | "submit_unconfirmed"), restored: true,
   }));
   const waiting = [...sends, ...restored];
-  assert.deepEqual(projection.project(loading, waiting).tail, [restored[0]]);
+  assert.equal(projection.project(loading, waiting), picture);
   const failed = projection.project({ ...loading, phase: "failed" }, waiting);
   assert.deepEqual(failed.tail, [restored[0]]);
   assert.deepEqual(failed.history, restored.slice(1), "failed attachment keeps old unresolved outcomes reachable in one disclosure");
@@ -74,6 +74,30 @@ test("before an attach page the view is exactly the kept picture or empty, never
   assert.deepEqual(finished.rows.map(entry => entry.row.id), ["relay-0", "relay-1", "relay-2", "relay-3", "relay-4", "relay-5",
     "relay-6", "relay-7", "relay-8", "relay-9", "relay-10", "relay-11", "relay-12", "relay-13", "relay-14", "relay-15"]);
   assert.deepEqual(finished.tail, []);
+});
+
+test("an opening picture stays unchanged until one host answer resolves held relays and a written row together", () => {
+  const kept = row("kept", 0);
+  const held = Array.from({ length: 5 }, (_, index) => ({ ...receipt(`held-${index}`, "held"), restored: true }));
+  const written = { ...receipt("written", "written"), restored: true };
+  const receipts = [...held, written];
+  for (const phase of ["attaching", "resync"] as const) {
+    const projection = new HostDeliveryProjection([kept], receipts);
+    const opening = projection.project({ rows: [kept], epoch: "epoch", phase }, receipts);
+    assert.deepEqual(opening, { rows: [{ row: kept }], tail: [] });
+    assert.equal(projection.project({ rows: [kept], epoch: "epoch", phase }, [...receipts]), opening);
+    const answered = projection.project(list([kept, row("written", 1)]), receipts);
+    assert.deepEqual(answered.tail, held);
+    assert.equal(answered.rows[1].receipt, written);
+    assert.equal(answered.tail.includes(written), false, "the written receipt never appears below its authoritative row");
+    const keptTail = projection.project({ rows: [], epoch: "epoch", phase }, receipts);
+    assert.equal(keptTail, answered, "already painted waiting bubbles survive revalidation without blinking");
+  }
+  for (const phase of ["pending", "failed"] as const) {
+    const projection = new HostDeliveryProjection([kept], receipts);
+    const answer = projection.project({ rows: [], epoch: "unbound", phase }, receipts);
+    assert.deepEqual(answer.tail, receipts, "an answered empty or unavailable source keeps waiting inputs visible");
+  }
 });
 
 test("38 legacy unresolved outcomes form one history group beside three waiting sends and fresh local failure, independently of clocks", () => {
@@ -108,7 +132,7 @@ test("an old matched_row is not current membership proof and a restored written 
   const projection = new HostDeliveryProjection([], [send]);
   const result = projection.project(list([]), [send], { sessionId: "current", nonce: "current" });
   assert.equal(deliveryState(send), "uncertain");
-  assert.deepEqual(result.history, [send]); assert.deepEqual(result.tail, []);
+  assert.equal(result.history, undefined); assert.deepEqual(result.tail, [send]);
   projection.project(list([row("unknown")]), [send]);
   const replaced = projection.project({ ...list([]), epoch: "replacement" }, [send]);
   assert.deepEqual(replaced.rows, []); assert.deepEqual(replaced.tail, []);

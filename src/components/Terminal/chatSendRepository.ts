@@ -3,7 +3,7 @@ import {
   chatSendDismissalMatchedRowKeys,
   decodeChatSend,
   encodeChatSendDismissalMarker,
-  encodeChatSend,
+  encodeChatSendForStorage,
   encodeChatSendTombstone,
   isChatSendDismissalMarker,
   isDurableRecord,
@@ -379,10 +379,7 @@ class IndexedDbChatSendDatabase implements ChatSendRecordDatabase {
             merged = { ...merged, settledAtMs: this.now() };
           }
           const revision = (prior?.revision ?? -1) + 1;
-          const compact = merged.dismissed && chatSendRetention(merged) === "settled";
-          const durable = compact
-            ? encodeChatSendTombstone(tabId, next.id, revision, order)
-            : encodeChatSend(tabId, merged, revision, order);
+          const durable = encodeChatSendForStorage(tabId, merged, revision, order);
           const recordChanged = !prior || !sameDurableRecord(prior, durable);
           const finish = (markerChanged: boolean) => {
             const changed = recordChanged || markerChanged;
@@ -438,10 +435,7 @@ class IndexedDbChatSendDatabase implements ChatSendRecordDatabase {
           matchedRow: send.matchedRow ?? current?.matchedRow ?? current?.status?.matched_row } as DeliverySend;
         const persistWithOrder = (order: number) => {
           const revision = (prior?.revision ?? -1) + 1;
-          const active = chatSendRetention(mergedSend) === "active";
-          const nextRecord = active
-            ? encodeChatSend(tabId, mergedSend, revision, order)
-            : encodeChatSendTombstone(tabId, send.id, revision, order);
+          const nextRecord = encodeChatSendForStorage(tabId, mergedSend, revision, order);
           const recordChanged = !prior || !sameDurableRecord(prior, nextRecord);
           const marker = encodeChatSendDismissalMarker(tabId, mergedSend, revision, order);
           this.putDismissalMarkerIfChanged(dismissals, marker, (markerChanged) => {
