@@ -83,6 +83,7 @@ struct Source {
     revision: u64,
     rows: BTreeMap<i64, ChatMsg>,
     positions: HashMap<String, i64>,
+    aliases: HashMap<String, i64>,
     sizes: HashMap<i64, usize>,
     bytes: usize,
     journal: HostChangeLog,
@@ -104,6 +105,7 @@ impl Source {
             revision: 0,
             rows: BTreeMap::new(),
             positions: HashMap::new(),
+            aliases: HashMap::new(),
             sizes: HashMap::new(),
             bytes: 0,
             journal: HostChangeLog::default(),
@@ -126,6 +128,13 @@ impl Source {
             end: self.rows.keys().next_back().copied().unwrap_or(0).max(0) as u64,
             older: self.older,
         }
+    }
+
+    fn canonical_row(&self, id: &str) -> Option<&ChatMsg> {
+        self.positions
+            .get(id)
+            .or_else(|| self.aliases.get(id))
+            .and_then(|seq| self.rows.get(seq))
     }
 
     fn validate_backfill(&self, epoch: &str, identity: &str, end: u64) -> Result<(), String> {
@@ -219,6 +228,7 @@ impl Source {
         while self.rows.len() > MAX_ROWS || self.bytes > MAX_BYTES {
             if let Some((_, row)) = self.rows.pop_first() {
                 self.positions.remove(&row.id);
+                self.aliases.retain(|_, seq| *seq != row.seq);
                 self.bytes = self
                     .bytes
                     .saturating_sub(self.sizes.remove(&row.seq).unwrap_or(0));
@@ -270,6 +280,7 @@ impl Source {
         for id in removals {
             if let Some(seq) = self.positions.remove(&id) {
                 self.rows.remove(&seq);
+                self.aliases.retain(|_, held| *held != seq);
                 self.bytes = self
                     .bytes
                     .saturating_sub(self.sizes.remove(&seq).unwrap_or(0));

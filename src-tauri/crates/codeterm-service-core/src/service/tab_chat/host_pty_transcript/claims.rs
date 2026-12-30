@@ -57,6 +57,9 @@ fn resolve(
             return Err("Delivered input identity already belongs to another row".into());
         }
         if row.id != status.send_id {
+            if source.aliases.values().any(|seq| *seq == row.seq) {
+                return Err("Delivered input row already has another exact send identity".into());
+            }
             let mut mapped = row.clone();
             mapped
                 .runtime_source_item_id
@@ -106,6 +109,7 @@ pub fn remap_claims(
             .get(&row.seq)
             .ok_or("Delivered input row disappeared")?;
         let id = old.id.clone();
+        source.aliases.insert(id.clone(), row.seq);
         source.positions.remove(&id);
         source.revision += 1;
         source.journal.remove(&source.epoch, source.revision, &id);
