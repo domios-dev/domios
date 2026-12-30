@@ -28,6 +28,12 @@ const MAX_RESULTS: usize = 1024;
 const MAX_RESULT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_RETIRED_RESULTS: usize = 8192;
 const MAX_RETIRED_RESULT_BYTES: usize = 1024 * 1024;
+const RETIREMENT_BUDGET_ERROR: &str =
+    "Transcript retired tool-result identities exceeded their epoch bound";
+
+pub(crate) fn is_retirement_budget_error(error: &str) -> bool {
+    error == RETIREMENT_BUDGET_ERROR
+}
 
 #[derive(Default)]
 struct Owners(Mutex<HashMap<String, SourceSlot>>);
@@ -104,6 +110,27 @@ struct Source {
     older: HostTranscriptOlder,
     file_backed: bool,
     next_sequence: i64,
+}
+
+struct ToolReconciliation {
+    epoch: String,
+    results: ToolResults,
+    removals: Vec<String>,
+    calls: std::collections::HashSet<String>,
+    retired_bytes: usize,
+}
+
+fn paired_calls(results: &ToolResults, rows: &[ChatMsg]) -> std::collections::HashSet<String> {
+    let mut seen = std::collections::HashSet::new();
+    rows.iter()
+        .filter(|row| row.kind == "tool_call")
+        .filter(|row| {
+            row.tool_id
+                .as_deref()
+                .is_some_and(|id| results.contains(id) && seen.insert(id.to_owned()))
+        })
+        .map(|row| row.id.clone())
+        .collect()
 }
 
 impl Source {
@@ -332,16 +359,6 @@ impl Source {
         capture: bool,
     ) -> Result<Vec<ChatMsg>, String> {
         rows.retain(|row| !self.retired_results.contains(&row.id));
-        if rows.iter().any(|row| {
-            row.kind == "tool_result"
-                || (row.kind == "tool_call"
-                    && row
-                        .tool_id
-                        .as_deref()
-                        .is_some_and(|id| self.results.contains(id)))
-        }) {
-            self.reconcile_tool_results(&mut rows)?;
-        }
         if preserve {
             for row in &mut rows {
                 if let Some(current) = self
@@ -361,15 +378,51 @@ impl Source {
                 }
             }
         }
+        let reconciliation = if rows.iter().any(|row| {
+            row.kind == "tool_result"
+                || (row.kind == "tool_call"
+                    && row
+                        .tool_id
+                        .as_deref()
+                        .is_some_and(|id| self.results.contains(id)))
+        }) {
+            Some(self.stage_tool_results(&mut rows)?)
+        } else {
+            None
+        };
         let mut page = if capture { rows.clone() } else { Vec::new() };
         for row in rows {
-            self.upsert(row, preserve)?;
+            let paired = reconciliation
+                .as_ref()
+                .is_some_and(|pairing| pairing.calls.contains(&row.id));
+            self.upsert(row, preserve && !paired)?;
+        }
+        if let Some(pairing) = reconciliation.filter(|pairing| pairing.epoch == self.epoch) {
+            self.results = pairing.results;
+            self.retired_result_bytes = pairing.retired_bytes;
+            self.retired_results
+                .extend(pairing.removals.iter().cloned());
+            for id in pairing.removals {
+                if let Some(seq) = self.positions.remove(&id) {
+                    self.rows.remove(&seq);
+                    self.aliases.retain(|_, members| {
+                        members.retain(|held| *held != seq);
+                        !members.is_empty()
+                    });
+                    self.groups.retain(|alias| self.aliases.contains_key(alias));
+                    self.bytes = self
+                        .bytes
+                        .saturating_sub(self.sizes.remove(&seq).unwrap_or(0));
+                }
+                self.revision += 1;
+                self.journal.remove(&self.epoch, self.revision, &id);
+            }
         }
         page.sort_by_key(|row| row.seq);
         Ok(page)
     }
 
-    fn reconcile_tool_results(&mut self, rows: &mut Vec<ChatMsg>) -> Result<(), String> {
+    fn stage_tool_results(&self, rows: &mut Vec<ChatMsg>) -> Result<ToolReconciliation, String> {
         let result_ids: std::collections::HashSet<_> = rows
             .iter()
             .filter(|row| row.kind == "tool_result")
@@ -391,10 +444,12 @@ impl Source {
         let mut local = ToolResults::default();
         local.retain_results(rows, MAX_RESULTS, MAX_RESULT_BYTES)?;
         rows.extend(existing);
+        let mut calls = paired_calls(&local, rows);
         let mut removals = local.reconcile(rows);
         rows.retain(|row| !removals.contains(&row.id));
         let mut results = self.results.clone();
         results.retain(rows, MAX_RESULTS, MAX_RESULT_BYTES)?;
+        calls.extend(paired_calls(&results, rows));
         removals.extend(results.reconcile(rows));
         let mut removed_ids = std::collections::HashSet::new();
         removals.retain(|id| removed_ids.insert(id.clone()));
@@ -411,32 +466,18 @@ impl Source {
         if self.retired_results.len().saturating_add(additional.len()) > MAX_RETIRED_RESULTS
             || retired_bytes > MAX_RETIRED_RESULT_BYTES
         {
-            return Err(
-                "Transcript retired tool-result identities exceeded their epoch bound".into(),
-            );
+            return Err(RETIREMENT_BUDGET_ERROR.into());
         }
         for row in rows.iter() {
             super::host_page_edge::row_bytes(row)?;
         }
-        self.results = results;
-        self.retired_result_bytes = retired_bytes;
-        self.retired_results.extend(removals.iter().cloned());
-        for id in removals {
-            if let Some(seq) = self.positions.remove(&id) {
-                self.rows.remove(&seq);
-                self.aliases.retain(|_, members| {
-                    members.retain(|held| *held != seq);
-                    !members.is_empty()
-                });
-                self.groups.retain(|alias| self.aliases.contains_key(alias));
-                self.bytes = self
-                    .bytes
-                    .saturating_sub(self.sizes.remove(&seq).unwrap_or(0));
-            }
-            self.revision += 1;
-            self.journal.remove(&self.epoch, self.revision, &id);
-        }
-        Ok(())
+        Ok(ToolReconciliation {
+            epoch: self.epoch.clone(),
+            results,
+            removals,
+            calls,
+            retired_bytes,
+        })
     }
 }
 
@@ -460,6 +501,10 @@ pub fn invalidate(svc: &ServiceContext, tab: &str, session: &str, nonce: Option<
     let source = slot(svc, tab).lock().take();
     drop(mux);
     drop(source);
+    emit_epoch_replacement(svc, tab);
+}
+
+pub(super) fn emit_epoch_replacement(svc: &ServiceContext, tab: &str) {
     svc.ui.emit(
         &format!("tab-chat-msg-{tab}"),
         serde_json::json!({"tab_id":tab,"transcript_change":HostTranscriptChange {
@@ -584,7 +629,16 @@ pub fn seed_sourced(
     source.older = older;
     source.binding = Some((session.into(), nonce.map(str::to_owned)));
     source.clear_notices();
-    source.ingest(rows, true)?;
+    if let Err(error) = source.ingest(rows, true) {
+        if is_retirement_budget_error(&error) {
+            let retired = owner.take();
+            drop(owner);
+            drop(mux);
+            drop(retired);
+            emit_epoch_replacement(svc, tab);
+        }
+        return Err(error);
+    }
     source.seed_boundary.get_or_insert(range.start_offset);
     source.through = source.through.max(range.offset);
     drop(mux);
@@ -663,7 +717,19 @@ pub fn backfill_sourced(
     let epoch = source.epoch.clone();
     let revision = source.revision;
     source.older = older;
-    let rows = source.ingest_with_page(rows, true, true)?;
+    let rows = match source.ingest_with_page(rows, true, true) {
+        Ok(rows) => rows,
+        Err(error) => {
+            if is_retirement_budget_error(&error) {
+                let retired = owner.take();
+                drop(owner);
+                drop(mux);
+                drop(retired);
+                emit_epoch_replacement(svc, tab);
+            }
+            return Err(error);
+        }
+    };
     drop(mux);
     source.emit_since(svc, tab, &epoch, revision);
     let mut page = source.page();

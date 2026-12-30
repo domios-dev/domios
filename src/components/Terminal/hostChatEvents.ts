@@ -1,6 +1,6 @@
 import type { HostTranscriptChange } from "@codeterm/chat-core";
 import { listen } from "../../lib/bridge";
-import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
+import { currentEventStreamId, EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 import { onRemoteTabEventSignal } from "../../lib/remoteTabEvents";
 import { onResync } from "../../lib/resync";
@@ -10,7 +10,7 @@ import { waitHostChatCarrier } from "./hostChatCarrier";
 
 interface Reader {
   changed: (change: HostTranscriptChange) => void;
-  recover: (loss?: boolean) => void;
+  recover: (loss?: boolean, carrier?: string) => void;
 }
 interface Stream {
   readers: Set<Reader>;
@@ -39,12 +39,12 @@ export async function subscribeHostChatEvents(tabId: string, changed: Reader["ch
   };
   signal.addEventListener("abort", release, { once: true });
   if (first) {
-    const recoverReaders = (loss = true) => { for (const reader of [...owned.readers]) reader.recover(loss); };
+    const recoverReaders = (loss = true, carrier?: string) => { for (const reader of [...owned.readers]) reader.recover(loss, carrier); };
     if (parseCompositeTabId(tabId)) {
       owned.stopRecovery = onRemoteTabEventSignal(`tab-chat-msg-${tabId}`, value => { if (value === "resync") recoverReaders(); });
     } else {
       const stopResync = onResync(reason => recoverReaders(resyncRequiresTranscriptRecovery(reason)));
-      const ready = () => recoverReaders(false);
+      const ready = () => recoverReaders(false, currentEventStreamId() ?? undefined);
       if (typeof window !== "undefined") {
         window.addEventListener(EVENT_STREAM_READY, ready);
         window.addEventListener(TERMINAL_VIEWER_RECONNECTED_EVENT, ready);
@@ -69,6 +69,13 @@ export async function subscribeHostChatEvents(tabId: string, changed: Reader["ch
       throw error;
     });
   }
-  try { await owned.ready; await waitHostChatCarrier(tabId, signal); signal.throwIfAborted(); return release; }
+  try {
+    await owned.ready; await waitHostChatCarrier(tabId, signal); signal.throwIfAborted();
+    if (!parseCompositeTabId(tabId)) {
+      const carrier = currentEventStreamId();
+      if (carrier != null) recover(false, carrier);
+    }
+    return release;
+  }
   catch (error) { release(); throw error; }
 }

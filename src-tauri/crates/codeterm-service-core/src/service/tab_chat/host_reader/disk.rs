@@ -349,6 +349,14 @@ pub(super) fn page(
                 HostTranscriptTarget::Around { .. } => row.seq >= seq,
             });
             if rows.is_empty()
+                && matches!(requested, HostTranscriptTarget::After { .. })
+                && end < file.end
+            {
+                return Ok(HostTranscriptPageResult::Unavailable {
+                    reason: HostTranscriptUnavailable::HistoryUnavailable,
+                });
+            }
+            if rows.is_empty()
                 && matches!(requested, HostTranscriptTarget::Before { .. })
                 && start > file.start
             {
