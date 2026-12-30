@@ -17,10 +17,10 @@ import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { setEventStreamId } from "../../lib/eventStreamReady";
 import {
   DEFAULT_HOST_EPOCH,
-  hostBackfillPage,
   hostChange,
   hostChatEvent,
   hostPage,
+  hostPageResult,
   hostRow,
   hostStartPage,
 } from "./hostTranscript.testSupport";
@@ -403,7 +403,7 @@ test("relays stay in host order across unloaded pages and backfill, bootstrap wi
     __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
       if (command === "chat_send_status") return [oldRelayStatus];
       if (command === "chat_start") return hostStartPage(args?.subscriptionId, tailPage);
-      if (command === "chat_backfill") return hostBackfillPage(olderPage);
+      if (command === "chat_page") return hostPageResult(olderPage);
       return [];
     }) as Parameters<typeof __setInvokeForTest>[0]);
 
@@ -669,10 +669,10 @@ test("useHostChatWindowView enriches deferred rows when viewport moves onto them
       if (command === "chat_start") {
         return hostStartPage(args?.subscriptionId, hostPage(initialRows, { start: 100, end: 220, older: "available" }));
       }
-      if (command === "chat_backfill") {
+      if (command === "chat_page") {
         backfillCalls++;
         if (backfillCalls === 1) throw new Error("temporary backfill failure");
-        return hostBackfillPage(hostPage(olderRows, { start: 0, end: 100, older: "complete" }));
+        return hostPageResult(hostPage(olderRows, { start: 0, end: 100, older: "complete" }));
       }
       return [];
     }) as Parameters<typeof __setInvokeForTest>[0]);
