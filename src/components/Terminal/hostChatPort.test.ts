@@ -10,7 +10,7 @@ import { fireResync } from "../../lib/resync";
 import { EVENT_STREAM_READY, setEventStreamId } from "../../lib/eventStreamReady";
 import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "../../lib/terminalViewerEvents";
 import { HostChatSessionReader } from "./useHostChatReader";
-import { clearHostChatPictures, hostChatScope, readHostChatPicture } from "./hostChatPictures";
+import { clearHostChatPictures, hostChatScope, readHostChatPicture, retainHostChatPicture } from "./hostChatPictures";
 import { HostDeliveryProjection } from "./hostDeliveryRows";
 import { configureDaemonTransport } from "../../lib/daemonBootstrap";
 
@@ -83,13 +83,15 @@ for (const reason of ["no_source", "missing", "unreadable", "provider_removed"] 
   } finally { reader.close(); }
 });
 
-test("a remounted session follows its owning host cut despite stale outer binding props and keeps only its prior picture before the page", async () => {
+for (const changedBinding of [false, true]) test(`a remounted session keeps its latest tab picture before the page, changed binding=${changedBinding}`, async () => {
   __setListenForTest(async () => () => {});
   const secondRequested = deferred<void>(), secondPage = deferred<HostTranscriptPage>();
   let starts = 0;
   callsWith(async (command, args) => {
     if (command !== "chat_start") return;
     const snapshot = ++starts === 1 ? page : (secondRequested.resolve(), await secondPage.promise);
+    assert.deepEqual(args.knownCut, starts === 1 || changedBinding ? undefined : { epoch: page.epoch, revision: page.revision },
+      "only an exact-scope validated picture may advertise a replay cut");
     return { transcript: { kind: "page", page: snapshot }, subscription_id: args.subscriptionId,
       source_session_id: "newly-created-session", session_binding_nonce: "current-native-binding" };
   });
@@ -97,7 +99,10 @@ test("a remounted session follows its owning host cut despite stale outer bindin
   const first = new HostChatSessionReader(scope, "remount", port), firstAttached = deferred<void>();
   first.subscribe(() => { if (first.snapshot().phase === "attached") firstAttached.resolve(); });
   first.open(); await firstAttached.promise; first.close();
-  const next = new HostChatSessionReader(scope, "remount", port), attached = deferred<void>();
+  const nextScope = changedBinding ? hostChatScope("remount", null, "changed-binding") : scope;
+  const next = new HostChatSessionReader(nextScope, "remount", port), attached = deferred<void>();
+  assert.deepEqual(new HostChatSessionReader(hostChatScope("unrelated", null, null), "unrelated", port).snapshot().rows, [],
+    "a kept picture never crosses tab ownership");
   const projection = new HostDeliveryProjection(next.snapshot().rows);
   const receipt = { id: "local", correlationId: "local", content: "opaque", sentAtMs: 1 };
   next.subscribe(() => { if (next.snapshot().phase === "attached") attached.resolve(); });
@@ -112,6 +117,11 @@ test("a remounted session follows its owning host cut despite stale outer bindin
     const afterPage = projection.project(next.snapshot(), [receipt]);
     assert.deepEqual(afterPage.rows.map(value => value.row.id), ["current"]);
     assert.deepEqual(afterPage.tail.map(value => value.id), ["local"]);
+    const releaseEarlier = retainHostChatPicture(scope, "remount"); releaseEarlier();
+    assert.deepEqual(new HostChatSessionReader(hostChatScope("remount", null, "third-binding"), "remount", port).snapshot().rows.map(row => row.id), ["current"],
+      "releasing an earlier reader cannot revive its older picture");
+    assert.deepEqual(new HostChatSessionReader(scope, "remount", port, next.snapshot()).snapshot().rows.map(row => row.id), ["current"],
+      "returning to an old UI scope keeps the currently painted cut instead of reviving its stale cached visit");
     assert.deepEqual(readHostChatPicture(hostChatScope("remount", "session", "other-binding")).rows, []);
   } finally { first.close(); next.close(); }
 });
@@ -263,6 +273,87 @@ for (const carrier of ["mesh-overflow", "local-resync", "local-reconnect", "loca
     if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
     else Reflect.deleteProperty(globalThis, "window");
   }
+});
+
+test("mesh recovery bursts do not cancel a deferred replacement on separate event turns", async () => {
+  const streams = remoteCarrier(), captured = deferred<void>(), replacement = deferred<HostTranscriptPage>();
+  const attached = deferred<void>();
+  let starts = 0;
+  callsWith(async (command, args) => {
+    if (command !== "chat_start") return;
+    starts++;
+    const next = starts === 1 ? page : (captured.resolve(), await replacement.promise);
+    return { transcript: { kind: "page", page: next }, subscription_id: args.subscriptionId };
+  });
+  const reader = new HostTranscriptReader(createHostChatPort("mesh:peer/tab"));
+  reader.subscribe(() => {
+    if (reader.snapshot().phase === "attached" && reader.snapshot().epoch === "replacement") attached.resolve();
+  });
+  try {
+    await reader.attach();
+    await streams[streams.length - 1].receive("message", { event_type: "overflow", data: {} });
+    await captured.promise;
+    for (let turn = 0; turn < 3; turn++) {
+      await streams[streams.length - 1].receive("message", { event_type: "overflow", data: {} });
+      await Promise.resolve();
+      assert.equal(starts, 2);
+    }
+    replacement.resolve({ ...page, epoch: "replacement" });
+    await attached.promise;
+    assert.equal(starts, 2);
+    assert.equal(reader.snapshot().phase, "attached");
+  } finally { replacement.resolve(page); reader.close(); }
+});
+
+for (const supersession of ["interrupted", "manual"] as const) test(`a ${supersession} replacement releases recovery ownership for the next loss`, async () => {
+  __setListenForTest(async () => () => {});
+  const secondRequested = deferred<void>(), held = deferred<HostTranscriptPage>();
+  const recovered = deferred<void>(), nextLoss = deferred<void>();
+  let starts = 0;
+  callsWith(async (command, args) => {
+    if (command !== "chat_start") return;
+    starts++;
+    if (starts === 2) {
+      secondRequested.resolve();
+      if (supersession === "interrupted") throw new DOMException("Interrupted read", "AbortError");
+      await held.promise;
+    }
+    return { transcript: { kind: "page", page }, subscription_id: args.subscriptionId };
+  });
+  const reader = new HostTranscriptReader(createHostChatPort("tab"));
+  reader.subscribe(() => {
+    if (reader.snapshot().phase !== "attached") return;
+    if (starts === 3) recovered.resolve();
+    if (starts === 4) nextLoss.resolve();
+  });
+  try {
+    await reader.attach();
+    fireResync("overflow"); await secondRequested.promise;
+    if (supersession === "manual") await reader.attach();
+    await recovered.promise;
+    fireResync("overflow"); await nextLoss.promise;
+    assert.equal(starts, 4);
+    assert.equal(reader.snapshot().phase, "attached");
+  } finally { held.resolve(page); reader.close(); }
+});
+
+test("mount on ready carrier A catches up exactly once on the first acknowledged carrier B", async () => {
+  __setListenForTest(async () => () => {});
+  setEventStreamId("carrier-A");
+  const caughtUp = deferred<void>();
+  const calls = callsWith((command, args) => command === "chat_start"
+    ? { transcript: { kind: "page", page }, subscription_id: args.subscriptionId } : undefined);
+  const reader = new HostTranscriptReader(createHostChatPort("tab"));
+  reader.subscribe(() => {
+    if (reader.snapshot().phase === "attached" && calls.filter(call => call.command === "chat_start").length === 2) caughtUp.resolve();
+  });
+  try {
+    await reader.attach();
+    setEventStreamId("carrier-B"); await caughtUp.promise;
+    const starts = calls.filter(call => call.command === "chat_start");
+    assert.equal(starts.length, 2);
+    assert.deepEqual(starts[1].args.knownCut, { epoch: page.epoch, revision: page.revision });
+  } finally { reader.close(); }
 });
 
 test("the real adapter subscribes before the cut and closing one reader leaves the other reader's lease and events intact", async () => {

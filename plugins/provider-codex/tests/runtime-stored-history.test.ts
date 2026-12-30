@@ -7,7 +7,8 @@ import { loadRecordPlugin, plain, recordInput } from "../../provider-shared/test
 import { runtimePlan, runtimeResponse } from "../src/runtime";
 import { collectHistory } from "./runtimeHistoryHost";
 import { object } from "../src/runtimeProtocol";
-import { createTranscriptState, reduceTranscript, transcriptRows } from "../../../packages/chat-core/src/transcript";
+import { beginHostAttach, createHostList, receiveHostChange, receiveHostPage } from "../../../packages/chat-core/src/hostTranscriptModel";
+import type { HostTranscriptRow } from "../../../packages/chat-core/src/hostTranscript";
 import type { NormalizedChatMessage } from "../../../packages/chat-core/src/types";
 
 const fixture = JSON.parse(fs.readFileSync(new URL("./fixtures/recorded-runtime-history.json", import.meta.url), "utf8")) as {
@@ -141,11 +142,12 @@ assert.equal(projected.length, 1);
 assert.equal(projected[0].id, "large-item");
 assert.equal(projected[0].type, "system");
 assert.ok(projected[0].content.length > 0);
-const projectedSnapshot = reduceTranscript(createTranscriptState(), {
-  kind:"snapshot", authority:{sourceSessionId:fixture.sessionId,sessionBindingNonce:"own-launch"},
-  range:{start:0,end:20 * 1024 * 1024,unit:"bytes"}, rows:projected as NormalizedChatMessage[],
+const projectedRows = (projected as NormalizedChatMessage[]).map((row, seq) => ({ ...row, seq })) as HostTranscriptRow[];
+const projAttaching = beginHostAttach(createHostList());
+const projectedSnapshot = receiveHostPage(projAttaching, projAttaching.generation, {
+  epoch: fixture.sessionId, revision: 1, rows: projectedRows, start: 0, end: projectedRows.length, older: "complete",
 });
-assert.deepEqual(transcriptRows(projectedSnapshot.state).map(row => row.id), ["large-item"]);
+assert.deepEqual(projectedSnapshot.rows.map(row => row.id), ["large-item"]);
 const plan = runtimePlan(ctx,operation);
 let step = runtimeResponse(ctx,operation,plan.state,{
   kind:"success",value:{data:fixture.runtimeTurns.map(turn => {
@@ -178,16 +180,19 @@ const sameText = structuredClone(fixture.records);
 const userItems = sameText.map(record => object(object(record).payload).item).map(object).filter(item => item.type === "UserMessage");
 userItems[1].content = userItems[0].content;
 assert.deepEqual(runtimeStoredHistory(fixture.sessionId, sameText.map(record => JSON.stringify(record)).join("\n")).filter(row => row.type === "user").map(row => row.id), ["user-one", "user-two"]);
-const authority = {sourceSessionId:fixture.sessionId, sessionBindingNonce:"own-launch"};
-const snapshot = reduceTranscript(createTranscriptState(), {
-  kind:"snapshot", authority, range:{start:0,end:4096,unit:"bytes"}, rows:stored as NormalizedChatMessage[],
+const storedHostRows = (stored as NormalizedChatMessage[]).map((row, seq) => ({ ...row, seq })) as HostTranscriptRow[];
+const snapAttaching = beginHostAttach(createHostList());
+const snapshot = receiveHostPage(snapAttaching, snapAttaching.generation, {
+  epoch: fixture.sessionId, revision: 1, rows: storedHostRows, start: 0, end: storedHostRows.length, older: "complete",
 });
-const continued = reduceTranscript(snapshot.state, {
-  kind:"delta", authority, range:null,
-  rows:live.map(row => row.id === "msg_two" ? {...row,content:"continued answer"} : row) as NormalizedChatMessage[],
+const updatedRows = live.map((row, seq) => ({
+  ...(row.id === "msg_two" ? { ...row, content: "continued answer" } : row), seq,
+})) as HostTranscriptRow[];
+const continued = receiveHostChange(snapshot, {
+  epoch: fixture.sessionId, revision: 2, upserts: updatedRows, removals: [], appends: [],
 });
-assert.deepEqual(transcriptRows(continued.state).map(row => row.id), fixture.expectedIds);
-assert.equal(transcriptRows(continued.state).find(row => row.id === "msg_two")?.content, "continued answer");
+assert.deepEqual(continued.rows.map(row => row.id), fixture.expectedIds);
+assert.equal(continued.rows.find(row => row.id === "msg_two")?.content, "continued answer");
 {
   const interruptedRecords = [
     {type:"session_meta",payload:{id:"sess-stop"}},

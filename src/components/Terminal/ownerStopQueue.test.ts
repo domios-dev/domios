@@ -7,8 +7,8 @@ const T = Date.UTC(2026, 11, 7, 12, 0, 0);
 const row = (msg: NormalizedChatMessage) => ({ msg });
 const user = (id: string): NormalizedChatMessage => ({ id, type: "user", content: id, correlationId: `c-${id}` } as NormalizedChatMessage);
 const send = (id: string, sentAtMs: number): DeliverySend => ({
-  id, correlationId: `c-${id}`, content: id, sentAtMs,
-  status: { tab_id: "t", send_id: `s-${id}`, correlationId: `c-${id}`, state: "delivered", ledger_id: "l", sequence: 1, retained_from: 1, error: null },
+  id: `local-${id}`, correlationId: `c-${id}`, content: id, sentAtMs,
+  status: { tab_id: "t", send_id: id, correlationId: `c-${id}`, state: "delivered", ledger_id: "l", sequence: 1, retained_from: 1, error: null },
 } as DeliverySend);
 const stop: NormalizedChatMessage = { id: "stop", type: "system", systemSubtype: "turn_stop_reason", content: "Turn cancelled by owner.", timestamp: new Date(T).toISOString() };
 

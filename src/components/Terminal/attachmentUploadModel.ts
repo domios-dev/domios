@@ -59,10 +59,16 @@ export function uploadTimeLimitMs(bytes: number): number {
 }
 
 // A promised file (iOS) or a stalled request may never settle; the capsule must still end.
-function bounded<T>(task: Promise<T>, limitMs: number): Promise<T> {
+function bounded<T>(task: Promise<T>, limitMs: number, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(Object.assign(new Error(t("Upload timed out")), { name: "TimeoutError" })), limitMs);
-    task.then(resolve, reject).finally(() => clearTimeout(timer));
+    const cleanup = () => { clearTimeout(timer); signal.removeEventListener("abort", aborted); };
+    const aborted = () => { cleanup(); reject(signal.reason); };
+    const timer = setTimeout(() => {
+      cleanup(); reject(Object.assign(new Error(t("Upload timed out")), { name: "TimeoutError" }));
+    }, limitMs);
+    signal.addEventListener("abort", aborted, { once: true });
+    if (signal.aborted) aborted();
+    task.then(value => { cleanup(); resolve(value); }, error => { cleanup(); reject(error); });
   });
 }
 
@@ -77,11 +83,13 @@ export function createAttachmentUploads(dependencies: {
   let active = true;
   const tasks = new Map<number, Promise<string | null | undefined>>();
   const detached = new Set<number>();
+  const controllers = new Map<number, AbortController>();
   const publish = () => { if (active) dependencies.publish(uploads.filter(item => !detached.has(item.id))); };
   async function run(upload: AttachmentUpload, attach = true) {
+    const controller = new AbortController(); controllers.set(upload.id, controller);
     try {
       if (upload.blob.size > MAX_TEMP_FILE_DECODED_BYTES) throw Object.assign(new Error(t("Attachment exceeds the upload size limit")), { status: 413 });
-      const path = await bounded(dependencies.store(upload.blob, upload.name), uploadTimeLimitMs(upload.blob.size));
+      const path = await bounded(dependencies.store(upload.blob, upload.name), uploadTimeLimitMs(upload.blob.size), controller.signal);
       if ((!active && !detached.has(upload.id)) || !uploads.some((item) => item.id === upload.id)) return;
       if (!path.trim()) throw new Error(t("Upload returned no attachment path"));
       if (attach && !detached.has(upload.id)) await dependencies.attach([path], upload);
@@ -90,6 +98,8 @@ export function createAttachmentUploads(dependencies: {
       return path;
     } catch (error) {
       uploads = uploads.map((item) => item.id === upload.id ? { ...item, state: "failed", failure: classifyUploadFailure(error) } : item);
+    } finally {
+      if (controllers.get(upload.id) === controller) controllers.delete(upload.id);
     }
     publish();
     return null;
@@ -133,6 +143,10 @@ export function createAttachmentUploads(dependencies: {
       }));
     },
     remove(id: number) { uploads = uploads.filter((item) => item.id !== id); publish(); },
-    dispose() { active = false; uploads = uploads.filter(item => detached.has(item.id)); },
+    dispose() {
+      active = false;
+      for (const [id, controller] of controllers) if (!detached.has(id)) controller.abort();
+      uploads = uploads.filter(item => detached.has(item.id));
+    },
   };
 }

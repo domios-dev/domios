@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
-import type { NormalizedChatMessage, TranscriptOrder } from "@codeterm/chat-core";
+import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { t } from "../../i18n";
 import type { RuntimeHistoryState } from "../../lib/agentRuntimeState";
@@ -42,7 +42,7 @@ interface ChatSessionOptions {
   queueSendsBehindTurn?: boolean;
   activeTurnFlowId?: string | null;
   hostRows?: readonly NormalizedChatMessage[];
-  transcriptOrder?: TranscriptOrder;
+  transcriptOrder?: "timestamp" | "source";
   showLiveTools?: boolean;
   activityKind?: TabActivity["kind"];
   switchHandoff?: SwitchHandoffState | null;
@@ -65,9 +65,10 @@ export function useChatSession(options: ChatSessionOptions) {
     if (reader) void reader.attach();
     else session.open();
   }, [session, scope]);
-  const reconcile = useLatestCallback(() => {
+  const reconcile = useLatestCallback((cause: string) => {
+    if (cause === "stream_reconnected") return;
     const reader = session.current();
-    reader?.refresh();
+    if (reader) void reader.attach();
   }, [session]);
   useChatActivationReconcile(active && !pauseAttachment, reconcile);
   useHostChatRecovery(tabId, session, wanted);
@@ -86,13 +87,25 @@ export function useChatSession(options: ChatSessionOptions) {
     : state.phase === "pending" ? (agentSessionId != null ? "awaiting_store" : "awaiting_session")
       : state.phase === "attaching" || state.phase === "resync" ? "attaching" : "idle";
   useLayoutEffect(() => {
+    if (state.phase !== "attached") return;
+    options.diagnosticSink?.({
+      edge: "snapshot_arrival", tabId, sourceSessionId: agentSessionId, sessionBindingNonce: sessionBindingNonce ?? null,
+      messageIds: state.rows.map(message => message.id), subscriptionId: null,
+      tailSignature: tailSignatureOf(state.rows),
+      cursor: state.epoch != null ? `${state.epoch}@${state.revision}` : null,
+      offset: state.revision, startOffset: state.start,
+    });
+    // Record once per settled attach generation so subsequent live changes do not masquerade as re-attaches.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.phase, state.generation, options.diagnosticSink, tabId, agentSessionId, sessionBindingNonce]);
+  useLayoutEffect(() => {
     options.diagnosticSink?.({ edge: "state_commit", tabId, sourceSessionId: agentSessionId,
       sessionBindingNonce: sessionBindingNonce ?? null, messageIds: view.allMessages.map(message => message.id), tailSignature: tailSignatureOf(view.allMessages) });
   }, [view.allMessages, options.diagnosticSink, tabId, agentSessionId, sessionBindingNonce]);
   return {
     ...view, attachmentState, epoch: state.epoch, snapshotReady: state.phase === "attached",
     hasHeldWindow: view.allMessages.length > 0,
-    loading: state.phase !== "attached" && state.phase !== "failed",
+    loading: state.phase !== "attached" && state.phase !== "failed" && state.phase !== "pending",
     recovering: (state.phase === "attaching" && state.rows.length > 0) || (state.phase === "pending" && agentSessionId != null),
     holdingSwitchWindow: Boolean(options.switchHandoff?.active) && state.phase !== "attached" && view.allMessages.length > 0,
     transcriptUnavailable: (state.phase === "failed" ? state.failure?.reason ?? null : null) as ChatUnavailableReason | null,

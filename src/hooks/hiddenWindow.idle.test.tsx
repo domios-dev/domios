@@ -1,16 +1,15 @@
-import { act } from "react";
+import { act, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { transcriptRows } from "@codeterm/chat-core";
+import type { HostTranscriptChange } from "@codeterm/chat-core";
 import { useVisibleSecondClock } from "@codeterm/chat-ui";
+import { __setInvokeForTest, __setListenForTest } from "../lib/bridge";
+import { setEventStreamId } from "../lib/eventStreamReady";
 import { useDocumentPerfState } from "./useDocumentPerfState";
 import { usePlanSettingsClock } from "../components/Canvas/missionControl/usePlanSettingsClock";
-import {
-  clearTranscriptWindows,
-  commitTranscriptBatch,
-  readTranscriptWindow,
-  useTranscriptWindow,
-} from "../components/Terminal/transcriptStore";
+import { clearHostChatPictures, hostChatScope, readHostChatPicture } from "../components/Terminal/hostChatPictures";
+import { useHostChatReader } from "../components/Terminal/useHostChatReader";
+import { hostChange, hostChatEvent, hostPage, hostRow, hostStartPage } from "../components/Terminal/hostTranscript.testSupport";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -22,10 +21,22 @@ function setVisibility(state: DocumentVisibilityState): void {
   document.dispatchEvent(new Event("visibilitychange"));
 }
 
+function useDocumentVisible(): boolean {
+  return useSyncExternalStore(
+    (onStoreChange) => {
+      document.addEventListener("visibilitychange", onStoreChange);
+      return () => document.removeEventListener("visibilitychange", onStoreChange);
+    },
+    () => document.visibilityState !== "hidden",
+    () => true,
+  );
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   setVisibility("visible");
-  clearTranscriptWindows();
+  clearHostChatPictures();
+  setEventStreamId("fixture-stream");
 });
 
 afterEach(() => {
@@ -39,18 +50,30 @@ afterEach(() => {
   delete document.documentElement.dataset.layerHidden;
   delete document.documentElement.dataset.windowResizing;
   setVisibility("visible");
-  clearTranscriptWindows();
+  clearHostChatPictures();
+  setEventStreamId(null);
+  __setInvokeForTest(null);
+  __setListenForTest(null);
   vi.useRealTimers();
 });
 
 describe("hidden/minimized window idle behavior (visible-but-unfocused stays live)", () => {
-  it("shares 1 timer across 10 live clocks when visible, runs 0 timers & 0 transcript commits while hidden, catches up on return, and stays live on blur", () => {
+  it("shares 1 timer across 10 live clocks when visible, runs 0 timers & 0 transcript commits while hidden, catches up on return, and stays live on blur", async () => {
     const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
     let clockRenders = 0;
     let planRenders = 0;
     let chatRenders = 0;
-    const key = "hidden-test:s1";
-    const authority = { sourceSessionId: "s1", sessionBindingNonce: "n1" };
+    const tabId = "hidden-test";
+    const scope = hostChatScope(tabId, "s1", "n1");
+    let emit: ((change: HostTranscriptChange) => void) | undefined;
+    __setListenForTest((async (name: string, handler: (event: { payload: unknown }) => void) => {
+      if (name === `tab-chat-msg-${tabId}`) emit = (change) => handler({ payload: hostChatEvent(tabId, change) });
+      return () => {};
+    }) as Parameters<typeof __setListenForTest>[0]);
+    __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
+      if (command === "chat_start") return hostStartPage(args?.subscriptionId, hostPage([hostRow("m1", 0, "seed")], { revision: 1 }));
+      return {};
+    }) as Parameters<typeof __setInvokeForTest>[0]);
 
     function ToolTimer() {
       clockRenders += 1;
@@ -62,8 +85,9 @@ describe("hidden/minimized window idle behavior (visible-but-unfocused stays liv
     }
     function ChatView() {
       chatRenders += 1;
-      const win = useTranscriptWindow(key);
-      return <output data-testid="chat-out">{transcriptRows(win.transcript).map((r) => r.content).join("")}</output>;
+      const visible = useDocumentVisible();
+      const { state } = useHostChatReader({ tabId, sessionId: "s1", nonce: "n1", active: true, live: visible });
+      return <output data-testid="chat-out">{state.rows.map((r) => r.content).join("")}</output>;
     }
     function Harness() {
       useDocumentPerfState();
@@ -80,7 +104,7 @@ describe("hidden/minimized window idle behavior (visible-but-unfocused stays liv
     document.body.appendChild(activeHost);
     activeRoot = createRoot(activeHost);
 
-    act(() => { activeRoot!.render(<Harness />); });
+    await act(async () => { activeRoot!.render(<Harness />); });
     // 10 live tool timers share ONE 1s interval (+ 1 plan clock 30s interval = 2 total, NOT 11).
     expect(setIntervalSpy).toHaveBeenCalledTimes(2);
 
@@ -103,12 +127,7 @@ describe("hidden/minimized window idle behavior (visible-but-unfocused stays liv
 
     act(() => {
       for (let i = 0; i < 50; i++) {
-        commitTranscriptBatch(key, {
-          kind: "delta",
-          authority,
-          range: null,
-          rows: [{ id: "m1", type: "assistant", content: `chunk-${i}`, seq: 0 }],
-        });
+        emit?.(hostChange(2 + i, { upserts: [hostRow("m1", 0, `chunk-${i}`)] }));
       }
       vi.advanceTimersByTime(60_000);
     });
@@ -117,8 +136,8 @@ describe("hidden/minimized window idle behavior (visible-but-unfocused stays liv
     expect(clockRenders).toBe(clockAtHide);
     expect(planRenders).toBe(planAtHide);
     expect(chatRenders).toBe(chatAtHide);
-    // Underlying transcript store stays synchronously up-to-date in memory.
-    expect(transcriptRows(readTranscriptWindow(key).transcript)[0]?.content).toBe("chunk-49");
+    // Underlying host picture stays synchronously up-to-date in memory.
+    expect(readHostChatPicture(scope).rows[0]?.content).toBe("chunk-49");
 
     // Return to visible: immediate catch-up in 1 commit showing the exact latest state.
     act(() => { setVisibility("visible"); });

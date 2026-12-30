@@ -796,10 +796,11 @@ describe("useChatSession connection sync & recovery", () => {
     expect(latest?.allMessages.map(m => m.id)).toEqual(["m-1", "m-2"]);
   });
 
-  it("drops stale knownCut and requests a full page when retention evicted the newer tail", async () => {
+  it.each([1, 2])("lets the owning host decide a retained cut against revision floor %s", async floor => {
     const tabId = `conn-evicted-tail-${++tabSeq}`;
     let starts = 0;
     const seenKnown: unknown[] = [];
+    let oldestRevision = 1;
     const total = HOST_LOADED_ROW_LIMIT + 100;
     const allRows = Array.from({ length: total }, (_, index) =>
       assistantRow(`row-${index}`, `Row ${index}`, index),
@@ -811,6 +812,10 @@ describe("useChatSession connection sync & recovery", () => {
         seenKnown.push(args.knownCut);
         if (starts === 1) {
           return pageReply(args.subscriptionId, allRows, { epoch: "ep-evict", revision: 1, start: 0, end: total, older: "complete" });
+        }
+        const known = args.knownCut as { epoch: string; revision: number } | undefined;
+        if (known?.epoch === "ep-evict" && known.revision >= oldestRevision) {
+          return hostStartChanges(args.subscriptionId, "ep-evict", 1, []);
         }
         return pageReply(args.subscriptionId, [assistantRow("fresh-tail", "Fresh server tail", total)], {
           epoch: "ep-evict",
@@ -839,11 +844,13 @@ describe("useChatSession connection sync & recovery", () => {
     await flush();
     expect(latest?.hasNewerMessages).toBe(true);
 
-    // Switching away and returning must NOT send knownCut after newer-tail eviction.
+    const readingWindow = latest!.allMessages.map(message => message.id);
+    oldestRevision = floor;
     await view.render(false);
     await view.render(true);
     expect(starts).toBe(2);
-    expect(seenKnown[1]).toBeUndefined();
-    expect(latest?.allMessages.map(m => m.id)).toContain("fresh-tail");
+    expect(seenKnown[1]).toEqual({ epoch: "ep-evict", revision: 1 });
+    if (floor === 1) expect(latest?.allMessages.map(m => m.id)).toEqual(readingWindow);
+    else expect(latest?.allMessages.map(m => m.id)).toContain("fresh-tail");
   });
 });

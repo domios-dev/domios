@@ -2,12 +2,9 @@
 //! suffix that grew its `content` or `tool_result`, so a streaming answer costs O(length)
 //! on the wire. Any other change, or a row the tracker no longer holds, is sent in full.
 
-use super::sequence::Stream;
 use crate::agent::chat_types::ChatMsg;
 use codeterm_types::api_contracts::{ChatRowAppend, ChatRowAppendField};
-use parking_lot::Mutex;
-use std::collections::{HashMap, VecDeque};
-use std::sync::LazyLock;
+use std::collections::VecDeque;
 
 pub(super) const ROWS_PER_STREAM: usize = 8;
 
@@ -77,20 +74,6 @@ struct Sent {
 #[derive(Default)]
 pub(crate) struct RowAppendTracker {
     rows: VecDeque<Sent>,
-}
-
-static STREAMS: LazyLock<Mutex<HashMap<Stream, RowAppendTracker>>> =
-    LazyLock::new(Default::default);
-
-/// Records `row` (already sequenced) as this stream's latest emission and returns the
-/// append that turns the previous emission into it, or `None` when it must go out in full.
-#[cfg(test)]
-pub(super) fn track(stream: Stream, row: &mut ChatMsg) -> Option<ChatRowAppend> {
-    let mut streams = STREAMS.lock();
-    if !streams.contains_key(&stream) {
-        streams.retain(|known, _| known.tab != stream.tab);
-    }
-    streams.entry(stream).or_default().track(row)
 }
 
 impl RowAppendTracker {
@@ -178,22 +161,6 @@ fn append_to(
     };
     base.grow(suffix);
     Some(append)
-}
-
-/// A full row sent outside `track` leaves the client's copy unknown to the tracker.
-pub(super) fn forget(stream: &Stream, mut sent_untracked: impl FnMut(&str) -> bool) {
-    if let Some(sent) = STREAMS.lock().get_mut(stream) {
-        sent.rows.retain(|sent| !sent_untracked(&sent.shape.id));
-    }
-}
-
-/// A snapshot replaces every row a client holds for this stream.
-pub(super) fn reset(stream: &Stream) {
-    STREAMS.lock().remove(stream);
-}
-
-pub(super) fn clear_tab(tab: &str) {
-    STREAMS.lock().retain(|stream, _| stream.tab != tab);
 }
 
 #[cfg(test)]

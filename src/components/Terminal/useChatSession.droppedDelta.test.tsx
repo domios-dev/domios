@@ -31,7 +31,6 @@ class FakeChatServer {
   revision = 1;
   nextSeq = 2;
   transcript: HostTranscriptRow[] = [];
-  resumes = 0;
 
   install(bridge: {
     __setInvokeForTest: (fn: unknown) => void;
@@ -45,6 +44,7 @@ class FakeChatServer {
       };
     });
     bridge.__setInvokeForTest(async (command: string, args: Record<string, unknown>) => {
+      assert(command !== "chat_resume", "one-list gap recovery must not call chat_resume");
       if (command === "chat_start") {
         const subscriptionId = String(args.subscriptionId ?? "");
         this.starts.push(subscriptionId);
@@ -53,10 +53,6 @@ class FakeChatServer {
           subscriptionId,
           hostPage([...this.transcript], { epoch: this.epoch, revision: this.revision }),
         );
-      }
-      if (command === "chat_resume") {
-        this.resumes++;
-        return {};
       }
       if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       return {};
@@ -177,7 +173,6 @@ async function runScenario(): Promise<void> {
     });
     await flush();
 
-    assert(server.resumes === 0, "a proven gap bypasses legacy cursor replay");
     assert(
       server.starts.length === startsAfterAttach + 1,
       `a gap requests exactly one re-attach (got ${server.starts.length - startsAfterAttach})`,
