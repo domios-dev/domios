@@ -44,6 +44,7 @@ export class HostTranscriptReader {
   private pendingPage: HostTranscriptPage | null = null;
   private ownerEpoch: string | null = null;
   private retiredEpochs = new Set<string>();
+  private unavailableNewer: { epoch: string; id: string } | null = null;
   private readonly trustedResume: boolean;
 
   constructor(private readonly port: HostTranscriptPort, picture?: HostListState, options?: { trustedResume?: boolean }) {
@@ -240,6 +241,10 @@ export class HostTranscriptReader {
 
   older(): Promise<void> { return this.history("older"); }
   newer(): Promise<void> { return this.history("newer"); }
+  canReadNewer(): boolean {
+    return this.current.phase === "attached" && this.current.afterId != null
+      && !(this.unavailableNewer?.epoch === this.current.epoch && this.unavailableNewer.id === this.current.afterId);
+  }
 
   async locate(target: HostRowTarget, signal?: AbortSignal): Promise<"found" | Extract<HostTranscriptPageResult, { kind: "unavailable" }>["reason"]> {
     signal?.throwIfAborted();
@@ -282,7 +287,7 @@ export class HostTranscriptReader {
   }
 
   private async history(direction: "older" | "newer"): Promise<void> {
-    if (this.closed) return;
+    if (this.closed || direction === "newer" && !this.canReadNewer()) return;
     const { state, token } = direction === "older" ? beginHostBackfill(this.current) : beginHostNewer(this.current);
     this.publish(state);
     if (!token) return;
@@ -302,6 +307,7 @@ export class HostTranscriptReader {
           if (isHostSourceUnavailable(error.reason)) this.fail({ reason: error.reason, detail: error.detail ?? null });
           else if (error.reason === "epoch_changed" || error.reason === "not_found") await this.replace();
           else if (direction === "older") this.publish({ ...this.current, older: "lost" });
+          else this.unavailableNewer = { epoch: token.epoch, id: token.afterId! };
         } else throw error;
       }
     } finally { this.reads.delete(controller); }
