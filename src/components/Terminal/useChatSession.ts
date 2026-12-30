@@ -15,6 +15,7 @@ import type { MountedEnrichRange } from "./chatViewportEnrichment";
 import { useHostChatReader } from "./useHostChatReader";
 import { useHostChatWindowView } from "./useHostChatWindowView";
 import { useChatActivationReconcile } from "./useChatActivationReconcile";
+import { useHostChatRecovery } from "./useHostChatRecovery";
 
 export { TEST_CHAT_REPLY_EVENT, installCodeTermTestChatHandle, isCodeTermFrontendTestMode, listenForTestChatReplies,
   resetTestChatClockForCodeTerm, testChatReplyPayload, type ChatEventCommit, type TestChatHandle, type TestChatReplyDetail } from "./chatTestBridge";
@@ -34,6 +35,7 @@ interface ChatSessionOptions {
   followTailRef?: MutableRefObject<boolean>;
   mountedRangeKeysRef?: MutableRefObject<MountedEnrichRange | null>;
   live?: boolean;
+  visible?: boolean;
   scrollRef?: MutableRefObject<HTMLDivElement | null>;
   allowUnboundAuthority?: boolean;
   history?: RuntimeHistoryState;
@@ -49,7 +51,7 @@ interface ChatSessionOptions {
 export function useChatSession(options: ChatSessionOptions) {
   const { tabId, agentSessionId, sessionBindingNonce, active = true, live = true, pauseAttachment = false } = options;
   const ownFollowTail = useRef(true), followTailRef = options.followTailRef ?? ownFollowTail;
-  const { scope, state, session } = useHostChatReader({ tabId, sessionId: agentSessionId, nonce: sessionBindingNonce,
+  const { scope, state, session, wanted } = useHostChatReader({ tabId, sessionId: agentSessionId, nonce: sessionBindingNonce,
     active, retain: options.retainAttachment, paused: pauseAttachment, live });
   const [notice, setNotice] = useState<{ scope: string; message: string | null }>({ scope, message: null });
   const setError = useLatestCallback((message: string | null) => setNotice(previous => previous.scope === scope && previous.message === message ? previous : { scope, message }), [scope]);
@@ -65,22 +67,24 @@ export function useChatSession(options: ChatSessionOptions) {
   }, [session, scope]);
   const reconcile = useLatestCallback(() => {
     const reader = session.current();
-    if (reader && (reader.snapshot().phase === "attached" || reader.snapshot().phase === "failed")) void reader.attach();
+    reader?.refresh();
   }, [session]);
   useChatActivationReconcile(active && !pauseAttachment, reconcile);
+  useHostChatRecovery(tabId, session, wanted);
   useEffect(() => {
-    if (state.phase === "failed") reportError(t("Could not load {title}", { title: t("Conversation") }));
-    else if (state.phase === "attached") setError(null);
-  }, [state.phase, state.generation, setError, reportError]);
+    if (state.phase === "failed") reportError(state.failure?.detail || t("Could not load {title}", { title: t("Conversation") }));
+    else if (state.phase === "attached" || state.phase === "pending") setError(null);
+  }, [state.phase, state.generation, state.failure, setError, reportError]);
   const observeChatSendStatus = useLatestCallback((status: ChatSendStatus) => {
     const normalized = normalizeChatSendStatusTab(tabId, status);
     if (normalized) observeDeliveryStatus(normalized);
   }, [tabId]);
   useChatSendStatusSubscription(tabId, observeChatSendStatus);
   const view = useHostChatWindowView({ tabId, scope, state, session, cwd: options.cwd, followTailRef,
-    mountedRangeKeysRef: options.mountedRangeKeysRef, localAttempt: options.localAttempt, onError: reportError });
+    mountedRangeKeysRef: options.mountedRangeKeysRef, localAttempt: options.localAttempt, visible: options.visible ?? active, onError: reportError });
   const attachmentState: ChatAttachmentState = state.phase === "attached" ? "attached" : state.phase === "failed" ? "failed"
-    : state.phase === "attaching" || state.phase === "resync" ? "attaching" : "idle";
+    : state.phase === "pending" ? (agentSessionId != null ? "awaiting_store" : "awaiting_session")
+      : state.phase === "attaching" || state.phase === "resync" ? "attaching" : "idle";
   useLayoutEffect(() => {
     options.diagnosticSink?.({ edge: "state_commit", tabId, sourceSessionId: agentSessionId,
       sessionBindingNonce: sessionBindingNonce ?? null, messageIds: view.allMessages.map(message => message.id), tailSignature: tailSignatureOf(view.allMessages) });
@@ -88,8 +92,10 @@ export function useChatSession(options: ChatSessionOptions) {
   return {
     ...view, attachmentState, epoch: state.epoch, snapshotReady: state.phase === "attached",
     hasHeldWindow: view.allMessages.length > 0,
-    loading: state.phase !== "attached" && state.phase !== "failed", recovering: state.phase === "attaching" && state.rows.length > 0,
-    holdingSwitchWindow: false, transcriptUnavailable: null as ChatUnavailableReason | null,
+    loading: state.phase !== "attached" && state.phase !== "failed",
+    recovering: (state.phase === "attaching" && state.rows.length > 0) || (state.phase === "pending" && agentSessionId != null),
+    holdingSwitchWindow: Boolean(options.switchHandoff?.active) && state.phase !== "attached" && view.allMessages.length > 0,
+    transcriptUnavailable: (state.phase === "failed" ? state.failure?.reason ?? null : null) as ChatUnavailableReason | null,
     error: notice.scope === scope ? notice.message : null, retry, observeChatSendStatus,
     setError,
   };

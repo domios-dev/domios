@@ -3,8 +3,9 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { RunChatPopup } from "./RunChatPopup";
-import { clearTranscriptWindows } from "../Terminal/transcriptStore";
-import type { ChatMsgEvent } from "../Terminal/chatSessionAuthority";
+import { clearHostChatPictures } from "../Terminal/hostChatPictures";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { hostChange, hostChatEvent, hostPage, hostStartPage } from "../Terminal/hostTranscript.testSupport";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import type { CronJob, CronRunInfo } from "../../lib/types";
 import { CronDrawerSection } from "../MeshPanel/CronDrawerSection";
@@ -29,7 +30,8 @@ vi.mock("../../lib/daemonBootstrap", async (importOriginal) => ({
 afterEach(() => {
   __setInvokeForTest(null);
   __setListenForTest(null);
-  clearTranscriptWindows();
+  clearHostChatPictures();
+  setEventStreamId(null);
   vi.restoreAllMocks();
   vi.useRealTimers();
   tabState.tab = { agent_session_id: "session-1", session_binding_nonce: "nonce" };
@@ -193,12 +195,12 @@ it("shows the assigned task from a retained cron transcript on its owning peer",
 
 it("renders live transcript events through the authoritative subscription without polling", async () => {
   const commands: string[] = [];
-  let handler: ((event: { payload: ChatMsgEvent }) => void) | undefined;
-  const authority = { source_session_id: "session-1", session_binding_nonce: "nonce" };
-  const row: NormalizedChatMessage = { id: "live-answer", type: "assistant", content: "First answer", seq: 0 };
+  let handler: ((event: { payload: unknown }) => void) | undefined;
+  const row = { id: "live-answer", type: "assistant" as const, content: "First answer", seq: 0 };
   const frames: FrameRequestCallback[] = [];
   vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((callback) => { frames.push(callback); return frames.length; });
   const intervals = vi.spyOn(window, "setInterval");
+  setEventStreamId("fixture-stream");
   __setListenForTest(async (name, callback) => {
     if (name === "tab-chat-msg-run-tab") handler = callback as typeof handler;
     return () => { handler = undefined; };
@@ -207,8 +209,7 @@ it("renders live transcript events through the authoritative subscription withou
     commands.push(command);
     if (command === "session_transcript") return { messages: [{ ...row, content: "Final retained answer" }] } as T;
     if (command === "chat_send_status") return [] as T;
-    if (command === "chat_start") return { ...authority, text: "", start_offset: 0, offset: 1,
-      offset_kind: "items", pending: false, messages: [row], subscription_id: args?.subscriptionId } as T;
+    if (command === "chat_start") return hostStartPage(args?.subscriptionId, hostPage([row], { epoch: "epoch-run", revision: 1 })) as T;
     return {} as T;
   });
   const root = createRoot(document.createElement("div"));
@@ -217,7 +218,7 @@ it("renders live transcript events through the authoritative subscription withou
     expect(document.body.textContent).toContain("First answer");
     expect(handler).toBeDefined();
     await act(async () => {
-      handler?.({ payload: { ...authority, tab_id: "run-tab", messages: [{ ...row, content: "Event delivered answer" }] } });
+      handler?.({ payload: hostChatEvent("run-tab", hostChange(2, { epoch: "epoch-run", upserts: [{ ...row, content: "Event delivered answer" }] })) });
       frames.splice(0).forEach(callback => callback(0));
     });
     expect(document.body.textContent).toContain("Event delivered answer");

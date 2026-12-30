@@ -1,5 +1,5 @@
 import { queueLimitReason } from "./chatPendingPresentation";
-import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ExpectedChatRecipient, Notification } from "../../lib/types";
 import type { TabActivity } from "../../lib/tabActivity";
 import type { ChatAnchorIdentity } from "./chatAnchorModel";
@@ -27,6 +27,7 @@ function rowReports(
 
 export interface MountedChatRowsProps {
   visible: boolean;
+  epoch?: string | null;
   rows: readonly EnrichedChatEntry[];
   start: number;
   end: number;
@@ -68,6 +69,7 @@ export interface MountedChatRowsProps {
 /** Memoized mounted-window slice: range shifts re-render only entering/leaving rows because each row keeps its key and stable props. */
 export const MountedChatRows = memo(function MountedChatRows({
   visible,
+  epoch = null,
   rows,
   start,
   end,
@@ -104,6 +106,22 @@ export const MountedChatRows = memo(function MountedChatRows({
   rowContext,
   queueTray,
 }: MountedChatRowsProps) {
+  const presentation = useRef<{ epoch: string | null; keys: Map<string, string> }>({ epoch, keys: new Map() });
+  const rowKeys = useMemo(() => {
+    const previous = presentation.current.epoch === epoch ? presentation.current.keys : new Map<string, string>();
+    const keys = new Map<string, string>(), parts = new Map<string, number>();
+    const receipts = new Map(deliverySends.filter(send => !send.dismissed).map(send => [send.status?.send_id ?? send.id, send]));
+    const result = rows.map(({ msg }) => {
+      const source = msg.sourceMessageId ?? msg.id;
+      const receipt = receipts.get(msg.id) ?? receipts.get(source);
+      const key = receipt ? JSON.stringify(["receipt", receipt.id]) : previous.get(source) ?? JSON.stringify(["host", epoch, source]);
+      const part = parts.get(source) ?? 0;
+      parts.set(source, part + 1); keys.set(source, key);
+      return JSON.stringify([key, part]);
+    });
+    presentation.current = { epoch, keys };
+    return result;
+  }, [rows, deliverySends, epoch]);
   const deliveryNowMs = useUnconfirmedGraceNow(deliverySends);
   const waiting = useMemo(() => queuedRowIds(rows, deliverySends, claimedSendIds, hostStatuses), [rows, deliverySends, claimedSendIds, hostStatuses]);
   const queue = useSettledQueue(waiting);
@@ -145,7 +163,7 @@ export const MountedChatRows = memo(function MountedChatRows({
         const deliverySend = deliverySendForRow(deliverySends, msg);
         const row = (
           <ChatTranscriptRow
-            key={msg.id}
+            key={rowKeys[messageIndex]}
             entry={stopEntries.get(msg.id) ?? entry}
             liveActivityLabel={msg.id === liveToolId ? liveActivityLabel : undefined}
             daySeparator={daySeparators.get(messageIndex)}

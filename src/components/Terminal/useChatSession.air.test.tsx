@@ -3,16 +3,26 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, test } from "vitest";
 import { authority, owner, ownerId, rows } from "../../../tests/fixtures/chat/airTranscript";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { deliverySendForRow } from "./chatDeliveryModel";
 import { __setChatSendRepositoryForTest, ensureChatSendTabHydrated, forgetChatSendsInMemory, readChatSends } from "./chatSendStore";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
-import { clearTranscriptWindows } from "./transcriptStore";
+import { clearHostChatPictures } from "./hostChatPictures";
+import {
+  hostChange,
+  hostChatEvent,
+  hostPage,
+  hostRows,
+  hostStartPage,
+} from "./hostTranscript.testSupport";
 import { useChatSession } from "./useChatSession";
 
 let mounted: Root | null = null;
 afterEach(async () => {
   await act(async () => mounted?.unmount());
   mounted = null;
-  clearTranscriptWindows();
+  clearHostChatPictures();
+  setEventStreamId(null);
   forgetChatSendsInMemory();
   __setChatSendRepositoryForTest(null);
   __setInvokeForTest(null);
@@ -20,8 +30,9 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-test("air frontend remount retains one image send while its echo races the new snapshot", async () => {
+test("air frontend remount retains one image send while its host row races the new snapshot", async () => {
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
+  setEventStreamId("fixture-stream");
   const repository = new MemoryChatSendRepository();
   __setChatSendRepositoryForTest(repository);
   const handlers = new Map<string, Set<(event: { payload: unknown }) => void>>();
@@ -33,7 +44,9 @@ test("air frontend remount retains one image send while its echo races the new s
     return () => { listeners.delete(forward); };
   });
   const tabId = "air-remount";
-  const prefix = rows.slice(0, rows.indexOf(owner));
+  const epoch = "air-epoch";
+  const prefix = hostRows(rows.slice(0, rows.indexOf(owner)), 0);
+  const ownerRow = hostRows([owner], prefix.length)[0]!;
   let response: ((value: unknown) => void) | null = null;
   let request: Record<string, unknown> = {};
   const invokeFixture = async (command: string, args?: Record<string, unknown>): Promise<unknown> => {
@@ -42,7 +55,6 @@ test("air frontend remount retains one image send while its echo races the new s
       return new Promise<unknown>(resolve => { response = resolve; });
     }
     if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
-    if (command === "chat_resume") return { kind: "resumed", deltas: [], caught_up: true };
     return {};
   };
   __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => await invokeFixture(command, args) as T);
@@ -58,38 +70,52 @@ test("air frontend remount retains one image send while its echo races the new s
     const host = document.createElement("div");
     document.body.append(host);
     mounted = createRoot(host);
-    await act(async () => { mounted!.render(createElement(Harness)); });
+    await act(async () => {
+      mounted!.render(createElement(Harness));
+      await Promise.resolve();
+    });
     expect(response).not.toBeNull();
   };
-  const completeSnapshot = async (messages: typeof rows, start: number, end: number) => {
+  const completePage = async (pageRows: typeof prefix, revision: number) => {
     await act(async () => {
-      response!({ kind: "snapshot", messages, text: "", start_offset: start, offset: end,
-        offset_kind: "bytes", pending: false, source_session_id: authority.sourceSessionId,
-        session_binding_nonce: authority.sessionBindingNonce, subscription_id: request.subscriptionId });
+      response!(hostStartPage(request.subscriptionId, hostPage(pageRows, { epoch, revision })));
       response = null;
       await ensureChatSendTabHydrated(tabId);
     });
   };
   await mount();
-  await completeSnapshot(prefix, 0, 100);
+  await completePage(prefix, 1);
   const readView = () => view as unknown as ReturnType<typeof useChatSession>;
   const prefixAssistants = prefix.filter(row => row.type === "assistant").map(row => row.id);
   expect(readView().allMessages.filter(row => row.type === "assistant").map(row => row.id)).toEqual(prefixAssistants);
-  await act(async () => { readView().addOptimistic(owner.content); });
-  expect(readChatSends(tabId)[0].echoBoundary?.endOffset).toBe(100);
+  let localId = "";
+  await act(async () => {
+    localId = readView().addOptimistic(owner.content);
+    readView().observeChatSendStatus({
+      tab_id: tabId,
+      send_id: ownerId,
+      correlationId: localId,
+      state: "written",
+      error: null,
+      ledger_id: "air-ledger",
+      sequence: 1,
+      retained_from: 1,
+    });
+  });
+  expect(localId).not.toBe(ownerId);
   await act(async () => { mounted!.unmount(); });
   mounted = null;
-  clearTranscriptWindows();
+  clearHostChatPictures();
   forgetChatSendsInMemory();
   await mount();
   await act(async () => {
-    for (const handler of handlers.get(`tab-chat-msg-${tabId}`) ?? []) handler({ payload: {
-      tab_id: tabId, source_session_id: authority.sourceSessionId, session_binding_nonce: authority.sessionBindingNonce,
-      start_offset: 120, offset: 140, messages: [owner],
-    } });
+    for (const handler of handlers.get(`tab-chat-msg-${tabId}`) ?? []) {
+      handler({ payload: hostChatEvent(tabId, hostChange(2, { epoch, upserts: [ownerRow] })) });
+    }
   });
-  await completeSnapshot([], 110, 120);
+  await completePage(prefix, 1);
   expect(readView().allMessages.filter(row => row.content === owner.content).map(row => row.id)).toEqual([ownerId]);
   expect(document.querySelectorAll(`[data-row-id="${ownerId}"]`)).toHaveLength(1);
-  expect(readChatSends(tabId)[0].echo).toBeDefined();
+  const matched = readView().allMessages.find(row => row.id === ownerId)!;
+  expect(deliverySendForRow(readChatSends(tabId), matched)?.id).toBe(localId);
 });

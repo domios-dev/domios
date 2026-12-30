@@ -12,7 +12,9 @@ import { DraftStorageFixture } from "../../test/draftStorage.testdata";
 import { useAttachments } from "./useAttachments";
 import { nativeBridge } from "../../lib/nativeBridge";
 import { TabSessionChat } from "./TabSessionChat";
-import { clearTranscriptWindows } from "./transcriptStore";
+import { clearHostChatPictures } from "./hostChatPictures";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { hostPage, hostStartPage } from "./hostTranscript.testSupport";
 import { documentsFromTranscript } from "./chatDocuments";
 
 const fixture = vi.hoisted(() => ({ web: true, stored: [] as Blob[], uploadName: "", uploadPath: "/uploads/pasted.png" }));
@@ -208,14 +210,16 @@ it("gives an older text attachment with an opaque stored name a text label", () 
 it("keeps image paste available while a reactivated chat reacquires its transcript", async () => {
   fixture.web = false;
   fixture.stored = [];
+  setEventStreamId("fixture-stream");
   let starts = 0;
+  let pendingSubId: unknown;
   let finishAttach!: (value: unknown) => void;
   const pendingAttach = new Promise(resolve => { finishAttach = resolve; });
-  const snapshot = { messages: [], pending: false, source_session_id: "paste-session", session_binding_nonce: "paste-nonce" };
+  const page = hostPage([], { epoch: "epoch-paste" });
   __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
     if (command === "chat_start") {
-      if (++starts > 1) return await pendingAttach as T;
-      return { ...snapshot, subscription_id: args?.subscriptionId } as T;
+      if (++starts > 1) { pendingSubId = args?.subscriptionId; return await pendingAttach as T; }
+      return hostStartPage(args?.subscriptionId, page) as T;
     }
     if (["read_clipboard_files", "attachment_path_kinds", "delayed_send_list", "cron_list", "list_agent_providers", "chat_send_status"].includes(command)) return [] as T;
     if (command === "plugin_manager_snapshot") return { plugins: [], channels: [], diff: [], marketplace: [] } as T;
@@ -259,9 +263,10 @@ it("keeps image paste available while a reactivated chat reacquires its transcri
     expect(textEvent.defaultPrevented).toBe(false);
     expect(fixture.stored).toHaveLength(1);
   } finally {
-    finishAttach(snapshot);
+    finishAttach(hostStartPage(pendingSubId, page));
     await act(async () => root.unmount()); host.remove();
-    clearTranscriptWindows();
+    clearHostChatPictures();
+    setEventStreamId(null);
     __setInvokeForTest(null); __setListenForTest(null);
     fixture.web = true;
   }

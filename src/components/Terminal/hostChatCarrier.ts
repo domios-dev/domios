@@ -1,5 +1,5 @@
 import { withLinkedSignal } from "../../lib/abortLink";
-import { currentEventStreamId, EVENT_STREAM_READY } from "../../lib/eventStreamReady";
+import { currentEventStreamId, EVENT_STREAM_READY, hasEventStreamApplicationFrame } from "../../lib/eventStreamReady";
 import { hasLiveRemoteTabEventStream, resumeRemoteTabEvents } from "../../lib/remoteTabEvents";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 import { onRemoteTransportState } from "../../lib/remoteTabTransportState";
@@ -11,7 +11,7 @@ export function waitHostChatCarrier(tabId: string, lifetime: AbortSignal): Promi
     let stop = () => {};
     const cleanup = () => { stop(); signal.removeEventListener("abort", aborted); };
     const aborted = () => { cleanup(); reject(signal.reason); };
-    const ready = () => remote ? hasLiveRemoteTabEventStream(tabId) : currentEventStreamId() != null;
+    const ready = () => remote ? hasLiveRemoteTabEventStream(tabId) : currentEventStreamId() != null || hasEventStreamApplicationFrame();
     const check = () => { if (!ready()) return; cleanup(); resolve(); };
     if (signal.aborted) { aborted(); return; }
     signal.addEventListener("abort", aborted, { once: true });

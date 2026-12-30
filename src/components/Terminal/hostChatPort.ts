@@ -2,10 +2,16 @@ import { HostTranscriptUnavailableError, type HostTranscriptPageResult, type Hos
 import { invoke } from "../../lib/bridge";
 import { readChatHistoryPage } from "./chatHistorySearch";
 import { subscribeHostChatEvents } from "./hostChatEvents";
+import { isInterruptedChatRead } from "./chatStartFlight";
+import { parseCompositeTabId } from "../../lib/remoteTabTransport";
+import { remoteChatFailure } from "../../lib/remoteChatState";
+import { setRemoteChatFailure } from "../../lib/remoteChatStatus";
+import { publishRemoteTransportState } from "../../lib/remoteTabTransportState";
 
 interface StartReply {
   transcript?: HostTranscriptRead;
   subscription_id?: string | null;
+  pending?: boolean;
 }
 interface Lease { id: string; release: () => void }
 export interface HostChatPort extends HostTranscriptPort {
@@ -14,6 +20,7 @@ export interface HostChatPort extends HostTranscriptPort {
 let subscriptionSequence = 0;
 
 export function createHostChatPort(tabId: string): HostChatPort {
+  const remote = parseCompositeTabId(tabId);
   const leases = new WeakMap<AbortSignal, Lease>();
   const stop = (subscriptionId: string) => { void invoke("chat_stop", { tabId, subscriptionId }).catch(() => {}); };
   const targetPage = async (id: string, epoch: string, kind: "before" | "after" | "around", signal: AbortSignal) => {
@@ -27,10 +34,15 @@ export function createHostChatPort(tabId: string): HostChatPort {
   };
   const adjacentPage = async (id: string, epoch: string, kind: "before" | "after", signal: AbortSignal) => {
     const result = await targetPage(id, epoch, kind, signal);
-    if (result.kind === "unavailable") throw new HostTranscriptUnavailableError(result.reason);
+    if (result.kind === "unavailable") throw new HostTranscriptUnavailableError(result.reason, result.detail);
     return result.page;
   };
   return {
+    isInterruptedRead: isInterruptedChatRead,
+    onReadFailure(error) { if (remote) setRemoteChatFailure(tabId, remoteChatFailure(error)); },
+    onReadSuccess() {
+      if (remote) { setRemoteChatFailure(tabId); publishRemoteTransportState(tabId, "chat", "available"); }
+    },
     async subscribe(changed, signal, recover) {
       const id = globalThis.crypto?.randomUUID?.() ?? `${tabId}-host-reader-${++subscriptionSequence}`;
       let released = false;
@@ -62,7 +74,7 @@ export function createHostChatPort(tabId: string): HostChatPort {
         lease.release();
         throw new Error("Chat attachment does not belong to this reader");
       }
-      return reply.transcript;
+      return { ...reply.transcript, pending: reply.pending === true };
     },
     async backfill(before, epoch, signal, beforeId) {
       if (beforeId) return adjacentPage(beforeId, epoch, "before", signal);
@@ -70,6 +82,7 @@ export function createHostChatPort(tabId: string): HostChatPort {
         tabId, beforeOffset: before, offsetKind: "items", signal,
       }));
       signal.throwIfAborted();
+      if (reply.transcript?.kind === "unavailable") throw new HostTranscriptUnavailableError(reply.transcript.reason, reply.transcript.detail);
       if (reply.transcript?.kind !== "page") throw new Error("Chat history reply has no host page");
       if (reply.transcript.page.epoch !== epoch) throw new HostTranscriptUnavailableError("epoch_changed");
       return reply.transcript.page;

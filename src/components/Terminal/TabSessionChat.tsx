@@ -1,5 +1,6 @@
 import { ReportPresentationScope } from "@codeterm/chat-ui";
 import { useTranscriptBlockHost } from "./useTranscriptBlockHost";
+import { switchHandoffForTab } from "./useProviderSwitchHold";
 import { tabProviderPlainName } from "../../lib/tabProvider";
 import { getLocale, t } from "../../i18n";
 import { createChatErrorNotice, type ChatErrorIssue } from "./chatErrorNotice";
@@ -307,6 +308,8 @@ function TabSessionChatBody({
     observeChatSendStatus,
   } = useChatSession({
     tabId, cwd, agentSessionId, sessionBindingNonce: tab?.session_binding_nonce,
+    switchHandoff: !remoteChat.peerId ? switchHandoffForTab(tab) : undefined,
+    visible: isActive,
     onError,
     active: (sessionActive ?? isActive) || awaitsTranscriptEcho(deliverySends),
     pauseAttachment: remoteChat.blocked,
@@ -470,6 +473,7 @@ function TabSessionChatBody({
   useChatMessageReveal({
     tabId,
     epoch,
+    active: isActive,
     gestureOwned,
     ready: isActive && !chatChannelLoading,
     contentVersion: mountedContentVersion,
@@ -663,7 +667,7 @@ function TabSessionChatBody({
   const { reports: reportPlacement, asks: askPlacement } = useMemo(
     () => placeChatRails({
       visible: railsVisible,
-      hiddenBefore: hasHiddenOlder || canBackfillOlder || evictedOlder > 0,
+      hiddenBefore: hasHiddenOlder || canBackfillOlder || evictedOlder,
       hiddenAfter: hasNewerMessages,
       messages: renderedEnrichedMessages,
       messageTimeMs: chatEntryTimeMs,
@@ -1085,6 +1089,7 @@ function TabSessionChatBody({
         <div ref={mountedWindow.rowsRef}>
         <ReportPresentationScope ownedCallIds={ownedReportCallIds}>
         <MountedChatRows
+          epoch={epoch}
           visible={transcriptMounted} queueTray={!closedChatReadOnly && !(isWatcherTab && watcherSpec) && sendFeedback.items.length > 0 ? queuePresentation.slot : undefined}
           rows={renderedEnrichedMessages}
           start={mountedWindow.range.start}

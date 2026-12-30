@@ -7,6 +7,9 @@ import type { Tab } from "../../lib/types";
 import { MultiplexerActionsContext, MuxStateStoreContext, type MultiplexerActionsContextType } from "../../store/multiplexer/context";
 import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import type { ExtendedState } from "../../store/multiplexer/tree";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { clearHostChatPictures } from "./hostChatPictures";
+import { hostPage, hostStartPage } from "./hostTranscript.testSupport";
 
 type TestFn = () => void | Promise<void>;
 const tests: Array<[string, TestFn]> = [];
@@ -64,6 +67,7 @@ function originReport(id: string, shortId: string, seq: number) {
 
 async function main() {
   const testWindow = setupDom();
+  setEventStreamId("fixture-stream");
   const { __setInvokeForTest, __setListenForTest } = await import("../../lib/bridge");
   const { setAgentDescriptors } = await import("../../lib/agentDescriptorCache");
   const { TabSessionChat } = await import("./TabSessionChat");
@@ -82,11 +86,11 @@ async function main() {
   const boundary = (seq: number) => ({ id: `boundary-${seq}`, type: "system", content: "Archived conversation boundary", systemSubtype: "provider_handoff", seq });
   const copiedWire = '<domios from="system" context="provider-handoff" label="Copied provider">Copied user text</domios>';
   const archive = [boundary(0), firstHandoff, { id: "copied-user-text", type: "user", content: copiedWire, seq: 2 }, boundary(3)];
-  __setInvokeForTest((async (cmd: string, args?: { tabId?: string }) => {
+  __setInvokeForTest((async (cmd: string, args?: { tabId?: string; subscriptionId?: unknown }) => {
     if (cmd === "chat_start" && args?.tabId === switchedTabId) {
-      return { text: "", offset: 0, messages: [secondHandoff], archived_messages: archive, pending: false, source_session_id: null, session_binding_nonce: null };
+      return hostStartPage(args?.subscriptionId, hostPage([...archive, secondHandoff] as never, { epoch: "epoch-switched" }));
     }
-    if (cmd === "chat_start") return { text: "", offset: 0, messages: initial, pending: false, source_session_id: null, session_binding_nonce: null };
+    if (cmd === "chat_start") return hostStartPage(args?.subscriptionId, hostPage(initial as never, { epoch: "epoch-origin" }));
     if (cmd === "delayed_send_list") return [];
     if (cmd === "list_agent_providers") return [{ id: "claude", display_name: "Claude", available_models: [{ id: "haiku", display_name: "Claude Haiku 5.5" }] }];
     return {};
@@ -180,6 +184,8 @@ async function main() {
   if (failed > 0) throw new Error(`${failed} test(s) failed`);
   __setInvokeForTest(null);
   __setListenForTest(null);
+  clearHostChatPictures();
+  setEventStreamId(null);
   setAgentDescriptors([]);
   listeners.clear();
   await testWindow.happyDOM.abort();
