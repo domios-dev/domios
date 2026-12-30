@@ -14,12 +14,12 @@ describe("remote tab transport adapter", () => {
   it("preserves an immediate timestamp in the peer's camelCase request", () => {
     expect(remoteTransportCall("delayed_send_create", { tabId: "mesh:peer/owned", text: "opaque body", scheduledAtMs: 1 })).toMatchObject({ method: "POST", suffix: "/delayed-messages", body: { text: "opaque body", scheduledAtMs: 1 } });
   });
-  it("routes recovery to B without rewriting its cursor or the original client tokens", () => {
+  it("routes recovery to B without rewriting its host cut or the original client tokens", () => {
     const tabId = "mesh:peer-b/shared";
-    const cursor = JSON.stringify({ kind: "bytes", incarnation: "B/incarnation", offset: 309, session_binding_nonce: "B/nonce" });
-    expect(remoteTransportCall("chat_resume", { tabId, cursor })).toEqual({
+    const knownCut = { epoch: "B/incarnation/visit", revision: 309 };
+    expect(remoteTransportCall("chat_resume", { tabId, knownCut })).toEqual({
       ordinaryTabId: tabId, peerId: "peer-b", remoteTabId: "shared", method: "POST",
-      suffix: "/chat-raw/resume", body: { cursor }, select: undefined,
+      suffix: "/chat-raw/resume", body: { host_transcript: true, known_cut: knownCut }, select: undefined,
     });
     expect(remoteTransportCall("chat_send_admissions", { tabId, clientTokens: ["local/one", "local/two"] })).toEqual({
       ordinaryTabId: tabId, peerId: "peer-b", remoteTabId: "shared", method: "POST",
@@ -116,11 +116,15 @@ describe("remote tab transport adapter", () => {
   it("maps chat lifecycle and real resize ownership to exact remote REST bodies", () => {
     const start = remoteTransportCall("chat_start", { tabId: "mesh:peer/shared", subscriptionId: "sub-1" });
     const stop = remoteTransportCall("chat_stop", { tabId: "mesh:peer/shared", subscriptionId: "sub-1" });
-    expect(start?.body).toEqual({ subscriptionId: "sub-1" });
+    expect(start?.body).toEqual({ host_transcript: true, subscriptionId: "sub-1" });
     expect(stop?.body).toEqual({ subscriptionId: "sub-1" });
     const knownCut = { epoch: "owner/visit", revision: 10 };
     expect(remoteTransportCall("chat_start", { tabId: "mesh:peer/shared", subscriptionId: "sub-1", knownCut })?.body)
-      .toEqual({ subscriptionId: "sub-1", known_cut: knownCut });
+      .toEqual({ host_transcript: true, subscriptionId: "sub-1", known_cut: knownCut });
+    expect(remoteTransportCall("chat_backfill", { tabId: "mesh:peer/shared", beforeOffset: 3, offsetKind: "items" })?.body)
+      .toEqual({ host_transcript: true, before_offset: 3, max_bytes: undefined, offset_kind: "items" });
+    expect(remoteTransportCall("chat_page", { tabId: "mesh:peer/shared", epoch: knownCut.epoch, target: { kind: "before", id: "own-row" } })?.body)
+      .toEqual({ host_transcript: true, epoch: knownCut.epoch, target: { kind: "before", id: "own-row" } });
     const claim = remoteTransportCall("claim_resize_owner", {
       tabId: "mesh:peer/shared", ptyId: "mesh:peer/pty-1", clientId: "client-1", cols: 91, rows: 33, force: true,
     });
