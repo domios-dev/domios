@@ -8,6 +8,9 @@ import type { Tab } from "../../lib/types";
 import { MultiplexerActionsContext, MuxStateStoreContext, type MultiplexerActionsContextType } from "../../store/multiplexer/context";
 import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import type { ExtendedState } from "../../store/multiplexer/tree";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { clearHostChatPictures } from "./hostChatPictures";
+import { hostChange, hostChatEvent, hostPage, hostStartPage } from "./hostTranscript.testSupport";
 
 type TestFn = () => void | Promise<void>;
 const tests: Array<[string, TestFn]> = [];
@@ -80,6 +83,7 @@ function assistant(id: string, content: string, seq: number) {
 
 async function main() {
   const testWindow = setupDom();
+  setEventStreamId("fixture-stream");
   const { __setInvokeForTest, __setListenForTest } = await import("../../lib/bridge");
   const { TabSessionChat } = await import("./TabSessionChat");
 
@@ -90,8 +94,8 @@ async function main() {
   for (let i = 0; i < STABLE_COUNT; i++) initial.push(assistant(`m${i}`, `stable message ${i}`, i));
   initial.push(assistant("tail", "streaming", STABLE_COUNT));
 
-  __setInvokeForTest((async (cmd: string) => {
-    if (cmd === "chat_start") return { text: "", offset: 0, messages: initial, pending: false, source_session_id: null, session_binding_nonce: null };
+  __setInvokeForTest((async (cmd: string, args?: Record<string, unknown>) => {
+    if (cmd === "chat_start") return hostStartPage(args?.subscriptionId, hostPage(initial as never, { epoch: "epoch-planref" }));
     if (cmd === "delayed_send_list") return [];
     if (cmd === "list_agent_providers") return [];
     return {};
@@ -126,7 +130,10 @@ async function main() {
 
     for (let c = 0; c < CHUNKS; c++) {
       await act(async () => {
-        emit(`tab-chat-msg-${tabId}`, { tab_id: tabId, source_session_id: null, session_binding_nonce: null, messages: [assistant("tail", "streaming".padEnd(10 + c, "x"), STABLE_COUNT)] });
+        emit(`tab-chat-msg-${tabId}`, hostChatEvent(tabId, hostChange(c + 2, {
+          epoch: "epoch-planref",
+          upserts: [assistant("tail", "streaming".padEnd(10 + c, "x"), STABLE_COUNT) as never],
+        })));
         await Promise.resolve();
       });
     }
@@ -149,6 +156,8 @@ async function main() {
   if (failed > 0) throw new Error(`${failed} test(s) failed`);
   __setInvokeForTest(null);
   __setListenForTest(null);
+  clearHostChatPictures();
+  setEventStreamId(null);
   listeners.clear();
   await testWindow.happyDOM.abort();
   testWindow.close();

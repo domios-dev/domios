@@ -22,11 +22,31 @@ pub enum HostTranscriptUnavailable {
     HistoryUnavailable,
 }
 
+#[derive(Clone, Copy, Debug, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+pub enum HostTranscriptSourceUnavailable {
+    NoSource,
+    Missing,
+    Unreadable,
+    ProviderRemoved,
+}
+
 #[derive(Clone, Debug, serde::Serialize, ts_rs::TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum HostTranscriptPageResult {
-    Page { page: HostTranscriptPage },
-    Unavailable { reason: HostTranscriptUnavailable },
+    Page {
+        page: HostTranscriptPage,
+    },
+    Unavailable {
+        reason: HostTranscriptUnavailable,
+    },
+    #[serde(rename = "unavailable")]
+    SourceUnavailable {
+        reason: HostTranscriptSourceUnavailable,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        detail: Option<String>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
@@ -66,5 +86,11 @@ pub enum HostTranscriptRead {
         epoch: String,
         revision: u64,
         changes: Vec<HostTranscriptChange>,
+    },
+    Unavailable {
+        reason: HostTranscriptSourceUnavailable,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        detail: Option<String>,
     },
 }
