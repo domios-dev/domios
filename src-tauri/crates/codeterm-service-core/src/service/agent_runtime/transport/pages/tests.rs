@@ -235,6 +235,25 @@ fn counting_epoch_rotates_on_restart_reset_backfill_truncate_and_refuses_stale_b
 }
 
 #[test]
+fn inactive_a_b_a_visits_have_distinct_epochs_even_when_the_nonce_is_reused() {
+    let (mut mux, tab_id) = MultiplexerState::new();
+    let tab = mux.get_tab_mut(&tab_id).unwrap();
+    tab.agent_type = Some("provider".into());
+    tab.session_binding_nonce = Some("binding".into());
+    tab.agent_session_id = Some("A".into());
+    let first = kept_counting_epoch(tab);
+    tab.archive_empty_context_epoch("provider", "A");
+    tab.agent_session_id = Some("B".into());
+    let second = kept_counting_epoch(tab);
+    tab.archive_empty_context_epoch("provider", "B");
+    tab.agent_session_id = Some("A".into());
+    let third = kept_counting_epoch(tab);
+    assert_ne!(first, second);
+    assert_ne!(second, third);
+    assert_ne!(first, third);
+}
+
+#[test]
 fn provider_history_replay_negative_seqs_and_history_origin_keep_valid_monotonic_offsets() {
     let mut cache = ItemCache::default();
     // A live row arrives at seq 0 before backfill prepends older history with negative seqs.

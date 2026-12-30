@@ -31,8 +31,31 @@ pub(in crate::service::agent_runtime) fn next_counting_epoch() -> String {
     )
 }
 
-pub(in crate::service::agent_runtime) fn kept_counting_epoch(tab: &str) -> String {
-    format!("kept-{}-{tab}", *BOOT_COUNTING_PREFIX)
+pub(in crate::service::agent_runtime) fn kept_counting_epoch(
+    tab: &crate::multiplexer::types::Tab,
+) -> String {
+    let visits: Vec<_> = tab
+        .context_epoch_archives
+        .iter()
+        .map(|archive| {
+            (
+                &archive.provider,
+                &archive.session_id,
+                archive.visit.as_ref().map(|visit| &visit.id),
+            )
+        })
+        .collect();
+    format!(
+        "kept-{}-{:?}",
+        *BOOT_COUNTING_PREFIX,
+        (
+            &tab.id,
+            &tab.session_binding_nonce,
+            &tab.agent_type,
+            &tab.agent_session_id,
+            visits,
+        )
+    )
 }
 
 pub(in crate::service::agent_runtime) fn seq_to_offset(seq: i64) -> u64 {

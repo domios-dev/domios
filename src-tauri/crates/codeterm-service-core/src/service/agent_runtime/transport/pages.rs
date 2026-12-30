@@ -26,6 +26,9 @@ use std::sync::Arc;
 const PAGE_ROWS: usize = 200;
 const INITIAL_PAGE_ROWS: usize = 80;
 
+mod read_cut;
+use read_cut::ReadCut;
+
 pub struct TranscriptPage {
     pub epoch: String,
     pub revision: u64,
@@ -118,7 +121,7 @@ pub fn host_transcript_read(
 
 enum Rows {
     Live(Arc<Session>),
-    Kept(Vec<ChatMsg>),
+    Kept(Vec<ChatMsg>, String),
 }
 
 struct Attached {
@@ -155,7 +158,7 @@ impl Attached {
                 let first = cache.rows().next().map_or(0, |row| seq_to_offset(row.seq));
                 (LoadedRows::of(cache.rows()), first)
             }
-            Rows::Kept(rows) => {
+            Rows::Kept(rows, _) => {
                 let first = rows.first().map_or(0, |row| seq_to_offset(row.seq));
                 (LoadedRows::of(rows.iter()), first)
             }
@@ -169,11 +172,11 @@ impl Attached {
         end: u64,
         cursor: Option<String>,
         older_lost: bool,
-        cut: (String, u64),
+        cut: ReadCut,
     ) -> TranscriptPage {
         TranscriptPage {
-            epoch: cut.0,
-            revision: cut.1,
+            epoch: cut.epoch,
+            revision: cut.revision,
             messages,
             start,
             end,
@@ -387,7 +390,7 @@ fn finish_plan(
     tab: &str,
     attached: Attached,
     plan: PagePlan,
-    cut: (String, u64),
+    cut: ReadCut,
 ) -> Result<TranscriptPage, String> {
     match plan {
         PagePlan::Ready {
@@ -416,6 +419,7 @@ fn finish_plan(
                     }
                     reason => format!("Older messages could not be loaded: {reason}"),
                 })?;
+            let cut = finish_external_cut(svc, tab, &attached, cut, &page.messages)?;
             Ok(attached.page(page.messages, page.start, before, cursor, false, cut))
         }
     }
@@ -434,7 +438,7 @@ pub fn transcript_start_page(
             .older_history
             .first_offset(session)
             .map(|anchor| (session.clone(), anchor)),
-        Rows::Kept(_) => None,
+        Rows::Kept(_, _) => None,
     };
     let keeps_log = older_anchor.is_none() && host_keeps_log(svc, tab);
     let (file_length, plan, cut) = match &attached.rows {
@@ -455,7 +459,7 @@ pub fn transcript_start_page(
                     revision,
                 ) {
                     let cursor = Some(encode_items_cursor(cache.counting_epoch(), None));
-                    let cut = (cache.counting_epoch().to_owned(), revision);
+                    let cut = ReadCut::capture(&cache);
                     drop(cache);
                     return Ok(TranscriptStartPage {
                         kind: ChatStartKind::Unchanged,
@@ -474,17 +478,13 @@ pub fn transcript_start_page(
                 None,
                 INITIAL_PAGE_ROWS,
             );
-            (
-                Some(revision),
-                plan,
-                (cache.counting_epoch().to_owned(), revision),
-            )
+            (Some(revision), plan, ReadCut::capture(&cache))
         }
-        Rows::Kept(rows) => {
+        Rows::Kept(rows, epoch) => {
             let evicted = rows.first().is_some_and(|row| row.seq > 0);
             let plan = plan_from_rows_with_limit(
                 rows.iter(),
-                kept_counting_epoch(tab),
+                epoch.clone(),
                 evicted,
                 false,
                 older_anchor,
@@ -492,7 +492,7 @@ pub fn transcript_start_page(
                 None,
                 INITIAL_PAGE_ROWS,
             );
-            (None, plan, (kept_counting_epoch(tab), 0))
+            (None, plan, ReadCut::kept(epoch, rows))
         }
     };
     let page = finish_plan(svc, tab, attached, plan, cut)?;
@@ -510,13 +510,27 @@ pub fn transcript_page(
     tab: &str,
     before: Option<u64>,
 ) -> Result<TranscriptPage, String> {
+    for _ in 0..3 {
+        match transcript_page_once(svc, tab, before) {
+            Err(error) if error == read_cut::CHANGED => continue,
+            result => return result,
+        }
+    }
+    Err("Transcript changed while reading older messages; try loading this page again".into())
+}
+
+fn transcript_page_once(
+    svc: &ServiceContext,
+    tab: &str,
+    before: Option<u64>,
+) -> Result<TranscriptPage, String> {
     let attached = attach(svc, tab)?;
     let older_anchor = match &attached.rows {
         Rows::Live(session) => session
             .older_history
             .first_offset(session)
             .map(|anchor| (session.clone(), anchor)),
-        Rows::Kept(_) => None,
+        Rows::Kept(_, _) => None,
     };
     let keeps_log = older_anchor.is_none() && host_keeps_log(svc, tab);
     let (plan, cut) = match &attached.rows {
@@ -531,20 +545,20 @@ pub fn transcript_page(
                 keeps_log,
                 before,
             );
-            (plan, (cache.counting_epoch().to_owned(), cache.revision()))
+            (plan, ReadCut::capture(&cache))
         }
-        Rows::Kept(rows) => {
+        Rows::Kept(rows, epoch) => {
             let evicted = rows.first().is_some_and(|row| row.seq > 0);
             let plan = plan_from_rows(
                 rows.iter(),
-                kept_counting_epoch(tab),
+                epoch.clone(),
                 evicted,
                 false,
                 older_anchor,
                 keeps_log,
                 before,
             );
-            (plan, (kept_counting_epoch(tab), 0))
+            (plan, ReadCut::kept(epoch, rows))
         }
     };
     finish_plan(svc, tab, attached, plan, cut)
@@ -571,7 +585,7 @@ fn logged_page(
     attached: Attached,
     before: u64,
     cursor: Option<String>,
-    cut: (String, u64),
+    cut: ReadCut,
 ) -> Result<TranscriptPage, String> {
     let target = || {
         let mux = svc.mux.read();
@@ -600,7 +614,45 @@ fn logged_page(
         true => before.saturating_sub(older.messages.len().max(1) as u64),
         false => 0,
     };
+    let cut = finish_external_cut(svc, tab, &attached, cut, &older.messages)?;
     Ok(attached.page(older.messages, start, before, cursor, older.lost, cut))
+}
+
+fn finish_external_cut(
+    svc: &ServiceContext,
+    tab: &str,
+    attached: &Attached,
+    cut: ReadCut,
+    rows: &[ChatMsg],
+) -> Result<ReadCut, String> {
+    match &attached.rows {
+        Rows::Live(session) => {
+            if !engine::for_tab(tab).is_some_and(|current| Arc::ptr_eq(&current, session))
+                || engine::validate_binding(svc, session).is_err()
+            {
+                return Err(read_cut::CHANGED.into());
+            }
+            cut.finish(&session.cache.lock(), rows)
+        }
+        Rows::Kept(_, epoch) => {
+            let current = svc
+                .mux
+                .read()
+                .get_tab(tab)
+                .is_some_and(|target| kept_counting_epoch(target) == *epoch);
+            if !current
+                || engine::for_tab(tab).is_some_and(|session| {
+                    session.process.lock().as_ref().is_some_and(|process| {
+                        process.ended.borrow().is_none()
+                            && process.client.ended().borrow().is_none()
+                    })
+                })
+            {
+                return Err(read_cut::CHANGED.into());
+            }
+            Ok(cut)
+        }
+    }
 }
 
 /// Reading history never needs a live runtime: when this tab's runtime cannot
@@ -620,7 +672,7 @@ fn attach(svc: &ServiceContext, tab: &str) -> Result<Attached, String> {
 }
 
 fn kept(svc: &ServiceContext, tab: &str) -> Option<Attached> {
-    let (provider, thread, nonce) = {
+    let (provider, thread, nonce, epoch) = {
         let mux = svc.mux.read();
         let target = mux.get_tab(tab)?;
         (
@@ -630,15 +682,17 @@ fn kept(svc: &ServiceContext, tab: &str) -> Option<Attached> {
                 .clone()
                 .filter(|thread| !thread.is_empty())?,
             target.session_binding_nonce.clone(),
+            kept_counting_epoch(target),
         )
     };
     let cached = engine::for_tab(tab).filter(|session| {
         session.provider == provider
             && session.context.lock().thread_id.as_deref() == Some(thread.as_str())
+            && nonce.as_deref() == Some(session.context.lock().binding_nonce.as_str())
             && session.cache.lock().rows().len() > 0
     });
     let rows = match cached {
-        Some(session) => Rows::Live(session),
+        Some(session) => Rows::Kept(session.cache.lock().snapshot(), epoch.clone()),
         None => {
             let capability = svc
                 .agent_registry
@@ -649,7 +703,7 @@ fn kept(svc: &ServiceContext, tab: &str) -> Option<Attached> {
                 rows => rows,
             };
             match rows {
-                Ok(rows) => Rows::Kept(rows?),
+                Ok(rows) => Rows::Kept(rows?, epoch.clone()),
                 Err(error) => {
                     log::warn!("[chat-attach] tab={tab} kept transcript unreadable: {error}");
                     return None;
@@ -661,6 +715,7 @@ fn kept(svc: &ServiceContext, tab: &str) -> Option<Attached> {
         target.agent_type.as_deref() == Some(provider.as_str())
             && target.agent_session_id.as_deref() == Some(thread.as_str())
             && target.session_binding_nonce == nonce
+            && kept_counting_epoch(target) == epoch
     });
     current.then_some(Attached {
         rows,
