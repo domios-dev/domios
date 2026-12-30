@@ -8,7 +8,7 @@ import { beginHostAttach, beginHostBackfill, beginHostNewer, beginHostTarget, ca
 export type HostTranscriptReadOutcome = HostTranscriptRead & { pending?: boolean };
 
 export interface HostTranscriptPort {
-  subscribe(changed: (change: HostTranscriptChange) => void, signal: AbortSignal, recover: (loss?: boolean) => void): Promise<() => void>;
+  subscribe(changed: (change: HostTranscriptChange) => void, signal: AbortSignal, recover: (loss?: boolean, carrier?: string) => void): Promise<() => void>;
   page(signal: AbortSignal, known: { epoch: string; revision: number } | null): Promise<HostTranscriptReadOutcome>;
   isInterruptedRead?: (error: unknown) => boolean;
   isCarrierInterruptedRead?: (error: unknown) => boolean;
@@ -39,7 +39,8 @@ export class HostTranscriptReader {
   private replacing = false;
   private parkedCut: { epoch: string; revision: number } | null = null;
   private interruptedCut: { epoch: string; revision: number } | null = null;
-  private recovery: ((loss?: boolean) => void) | null = null;
+  private recovery: ((loss?: boolean, carrier?: string) => void) | null = null;
+  private carrier: string | null = null;
   private pendingCut: Pick<HostTranscriptPage, "epoch" | "revision"> | null = null;
   private ownerEpoch: string | null = null;
   private retiredEpochs = new Set<string>();
@@ -78,13 +79,13 @@ export class HostTranscriptReader {
     void this.startAttach(false);
     this.publish(receiveHostChange(this.current, change));
   }
-  refresh(loss = true): void {
+  refresh(loss = true, carrier?: string): void {
     if (this.closed) return;
     if (this.parkedCut) {
       const cut = this.parkedCut; this.parkedCut = null;
       void this.startAttach(false, cut);
     } else if (this.current.phase === "failed") void this.replace(false);
-    else if (this.recovery) this.recovery(loss);
+    else if (this.recovery) this.recovery(loss, carrier);
     else void this.attach();
   }
 
@@ -110,8 +111,9 @@ export class HostTranscriptReader {
     }
     this.replacements++;
     this.replacing = true;
-    try { await this.startAttach(full); }
-    finally { this.replacing = false; }
+    const operation = this.startAttach(full), controller = this.controller;
+    try { await operation; }
+    finally { if (this.controller === controller) this.replacing = false; }
   }
 
   private async startAttach(full: boolean, retainedCut?: { epoch: string; revision: number } | null): Promise<void> {
@@ -132,9 +134,11 @@ export class HostTranscriptReader {
     let unknownOverflow = false;
     let invalidated = false;
     let pageRequested = false;
-    const recover = (loss = true) => {
+    const recover = (loss = true, carrier?: string) => {
       if (controller.signal.aborted || this.closed) return;
-      if (this.replacing) return;
+      const changedCarrier = carrier != null && this.carrier != null && carrier !== this.carrier;
+      if (carrier != null) this.carrier = carrier;
+      if (this.replacing && !changedCarrier) return;
       if (this.current.phase === "attaching") {
         if (pageRequested) { invalidated = true; if (this.current.rows.length > 0) void this.replace(); }
       } else if ((loss && this.current.phase === "attached") || this.current.phase === "pending" || this.current.phase === "failed") void this.replace();

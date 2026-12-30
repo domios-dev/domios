@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
+import { currentEventStreamId, EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { peerEventRail } from "../../lib/peerEventRail";
 import { onResync } from "../../lib/resync";
 import { resyncRequiresTranscriptRecovery } from "../../lib/resyncModel";
@@ -22,15 +22,15 @@ export function useHostChatRecovery(tabId: string, session: HostChatSessionReade
       registering = true;
       void subscribeHostChatEvents(tabId, change => {
         session.current()?.recoverChange(change);
-      }, lifetime.signal, loss => recover(loss)).then(stop => {
+      }, lifetime.signal, (loss, carrier) => recover(loss, carrier)).then(stop => {
         if (lifetime.signal.aborted) stop(); else stopStream = stop;
       }).catch(() => {}).finally(() => { registering = false; });
     };
-    const recover = (loss = true) => {
+    const recover = (loss = true, carrier?: string) => {
       if (lifetime.signal.aborted) return;
       const reader = session.current();
       if (remote && reader?.snapshot().phase === "attaching") remoteReconcilePending = true;
-      else reader?.refresh(loss);
+      else reader?.refresh(loss, carrier);
       registerControl();
     };
     const manual = (event: Event) => {
@@ -53,7 +53,7 @@ export function useHostChatRecovery(tabId: string, session: HostChatSessionReade
       stops.push(peerEventRail.observe(remote.peerId, event => { if (event.type === "reconcile") recover(); }));
     }
     window.addEventListener(CHAT_REATTACHED_EVENT, manual);
-    const ready = () => recover(false);
+    const ready = () => recover(false, currentEventStreamId() ?? undefined);
     window.addEventListener(EVENT_STREAM_READY, ready);
     window.addEventListener(TERMINAL_VIEWER_RECONNECTED_EVENT, ready);
     registerControl();
