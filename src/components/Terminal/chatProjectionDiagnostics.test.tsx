@@ -12,7 +12,7 @@ import { Window } from "happy-dom";
 import { ChatProjectionMonitor, ChatResponsivenessTrace, scheduleAfterPaint } from "./chatProjectionDiagnostics";
 import { paintTailSignature, tailSignatureOf } from "./useChatSession";
 import type { ChatSessionDiagnosticEvent } from "./useChatSession";
-import { hostChange, hostChatEvent, hostPage, hostStartPage } from "./hostTranscript.testSupport";
+import { hostChange, hostChatEvent, hostPage, hostStartChanges, hostStartPage } from "./hostTranscript.testSupport";
 import { clearHostChatPictures, hostChatScope, readHostChatPicture } from "./hostChatPictures";
 import { resetHostChatFrameNotifierForTest } from "./hostChatFrameNotifier";
 import { setEventStreamId } from "../../lib/eventStreamReady";
@@ -663,6 +663,7 @@ async function testFrameCoalescingOwnRowAndHiddenDocument(): Promise<void> {
   const { useChatSession } = await import("./useChatSession");
 
   let handler: ChatHandler | null = null;
+  let currentRevision = 1;
   (bridge as never as { __setListenForTest: (fn: unknown) => void }).__setListenForTest(
     async (event: string, next: ChatHandler) => {
       if (event === `tab-chat-msg-${TAB_ID}`) handler = next;
@@ -673,6 +674,10 @@ async function testFrameCoalescingOwnRowAndHiddenDocument(): Promise<void> {
     async (command: string, args: Record<string, unknown>) => {
       if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       if (command === "chat_start") {
+        const known = args.knownCut as { epoch: string; revision: number } | undefined;
+        if (known?.epoch === "epoch-1" && known.revision === currentRevision) {
+          return hostStartChanges(args.subscriptionId, "epoch-1", currentRevision, []);
+        }
         return hostStartPage(args.subscriptionId, hostPage([msg("m0", "seed", 0)], { epoch: "epoch-1", revision: 1, start: 0, end: 1 }));
       }
       return {};
@@ -680,6 +685,7 @@ async function testFrameCoalescingOwnRowAndHiddenDocument(): Promise<void> {
   );
 
   const commits: string[][] = [];
+  const commitCount = () => commits.length;
   let sessionRef: ReturnType<typeof useChatSession> | null = null;
   function Harness() {
     const session = useChatSession({
@@ -704,21 +710,22 @@ async function testFrameCoalescingOwnRowAndHiddenDocument(): Promise<void> {
     const scope = hostChatScope(TAB_ID, "session-own", "nonce-a");
 
     // 1. 100 paceable prose deltas in one animation frame = one React commit with final text.
-    const commitsBeforeBurst = commits.length;
+    const commitsBeforeBurst = commitCount();
     await act(async () => {
       for (let i = 1; i <= 100; i += 1) {
+        currentRevision = 1 + i;
         handler?.({
-          payload: hostChatEvent(TAB_ID, hostChange(1 + i, {
+          payload: hostChatEvent(TAB_ID, hostChange(currentRevision, {
             epoch: "epoch-1",
             upserts: [msg("m1", `chunk-${i}`, 1)],
           })),
         });
       }
     });
-    assert(commits.length === commitsBeforeBurst, "100 paceable prose deltas commit zero times before the frame fires");
+    assert(commitCount() === commitsBeforeBurst, "100 paceable prose deltas commit zero times before the frame fires");
     assert(readHostChatPicture(scope).rows[1]?.content === "chunk-100", "latest picture updates synchronously before paint");
     await runFrames();
-    assert(commits.length === commitsBeforeBurst + 1, "100 deltas in one frame produce exactly one commit");
+    assert(commitCount() === commitsBeforeBurst + 1, "100 deltas in one frame produce exactly one commit");
     assert(host.textContent === "seed|chunk-100", "the single coalesced commit paints the final text");
 
     // 2. Own user row + receipt flush pending prose and settle together in one commit with no missing-bubble frame.
@@ -729,18 +736,20 @@ async function testFrameCoalescingOwnRowAndHiddenDocument(): Promise<void> {
         error: null, ledger_id: "l1", sequence: 1, retained_from: 1,
       });
     });
-    const commitsBeforeOwn = commits.length;
+    const commitsBeforeOwn = commitCount();
     await act(async () => {
       for (let i = 1; i <= 5; i += 1) {
+        currentRevision = 101 + i;
         handler?.({
-          payload: hostChatEvent(TAB_ID, hostChange(101 + i, {
+          payload: hostChatEvent(TAB_ID, hostChange(currentRevision, {
             epoch: "epoch-1",
             upserts: [msg("m1", `prose-${i}`, 1)],
           })),
         });
       }
+      currentRevision = 107;
       handler?.({
-        payload: hostChatEvent(TAB_ID, hostChange(107, {
+        payload: hostChatEvent(TAB_ID, hostChange(currentRevision, {
           epoch: "epoch-1",
           upserts: [{ id: "tx-own", seq: 2, type: "user", content: "my prompt", timestamp: "2" }],
         })),
@@ -750,33 +759,35 @@ async function testFrameCoalescingOwnRowAndHiddenDocument(): Promise<void> {
         error: null, ledger_id: "l1", sequence: 2, retained_from: 1,
       });
     });
-    assert(commits.length === commitsBeforeOwn + 1, "pending prose + own row + delivered receipt commit immediately in one commit");
+    assert(commitCount() === commitsBeforeOwn + 1, "pending prose + own row + delivered receipt commit immediately in one commit");
     assert(commits[commits.length - 1]!.includes("tx-own:my prompt"), "own user bubble is present without any gap frame");
     assert(commits[commits.length - 1]!.includes("m1:prose-5"), "preceding prose flushed atomically with own row");
 
     // 3. Hidden document holds notifications (0 rAF, 0 commits) while updating latest picture, then delivers on visible.
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
     document.dispatchEvent(new Event("visibilitychange"));
-    const commitsAtHide = commits.length;
+    const commitsAtHide = commitCount();
     const rafsAtHide = rafRequests;
     await act(async () => {
       for (let i = 1; i <= 50; i += 1) {
+        currentRevision = 107 + i;
         handler?.({
-          payload: hostChatEvent(TAB_ID, hostChange(107 + i, {
+          payload: hostChatEvent(TAB_ID, hostChange(currentRevision, {
             epoch: "epoch-1",
             upserts: [msg("m1", `hidden-${i}`, 1)],
           })),
         });
       }
     });
-    assert(commits.length === commitsAtHide, "hidden document runs zero React commits while streaming");
+    assert(commitCount() === commitsAtHide, "hidden document runs zero React commits while streaming");
     assert(rafRequests === rafsAtHide, "hidden document requests zero animation frames while streaming");
     assert(readHostChatPicture(scope).rows[1]?.content === "hidden-50", "hidden document keeps latest picture up to date");
     await act(async () => {
       Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    assert(commits.length === commitsAtHide + 1, "returning visible delivers all held deltas in one commit");
+    await flush();
+    assert(commitCount() === commitsAtHide + 1, "returning visible delivers all held deltas in one commit");
     assert(host.textContent === "seed|hidden-50|my prompt", "returning visible renders the final text");
   } finally {
     await act(async () => root.unmount());
