@@ -66,6 +66,7 @@ export interface UseChatScrollOptions {
   contentRef?: RefObject<HTMLDivElement | null>;
   sessionKey: string;
   scrollMemoryKey?: string;
+  capturePositionRef?: MutableRefObject<(() => void) | null>;
   active: boolean;
   loading: boolean;
   messageCount: number;
@@ -113,6 +114,7 @@ export function useChatScroll({
   contentRef,
   sessionKey,
   scrollMemoryKey = sessionKey,
+  capturePositionRef,
   active,
   loading,
   messageCount,
@@ -274,6 +276,14 @@ export function useChatScroll({
     visibleSnapshotRef.current.state = state;
     setPersistedChatScrollState(memoryKeyRef.current, state);
   }, []);
+
+  if (capturePositionRef) capturePositionRef.current = () => {
+    const el = scrollRef.current;
+    if (!el || !activeRef.current || loadingRef.current || el.clientHeight === 0) return;
+    contentAnchorRef.current = modeRef.current === "detached"
+      ? readMountedAnchor?.(el.scrollTop) ?? captureChatContentAnchor(el) ?? contentAnchorRef.current : null;
+    persist(el);
+  };
 
   // A shown session reads its viewport on the first write again, whatever an earlier showing last reported.
   useLayoutEffect(() => {
@@ -542,7 +552,7 @@ export function useChatScroll({
       }
       persist(el);
     }
-    else setMode(mode, el, "scroll");
+    else if (!userScrolling || mode !== modeRef.current) setMode(mode, el, "scroll");
     updateScrollDown(el);
   }, [active, cancelStartSeek, loading, holdContentAnchor, persist, readMountedAnchor, recordGestureScroll, setMode, updateScrollDown, userScrollingRef, moveViewport]);
 
