@@ -672,6 +672,11 @@ export function reconcileSends(
     const sendSession = send.matchedRow?.source.source_session_id ?? send.echoBoundary?.sourceSessionId ?? null;
     const foreignSession = sendSession != null && authority?.sourceSessionId != null && sendSession !== authority.sourceSessionId;
     const ownBoundary = send.echoBoundary?.sourceSessionId === authority?.sourceSessionId ? send.echoBoundary : undefined;
+    if (send.routed && send.delivered && !send.unconfirmed && !send.held && !send.neverWritten) {
+      if (sendIsPositivelyOutside(send, authority, rows, windowStart, { boundaryIndex, loadedSessions, hasHistoryGap, oldestOwnRowMs })) outside.add(send.id);
+      else pending.push(send);
+      continue;
+    }
     if (send.echoEligible === false) {
       if ((foreignSession && foreignSessionIsOutside(send, loadedSessions, sendSession!, loadedWindowStartMs))
         || (!foreignSession && precedesCurrentWindow(send, ownBoundary))) {
