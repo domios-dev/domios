@@ -853,6 +853,11 @@ function bindingModelSwitchSource() {
   ];
 }
 
+// packages/chat-core/src/hostTranscriptModel.ts
+var READING_MARGIN_ROWS = 240;
+var READING_ROWS = 300;
+var HOST_LOADED_ROW_LIMIT = READING_ROWS + 2 * READING_MARGIN_ROWS;
+
 // packages/chat-core/src/sessionChanges.ts
 function lines(text2) {
   return text2 ? text2.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n") : [];
@@ -919,12 +924,6 @@ var QUOTE_LABELS = {
   task: msg("Task"),
   generic: msg("Tool activity")
 };
-
-// packages/chat-core/src/sendOrder.ts
-var CLIENT_HOST_CLOCK_SKEW_BOUND_MS = 24 * 60 * 60 * 1e3;
-
-// packages/chat-core/src/transcript.ts
-var SOURCE_END = Number.MAX_SAFE_INTEGER;
 
 // packages/chat-core/src/dsCanvas.ts
 var DS_CANVAS_OLD_FORMAT_MESSAGE = msg("This board uses an old format and cannot be shown.");
