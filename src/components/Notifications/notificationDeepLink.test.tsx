@@ -7,6 +7,7 @@ import {
   receiveHostChange,
   receiveHostPage,
   type HostTranscriptRow,
+  type NormalizedChatMessage,
 } from "@codeterm/chat-core";
 import { NeedsYouPanel } from "../Canvas/missionControl/BoardCards";
 import { useChatMessageReveal } from "../Terminal/useChatMessageReveal";
@@ -324,7 +325,7 @@ describe("transcript source identity", () => {
       end: 2,
       older: "complete",
     });
-    expect(attached.rows.map((entry) => [entry.id, entry.sourceMessageId]))
+    expect(attached.rows.map((entry) => [entry.id, (entry as NormalizedChatMessage).sourceMessageId]))
       .toEqual([["uuid-a-0", undefined], ["uuid-b-0", undefined]]);
 
     const next = receiveHostChange(attached, {

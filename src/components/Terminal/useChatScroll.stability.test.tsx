@@ -139,7 +139,7 @@ function stubScrollerGeometry(el: HTMLElement): void {
 }
 
 function visibleRows(): NormalizedChatMessage[] {
-  return [...transcript.rows, ...optimistic];
+  return [...(transcript.rows as NormalizedChatMessage[]), ...optimistic];
 }
 
 function sourceRow(type: string, extra: Partial<NormalizedChatMessage> = {}): HostTranscriptRow {
@@ -174,7 +174,7 @@ function appendDelta(row: HostTranscriptRow): void {
   const start = kept[0].seq;
   const attaching = beginHostAttach(next);
   transcript = receiveHostPage(attaching, attaching.generation, {
-    epoch: EPOCH, revision: revision + 1, rows: kept, start, end: next.end, older: start > 0 ? "available" : "complete",
+    epoch: EPOCH, revision: revision + 1, rows: kept, start, end: row.seq + 1, older: start > 0 ? "available" : "complete",
   });
   revision += 1;
 }
