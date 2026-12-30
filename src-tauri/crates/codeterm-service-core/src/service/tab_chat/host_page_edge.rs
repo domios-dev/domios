@@ -1,9 +1,12 @@
 use codeterm_types::agent::{chat_types::ChatMsg, delivery::SourceRecord};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
+use std::sync::Arc;
 
 mod accepted;
-pub(crate) use accepted::{project_accepted_row, project_accepted_rows, MAX_ROW_BYTES};
+pub(crate) use accepted::{
+    project_accepted_row, project_accepted_rows, project_reconciled_rows, MAX_ROW_BYTES,
+};
 
 #[derive(Default)]
 struct CountBytes(usize);
@@ -33,7 +36,7 @@ pub fn turn_start(rows: &[ChatMsg], desired: usize) -> Option<usize> {
 
 #[derive(Clone, Default)]
 pub struct ToolResults {
-    results: HashMap<String, ChatMsg>,
+    results: HashMap<Arc<str>, Arc<ChatMsg>>,
 }
 
 #[derive(PartialEq, Eq, Hash)]
@@ -70,9 +73,14 @@ impl ToolResults {
             if row.kind != "tool_call" {
                 continue;
             }
-            let Some(result) = row.tool_id.as_ref().and_then(|id| self.results.remove(id)) else {
+            let Some(result) = row
+                .tool_id
+                .as_ref()
+                .and_then(|id| self.results.remove(id.as_str()))
+            else {
                 continue;
             };
+            let result = Arc::unwrap_or_clone(result);
             row.tool_result = result.tool_result;
             row.tool_error = result.tool_error;
             row.tool_status = result.tool_status.or_else(|| {
@@ -150,14 +158,14 @@ impl ToolResults {
         {
             return Err("Transcript page has too many unmatched tool results".into());
         }
-        let record_limit = codeterm_plugin::jsonl_window::MAX_RECORD_BYTES as usize;
+        let record_limit = MAX_ROW_BYTES;
         let mut bytes = 0usize;
         let mut records = HashMap::<ResultRecord<'_>, usize>::new();
         for row in self
             .results
             .iter()
-            .filter(|(id, _)| !additional.contains_key(id.as_str()))
-            .map(|(_, row)| row)
+            .filter(|(id, _)| !additional.contains_key(id.as_ref()))
+            .map(|(_, row)| row.as_ref())
             .chain(additional.values().copied())
         {
             let size = row_bytes(row)?;
@@ -181,7 +189,7 @@ impl ToolResults {
         self.results.extend(
             additional
                 .into_iter()
-                .map(|(id, row)| (id.to_owned(), row.clone())),
+                .map(|(id, row)| (Arc::from(id), Arc::new(row.clone()))),
         );
         Ok(())
     }

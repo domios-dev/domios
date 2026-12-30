@@ -121,7 +121,7 @@ pub(crate) fn start_epoch_log(session: &Arc<Session>) {
     );
 }
 
-fn activate(
+pub(super) fn activate(
     io: &TranscriptIo,
     cache: &mut ItemCache,
     writer: &mut Option<ArchiveWriter>,
