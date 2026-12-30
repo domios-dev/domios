@@ -18,6 +18,7 @@ pub(crate) mod file_events;
 pub mod fork_history;
 pub mod history_gap;
 pub mod host_context;
+pub mod host_page_edge;
 pub mod jsonl_kernel;
 pub mod raw_text_sink;
 pub mod registry;
