@@ -18,6 +18,7 @@ const MAX_LOCATORS: usize = 32768;
 
 pub(super) struct Prefix {
     epoch: String,
+    launch_epoch: u64,
     nonce: String,
     account: String,
     thread: Option<String>,
@@ -58,6 +59,7 @@ pub(super) fn current(session: &Session) -> Option<Arc<Prefix>> {
         .as_ref()
         .filter(|prefix| {
             prefix.epoch == epoch
+                && prefix.launch_epoch == context.epoch
                 && prefix.nonce == context.binding_nonce
                 && prefix.account == account
                 && prefix
@@ -117,6 +119,7 @@ pub(super) fn prepare(svc: &ServiceContext, session: &Arc<Session>) -> Result<bo
     };
     let prefix = Arc::new(Prefix {
         epoch,
+        launch_epoch: context.epoch,
         nonce: context.binding_nonce.clone(),
         account: account.clone(),
         thread: context.thread_id.clone(),
@@ -144,6 +147,25 @@ pub(super) fn prepare(svc: &ServiceContext, session: &Arc<Session>) -> Result<bo
 }
 
 impl Prefix {
+    pub(super) fn owns(&self, id: &str) -> bool {
+        self.state.lock().locations.contains_key(id)
+    }
+
+    pub(super) fn has_rows(&self) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(|source| source.end > source.start)
+    }
+
+    pub(super) fn has_older(&self) -> bool {
+        self.source.as_ref().is_some_and(|source| {
+            self.state
+                .lock()
+                .first_window
+                .is_some_and(|(start, _)| start > source.start)
+        })
+    }
+
     fn ingest(
         &self,
         svc: &ServiceContext,
@@ -273,15 +295,22 @@ impl Prefix {
             start = page.start;
             rows = self.ingest(svc, session, page)?;
         }
-        let desired = rows.len().saturating_sub(200);
-        let first =
-            crate::service::tab_chat::host_page_edge::turn_start(&rows, desired).unwrap_or(desired);
-        let rows = rows.into_iter().skip(first).collect::<Vec<_>>();
         super::engine::validate_binding(svc, session).map_err(|error| error.to_string())?;
         let cache = session.cache.lock();
         if cache.counting_epoch() != self.epoch {
             return Err("Provider prefix epoch changed".into());
         }
+        if id.is_some_and(|id| cache.prefix_target_removed(id)) {
+            return Err("Provider prefix target was withdrawn".into());
+        }
+        let rows = cache.canonical_prefix_page(rows)?;
+        if rows.is_empty() && start > source.start {
+            return Err("Provider prefix page has no canonical progress".into());
+        }
+        let desired = rows.len().saturating_sub(200);
+        let first =
+            crate::service::tab_chat::host_page_edge::turn_start(&rows, desired).unwrap_or(desired);
+        let rows = rows.into_iter().skip(first).collect::<Vec<_>>();
         Ok(HostTranscriptPage {
             epoch: self.epoch.clone(),
             revision: cache.revision(),
@@ -316,3 +345,6 @@ fn row_size(row: &ChatMsg) -> Result<usize, String> {
     serde_json::to_writer(&mut count, row).map_err(|error| error.to_string())?;
     Ok(count.0)
 }
+
+#[cfg(test)]
+mod tests;

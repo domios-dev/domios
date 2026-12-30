@@ -15,8 +15,10 @@ use std::{
 mod claims;
 mod file;
 pub use file::project_sourced_rows;
+mod history;
 mod structured;
 pub use claims::remap_claims;
+pub(crate) use history::commit_history;
 pub use structured::{publish_structured, seed_structured};
 
 const MAX_ROWS: usize = 8192;
