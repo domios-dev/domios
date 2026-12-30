@@ -895,10 +895,22 @@ fn page_bound(
                             let mut page = match page {
                                 Ok(page) => page,
                                 Err(error) => {
+                                    if host::reader::current_cut(
+                                        svc,
+                                        tab,
+                                        &binding.session,
+                                        binding.nonce.as_deref(),
+                                    )
+                                    .is_none_or(|current| current.epoch != epoch)
+                                    {
+                                        return Ok(HostTranscriptPageResult::Unavailable {
+                                            reason: HostTranscriptUnavailable::EpochChanged,
+                                        });
+                                    }
                                     return Ok(HostTranscriptPageResult::SourceUnavailable {
                                         reason: HostTranscriptSourceUnavailable::Unreadable,
                                         detail: Some(error),
-                                    })
+                                    });
                                 }
                             };
                             if page.rows.is_empty() && page.older == HostTranscriptOlder::Complete {
