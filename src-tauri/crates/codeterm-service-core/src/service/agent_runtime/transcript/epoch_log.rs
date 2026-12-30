@@ -69,7 +69,7 @@ pub(crate) fn has_epoch_log(session: &Session) -> bool {
     current(session).is_some()
 }
 
-/// Activate only after the provider prefix has been seeded; these rows are never copied into the log.
+/// Activate on the new epoch before its frozen source cut and provider process are created.
 pub(crate) fn start_epoch_log(session: &Arc<Session>) {
     if !session
         .adapter
@@ -106,17 +106,11 @@ fn activate(
     {
         return log.clone();
     }
-    let first_sequence = cache
-        .rows()
-        .last()
-        .map_or(0, |row| row.seq.saturating_add(1));
-    drop(cache.take_archive_rows());
-    cache.track_archive();
-    *io.pending_withdrawals.lock() = Default::default();
+    cache.track_epoch_archive();
     *writer = None;
     let activated = EpochLog {
         epoch: cache.counting_epoch().to_owned(),
-        first_sequence,
+        first_sequence: 0,
         files: Arc::new(EpochFiles {
             root,
             lost: AtomicBool::new(false),

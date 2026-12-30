@@ -58,11 +58,16 @@ impl TranscriptIo {
         rotate_at: u64,
         expected_epoch: Option<&str>,
     ) -> std::io::Result<()> {
-        let (rows, pending) = {
+        let (epoch, rows, pending) = {
             let mut cache = cache.lock();
             if expected_epoch.is_some_and(|epoch| cache.counting_epoch() != epoch) {
                 return Err(std::io::Error::other(
                     "Transcript epoch changed before its writer fence",
+                ));
+            }
+            if cache.archive_rows_lost() {
+                return Err(std::io::Error::other(
+                    "Transcript archive queue exceeded its retained bound",
                 ));
             }
             let epoch = cache.counting_epoch().to_owned();
@@ -79,7 +84,7 @@ impl TranscriptIo {
                 .filter(|(_, entry)| entry.epoch == epoch)
                 .map(|(id, entry)| (id.clone(), entry.clone()))
                 .collect();
-            (rows, pending)
+            (epoch, rows, pending)
         };
         if rows.is_empty() && pending.is_empty() {
             return Ok(());
@@ -99,7 +104,10 @@ impl TranscriptIo {
             Ok(())
         })();
         if result.is_err() {
-            cache.lock().mark_archive_rows(&rows);
+            let mut cache = cache.lock();
+            if cache.counting_epoch() == epoch {
+                cache.mark_archive_rows(&rows);
+            }
             return result;
         }
         let mut current = self.pending_withdrawals.lock();
