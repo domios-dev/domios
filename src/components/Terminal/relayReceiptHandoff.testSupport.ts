@@ -16,7 +16,7 @@ export async function proveRelayReceiptHandoff(mount: Mount, sameId: boolean, st
   const tabId = `relay-handoff-${sameId}-${statusFirst}`;
   const work: HostTranscriptRow = { id: "work", seq: 1, type: "assistant", content: "opaque work" };
   const { host, root, dispatch } = await mount(tabId, undefined, undefined, undefined, { working: true, messages: [work] });
-  const relays: { native: string; item: string; open: boolean; node?: HTMLElement; paintKey?: string }[] = [];
+  const relays: { native: string; item: string; open: boolean; node?: HTMLElement }[] = [];
   let revision = 1;
   let stage = "admission";
   const emit = async (rows: HostTranscriptRow[]) => act(async () => dispatch(`tab-chat-msg-${tabId}`,
@@ -27,7 +27,7 @@ export async function proveRelayReceiptHandoff(mount: Mount, sameId: boolean, st
         .filter(row => row.dataset.sourceMessageId === relay.native || row.dataset.sourceMessageId === relay.item);
       assert(wrappers.length === 1, `${relay.native}: one message before and after the host row/status handoff`);
       const disclosure = wrappers[0].querySelector<HTMLDetailsElement>("details[data-chat-disclosure]");
-      assert(disclosure && disclosure.open === relay.open, `${relay.native}: disclosure state survives the exact row handoff (${JSON.stringify({ stage, sameNode: !relay.node || wrappers[0] === relay.node, beforeKey: relay.paintKey, afterKey: wrappers[0].dataset.presentationKey, open: disclosure?.open, controlled: disclosure?.querySelector("summary")?.getAttribute("aria-expanded"), expected: relay.open })})`);
+      assert(disclosure && disclosure.open === relay.open, `${relay.native}: disclosure state survives the exact row handoff (${stage})`);
       if (relay.node) assert(wrappers[0] === relay.node, `${relay.native}: the painted message node never unmounts`);
     }
     assert(!host.textContent?.includes("<domios"), "a host-witnessed relay tail never paints raw wire text");
@@ -43,11 +43,10 @@ export async function proveRelayReceiptHandoff(mount: Mount, sameId: boolean, st
         system_send: { content, sent_at_ms: Date.now(), runtime_source_item_id: item,
           placement: { sourceSessionId: "session-1", toolFlowId: "flow", inputMidTurn: true } } };
       await act(async () => { await observeDeliveryStatus(written); });
-      const relay = { native, item, open: false, node: undefined as HTMLElement | undefined, paintKey: undefined as string | undefined };
+      const relay = { native, item, open: false, node: undefined as HTMLElement | undefined };
       relays.push(relay); check();
       if (index === 0) {
         relay.node = host.querySelector<HTMLElement>(`[data-source-message-id="${native}"]`)!;
-        relay.paintKey = relay.node.dataset.presentationKey;
         await act(async () => relay.node!.querySelector<HTMLElement>("details[data-chat-disclosure] > summary")!.click());
         relay.open = true; check();
         assert(relay.node.querySelector("details[data-chat-disclosure] > summary")?.getAttribute("aria-expanded") === "true", "the real summary click committed the controlled open state");
