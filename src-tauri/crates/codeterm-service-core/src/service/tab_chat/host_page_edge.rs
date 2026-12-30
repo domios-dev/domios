@@ -34,6 +34,10 @@ pub struct ToolResults {
 }
 
 impl ToolResults {
+    pub(crate) fn contains(&self, tool_id: &str) -> bool {
+        self.results.contains_key(tool_id)
+    }
+
     pub fn reconcile(&mut self, rows: &mut [ChatMsg]) -> Vec<String> {
         let mut removals = Vec::new();
         for row in rows.iter_mut() {

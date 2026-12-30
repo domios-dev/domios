@@ -16,6 +16,8 @@ const MAX_ROWS: usize = 8192;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_LOCATORS: usize = 32768;
 
+mod state;
+
 pub(super) struct Prefix {
     epoch: String,
     launch_epoch: u64,
@@ -186,7 +188,7 @@ impl Prefix {
         let rows = crate::service::tab_chat::session_segments::current_visit_prefix(
             svc, &self.tab, page.rows, page.start,
         )?;
-        let mut rows: Vec<_> = rows
+        let rows: Vec<_> = rows
             .into_iter()
             .enumerate()
             .map(|(index, mut row)| {
@@ -195,58 +197,20 @@ impl Prefix {
             })
             .collect();
         let mut state = self.state.lock();
-        if state.locations.len().saturating_add(
-            rows.iter()
-                .filter(|row| !state.locations.contains_key(&row.id))
-                .count(),
-        ) > MAX_LOCATORS
-        {
-            return Err("Provider prefix page locator budget is exhausted".into());
-        }
-        for row in &mut rows {
-            if let Some((known, _)) = state.rows.get(&row.id) {
-                *row = known.clone();
+        let mut published = false;
+        let rows = state.ingest(rows, page.start, page.end, |upserts, removals| {
+            let mut cache = session.cache.lock();
+            if cache.counting_epoch() != self.epoch {
+                return Err("Provider prefix epoch changed during its page read".into());
             }
-        }
-        let removals = state.results.reconcile(&mut rows);
-        state.results.retain(&rows, 1024, 4 * 1024 * 1024)?;
-        state.removed.extend(removals.iter().cloned());
-        rows.retain(|row| !state.removed.contains(&row.id));
-        state.first_window.get_or_insert((page.start, page.end));
-        for row in &rows {
-            let bytes = row_size(row)?;
-            if bytes > MAX_BYTES {
-                return Err("Provider prefix row exceeds its memory budget".into());
+            if !removals.is_empty() {
+                cache.publish_prefix_changes(upserts, removals)?;
+                published = true;
             }
-            state.locations.entry(row.id.clone()).or_insert(Location {
-                start: page.start,
-                end: page.end,
-                seq: row.seq,
-            });
-            if let Some((_, prior)) = state.rows.insert(row.id.clone(), (row.clone(), bytes)) {
-                state.bytes = state.bytes.saturating_sub(prior);
-            }
-            state.bytes += bytes;
-            state.recent.retain(|id| id != &row.id);
-            state.recent.push_back(row.id.clone());
-        }
-        while state.rows.len() > MAX_ROWS || state.bytes > MAX_BYTES {
-            let Some(id) = state.recent.pop_front() else {
-                break;
-            };
-            if let Some((_, bytes)) = state.rows.remove(&id) {
-                state.bytes = state.bytes.saturating_sub(bytes);
-            }
-        }
+            Ok(())
+        })?;
         drop(state);
-        if session.cache.lock().counting_epoch() != self.epoch {
-            return Err("Provider prefix epoch changed during its page read".into());
-        }
-        if !removals.is_empty() {
-            session
-                .cache
-                .lock()
-                .publish_prefix_changes(&rows, &removals)?;
+        if published {
             super::host_transcript::publish_retained(session);
         }
         Ok(rows)
