@@ -34,6 +34,28 @@ fn cloud_projection_omits_largest_images_only_and_preserves_the_owning_envelope(
 }
 
 #[test]
+fn cloud_projection_takes_images_from_the_largest_row_first() {
+    let original = reply(json!([
+        {"id":"two-images","seq":1,"attachments":[{"data":"a".repeat(600*1024)},{"data":"b".repeat(600*1024)}]},
+        {"id":"one-image","seq":2,"imageData":"c".repeat(900*1024)}
+    ]));
+    let projected: Value = serde_json::from_slice(
+        &project(&serde_json::to_vec(&original).unwrap(), 1024 * 1024).unwrap(),
+    )
+    .unwrap();
+    let rows = &projected["data"]["transcript"]["page"]["rows"];
+    assert!(rows[0]["attachments"][0]["data"]
+        .as_str()
+        .unwrap()
+        .starts_with("[image omitted:"));
+    assert!(rows[0]["attachments"][1]["data"]
+        .as_str()
+        .unwrap()
+        .starts_with("[image omitted:"));
+    assert_eq!(rows[1], original["data"]["transcript"]["page"]["rows"][1]);
+}
+
+#[test]
 fn cloud_change_projection_keeps_revision_identity_order_and_removals() {
     let original = json!({"data":{"transcript_change":{
         "epoch":"owning","revision":18,"removals":["orphan"],"appends":[],

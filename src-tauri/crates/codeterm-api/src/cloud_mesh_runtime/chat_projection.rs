@@ -41,6 +41,7 @@ struct Payload {
     path: String,
     image: bool,
     bytes: usize,
+    row_bytes: usize,
 }
 fn settled(row: &Value) -> bool {
     row["type"] == "user"
@@ -60,6 +61,7 @@ fn payloads(value: &Value, path: &str, image: bool, allow_text: bool, found: &mu
             path: path.into(),
             image,
             bytes: text.len(),
+            row_bytes: 0,
         }),
         Value::Array(values) => {
             for (index, value) in values.iter().enumerate() {
@@ -99,7 +101,7 @@ fn payloads(value: &Value, path: &str, image: bool, allow_text: bool, found: &mu
         _ => {}
     }
 }
-fn rows(value: &Value, path: &str, found: &mut Vec<Payload>) {
+fn rows(value: &Value, path: &str, found: &mut Vec<Payload>) -> Result<(), IngressError> {
     match value {
         Value::Object(fields) => {
             for (key, value) in fields {
@@ -108,6 +110,7 @@ fn rows(value: &Value, path: &str, found: &mut Vec<Payload>) {
                     if let Some(rows) = value.as_array() {
                         for (index, row) in rows.iter().enumerate() {
                             if row["id"].is_string() && row["seq"].is_i64() {
+                                let first = found.len();
                                 let path = child(&path, &index.to_string());
                                 for field in ["imageData", "attachments", "toolRichResult"] {
                                     payloads(
@@ -135,21 +138,26 @@ fn rows(value: &Value, path: &str, found: &mut Vec<Payload>) {
                                         );
                                     }
                                 }
+                                let row_bytes = size(row)?;
+                                for payload in &mut found[first..] {
+                                    payload.row_bytes = row_bytes;
+                                }
                             }
                         }
                     }
                 } else {
-                    rows(value, &path, found);
+                    rows(value, &path, found)?;
                 }
             }
         }
         Value::Array(values) => {
             for (index, value) in values.iter().enumerate() {
-                rows(value, &child(path, &index.to_string()), found);
+                rows(value, &child(path, &index.to_string()), found)?;
             }
         }
         _ => {}
     }
+    Ok(())
 }
 
 pub(super) fn project(bytes: &[u8], limit: usize) -> Result<Vec<u8>, IngressError> {
@@ -159,10 +167,11 @@ pub(super) fn project(bytes: &[u8], limit: usize) -> Result<Vec<u8>, IngressErro
     let mut reply: Value = serde_json::from_slice(bytes).map_err(|_| IngressError::InvalidFrame)?;
     let mut total = size(&reply)?;
     let mut candidates = Vec::new();
-    rows(&reply, "", &mut candidates);
+    rows(&reply, "", &mut candidates)?;
     candidates.sort_unstable_by_key(|payload| {
         (
             std::cmp::Reverse(payload.image),
+            std::cmp::Reverse(payload.row_bytes),
             std::cmp::Reverse(payload.bytes),
         )
     });
