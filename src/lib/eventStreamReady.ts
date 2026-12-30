@@ -1,6 +1,7 @@
 import { DEV_BUILD } from "./devBuild";
 
 export const EVENT_STREAM_READY = "codeterm-event-stream-ready";
+export const EVENT_STREAM_APPLICATION_READY = "codeterm-event-stream-application-ready";
 export const EVENT_STREAM_LOST = "codeterm-event-stream-lost";
 let version = 0;
 let currentStreamId: string | null = null;
@@ -17,7 +18,7 @@ export function hasEventStreamApplicationFrame(): boolean { return applicationFr
 export function acknowledgeEventStreamApplicationFrame(): void {
   if (applicationFrameReceived) return;
   applicationFrameReceived = true;
-  signalEventStreamReady();
+  window.dispatchEvent(new Event(EVENT_STREAM_APPLICATION_READY));
 }
 
 export function setEventStreamId(streamId: string | null): void {

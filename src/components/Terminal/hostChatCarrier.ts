@@ -1,5 +1,5 @@
 import { withLinkedSignal } from "../../lib/abortLink";
-import { currentEventStreamId, EVENT_STREAM_READY, hasEventStreamApplicationFrame } from "../../lib/eventStreamReady";
+import { currentEventStreamId, EVENT_STREAM_APPLICATION_READY, EVENT_STREAM_READY, hasEventStreamApplicationFrame } from "../../lib/eventStreamReady";
 import { hasLiveRemoteTabEventStream, resumeRemoteTabEvents } from "../../lib/remoteTabEvents";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 import { onRemoteTransportState } from "../../lib/remoteTabTransportState";
@@ -20,7 +20,11 @@ export function waitHostChatCarrier(tabId: string, lifetime: AbortSignal): Promi
     });
     else {
       window.addEventListener(EVENT_STREAM_READY, check);
-      stop = () => window.removeEventListener(EVENT_STREAM_READY, check);
+      window.addEventListener(EVENT_STREAM_APPLICATION_READY, check);
+      stop = () => {
+        window.removeEventListener(EVENT_STREAM_READY, check);
+        window.removeEventListener(EVENT_STREAM_APPLICATION_READY, check);
+      };
     }
     check();
     if (remote && !ready()) resumeRemoteTabEvents(remote.peerId);
