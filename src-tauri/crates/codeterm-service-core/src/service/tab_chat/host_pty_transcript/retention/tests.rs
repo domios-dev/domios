@@ -70,7 +70,7 @@ fn one_record_can_exceed_the_row_limit_and_a_byte_refusal_is_atomic() {
     assert!(source.positions.contains_key("next-record"));
     let mut empty = Source::new("other-file".into(), HostTranscriptOlder::Complete, true);
     let mut huge = row("huge", 1, 0);
-    huge.content = "x".repeat(MAX_BYTES);
+    huge.content = "x".repeat(MAX_RECORD_BYTES);
     assert!(empty.ingest(vec![row("small", 0, 0), huge], false).is_err());
     assert!(empty.rows.is_empty());
     assert_eq!(empty.revision, 0);
