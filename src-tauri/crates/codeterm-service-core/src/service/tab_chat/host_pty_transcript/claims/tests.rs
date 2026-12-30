@@ -118,3 +118,71 @@ fn missing_foreign_and_many_to_one_claims_are_rejected_before_remap() {
     assert!(resolve(&source, "session", &[valid, duplicate]).is_err());
     assert_eq!(source.page().rows[0].id, "item");
 }
+
+#[test]
+fn structured_publish_and_reattach_resolve_the_retained_provider_alias_before_ordering() {
+    let (mut mux, tab) = crate::multiplexer::state::MultiplexerState::new();
+    mux.get_tab_mut(&tab).unwrap().session_binding_nonce = None;
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    let input = ChatMsg {
+        id: "item".into(),
+        kind: "user".into(),
+        content: "initial".into(),
+        ..Default::default()
+    };
+    let page = seed_structured(
+        &fixture.service,
+        &tab,
+        "session",
+        None,
+        std::slice::from_ref(&input),
+        Some("cursor-1"),
+        HostTranscriptOlder::Complete,
+        &cut(&fixture.service, &tab),
+    )
+    .unwrap();
+    let seq = page.rows[0].seq;
+    let claim = status(
+        &tab,
+        SourceRecord::Structured {
+            thread_id: "session".into(),
+            item_id: "item".into(),
+        },
+    );
+    remap_claims(&fixture.service, &tab, "session", None, &[claim]).unwrap();
+    let mut updated = input.clone();
+    updated.content = "updated".into();
+    publish_structured(
+        &fixture.service,
+        &tab,
+        "session",
+        None,
+        std::slice::from_ref(&updated),
+        Some("cursor-1"),
+        Some("cursor-2"),
+    )
+    .unwrap();
+    let page = seed_structured(
+        &fixture.service,
+        &tab,
+        "session",
+        None,
+        &[updated],
+        Some("cursor-2"),
+        HostTranscriptOlder::Complete,
+        &cut(&fixture.service, &tab),
+    )
+    .unwrap();
+    assert_eq!(
+        page.rows.len(),
+        1,
+        "reattach keeps one row after a repeated provider input"
+    );
+    assert_eq!(page.rows[0].id, "exact-send");
+    assert_eq!(page.rows[0].seq, seq);
+    assert_eq!(page.rows[0].content, "updated");
+    let held = slot(&fixture.service, &tab);
+    let owner = held.lock();
+    assert_eq!(owner.as_ref().unwrap().aliases.len(), 1);
+    assert_eq!(owner.as_ref().unwrap().positions.len(), 1);
+}

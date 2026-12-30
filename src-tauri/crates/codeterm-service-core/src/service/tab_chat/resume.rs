@@ -11,6 +11,92 @@ use crate::service::{ServiceContext, ServiceState};
 
 pub const RESUME_PAGE_BYTES: u64 = 1024 * 1024;
 
+#[allow(clippy::too_many_arguments)]
+pub fn host_page(
+    svc: &ServiceContext,
+    tab: &str,
+    provider: &str,
+    session: &str,
+    nonce: Option<&str>,
+    path: &Path,
+    before_seq: Option<u64>,
+    expected_epoch: Option<&str>,
+) -> Result<codeterm_types::host_transcript::HostTranscriptPage, String> {
+    use super::{host_pty_transcript as host, tailer::SourceRange};
+    use codeterm_types::host_transcript::HostTranscriptOlder;
+    let source = svc.chat_registry.jsonl_source(tab);
+    for _ in 0..3 {
+        let cut = host::cut(svc, tab);
+        if before_seq.is_some() && cut.epoch.as_deref() != expected_epoch {
+            return Err("Transcript epoch changed before its older-page read".into());
+        }
+        let SourceObservation::Present {
+            incarnation: Some(incarnation),
+            ..
+        } = source.observe(session, path, None, 0)
+        else {
+            return Err("Transcript source is unavailable".into());
+        };
+        let total = std::fs::metadata(path)
+            .map_err(|error| error.to_string())?
+            .len();
+        let before = before_seq.map_or(total, |seq| (seq / 1024).min(total));
+        let page = svc
+            .agent_registry
+            .with_provider(provider, |provider| {
+                super::jsonl_kernel::pty_page(provider, path, before)
+            })
+            .ok_or("Transcript provider is unavailable")??;
+        if !matches!(source.observe(session, path, Some(&incarnation), page.end), SourceObservation::Present {
+            incarnation: Some(ref current), restart: false,
+        } if *current == incarnation)
+        {
+            continue;
+        }
+        let range = SourceRange {
+            start_offset: page.start,
+            offset: page.end,
+            incarnation: Some(incarnation),
+        };
+        let older = if page.start == 0 {
+            HostTranscriptOlder::Complete
+        } else {
+            HostTranscriptOlder::Available
+        };
+        if let Some(epoch) = expected_epoch.filter(|_| before_seq.is_some()) {
+            return host::backfill_sourced(
+                svc,
+                tab,
+                session,
+                nonce,
+                epoch,
+                &page.messages,
+                &range,
+                older,
+            );
+        }
+        match host::seed_sourced(
+            svc,
+            tab,
+            session,
+            nonce,
+            &page.messages,
+            &range,
+            older,
+            &cut,
+        ) {
+            Ok(page) => return Ok(page),
+            Err(error) => {
+                let current = host::cut(svc, tab);
+                if current.epoch == cut.epoch && current.first == cut.first {
+                    return Err(error);
+                }
+            }
+        }
+    }
+    Err("Transcript source changed during three bounded reads; attach again".into())
+}
+
 pub use codeterm_types::api_contracts::ResumeDelta;
 
 pub use codeterm_types::api_contracts::ChatResumeResult;

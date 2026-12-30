@@ -12,6 +12,11 @@ fn ordered(source: &Source, rows: &[ChatMsg]) -> Result<Vec<ChatMsg>, String> {
     rows.iter()
         .map(|row| {
             let mut row = row.clone();
+            if let Some(current) = source.canonical_row(&row.id) {
+                row.id.clone_from(&current.id);
+                row.runtime_source_item_id
+                    .clone_from(&current.runtime_source_item_id);
+            }
             row.seq = match source
                 .positions
                 .get(&row.id)
@@ -35,9 +40,8 @@ fn ordered(source: &Source, rows: &[ChatMsg]) -> Result<Vec<ChatMsg>, String> {
 fn seed_ordered(source: &Source, rows: &[ChatMsg]) -> Result<Vec<ChatMsg>, String> {
     let first = rows.iter().enumerate().find_map(|(index, row)| {
         source
-            .positions
-            .get(&row.id)
-            .and_then(|seq| seq.checked_sub(index as i64))
+            .canonical_row(&row.id)
+            .and_then(|row| row.seq.checked_sub(index as i64))
     });
     let start = first
         .or_else(|| {
@@ -53,6 +57,11 @@ fn seed_ordered(source: &Source, rows: &[ChatMsg]) -> Result<Vec<ChatMsg>, Strin
         .enumerate()
         .map(|(index, row)| {
             let mut row = row.clone();
+            if let Some(current) = source.canonical_row(&row.id) {
+                row.id.clone_from(&current.id);
+                row.runtime_source_item_id
+                    .clone_from(&current.runtime_source_item_id);
+            }
             row.seq = source
                 .positions
                 .get(&row.id)
