@@ -114,6 +114,7 @@ pub fn remap_claims(
             .ok_or("Delivered input row disappeared")?;
         let id = old.id.clone();
         source.aliases.insert(id.clone(), vec![row.seq]);
+        source.forget_served(&id);
         source.positions.remove(&id);
         source.revision += 1;
         source.journal.remove(&source.epoch, source.revision, &id);

@@ -15,6 +15,7 @@ use std::{
 mod claims;
 mod file;
 mod retention;
+mod served;
 use retention::RecordRetention;
 pub mod reader;
 pub use file::project_sourced_rows;
@@ -47,6 +48,7 @@ pub struct ReadCut {
     pub epoch: Option<String>,
     pub revision: u64,
     pub first: Option<i64>,
+    pub through: u64,
 }
 
 pub fn cut(svc: &ServiceContext, tab: &str) -> ReadCut {
@@ -57,6 +59,7 @@ pub fn cut(svc: &ServiceContext, tab: &str) -> ReadCut {
         epoch: source.map(|source| source.epoch.clone()),
         revision: source.map_or(0, |source| source.revision),
         first: source.and_then(|source| source.rows.keys().next().copied()),
+        through: source.map_or(0, |source| source.through),
     }
 }
 
@@ -97,6 +100,8 @@ struct Source {
     revision: u64,
     rows: BTreeMap<i64, ChatMsg>,
     positions: HashMap<String, i64>,
+    served: HashMap<String, i64>,
+    served_bytes: usize,
     notices: std::collections::HashSet<String>,
     aliases: HashMap<String, Vec<i64>>,
     groups: std::collections::HashSet<String>,
@@ -107,7 +112,6 @@ struct Source {
     results: ToolResults,
     retired_results: std::collections::HashSet<String>,
     retired_result_bytes: usize,
-    seed_boundary: Option<u64>,
     through: u64,
     cursor: Option<String>,
     older: HostTranscriptOlder,
@@ -139,6 +143,7 @@ fn paired_calls(results: &ToolResults, rows: &[ChatMsg]) -> std::collections::Ha
 impl Source {
     fn clear_notices(&mut self) {
         for id in std::mem::take(&mut self.notices) {
+            self.forget_served(&id);
             if let Some(seq) = self.positions.remove(&id) {
                 self.forget_row(seq);
                 self.revision += 1;
@@ -154,6 +159,8 @@ impl Source {
             revision: 0,
             rows: BTreeMap::new(),
             positions: HashMap::new(),
+            served: HashMap::new(),
+            served_bytes: 0,
             notices: Default::default(),
             aliases: HashMap::new(),
             groups: Default::default(),
@@ -164,7 +171,6 @@ impl Source {
             results: ToolResults::default(),
             retired_results: Default::default(),
             retired_result_bytes: 0,
-            seed_boundary: None,
             through: 0,
             cursor: None,
             older,
@@ -217,12 +223,47 @@ impl Source {
             .collect()
     }
 
-    fn validate_backfill(&self, epoch: &str, identity: &str, end: u64) -> Result<(), String> {
-        if self.epoch != epoch || self.identity != identity {
+    fn validate_backfill(
+        &self,
+        epoch: &str,
+        identity: &str,
+        end: u64,
+        cut: &ReadCut,
+    ) -> Result<(), String> {
+        if self.epoch != epoch || self.identity != identity || cut.epoch.as_deref() != Some(epoch) {
             return Err("Transcript source changed while reading older records".into());
         }
-        if self.seed_boundary.is_none_or(|boundary| end > boundary) {
+        if end > cut.through || cut.through > self.through {
             return Err("Older transcript read crossed its immutable source cut".into());
+        }
+        Ok(())
+    }
+
+    fn validate_page_cut(
+        &self,
+        cut: &ReadCut,
+        range: &SourceRange,
+        rows: &[ChatMsg],
+    ) -> Result<(), String> {
+        let changes = self
+            .changes(cut.revision)
+            .ok_or("Transcript page cut left its retained change log")?;
+        let lower = i128::from(range.start_offset) * 1024;
+        let upper = i128::from(range.offset) * 1024;
+        let ids: std::collections::HashSet<_> = rows.iter().map(|row| row.id.as_str()).collect();
+        let inside = |seq: i64| (lower..upper).contains(&i128::from(seq));
+        if changes.iter().any(|change| {
+            !change.removals.is_empty()
+                || change
+                    .upserts
+                    .iter()
+                    .any(|row| ids.contains(row.id.as_str()) || inside(row.seq))
+                || change
+                    .appends
+                    .iter()
+                    .any(|row| ids.contains(row.id.as_str()) || inside(row.seq))
+        }) {
+            return Err("Transcript page changed during its source read".into());
         }
         Ok(())
     }
@@ -262,10 +303,16 @@ impl Source {
     }
 
     fn upsert(&mut self, row: ChatMsg, preserve: bool) -> Result<(), String> {
-        self.upsert_row(row, preserve, true)
+        self.upsert_row(row, preserve, true, true)
     }
 
-    fn upsert_row(&mut self, mut row: ChatMsg, preserve: bool, retain: bool) -> Result<(), String> {
+    fn upsert_row(
+        &mut self,
+        mut row: ChatMsg,
+        preserve: bool,
+        retain: bool,
+        publish: bool,
+    ) -> Result<(), String> {
         if let Some(current) = self.rows.get(&row.seq).filter(|current| {
             current.kind == "user"
                 && current.runtime_source_item_id.as_deref() == Some(row.id.as_str())
@@ -293,8 +340,10 @@ impl Source {
             .bytes
             .saturating_sub(self.sizes.insert(row.seq, bytes).unwrap_or(0))
             .saturating_add(bytes);
-        self.revision += 1;
-        self.journal.upsert(&self.epoch, self.revision, &mut row);
+        if publish {
+            self.revision += 1;
+            self.journal.upsert(&self.epoch, self.revision, &mut row);
+        }
         if row.kind == "user" {
             if let Some(alias) = row
                 .runtime_source_item_id
@@ -347,10 +396,22 @@ impl Source {
 
     fn ingest_with_page(
         &mut self,
-        mut rows: Vec<ChatMsg>,
+        rows: Vec<ChatMsg>,
         preserve: bool,
         capture: bool,
     ) -> Result<Vec<ChatMsg>, String> {
+        self.ingest_rows(rows, preserve, capture, true, None)
+            .map(|(page, _)| page)
+    }
+
+    fn ingest_rows(
+        &mut self,
+        mut rows: Vec<ChatMsg>,
+        preserve: bool,
+        capture: bool,
+        publish: bool,
+        before: Option<i64>,
+    ) -> Result<(Vec<ChatMsg>, bool), String> {
         rows.retain(|row| !self.retired_results.contains(&row.id));
         if preserve {
             for row in &mut rows {
@@ -384,11 +445,18 @@ impl Source {
             None
         };
         self.validate_record_rows(&rows)?;
-        let mut page = if capture { rows.clone() } else { Vec::new() };
+        let (mut page, clipped) = if !publish {
+            served::bounded_suffix(&rows, before)?
+        } else if capture {
+            (rows.clone(), false)
+        } else {
+            (Vec::new(), false)
+        };
         self.adopt_record_rows(
             rows,
             preserve,
             reconciliation.as_ref().map(|pairing| &pairing.calls),
+            publish,
         )?;
         if let Some(pairing) = reconciliation.filter(|pairing| pairing.epoch == self.epoch) {
             self.results = pairing.results;
@@ -396,6 +464,7 @@ impl Source {
             self.retired_results
                 .extend(pairing.removals.iter().cloned());
             for id in pairing.removals {
+                self.forget_served(&id);
                 if let Some(seq) = self.positions.remove(&id) {
                     self.forget_row(seq);
                 }
@@ -404,7 +473,7 @@ impl Source {
             }
         }
         page.sort_by_key(|row| row.seq);
-        Ok(page)
+        Ok((page, clipped))
     }
 
     fn stage_tool_results(&self, rows: &mut Vec<ChatMsg>) -> Result<ToolReconciliation, String> {
@@ -624,7 +693,6 @@ pub fn seed_sourced(
         }
         return Err(error);
     }
-    source.seed_boundary.get_or_insert(range.start_offset);
     source.through = source.through.max(range.offset);
     drop(mux);
     let (epoch, revision) = previous.unwrap_or_default();
@@ -689,6 +757,37 @@ pub fn backfill_sourced(
     range: &SourceRange,
     older: HostTranscriptOlder,
 ) -> Result<HostTranscriptPage, String> {
+    let cut = cut(svc, tab);
+    backfill_sourced_at_cut(
+        svc,
+        tab,
+        session,
+        nonce,
+        expected_epoch,
+        messages,
+        range,
+        older,
+        &cut,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn backfill_sourced_at_cut(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &str,
+    nonce: Option<&str>,
+    expected_epoch: &str,
+    messages: &[RichMessage],
+    range: &SourceRange,
+    older: HostTranscriptOlder,
+    cut: &ReadCut,
+    before: Option<i64>,
+) -> Result<HostTranscriptPage, String> {
+    if range.start_offset > range.offset {
+        return Err("Transcript page has an invalid source range".into());
+    }
     let rows = file::rows(svc, tab, session, messages, range)?;
     let identity = file::identity(session, nonce, range)?;
     let mux = svc.mux.read();
@@ -698,11 +797,12 @@ pub fn backfill_sourced(
     let source = owner
         .as_mut()
         .ok_or("Transcript source changed while reading older records")?;
-    source.validate_backfill(expected_epoch, &identity, range.offset)?;
+    source.validate_backfill(expected_epoch, &identity, range.offset, cut)?;
+    source.validate_page_cut(cut, range, &rows)?;
     let epoch = source.epoch.clone();
     let revision = source.revision;
     source.older = older;
-    let rows = match source.ingest_with_page(rows, true, true) {
+    let (rows, clipped) = match source.ingest_rows(rows, true, true, false, before) {
         Ok(rows) => rows,
         Err(error) => {
             if is_retirement_budget_error(&error) {
@@ -717,11 +817,21 @@ pub fn backfill_sourced(
     };
     drop(mux);
     source.emit_since(svc, tab, &epoch, revision);
-    let mut page = source.page();
-    page.start = rows.first().map_or(0, |row| row.seq.max(0) as u64);
-    page.end = rows.last().map_or(0, |row| row.seq.max(0) as u64);
-    page.rows = rows;
-    page.older = older;
+    let page = HostTranscriptPage {
+        epoch: source.epoch.clone(),
+        revision: source.revision,
+        start: rows.first().map_or(0, |row| row.seq.max(0) as u64),
+        end: rows
+            .last()
+            .map_or(0, |row| row.seq.saturating_add(1).max(0) as u64),
+        rows,
+        older: if clipped {
+            HostTranscriptOlder::Available
+        } else {
+            older
+        },
+    };
+    source.remember_page(&page.rows);
     Ok(page)
 }
 

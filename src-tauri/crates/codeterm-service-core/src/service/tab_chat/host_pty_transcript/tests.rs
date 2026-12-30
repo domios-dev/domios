@@ -1,5 +1,7 @@
 use super::*;
 
+mod history_admission;
+mod read_cut;
 mod recovery;
 
 fn row(id: &str, seq: i64, kind: &str) -> ChatMsg {
@@ -310,7 +312,6 @@ fn backfill_publishes_orphan_replacement_to_both_readers_before_returning_page()
         HostTranscriptOlder::Available,
         true,
     );
-    source.seed_boundary = Some(20);
     source.through = 40;
     let mut result = row("result", 30 * 1024, "tool_result");
     result.tool_id = Some("exact".into());
@@ -383,22 +384,39 @@ fn older_reads_reject_rotated_files_and_cannot_follow_the_live_cursor() {
     let original = range("old-file", 20, 40);
     let identity = file::identity("session", None, &original).unwrap();
     let mut source = Source::new(identity.clone(), HostTranscriptOlder::Available, true);
-    source.seed_boundary = Some(20);
     source.through = 100;
+    let cut = ReadCut {
+        epoch: Some(source.epoch.clone()),
+        revision: source.revision,
+        first: None,
+        through: 20,
+    };
     assert!(source
-        .validate_backfill(&source.epoch, &identity, 20)
+        .validate_backfill(&source.epoch, &identity, 20, &cut)
         .is_ok());
     assert!(source
-        .validate_backfill(&source.epoch, &identity, 30)
+        .validate_backfill(&source.epoch, &identity, 30, &cut)
         .is_err());
     let replacement = range("new-file", 0, 10);
     let replacement_identity = file::identity("session", None, &replacement).unwrap();
     assert!(
         source
-            .validate_backfill(&source.epoch, &replacement_identity, replacement.offset)
+            .validate_backfill(
+                &source.epoch,
+                &replacement_identity,
+                replacement.offset,
+                &cut
+            )
             .is_err(),
         "a shorter replacement still belongs to another incarnation"
     );
+    let later_cut = ReadCut {
+        through: 100,
+        ..cut
+    };
+    assert!(source
+        .validate_backfill(&source.epoch, &identity, 30, &later_cut)
+        .is_ok());
 }
 
 #[test]
