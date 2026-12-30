@@ -23,6 +23,24 @@ pub(super) fn rows(
     messages: &[RichMessage],
     range: &SourceRange,
 ) -> Result<Vec<ChatMsg>, String> {
+    let mut rows = project_sourced_rows(svc, tab, session, messages, range)?;
+    if rows.iter().any(|row| row.kind == "user") {
+        let claims = svc
+            .pending_delivery_payloads
+            .user_sends
+            .source_claims(tab)?;
+        apply_claims(session, &mut rows, &claims)?;
+    }
+    Ok(rows)
+}
+
+pub fn project_sourced_rows(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &str,
+    messages: &[RichMessage],
+    range: &SourceRange,
+) -> Result<Vec<ChatMsg>, String> {
     let provider = svc
         .mux
         .read()
@@ -70,13 +88,6 @@ pub(super) fn rows(
         .as_ref()
         .ok_or("Transcript source incarnation is unavailable")?;
     super::super::stamp_record_incarnation(&mut rows, &incarnation.durable_id);
-    if rows.iter().any(|row| row.kind == "user") {
-        let claims = svc
-            .pending_delivery_payloads
-            .user_sends
-            .source_claims(tab)?;
-        apply_claims(session, &mut rows, &claims)?;
-    }
     Ok(rows)
 }
 

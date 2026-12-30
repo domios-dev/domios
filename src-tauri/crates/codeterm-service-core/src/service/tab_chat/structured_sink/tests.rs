@@ -284,6 +284,52 @@ fn sourced_jsonl_send_state(
         Some(sink_nonce.into()),
         Some(fixture.service.chat_send_ledger.clone()),
     );
+    if matches!(
+        fault,
+        SourcedEvidenceFault::StaleSession | SourcedEvidenceFault::WrongBinding
+    ) {
+        let delta = fixture
+            .service
+            .agent_registry
+            .with_provider("sourced-jsonl", |provider| {
+                provider.parse_session_delta(&transcript, 0)
+            })
+            .unwrap();
+        let SourceObservation::Present {
+            incarnation: Some(incarnation),
+            ..
+        } = source.observe(session_id, &transcript, None, 0)
+        else {
+            panic!("source incarnation")
+        };
+        sink.emit_sourced(
+            &tab_id,
+            delta.messages,
+            super::super::tailer::SourceRange {
+                start_offset: 0,
+                offset: std::fs::metadata(&transcript).unwrap().len(),
+                incarnation: Some(incarnation),
+            },
+        );
+        fixture.ui.unlisten(listener);
+        assert!(
+            super::super::host_pty_transcript::read(&fixture.service, &tab_id, None, None)
+                .is_none()
+        );
+        let status = fixture
+            .service
+            .chat_send_ledger
+            .status(&accepted.send_id)
+            .unwrap();
+        assert_eq!(status.state, ChatSendState::Unknown);
+        assert!(fixture
+            .ui
+            .0
+            .lock()
+            .iter()
+            .all(|(event, _)| event != "chat-send-status"));
+        return status.state;
+    }
     let tailer = spawn_sourced_tailer(
         TailConfig {
             tab_id: tab_id.clone(),
@@ -301,8 +347,8 @@ fn sourced_jsonl_send_state(
         .expect("the sourced tailer must emit through FlattenDeltaSink");
     tailer.shutdown();
     fixture.ui.unlisten(listener);
-    assert_eq!(event["messages"][0]["type"], "user");
-    assert_eq!(event["messages"][0]["content"], PAYLOAD);
+    assert_eq!(event["transcript_change"]["upserts"][0]["type"], "user");
+    assert_eq!(event["transcript_change"]["upserts"][0]["content"], PAYLOAD);
 
     let status = fixture
         .service
@@ -313,6 +359,33 @@ fn sourced_jsonl_send_state(
         SourcedEvidenceFault::None => {
             assert!(!absence_witness.is_empty());
             assert_eq!(status.state, ChatSendState::Sent);
+            assert_eq!(
+                event["transcript_change"]["upserts"][0]["id"],
+                accepted.send_id
+            );
+            let codeterm_types::host_transcript::HostTranscriptRead::Page { page } =
+                super::super::host_pty_transcript::read(&fixture.service, &tab_id, None, None)
+                    .unwrap()
+            else {
+                panic!("authoritative delivered row")
+            };
+            assert_eq!(page.rows.len(), 1);
+            assert_eq!(page.rows[0].id, accepted.send_id);
+            let events = fixture.ui.0.lock();
+            let row_at = events
+                .iter()
+                .position(|(name, value)| {
+                    name.starts_with("tab-chat-msg-")
+                        && value["transcript_change"]["upserts"][0]["id"] == accepted.send_id
+                })
+                .unwrap();
+            let status_at = events
+                .iter()
+                .position(|(name, value)| {
+                    name == "chat-send-status" && value["send_id"] == accepted.send_id
+                })
+                .unwrap();
+            assert!(row_at < status_at);
         }
         _ => assert_eq!(status.state, ChatSendState::Unknown),
     }
@@ -696,33 +769,32 @@ impl BackendStream {
         }
     }
 
-    fn poll(&self, rows: Vec<ChatMsg>) -> serde_json::Value {
+    fn poll(&self, rows: Vec<ChatMsg>) -> Vec<serde_json::Value> {
+        let before = self.fixture.ui.0.lock().len();
         self.sink.emit(&self.tab_id, rows, None);
         let event = format!("tab-chat-msg-{}", self.tab_id);
         let events = self.fixture.ui.0.lock();
-        let (_, payload) = events
+        events
             .iter()
-            .rev()
-            .find(|(name, _)| *name == event)
-            .unwrap();
-        payload.clone()
+            .skip(before)
+            .filter(|(name, _)| *name == event)
+            .map(|(_, payload)| payload.clone())
+            .collect()
     }
 }
 
-fn contents(event: &serde_json::Value) -> Vec<&str> {
-    let rows = event["messages"].as_array().unwrap();
-    rows.iter()
+fn contents(events: &[serde_json::Value]) -> Vec<&str> {
+    events
+        .iter()
+        .flat_map(|event| event["transcript_change"]["upserts"].as_array().unwrap())
         .map(|row| row["content"].as_str().unwrap())
         .collect()
 }
 
-fn appended(event: &serde_json::Value) -> Vec<(&str, u64, &str)> {
-    let Some(appends) = event.get("appends") else {
-        return Vec::new();
-    };
-    let appends = appends.as_array().unwrap();
-    appends
+fn appended(events: &[serde_json::Value]) -> Vec<(&str, u64, &str)> {
+    events
         .iter()
+        .flat_map(|event| event["transcript_change"]["appends"].as_array().unwrap())
         .map(|append| {
             assert_eq!(append["field"], "content");
             (
@@ -757,11 +829,14 @@ fn chatbackend_rows_that_grow_go_out_as_appends_after_one_full_row() {
     let repeated = backend.poll(vec![msg("answer", "Hello!"), msg("answer", "Hello!!")]);
     assert_eq!(
         (contents(&repeated), appended(&repeated)),
-        (vec!["Hello!", "Hello!!"], vec![]),
-        "an append never resolves against a row of its own event"
+        (vec![], vec![("answer", 6, "!")]),
+        "an unchanged copy creates no revision and growth extends the prior committed row"
     );
     let after_repeat = backend.poll(vec![msg("answer", "Hello!!?")]);
-    assert_eq!(contents(&after_repeat), vec!["Hello!!?"]);
+    assert_eq!(
+        (contents(&after_repeat), appended(&after_repeat)),
+        (vec![], vec![("answer", 7, "?")])
+    );
     let resumed = backend.poll(vec![msg("answer", "Hello!!?!"), thinking("plan more")]);
     assert_eq!(
         appended(&resumed),
@@ -778,23 +853,25 @@ fn a_chatbackend_transcript_batch_tracks_only_its_newest_rows() {
         .map(|index| msg(&format!("row-{index}"), "x"))
         .collect();
     let first = backend.poll(transcript);
-    assert_eq!(
-        first["messages"].as_array().unwrap().len(),
-        append::ROWS_PER_STREAM + 2
-    );
+    assert_eq!(contents(&first).len(), append::ROWS_PER_STREAM + 2);
     let newest = format!("row-{}", append::ROWS_PER_STREAM + 1);
     let older = backend.poll(vec![msg("row-0", "xy"), msg(&newest, "xy")]);
     assert_eq!(contents(&older), vec!["xy"], "an untracked row is full");
     assert_eq!(appended(&older), vec![(newest.as_str(), 1, "y")]);
-    crate::service::tab_chat::structured_sink::seed_snapshot(
+    let page = super::super::host_pty_transcript::read(
+        &backend.fixture.service,
         &backend.tab_id,
-        Some("backend-session"),
-        Some("backend-nonce"),
-        &[],
-    );
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(matches!(
+        page,
+        codeterm_types::host_transcript::HostTranscriptRead::Page { .. }
+    ));
     let after_snapshot = backend.poll(vec![msg(&newest, "xyz")]);
     assert_eq!(
         (contents(&after_snapshot), appended(&after_snapshot)),
-        (vec!["xyz"], vec![])
+        (vec![], vec![(newest.as_str(), 2, "z")])
     );
 }
