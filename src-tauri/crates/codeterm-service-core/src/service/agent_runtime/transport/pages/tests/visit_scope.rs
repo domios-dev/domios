@@ -1,0 +1,400 @@
+use super::*;
+use crate::multiplexer::types::{
+    ContextEpochArchive, ContextEpochBoundary, ContextEpochTransport, ProviderSessionVisit,
+    TabAudience,
+};
+use crate::service::tab_chat;
+use codeterm_types::agent::delivery::ChatSendState;
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+const ROWS: usize = 180;
+
+fn provider_at(root: &Path) -> crate::plugin::js_runtime::JsProvider {
+    let plugin =
+        crate::test_support::fixture_manifest_dir().join("../../../plugins/provider-claude");
+    let mut manifest: Value =
+        serde_json::from_slice(&std::fs::read(plugin.join("plugin.json")).unwrap()).unwrap();
+    manifest["sessions"]["rootDir"] = serde_json::json!(root.to_string_lossy());
+    manifest["sessions"]
+        .as_object_mut()
+        .unwrap()
+        .remove("rootEnvironment");
+    manifest["capabilities"]["agentRuntime"] = serde_json::json!({
+        "storedHistory": true, "runtime":"stdio-jsonrpc",
+        "command":{"binary":"unused-fixture-runtime","args":[]},
+        "requestMethods":{"initialize":["fixture/initialize"]}, "notificationMethods":[]
+    });
+    let json = serde_json::to_string(&manifest).unwrap();
+    let vm = crate::plugin::js_runtime::PluginVm::from_source_with(
+        "claude",
+        std::fs::read_to_string(plugin.join("plugin.js")).unwrap(),
+        Some(json.clone()),
+    )
+    .unwrap();
+    crate::plugin::js_runtime::JsProvider::new(serde_json::from_str(&json).unwrap(), Arc::new(vm))
+}
+
+fn path(svc: &crate::service::ServiceContext, root: &Path, cwd: &str, session: &str) -> PathBuf {
+    let path = svc
+        .agent_registry
+        .with_provider("claude", |provider| {
+            provider.session_file_path(cwd, session)
+        })
+        .flatten()
+        .unwrap();
+    assert!(
+        path.starts_with(root),
+        "the real parser must use only the fixture store"
+    );
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    path
+}
+
+fn append_visit(path: &Path, session: &str, first_id: &str, after: Option<&str>) -> Vec<String> {
+    let ids: Vec<_> = (0..ROWS)
+        .map(|index| {
+            if index == 0 {
+                first_id.to_owned()
+            } else {
+                uuid::Uuid::new_v4().to_string()
+            }
+        })
+        .collect();
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
+    for (index, id) in ids.iter().enumerate() {
+        let parent = index.checked_sub(1).map(|n| ids[n].as_str()).or(after);
+        let message = if index % 2 == 0 {
+            serde_json::json!({"role":"user","content":"opaque request"})
+        } else {
+            serde_json::json!({"id":format!("message-{id}"),"role":"assistant","model":"fixture-model",
+                "content":[{"type":"text","text":"opaque answer"}],"stop_reason":"end_turn"})
+        };
+        writeln!(
+            file,
+            "{}",
+            serde_json::json!({
+                "type": if index % 2 == 0 {"user"} else {"assistant"},
+                "uuid":id,"parentUuid":parent,"sessionId":session,"message":message
+            })
+        )
+        .unwrap();
+    }
+    ids
+}
+
+fn archive(
+    svc: &crate::service::ServiceContext,
+    tab: &str,
+    cwd: &str,
+    session: &str,
+    visit: &str,
+) -> ContextEpochArchive {
+    let (mut rows, _, end) =
+        tab_chat::provider_visit_window(svc, "claude", cwd, session, None).unwrap();
+    tab_chat::stamp_session_incarnation(svc, "claude", cwd, session, &mut rows).unwrap();
+    let end_at = rows.last().unwrap().source_record.clone().unwrap();
+    let end_digest = tab_chat::session_record_digest(svc, "claude", cwd, session, &end_at).unwrap();
+    let identity = tab_chat::session_file_identity(svc, "claude", cwd, session).unwrap();
+    ContextEpochArchive {
+        provider: "claude".into(),
+        cwd: cwd.into(),
+        session_id: session.into(),
+        transport: ContextEpochTransport::ChatBackend,
+        boundary: ContextEpochBoundary::ProviderHandoff,
+        visit: Some(ProviderSessionVisit {
+            id: visit.into(),
+            tab_id: tab.into(),
+            account_id: None,
+            account_namespace: None,
+            launch_profile: None,
+            model: None,
+            session_name: None,
+            last_used_ms: 0,
+            start_after: None,
+            end_at: Some(end_at),
+            end_offset: Some(end),
+            start_digest: None,
+            end_digest,
+            source_identity: Some(identity.as_str().into()),
+        }),
+        empty: false,
+        cut_off_user: None,
+        cut_off_answer: None,
+    }
+}
+
+fn bind_runtime(
+    svc: &crate::service::ServiceContext,
+    tab: &str,
+    cwd: &str,
+    session: &str,
+    nonce: &str,
+) -> test_support::LiveRuntime {
+    let snapshot = {
+        let mut mux = svc.mux.write();
+        let target = mux.get_tab_mut(tab).unwrap();
+        target.agent_type = Some("claude".into());
+        target.agent_session_id = Some(session.into());
+        target.session_binding_nonce = Some(nonce.into());
+        target.reported_session_binding_nonce = Some(nonce.into());
+        target.cwd = Some(cwd.into());
+        target.backing = TabBacking::ChatBackend {
+            plugin_id: "claude".into(),
+            session_id: session.into(),
+        };
+        target.clone()
+    };
+    let runtime =
+        test_support::loaded_runtime(&snapshot, svc.agent_registry.provider_arc("claude"));
+    let owner = engine::for_tab(tab).unwrap();
+    assert!(engine::validate_binding(svc, &owner).is_ok());
+    assert!(super::super::super::super::host_prefix::prepare(svc, &owner).unwrap());
+    runtime
+}
+
+fn all_pages(svc: &crate::service::ServiceContext, tab: &str) -> (String, Vec<ChatMsg>) {
+    let HostTranscriptRead::Page { mut page } = host_read(svc, tab, None).unwrap() else {
+        panic!("a new reader must receive an authoritative page")
+    };
+    let epoch = page.epoch.clone();
+    let mut chunks = Vec::new();
+    let mut ids = HashSet::new();
+    let mut last_revision = page.revision;
+    for _ in 0..16 {
+        assert_eq!(page.epoch, epoch);
+        assert!(page.revision >= last_revision);
+        last_revision = page.revision;
+        for row in &page.rows {
+            assert!(
+                ids.insert(row.id.clone()),
+                "duplicate canonical row {}",
+                row.id
+            );
+        }
+        let anchor = page.rows.first().map(|row| row.id.clone());
+        let complete = page.older == HostTranscriptOlder::Complete;
+        assert_ne!(page.older, HostTranscriptOlder::Lost);
+        chunks.push(page.rows);
+        if complete {
+            let rows: Vec<ChatMsg> = chunks.into_iter().rev().flatten().collect();
+            assert!(rows.windows(2).all(|pair| pair[0].seq < pair[1].seq));
+            return (epoch, rows);
+        }
+        let HostTranscriptPageResult::Page { page: older } = host_page_at(
+            svc,
+            tab,
+            &epoch,
+            &HostTranscriptTarget::Before {
+                id: anchor.expect("available history needs an exact anchor"),
+            },
+        )
+        .unwrap() else {
+            panic!("every advertised older visit must be readable")
+        };
+        page = older;
+    }
+    panic!("bounded fixture must reach the first visit")
+}
+
+fn assert_messages(rows: &[ChatMsg], visits: &[&[String]]) {
+    let messages: Vec<_> = rows
+        .iter()
+        .filter(|row| matches!(row.kind.as_str(), "user" | "assistant"))
+        .collect();
+    let expected: Vec<_> = visits.iter().flat_map(|ids| ids.iter()).collect();
+    assert_eq!(messages.len(), expected.len());
+    for (row, native) in messages.iter().zip(expected) {
+        assert!(
+            row.id.contains(native.as_str()),
+            "wrong visit member: {} expected {native}",
+            row.id
+        );
+    }
+}
+
+#[test]
+fn a_b_a_pages_fork_evidence_and_subagent_rows_keep_their_own_scope() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut mux, parent) = MultiplexerState::new();
+    let workspace = mux.find_workspace_for_tab(&parent).unwrap();
+    let fork = mux.create_tab(&workspace).unwrap();
+    let subagent = mux.create_tab(&workspace).unwrap();
+    let fixture = ServiceFixture::new(mux);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(provider_at(root.path())));
+    let project = root.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    let cwd = project.to_string_lossy().into_owned();
+    let a = uuid::Uuid::new_v4().to_string();
+    let b = uuid::Uuid::new_v4().to_string();
+    let child = uuid::Uuid::new_v4().to_string();
+    let private = uuid::Uuid::new_v4().to_string();
+    let shared_native_id = uuid::Uuid::new_v4().to_string();
+    let a_path = path(&fixture.service, root.path(), &cwd, &a);
+    let b_path = path(&fixture.service, root.path(), &cwd, &b);
+    let first_a = append_visit(&a_path, &a, &shared_native_id, None);
+    let visit_b = append_visit(&b_path, &b, &shared_native_id, None);
+    let live_a = bind_runtime(&fixture.service, &parent, &cwd, &a, "first-A");
+    let (epoch_a, rows) = all_pages(&fixture.service, &parent);
+    assert_messages(&rows, &[&first_a]);
+    let archived_a = archive(&fixture.service, &parent, &cwd, &a, "first-A-visit");
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&parent)
+        .unwrap()
+        .context_epoch_archives
+        .push(archived_a);
+    drop(live_a);
+
+    let live_b = bind_runtime(&fixture.service, &parent, &cwd, &b, "B");
+    let (epoch_b, rows) = all_pages(&fixture.service, &parent);
+    assert_ne!(epoch_a, epoch_b);
+    assert_messages(&rows, &[&first_a, &visit_b]);
+    let archived_b = archive(&fixture.service, &parent, &cwd, &b, "B-visit");
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&parent)
+        .unwrap()
+        .context_epoch_archives
+        .push(archived_b);
+    drop(live_b);
+
+    let send = fixture
+        .service
+        .chat_send_ledger
+        .try_start(&fork, "opaque request", None)
+        .unwrap();
+    assert!(fixture.service.chat_send_ledger.bind_rpc_send(
+        &send.send_id,
+        crate::service::chat_send_transaction::SendLiveBinding {
+            session_id: Some(child.clone()),
+            binding_nonce: Some("fork-binding".into()),
+        }
+    ));
+    let before = fixture
+        .service
+        .chat_send_ledger
+        .mark_rpc_accepted(&send.send_id)
+        .unwrap();
+    assert_eq!(before.state, ChatSendState::Written);
+    let second_a = append_visit(
+        &a_path,
+        &a,
+        &send.send_id,
+        first_a.last().map(String::as_str),
+    );
+    let private_id = uuid::Uuid::new_v4().to_string();
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&a_path)
+        .unwrap();
+    writeln!(
+        file,
+        "{}",
+        serde_json::json!({"type":"assistant","uuid":private_id,"sessionId":a,
+        "isSidechain":true,"agentId":"private-agent","message":{"role":"assistant",
+            "content":[{"type":"text","text":"private transcript row"}]}})
+    )
+    .unwrap();
+    drop(file);
+    let private_path = path(&fixture.service, root.path(), &cwd, &private);
+    let private_rows = append_visit(
+        &private_path,
+        &private,
+        &uuid::Uuid::new_v4().to_string(),
+        None,
+    );
+    let _live_a_again = bind_runtime(&fixture.service, &parent, &cwd, &a, "second-A");
+    let (epoch_a_again, rows) = all_pages(&fixture.service, &parent);
+    assert_ne!(epoch_a_again, epoch_b);
+    assert_ne!(epoch_a_again, epoch_a);
+    assert_messages(&rows, &[&first_a, &visit_b, &second_a]);
+    assert!(rows
+        .iter()
+        .all(|row| !row.id.contains(&private_id)
+            && private_rows.iter().all(|id| !row.id.contains(id))));
+    assert!(matches!(
+        host_page_at(
+            &fixture.service,
+            &parent,
+            &epoch_a,
+            &HostTranscriptTarget::Around {
+                id: shared_native_id.clone()
+            }
+        )
+        .unwrap(),
+        HostTranscriptPageResult::Unavailable {
+            reason: HostTranscriptUnavailable::EpochChanged
+        }
+    ));
+
+    {
+        let mut mux = fixture.service.mux.write();
+        let target = mux.get_tab_mut(&fork).unwrap();
+        target.fork_source_session_id = Some(a.clone());
+        target.agent_runtime_config =
+            Some(serde_json::json!({"forkCursor":second_a.last().unwrap()}));
+        let target = mux.get_tab_mut(&subagent).unwrap();
+        target.agent_type = Some("claude".into());
+        target.agent_session_id = Some(private.clone());
+        target.audience = TabAudience::TranscriptRouter;
+        target.hidden = true;
+    }
+    let _fork_runtime = bind_runtime(&fixture.service, &fork, &cwd, &child, "fork-binding");
+    let (_, inherited) = all_pages(&fixture.service, &fork);
+    assert_messages(&inherited, &[&first_a, &second_a]);
+    assert!(inherited
+        .iter()
+        .all(
+            |row| row.inherited_from_session_id.as_deref() == Some(a.as_str())
+                && row.source_session_id.as_deref() == Some(a.as_str())
+        ));
+    assert!(inherited.iter().any(|row| row.id.contains(&send.send_id)));
+    assert!(inherited
+        .iter()
+        .all(|row| row.id != send.send_id && !row.id.contains(&private_id)));
+    let after = fixture
+        .service
+        .chat_send_ledger
+        .status(&send.send_id)
+        .unwrap();
+    assert_eq!(after.state, ChatSendState::Written);
+    assert!(after.matched_row.is_none());
+    assert_eq!(after.pending_reason, before.pending_reason);
+    assert!(host_read(&fixture.service, &subagent, None)
+        .unwrap_err()
+        .contains("exact owner"));
+    assert!(host_page_at(
+        &fixture.service,
+        &subagent,
+        &epoch_a_again,
+        &HostTranscriptTarget::Around {
+            id: shared_native_id
+        }
+    )
+    .is_err());
+    let (_, reread) = all_pages(&fixture.service, &parent);
+    assert_messages(&reread, &[&first_a, &visit_b, &second_a]);
+    assert_eq!(
+        fixture
+            .service
+            .chat_send_ledger
+            .status(&send.send_id)
+            .unwrap()
+            .state,
+        ChatSendState::Written
+    );
+}
