@@ -4,7 +4,7 @@ import { clipMessage, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { t, tp } from "../../i18n";
 import { ChatColumn } from "./ChatColumn";
 import { ChatTranscriptRow, type ChatTranscriptRowContext } from "./ChatTranscriptRow";
-import { deliveryPresentation, deliveryState, type DeliverySend } from "./chatDeliveryModel";
+import { deliveryPresentation, deliveryState, hostReceiptSegments, type DeliverySend } from "./chatDeliveryModel";
 import { enrichSingleUserItem, type EnrichedChatEntry } from "./chatEnrichment";
 
 export interface UndeliveredHistoryEntry { entry: EnrichedChatEntry; send: DeliverySend }
@@ -14,7 +14,7 @@ export function undeliveredHistoryEntries(sends: readonly DeliverySend[]): reado
     const previous = cache.get(send);
     if (previous) return [...previous];
     const message: NormalizedChatMessage = { id: send.status?.send_id ?? send.id, type: "user", content: send.content,
-      sourceMessageId: send.status?.send_id ?? send.id, segments: send.segments, timestamp: String(send.sentAtMs) };
+      sourceMessageId: send.status?.send_id ?? send.id, segments: hostReceiptSegments(send), timestamp: String(send.sentAtMs) };
     const entries = enrichSingleUserItem(message, { kind: "message", message }).map(entry => ({ entry, send }));
     cache.set(send, entries);
     return entries;

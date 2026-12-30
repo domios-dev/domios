@@ -309,6 +309,7 @@ function TabSessionChatBody({
     observeChatSendStatus,
   } = useChatSession({
     tabId, cwd, agentSessionId, sessionBindingNonce: tab?.session_binding_nonce,
+    activityKind: agentActivity.kind,
     receiptBindingNonce: hasExitedChatRecipient(tab) && !tab?.agent_booting ? tab?.exited_chat_recipient?.nonce : undefined,
     switchHandoff: !remoteChat.peerId ? switchHandoffForTab(tab) : undefined,
     visible: isActive,

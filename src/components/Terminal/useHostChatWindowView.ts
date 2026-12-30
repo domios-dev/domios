@@ -8,7 +8,7 @@ import { chatWindowRows } from "./chatWindowRowsModel";
 import { enrichNextHistoryBatch, enrichTimelineViewportFirst, priorityViewportRange, scheduleIdleWork, type MountedEnrichRange } from "./chatViewportEnrichment";
 import { addChatSend, updateChatSendContent, useChatSendSnapshot } from "./chatSendStore";
 import { HostDeliveryProjection, type ReceiptScope } from "./hostDeliveryRows";
-import type { DeliverySend } from "./chatDeliveryModel";
+import { hostReceiptSegments, type DeliverySend } from "./chatDeliveryModel";
 import { useChatSendDismissals } from "./useChatSendDismissals";
 import type { HostChatSessionReader } from "./useHostChatReader";
 import { ChoiceTranscriptInputs } from "./choiceTranscriptInputs";
@@ -21,29 +21,32 @@ function attachmentNames(send: DeliverySend | undefined): NormalizedChatMessage[
   return names.length ? Object.fromEntries(names) : undefined;
 }
 
-export function useHostChatWindowView({ tabId, scope, state, session, cwd, followTailRef, mountedRangeKeysRef, localAttempt, visible = true, onError, binding }: {
+export function useHostChatWindowView({ tabId, scope, state, session, cwd, followTailRef, mountedRangeKeysRef, localAttempt, visible = true, onError, binding, working }: {
   tabId: string; scope: string; state: HostListState; session: HostChatSessionReader; cwd?: string | null;
   followTailRef: MutableRefObject<boolean>; mountedRangeKeysRef?: MutableRefObject<MountedEnrichRange | null>;
   localAttempt?: DeliverySend["localAttempt"]; onError?: (error: unknown) => void;
   visible?: boolean;
   binding?: ReceiptScope;
+  working?: boolean;
 }) {
   const { sends } = useChatSendSnapshot(tabId);
   useChatSendDismissals(tabId);
   const delivery = useMemo(() => new HostDeliveryProjection(state.rows, sends), [tabId]);
-  const projection = useMemo(() => delivery.project(state, sends, binding), [delivery, state, sends, binding?.sessionId, binding?.nonce]);
+  const projection = useMemo(() => delivery.project(state, sends, binding, working), [delivery, state, sends, binding?.sessionId, binding?.nonce, working]);
   const displayRows = useMemo(() => new WeakMap<object, { draft: DeliverySend["draft"]; message: NormalizedChatMessage }>(), [session]);
   const allMessages = useMemo(() => [...projection.rows.map(({ row, receipt }) => {
     const previous = displayRows.get(row);
-    if (previous && previous.draft === receipt?.draft) return previous.message;
+    const sourceSessionId = row.sourceSessionId ?? (row.sourceRecord?.kind === "structured" ? row.sourceRecord.thread_id : binding?.sessionId) ?? undefined;
+    if (previous && previous.draft === receipt?.draft && previous.message.sourceSessionId === sourceSessionId) return previous.message;
     const names = attachmentNames(receipt);
-    const message = { ...row, sourceMessageId: row.id, ...(names ? { attachmentNames: names } : {}) } as NormalizedChatMessage;
+    const message = { ...row, sourceMessageId: row.id, sourceSessionId,
+      ...(names ? { attachmentNames: names } : {}) } as NormalizedChatMessage;
     displayRows.set(row, { draft: receipt?.draft, message });
     return message;
   }), ...projection.tail.map((send): NormalizedChatMessage => ({
-    id: send.status?.send_id ?? send.id, type: "user", content: send.content, segments: send.segments,
+    id: send.status?.send_id ?? send.id, type: "user", content: send.content, segments: hostReceiptSegments(send),
     timestamp: String(send.sentAtMs), correlationId: send.correlationId, attachmentNames: attachmentNames(send),
-  }))], [projection, displayRows]);
+  }))], [projection, displayRows, binding?.sessionId]);
   const displaySessionKey = state.epoch != null ? JSON.stringify([tabId, state.epoch]) : JSON.stringify([scope, null]);
   bindChatStateWindow(displaySessionKey, tabId);
   const choices = useMemo(() => new ChoiceTranscriptInputs(), [session, state.epoch]);

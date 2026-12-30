@@ -1,6 +1,7 @@
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { isOwnerTurnStop } from "@codeterm/chat-ui";
-import { deliverySendForRow, type DeliverySend } from "./chatDeliveryModel";
+import type { DeliverySend } from "./chatDeliveryModel";
+import { hostReceiptsForRow } from "./hostReceiptIdentity";
 
 function stopReason(msg: NormalizedChatMessage): string | undefined {
   const input = msg.toolInput as { stopReason?: unknown } | undefined;
@@ -18,12 +19,14 @@ export function queuedReleasedByStop(rows: readonly { msg: NormalizedChatMessage
     const stoppedAt = msg.timestamp ? Date.parse(msg.timestamp) : NaN;
     if (!Number.isFinite(stoppedAt)) return;
     let count = 0;
+    const seen = new Set<string>();
     for (const { msg: next } of rows.slice(index + 1)) {
       if (next.type === "system") continue;
       if (next.type !== "user") break;
-      const send = deliverySendForRow(sends, next);
-      if (!send || send.sentAtMs >= stoppedAt) break;
-      count += 1;
+      const claims = hostReceiptsForRow(sends, next);
+      if (!claims.length) break;
+      for (const send of claims) if (send.sentAtMs < stoppedAt && !seen.has(send.id)) { seen.add(send.id); count += 1; }
+      if (claims.some(send => send.sentAtMs >= stoppedAt)) break;
     }
     if (count) released.set(msg.id, count);
   });

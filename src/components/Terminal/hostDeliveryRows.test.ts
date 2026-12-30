@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HostTranscriptRow, NormalizedChatMessage } from "@codeterm/chat-core";
 import { HostDeliveryProjection } from "./hostDeliveryRows";
-import { deliverySendForRow, deliveryState, type DeliverySend } from "./chatDeliveryModel";
+import { deliverySendForRow, deliveryState, hostReceiptSegments, type DeliverySend } from "./chatDeliveryModel";
+import { hostWroteRow } from "./hostReceiptIdentity";
+import { enrichSingleUserItem } from "./chatEnrichment";
 
 const row = (id: string, seq = 1): HostTranscriptRow & NormalizedChatMessage => ({ id, seq, type: "user", content: "opaque" });
 const list = (rows: HostTranscriptRow[]) => ({ rows, phase: "attached" as const, epoch: "epoch" });
@@ -170,4 +172,85 @@ test("painted ownership follows the local receipt when the first status adopts a
     assert.equal(deliverySendForRow([delivered], row("native-D")), delivered);
     assert.equal(deliverySendForRow([delivered], row("local-I")), undefined, "canonical matching uses only the native ID after adoption");
   }
+});
+
+for (const sameId of [false, true]) for (const statusFirst of [false, true]) test(`sixteen live relays remain single folded messages with sameId=${sameId}, statusFirst=${statusFirst}`, () => {
+  const projection = new HostDeliveryProjection();
+  const scope = { sessionId: "own-session", nonce: "own-nonce" };
+  const rows: HostTranscriptRow[] = [];
+  const sends: DeliverySend[] = [];
+  let revision = 1;
+  const snapshot = () => ({ ...list([...rows]), revision });
+  const check = () => {
+    const result = projection.project(snapshot(), [...sends], scope);
+    assert.equal(result.rows.length + result.tail.length, sends.length);
+    assert.equal(new Set([...result.rows.map(entry => entry.receipt?.id), ...result.tail.map(send => send.id)]).size, sends.length);
+    for (const send of result.tail) {
+      assert.notEqual(send.status?.state, "delivered", "a loaded exact host row replaces every delivered relay tail");
+      const message = { ...row(send.status!.send_id), content: send.content, segments: hostReceiptSegments(send) };
+      const enriched = enrichSingleUserItem(message, { kind: "message", message });
+      assert.equal(enriched.length, 1); assert.equal(enriched[0].origin?.kind, "tab");
+      assert.ok(!enriched[0].msg.content.includes("<domios"), "only host-witnessed system sends become folded relay presentations");
+    }
+    return result;
+  };
+  for (let index = 0; index < 16; index++) {
+    const native = `native-${index}`, item = sameId ? native : `provider-${index}`;
+    const content = `<domios from="tab" label="Relay" tab="opaque-sender">opaque-${index}<tip>opaque</tip></domios>`;
+    const send = { ...receipt(`local-${index}`, "written"), content, status: { ...receipt(native, "written").status!,
+      system_send: { content, sent_at_ms: index, runtime_source_item_id: item,
+        placement: { sourceSessionId: "own-session", toolFlowId: "flow", inputMidTurn: true } } } };
+    sends.push(send); check();
+    const delivered: DeliverySend = { ...send, status: { ...send.status, state: "delivered",
+      matched_row: { source: { source_session_id: "own-session", record: { kind: "structured", thread_id: "own-session", item_id: item } }, ordinal: index + 1 } } };
+    if (statusFirst) sends[index] = delivered;
+    else { rows.push({ ...row(item, index), sourceSessionId: "own-session" }); ++revision; check(); }
+    if (statusFirst) { rows.push({ ...row(item, index), sourceSessionId: "own-session" }); ++revision; }
+    else sends[index] = delivered;
+    const result = check();
+    assert.equal(result.tail.length, 0);
+    assert.equal(deliverySendForRow(sends, { ...row(item), sourceSessionId: "own-session" }), delivered);
+    assert.equal(hostWroteRow(delivered, { ...row(item), sourceSessionId: "other-session" }), sameId);
+    assert.equal(hostWroteRow(delivered, { ...row(item), sourceSessionId: "own-session", inheritedFromSessionId: "parent" }), false);
+  }
+});
+
+test("unnamed delivered handoffs survive assistant changes but retire at a newer user, turn end or next attach", () => {
+  for (const signal of ["user", "idle", "page"] as const) {
+    const projection = new HostDeliveryProjection();
+    const snapshot = { ...list([row("before", 1)]), revision: 1, generation: 1 };
+    const written = receipt("own", "written"), delivered = receipt("own", "delivered");
+    projection.project(snapshot, [written], undefined, true);
+    assert.deepEqual(projection.project(snapshot, [delivered], undefined, true).tail, [delivered]);
+    const assistant = { ...snapshot, revision: 2, rows: [...snapshot.rows, { ...row("work", 2), type: "assistant" }] };
+    assert.deepEqual(projection.project(assistant, [delivered], undefined, true).tail, [delivered]);
+    const next = signal === "user" ? { ...assistant, revision: 3, rows: [...assistant.rows, row("newer-relay", 3)] }
+      : signal === "page" ? { ...assistant, generation: 2 } : assistant;
+    const after = projection.project(next, [delivered], undefined, signal !== "idle");
+    assert.deepEqual(after.tail, []); assert.equal(after.history, undefined);
+    assert.deepEqual(projection.project({ ...next, revision: 4 }, [delivered], undefined, true).tail, []);
+  }
+});
+
+test("one joined provider row represents every exact claimant while ambiguous per-send actions stay absent", () => {
+  const projection = new HostDeliveryProjection();
+  const sends = ["one", "two"].map((id, index) => ({ ...receipt(id, "delivered"), status: { ...receipt(id, "delivered").status!,
+    matched_row: { source: { source_session_id: "own", record: { kind: "structured" as const, thread_id: "own", item_id: "joined" } }, ordinal: index + 1 } } }));
+  const joined = { ...row("joined"), sourceSessionId: "own" };
+  const result = projection.project(list([joined]), sends);
+  assert.deepEqual(result.tail, []); assert.equal(result.rows[0].receipt, undefined);
+  assert.equal(deliverySendForRow(sends, joined), undefined);
+  const ownRows = projection.project(list([row("one"), row("two"), joined]), sends);
+  assert.equal(ownRows.rows[0].receipt, sends[0]); assert.equal(ownRows.rows[1].receipt, sends[1]);
+  assert.equal(ownRows.rows[2].receipt, undefined); assert.deepEqual(ownRows.tail, []);
+  const retried = { ...sends[0], status: { ...sends[0].status!, send_id: "retry-one", state: "written" as const, matched_row: undefined } };
+  assert.deepEqual(projection.project(list([row("one")]), [retried]).tail, [retried], "seen membership belongs to its native attempt, not the reused local bubble ID");
+});
+
+test("a projection initialized empty adopts the reader's kept rows before the first page without a new instance", () => {
+  const projection = new HostDeliveryProjection();
+  projection.project({ ...list([]), phase: "empty" }, []);
+  const kept = row("cached", 1);
+  const pending = projection.project({ ...list([kept]), phase: "attaching" }, []);
+  assert.equal(pending.rows[0].row, kept); assert.deepEqual(pending.tail, []);
 });
