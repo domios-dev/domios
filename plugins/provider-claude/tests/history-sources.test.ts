@@ -3,9 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ChatMsg } from "@codeterm/plugin-sdk";
-import {
-  createTranscriptState, reduceTranscript, transcriptBackfillCursor, transcriptRows,
-} from "../../../packages/chat-core/src/transcript";
+import { foldCompactionRows } from "../../../packages/chat-core/src/compactionFold";
+import { beginHostAttach, beginHostBackfill, createHostList, receiveHostBackfill, receiveHostChange, receiveHostPage } from "../../../packages/chat-core/src/hostTranscriptModel";
+import type { HostTranscriptRow } from "../../../packages/chat-core/src/hostTranscript";
 import { reduceToolEvents } from "../../../packages/chat-core/src/toolEvents";
 import type { NormalizedChatMessage } from "../../../packages/chat-core/src/types";
 import { mapHistoryMessages } from "../sdk-host/messages.mjs";
@@ -53,25 +53,43 @@ function storedWindow(file: string, before: number, bytes: number) {
   return { start, end: before, rows: runtimeStoredRecords(SESSION, records as any) as unknown as NormalizedChatMessage[] };
 }
 
-const authority = { sourceSessionId: SESSION, sessionBindingNonce: "binding" };
+function numbered(rows: readonly NormalizedChatMessage[], startSeq = 0): HostTranscriptRow[] {
+  return rows.map((row, index) => ({ ...row, seq: startSeq + index }));
+}
 
 /** The chat window: newest stored page, then the live cache tail, then older pages until the first message. */
 function openAndPageToTop(file: string, liveTail: ChatMsg[], bytes: number) {
-  const first = storedWindow(file, fs.statSync(file).size, bytes);
-  let state = reduceTranscript(createTranscriptState(), {
-    kind: "snapshot", authority, range: { start: first.start, end: first.end }, rows: first.rows,
-  }).state;
-  state = reduceTranscript(state, {
-    kind: "delta", authority, range: null, rows: liveTail as unknown as NormalizedChatMessage[],
-  }).state;
+  const chunks: Array<{ start: number; end: number; rows: NormalizedChatMessage[] }> = [];
+  for (let before = fs.statSync(file).size; before > 0;) {
+    const chunk = storedWindow(file, before, bytes);
+    chunks.unshift(chunk);
+    before = chunk.start;
+  }
+  const allStored = chunks.flatMap(chunk => chunk.rows);
+  const byId = new Map(allStored.map((row, index) => [row.id, index]));
+  let offset = allStored.length - chunks[chunks.length - 1].rows.length;
+  const attaching = beginHostAttach(createHostList());
+  let state = receiveHostPage(attaching, attaching.generation, {
+    epoch: SESSION, revision: 1, rows: numbered(chunks[chunks.length - 1].rows, offset),
+    start: offset, end: allStored.length, older: chunks.length > 1 ? "available" : "complete",
+  });
+  const liveUpserts: HostTranscriptRow[] = (liveTail as unknown as NormalizedChatMessage[]).map((row, index) => ({
+    ...row, seq: byId.get(row.id) ?? allStored.length + index,
+  }));
+  state = receiveHostChange(state, { epoch: SESSION, revision: 2, upserts: liveUpserts, removals: [], appends: [] });
   let pages = 1;
-  for (let before = transcriptBackfillCursor(state); before; before = transcriptBackfillCursor(state)) {
-    const older = storedWindow(file, before, bytes);
-    state = reduceTranscript(state, { kind: "backfill", authority, range: { start: older.start, end: older.end }, rows: older.rows }).state;
-    assert.ok(transcriptBackfillCursor(state)! < before, "an open cursor always loads more");
+  for (let index = chunks.length - 2; index >= 0; index -= 1) {
+    const end = offset;
+    offset -= chunks[index].rows.length;
+    const begun = beginHostBackfill(state);
+    assert.ok(begun.token, "an open cursor always loads more");
+    state = receiveHostBackfill(begun.state, begun.token, {
+      epoch: SESSION, revision: 2, rows: numbered(chunks[index].rows, offset),
+      start: offset, end, older: index > 0 ? "available" : "complete",
+    });
     pages += 1;
   }
-  return { rows: transcriptRows(state), pages };
+  return { rows: foldCompactionRows([...state.rows]), pages };
 }
 
 try {
@@ -103,9 +121,7 @@ try {
     assert.ok(pages.flat().every((row) => row.type !== "tool_call" || row.toolPairing === "paired"));
 
     // After a restart only the newest live page is cached; a reload repeats the same attach with a fuller cache.
-    const singlePage = transcriptRows(reduceTranscript(createTranscriptState(), {
-      kind: "snapshot", authority, range: null, rows: whole as unknown as NormalizedChatMessage[],
-    }).state);
+    const singlePage = foldCompactionRows(whole as unknown as NormalizedChatMessage[]);
     for (const liveTail of [pages.at(-1)!, pages.slice(-2).flat()]) {
       const opened = openAndPageToTop(file, liveTail, 24 * 1024);
       assert.ok(opened.pages > 2);
@@ -130,19 +146,23 @@ try {
         .map((line, row) => ({ row, offset: splitOffset, value: JSON.parse(line) }));
       const olderRecords = rawBytes.subarray(0, splitOffset).toString("utf8").trimEnd().split("\n")
         .map((line, row) => ({ row, offset: 0, value: JSON.parse(line) }));
-      let splitState = reduceTranscript(createTranscriptState(), {
-        kind: "snapshot", authority, range: { start: splitOffset, end: rawBytes.length },
-        rows: runtimeStoredRecords(SESSION, newerRecords as any) as unknown as NormalizedChatMessage[],
-      }).state;
-      const beforeBackfill = transcriptRows(splitState).find((row) => row.id === summaryId);
+      const olderStored = runtimeStoredRecords(SESSION, olderRecords as any) as unknown as NormalizedChatMessage[];
+      const newerStored = runtimeStoredRecords(SESSION, newerRecords as any) as unknown as NormalizedChatMessage[];
+      const splitAttaching = beginHostAttach(createHostList());
+      let splitState = receiveHostPage(splitAttaching, splitAttaching.generation, {
+        epoch: SESSION, revision: 1, rows: numbered(newerStored, olderStored.length),
+        start: olderStored.length, end: olderStored.length + newerStored.length, older: "available",
+      });
+      const beforeBackfill = foldCompactionRows([...splitState.rows]).find((row) => row.id === summaryId);
       assert.equal(beforeBackfill?.timelineMarker?.kind, "context_compaction");
       assert.equal(beforeBackfill?.isCompactSummary, true);
       assert.equal(beforeBackfill?.content, `summary ${compactions[0]}`);
-      splitState = reduceTranscript(splitState, {
-        kind: "backfill", authority, range: { start: 0, end: splitOffset },
-        rows: runtimeStoredRecords(SESSION, olderRecords as any) as unknown as NormalizedChatMessage[],
-      }).state;
-      const splitRows = transcriptRows(splitState);
+      const begun = beginHostBackfill(splitState);
+      splitState = receiveHostBackfill(begun.state, begun.token!, {
+        epoch: SESSION, revision: 1, rows: numbered(olderStored, 0),
+        start: 0, end: olderStored.length, older: "complete",
+      });
+      const splitRows = foldCompactionRows([...splitState.rows]);
       assert.deepEqual(rowIds(splitRows.filter((row) => row.type !== "tool_result")), rowIds(singlePage));
       assert.equal(splitRows.find((row) => row.id === markers[0].id)?.content, `summary ${compactions[0]}`);
     }
@@ -312,19 +332,21 @@ try {
         expectedUsers,
       );
     }
-    // Reload attaches stored snapshot then overlays live cache rows; M2 stays above M3.
-    const liveOverlay: NormalizedChatMessage[] = [
-      { id: "u-m2", seq: 5, type: "user", content: "Reply with only AUTO_Q3_M2_ANS." },
-      { id: "u-m3", seq: 6, type: "user", content: "Reply with only AUTO_Q3_M3_ANS." },
+    const storedNumbered = numbered(fromStored, 0);
+    const seqById = new Map(storedNumbered.map(row => [row.id, row.seq]));
+    const liveOverlay: HostTranscriptRow[] = [
+      { id: "u-m2", seq: seqById.get("u-m2")!, type: "user", content: "Reply with only AUTO_Q3_M2_ANS." },
+      { id: "u-m3", seq: seqById.get("u-m3")!, type: "user", content: "Reply with only AUTO_Q3_M3_ANS." },
     ];
-    let reloaded = reduceTranscript(createTranscriptState(), {
-      kind: "snapshot", authority, range: { start: 0, end: fs.statSync(file).size }, rows: fromStored,
-    }).state;
-    reloaded = reduceTranscript(reloaded, {
-      kind: "delta", authority, range: null, rows: liveOverlay,
-    }).state;
+    const reloadAttaching = beginHostAttach(createHostList());
+    let reloaded = receiveHostPage(reloadAttaching, reloadAttaching.generation, {
+      epoch: SESSION, revision: 1, rows: storedNumbered, start: 0, end: storedNumbered.length, older: "complete",
+    });
+    reloaded = receiveHostChange(reloaded, {
+      epoch: SESSION, revision: 2, upserts: liveOverlay, removals: [], appends: [],
+    });
     assert.deepEqual(
-      transcriptRows(reloaded).filter((row) => row.type === "user").map((row) => [row.id, row.content]),
+      reloaded.rows.filter((row) => row.type === "user").map((row) => [row.id, row.content]),
       expectedUsers,
     );
     assert.equal(await holdsUserMessage(env, { cwd, sessionId: SESSION }, "u-m2"), true);

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createTranscriptState, reduceTranscript, transcriptRows } from "./transcript";
+import { foldCompactionRows } from "./compactionFold";
+import { withoutRepeatedCommands } from "./commandEcho";
 import type { NormalizedChatMessage } from "./types";
 
 const T0 = Date.UTC(2026, 0, 1);
@@ -9,12 +10,7 @@ const ts = (seconds: number) => new Date(T0 + seconds * 1000).toISOString();
 const compactCommandRecord = (args = "") =>
   `<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args>${args}</command-args>`;
 
-const shown = (rows: NormalizedChatMessage[]) => transcriptRows(reduceTranscript(createTranscriptState(), {
-  kind: "snapshot",
-  authority: { sourceSessionId: "sess-1", sessionBindingNonce: "nonce-1" },
-  range: null,
-  rows,
-}).state);
+const shown = (rows: NormalizedChatMessage[]) => foldCompactionRows(withoutRepeatedCommands(rows));
 
 test("reopened Claude /compact folds four stored rows into the user's /compact and one expandable compaction line", () => {
   const rows = shown([
@@ -35,43 +31,31 @@ test("reopened Claude /compact folds four stored rows into the user's /compact a
 });
 
 test("live /compact merged with reopened stored rows stays one /compact and one compaction line", () => {
-  let state = createTranscriptState();
-  const authority = { sourceSessionId: "sess-1", sessionBindingNonce: "nonce-1" };
-  state = reduceTranscript(state, {
-    kind: "delta",
-    authority,
-    rows: [
-      { id: "compact-live:user", type: "user", content: "/compact", timestamp: ts(9), seq: 1 },
-      {
-        id: "b-1",
-        type: "system",
-        systemSubtype: "compact_boundary",
-        timelineMarker: { kind: "context_compaction" },
-        content: "Summary of earlier work.",
-        isCompactSummary: true,
-        collapsed: true,
-        timestamp: ts(11),
-        seq: 2,
-      },
-    ],
-  }).state;
-  const liveRows = transcriptRows(state);
+  const liveRows = shown([
+    { id: "compact-live:user", type: "user", content: "/compact", timestamp: ts(9), seq: 1 },
+    {
+      id: "b-1",
+      type: "system",
+      systemSubtype: "compact_boundary",
+      timelineMarker: { kind: "context_compaction" },
+      content: "Summary of earlier work.",
+      isCompactSummary: true,
+      collapsed: true,
+      timestamp: ts(11),
+      seq: 2,
+    },
+  ]);
   assert.deepEqual(liveRows.map((row) => row.type), ["user", "system"]);
   assert.equal(liveRows[1].timelineMarker?.kind, "context_compaction");
   assert.equal(liveRows[1].content, "Summary of earlier work.");
 
-  state = reduceTranscript(state, {
-    kind: "snapshot",
-    authority,
-    range: null,
-    rows: [
-      { id: "b-1", type: "system", systemSubtype: "compact_boundary", content: "Context compacted", timestamp: ts(10), seq: 1 },
-      { id: "s-1", type: "system", systemSubtype: "compact_summary", content: "Summary of earlier work.", collapsed: true, timestamp: ts(11), seq: 2 },
-      { id: "u-1", type: "user", content: compactCommandRecord(), timestamp: ts(12), seq: 3 },
-      { id: "o-1", type: "user", content: "<local-command-stdout>Compacted (ctrl+o to see full summary)</local-command-stdout>", timestamp: ts(13), seq: 4 },
-    ],
-  }).state;
-  const merged = transcriptRows(state);
+  const merged = shown([
+    { id: "compact-live:user", type: "user", content: "/compact", timestamp: ts(9), seq: 0 },
+    { id: "b-1", type: "system", systemSubtype: "compact_boundary", content: "Context compacted", timestamp: ts(10), seq: 1 },
+    { id: "s-1", type: "system", systemSubtype: "compact_summary", content: "Summary of earlier work.", collapsed: true, timestamp: ts(11), seq: 2 },
+    { id: "u-1", type: "user", content: compactCommandRecord(), timestamp: ts(12), seq: 3 },
+    { id: "o-1", type: "user", content: "<local-command-stdout>Compacted (ctrl+o to see full summary)</local-command-stdout>", timestamp: ts(13), seq: 4 },
+  ]);
   assert.equal(merged.length, 2);
   assert.equal(merged[0].type, "user");
   assert.equal(merged[1].timelineMarker?.kind, "context_compaction");

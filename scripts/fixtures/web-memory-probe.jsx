@@ -1,20 +1,27 @@
-import React from "react";
+import React, { useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { Terminal } from "@xterm/xterm";
-import { transcriptRows } from "@codeterm/chat-core";
+import { beginHostAttach, createHostList, receiveHostChange, receiveHostPage } from "@codeterm/chat-core";
 import {
-  commitTranscriptBatch,
-  readTranscriptWindow,
-  useTranscriptWindow,
-  clearTranscriptWindows,
-} from "./src/components/Terminal/transcriptStore";
+  clearHostChatPictures,
+  hostChatScope,
+  readHostChatPicture,
+  rememberHostChatPicture,
+  retainHostChatPicture,
+  subscribeHostChatPicture,
+} from "./src/components/Terminal/hostChatPictures";
 import { LocalArtifactBlock } from "./packages/chat-ui/src/LocalArtifactBlock";
 import { LocalArtifactScope } from "./packages/chat-ui/src/LocalArtifactScope";
 import { configureLocalPreviews } from "./src/lib/configureLocalPreviews";
 import { __setInvokeForTest, __setListenForTest } from "./src/lib/bridge";
 import { writeTerminalOutput } from "./src/hooks/terminal/terminalOutputWrite";
-const keys = Array.from({ length: 8 }, (_, i) => `heap-tab-${i}:session`);
+const keys = Array.from({ length: 8 }, (_, i) => hostChatScope(`heap-tab-${i}`, "session", "heap"));
+const states = new Map(keys.map((scope, i) => {
+  const attaching = beginHostAttach(createHostList());
+  const state = receiveHostPage(attaching, attaching.generation, { epoch: `heap-${i}`, revision: 1, rows: [], start: 0, end: 0, older: "complete" });
+  return [scope, { state, revision: 1, release: retainHostChatPicture(scope, `heap-tab-${i}`) }];
+}));
 const handlers = new Map();
 __setListenForTest(async (event, handler) => {
   handlers.set(event, handler);
@@ -41,8 +48,11 @@ const host = document.createElement("div");
 document.body.append(host);
 const root = createRoot(host);
 function Chat({ tab }) {
-  const win = useTranscriptWindow(tab);
-  const rows = transcriptRows(win.transcript);
+  const picture = useSyncExternalStore(
+    (changed) => subscribeHostChatPicture(tab, changed),
+    () => readHostChatPicture(tab),
+  );
+  const rows = picture.rows;
   return (
     <section aria-label={tab}>
       {rows.slice(-20).map((row) => (
@@ -81,7 +91,7 @@ const terms = Array.from({ length: 2 }, () => {
 let nextId = 0;
 window.step = async (phase) => {
   for (let batch = 0; batch < 25; batch++) {
-    for (const key of keys) {
+    for (const [index, key] of keys.entries()) {
       const rows = Array.from({ length: 10 }, (_, n) => {
         const id = nextId++;
         const bytes = new Uint8Array(3072);
@@ -96,12 +106,10 @@ window.step = async (phase) => {
           seq: id,
         };
       });
-      commitTranscriptBatch(key, {
-        kind: "delta",
-        authority: { sourceSessionId: key, sessionBindingNonce: "heap" },
-        range: null,
-        rows,
-      });
+      const entry = states.get(key);
+      entry.revision += 1;
+      entry.state = receiveHostChange(entry.state, { epoch: `heap-${index}`, revision: entry.revision, upserts: rows, removals: [], appends: [] });
+      rememberHostChatPicture(key, entry.state);
     }
     flushSync(() => root.render(<View phase={phase * 25 + batch} />));
     await Promise.all(
@@ -119,15 +127,14 @@ window.step = async (phase) => {
   }
   await new Promise(requestAnimationFrame);
   return {
-    rows: keys.map(
-      (key) => transcriptRows(readTranscriptWindow(key).transcript).length,
-    ),
+    rows: keys.map((key) => readHostChatPicture(key).rows.length),
     dom: document.querySelectorAll("*").length,
   };
 };
 window.cleanup = () => {
   root.unmount();
   terms.forEach((term) => term.dispose());
-  clearTranscriptWindows();
+  states.forEach((entry) => entry.release());
+  clearHostChatPictures();
 };
 window.ready = true;

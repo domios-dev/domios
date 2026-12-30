@@ -316,11 +316,16 @@
         "/api/tabs/tab/chat-raw/stop"
       ]
     ],
-    "chat_resume": [["POST", "/api/tabs/tab/chat-raw/resume"]],
     "chat_backfill": [
       [
         "POST",
         "/api/tabs/tab/chat-raw/backfill"
+      ]
+    ],
+    "chat_page": [
+      [
+        "POST",
+        "/api/tabs/tab/chat-raw/page"
       ]
     ],
     "chat_send_text": [
