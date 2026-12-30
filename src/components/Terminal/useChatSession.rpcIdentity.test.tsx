@@ -40,9 +40,9 @@ async function main() {
   __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
     if (command === "chat_send_status") return [];
     if (command === "chat_start") return { transcript: { kind: "page", page: page() }, subscription_id: args?.subscriptionId };
-    if (command === "chat_backfill") {
+    if (command === "chat_page") {
       backfills++;
-      assert.equal(args?.beforeOffset, 1);
+      assert.deepEqual(args?.target, { kind: "before", id: "tail-0" });
       return { transcript: { kind: "page", page: await pendingBackfill } };
     }
     return {};
