@@ -56,7 +56,7 @@ interface StreamHandle {
 
 function installRemoteCarrier(): StreamHandle[] {
   const streams: StreamHandle[] = [];
-  const transport = createTransportClient({ origin: "http://fixture.invalid", token: "fixture" });
+  const transport = createTransportClient({ origin: window.location.origin, token: "fixture" });
   bindRemoteTabEventsTransport({
     ...transport,
     subscribe(_path, receive, options = {}) {
@@ -151,7 +151,7 @@ function RemoteChatHarness() {
 }
 
 beforeEach(() => {
-  configureDaemonTransport({ origin: "http://fixture.invalid", token: "fixture" });
+  configureDaemonTransport({ origin: window.location.origin, token: "fixture" });
   clearHostChatPictures();
   forgetChatSendsInMemory();
   resetRemoteChatStatus();
@@ -161,7 +161,7 @@ beforeEach(() => {
     paired: [{
       instance_id: PEER_ID,
       instance_name: PEER_NAME,
-      addresses: ["127.0.0.1:7685"],
+      addresses: [],
       api_port: 7685,
       public_key: "pk-old",
       paired_at: "2026-01-01T00:00:00Z",
@@ -182,8 +182,8 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await act(async () => root.unmount());
-  host.remove();
+  if (root) await act(async () => root.unmount());
+  host?.remove();
   __setInvokeForTest(null);
   clearHostChatPictures();
   forgetChatSendsInMemory();
