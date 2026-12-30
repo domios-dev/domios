@@ -62,6 +62,16 @@ pub(crate) fn valid_source_row(source: &SourceRowRef) -> bool {
 }
 
 impl ChatSendLedger {
+    pub(crate) fn claimed_input_content(&self, status: &ChatSendStatus) -> Option<String> {
+        let state = self.state.lock();
+        let current = state.by_id.get(&status.send_id)?;
+        (current.state == ChatSendState::Sent
+            && current.tab_id == status.tab_id
+            && current.matched_row == status.matched_row)
+            .then(|| state.payload_by_id.get(&status.send_id).cloned())
+            .flatten()
+    }
+
     pub(crate) fn latest_jsonl_input_revision(
         &self,
         tab: &str,
