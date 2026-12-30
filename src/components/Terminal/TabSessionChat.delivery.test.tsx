@@ -984,7 +984,7 @@ test("hydrated tokenless input exposes recovery and stays removed after reload",
   const tabId = "hydrated-tokenless";
   const repository = new MemoryChatSendRepository();
   repository.records.set(JSON.stringify([tabId, "tokenless"]), encodeChatSend(tabId, {
-    id: "tokenless", content: "opaque stored input", sentAtMs: 1,
+    id: "tokenless", content: "opaque stored input", sentAtMs: Date.now(),
   }));
   __setChatSendRepositoryForTest(repository);
   const { host, root } = await renderChat(tabId);

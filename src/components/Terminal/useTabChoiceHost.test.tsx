@@ -241,7 +241,8 @@ it.each(["assistant", "incoming", "first-run"] as const)("keeps %s choices bound
   await assertFailed();
   for (const send of [...readChatSends(tabId)]) await act(async () => persistLocalChatSendDismissal(tabId, send));
   await reload();
-  expect(readChatSends(tabId)).toHaveLength(0);
+  expect(readChatSends(tabId).filter(send => !send.dismissed)).toHaveLength(0);
+  expect(readChatSends(tabId).every(send => send.choiceReply && send.content === "")).toBe(true);
   await assertFailed();
 
   nextState = "held";
