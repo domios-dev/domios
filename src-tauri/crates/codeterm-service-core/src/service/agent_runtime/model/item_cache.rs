@@ -9,7 +9,6 @@ use std::{
 };
 
 mod missed;
-mod publication;
 mod settled;
 
 pub const REREADABLE_CACHE_ROWS: usize = 400;
@@ -90,7 +89,7 @@ pub struct ItemCache {
     evicted_any: bool,
     pub(super) counting_epoch: String,
     revision: u64,
-    publication: publication::PublicationLog,
+    publication: crate::service::tab_chat::host_changes::HostChangeLog,
 }
 
 impl Default for ItemCache {

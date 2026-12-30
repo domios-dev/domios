@@ -12,7 +12,7 @@ fn row(text: &str) -> ChatMsg {
 
 #[test]
 fn changes_replay_by_revision_and_appends_keep_the_row_order() {
-    let mut log = PublicationLog::default();
+    let mut log = HostChangeLog::default();
     log.upsert("epoch", 1, &mut row("hello"));
     log.upsert("epoch", 2, &mut row("hello world"));
     let changes = log.since("epoch", 0, 2).unwrap();
@@ -29,7 +29,7 @@ fn changes_replay_by_revision_and_appends_keep_the_row_order() {
 
 #[test]
 fn missing_or_evicted_revisions_require_a_new_page() {
-    let mut log = PublicationLog::default();
+    let mut log = HostChangeLog::default();
     for revision in 1..=MAX_CHANGES as u64 + 1 {
         log.remove("epoch", revision, "row");
     }
@@ -49,9 +49,10 @@ fn missing_or_evicted_revisions_require_a_new_page() {
 
 #[test]
 fn memory_eviction_is_not_a_transcript_removal() {
-    let mut cache = super::super::super::ItemCache::default();
+    use crate::service::agent_runtime::model::{ItemCache, REREADABLE_CACHE_ROWS};
+    let mut cache = ItemCache::default();
     cache.bound_rereadable();
-    for n in 0..=super::super::super::REREADABLE_CACHE_ROWS {
+    for n in 0..=REREADABLE_CACHE_ROWS {
         cache.reconcile(ChatMsg {
             id: format!("row-{n}"),
             kind: "assistant".into(),
@@ -62,7 +63,7 @@ fn memory_eviction_is_not_a_transcript_removal() {
     let changes = cache.transcript_changes(cache.counting_epoch(), 0).unwrap();
     assert_eq!(
         changes.len(),
-        super::super::super::REREADABLE_CACHE_ROWS + 1
+        REREADABLE_CACHE_ROWS + 1
     );
     assert!(changes.iter().all(|change| change.removals.is_empty()));
     let revision = cache.revision();
