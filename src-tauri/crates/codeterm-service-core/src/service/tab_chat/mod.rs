@@ -17,6 +17,7 @@ pub mod context_window;
 pub(crate) mod file_events;
 pub mod fork_history;
 pub mod history_gap;
+pub(crate) mod host_changes;
 pub mod host_context;
 pub mod jsonl_kernel;
 pub mod raw_text_sink;

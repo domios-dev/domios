@@ -6,7 +6,7 @@ const MAX_CHANGES: usize = 512;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Default)]
-pub(crate) struct PublicationLog {
+pub(crate) struct HostChangeLog {
     epoch: String,
     floor: u64,
     bytes: usize,
@@ -14,7 +14,7 @@ pub(crate) struct PublicationLog {
     appends: RowAppendTracker,
 }
 
-impl PublicationLog {
+impl HostChangeLog {
     pub(crate) fn invalidate(&mut self, epoch: &str, revision: u64) {
         self.epoch = epoch.to_owned();
         self.floor = revision;
