@@ -222,6 +222,7 @@ test('ordinary plugin chat requires exact host evidence and replays long history
       () => ({transcript: {kind: 'page', page: {epoch: populatedHost.startReply.transcript.page.epoch, revision: 1, rows: [], start: 0, end: 0, older: 'complete'}}})), /continuation/);
     await assert.rejects(verifyPluginChatHistory(populated, shape, populatedHost.startReply, (epoch, id) => {
       const reply = populatedHost.beforePage(epoch, id);
+      if (reply.transcript.kind !== 'page') return reply;
       return {transcript: {kind: 'page', page: {...reply.transcript.page, rows: [...reply.transcript.page.rows].reverse()}}};
     }), /ordered own-session page/);
     await assert.rejects(verifyPluginChatHistory(populated, shape, populatedHost.startReply,

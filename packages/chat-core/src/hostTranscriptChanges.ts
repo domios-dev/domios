@@ -43,6 +43,17 @@ export function changeHostRows(state: HostListState, change: HostTranscriptChang
   const structural = change.removals.some(id => state.index.has(id) && version(state, id) < change.revision)
     || change.upserts.some(row => !state.index.has(row.id) && version(state, row.id, row.seq) < change.revision && !outside(state, row.seq));
   let removals = state.removals;
+  let skippedChanges = state.skippedChanges, skippedOverflow = state.skippedOverflow;
+  const rememberMutation = (id: string, seq: number) => {
+    if (!state.backfills.size) return;
+    if (skippedChanges === state.skippedChanges) skippedChanges = new Map(skippedChanges);
+    if (skippedChanges.has(id) || skippedChanges.size < 1024) {
+      (skippedChanges as Map<string, { seq: number; revision: number }>).set(id, { seq, revision: change.revision });
+    } else skippedOverflow = Math.max(skippedOverflow, change.revision);
+  };
+  // Loaded rows can be evicted before an outstanding page returns, so retain their mutation cut too.
+  for (const row of change.upserts) if (version(state, row.id, row.seq) < change.revision) rememberMutation(row.id, row.seq);
+  for (const append of change.appends) if (version(state, append.id, append.seq) < change.revision) rememberMutation(append.id, append.seq);
   const rememberRemoval = (id: string) => {
     if (!state.backfills.size) return;
     if (removals === state.removals) removals = new Map(removals);
@@ -69,7 +80,7 @@ export function changeHostRows(state: HostListState, change: HostTranscriptChang
       if (!next) return null;
       update(index, next);
     }
-    return { ...state, revision: change.revision, rows: rows ?? state.rows, versions: versions ?? state.versions, removals, latestSeq, latestRevision, afterId };
+    return { ...state, revision: change.revision, rows: rows ?? state.rows, versions: versions ?? state.versions, removals, skippedChanges, skippedOverflow, latestSeq, latestRevision, afterId };
   }
   const next = new Map(state.rows.map((row, index) => [row.id, { row, version: state.versions[index] }]));
   for (const id of change.removals) {
@@ -93,6 +104,6 @@ export function changeHostRows(state: HostListState, change: HostTranscriptChang
   const entries = [...next.values()].sort((left, right) => left.row.seq - right.row.seq);
   if (entries.some((value, index) => index > 0 && entries[index - 1].row.seq === value.row.seq)) return null;
   return { ...state, revision: change.revision, rows: entries.map(value => value.row), versions: entries.map(value => value.version),
-    index: new Map(entries.map((value, index) => [value.row.id, index])), removals, latestSeq, latestRevision,
+    index: new Map(entries.map((value, index) => [value.row.id, index])), removals, skippedChanges, skippedOverflow, latestSeq, latestRevision,
     afterId: afterId != null && entries.length ? entries[entries.length - 1].row.id : afterId };
 }

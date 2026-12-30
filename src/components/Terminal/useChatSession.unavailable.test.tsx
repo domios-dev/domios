@@ -121,7 +121,7 @@ async function main() {
     await act(async () => missingRoot.render(<Harness tabId={missingTab} sessionId="bound-session" />));
 
     let state = readState(missingTab);
-    assert(state.transcriptUnavailable === "no_transcript_source", "a sourceless bound session was not reported");
+    assert(state.transcriptUnavailable === "no_source", "a sourceless bound session was not reported");
     assert(state.loading === false, "a reported failure left the hook loading");
     assert(bodyKind(state, false) === "failed", "the chat body kept spinning on a reported failure");
     assert(activeWaits.size === 0, "the terminal state was reached on a timer");

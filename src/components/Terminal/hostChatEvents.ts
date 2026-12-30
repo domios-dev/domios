@@ -1,6 +1,6 @@
 import type { HostTranscriptChange } from "@codeterm/chat-core";
 import { listen } from "../../lib/bridge";
-import { currentEventStreamId, EVENT_STREAM_READY } from "../../lib/eventStreamReady";
+import { currentEventStreamId, EVENT_STREAM_APPLICATION_READY, EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 import { onRemoteTabEventSignal } from "../../lib/remoteTabEvents";
 import { onResync } from "../../lib/resync";
@@ -47,12 +47,14 @@ export async function subscribeHostChatEvents(tabId: string, changed: Reader["ch
       const ready = () => recoverReaders(false, currentEventStreamId() ?? undefined);
       if (typeof window !== "undefined") {
         window.addEventListener(EVENT_STREAM_READY, ready);
+        window.addEventListener(EVENT_STREAM_APPLICATION_READY, ready);
         window.addEventListener(TERMINAL_VIEWER_RECONNECTED_EVENT, ready);
       }
       owned.stopRecovery = () => {
         stopResync();
         if (typeof window !== "undefined") {
           window.removeEventListener(EVENT_STREAM_READY, ready);
+          window.removeEventListener(EVENT_STREAM_APPLICATION_READY, ready);
           window.removeEventListener(TERMINAL_VIEWER_RECONNECTED_EVENT, ready);
         }
       };

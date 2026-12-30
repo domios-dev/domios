@@ -236,6 +236,16 @@ export async function verifyPluginChatHistory(binding, shape, startReply, before
     if (page?.epoch !== epoch || !Array.isArray(page.rows) || page.rows.length === 0 || page.rows[0]?.id === firstId) {
       throw new Error('Offline chat history continuation is missing or belongs to another page');
     }
+    for (let index = 0; index < page.rows.length; index++) {
+      const row = page.rows[index];
+      if (typeof row?.id !== 'string' || typeof row.seq !== 'number'
+        || (index > 0 && row.seq <= page.rows[index - 1].seq)) {
+        throw new Error('Offline chat returned a different ordered own-session page');
+      }
+    }
+    if (typeof current.rows[0]?.seq !== 'number' || page.rows.at(-1).seq >= current.rows[0].seq) {
+      throw new Error('Offline chat returned a different ordered own-session page');
+    }
     pages.push(page);
     current = page;
   }

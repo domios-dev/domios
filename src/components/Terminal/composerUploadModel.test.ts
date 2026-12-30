@@ -175,11 +175,12 @@ test("an async file that never settles ends as a retryable failure", async (t) =
 
 test("a reload during upload restores a failed, removable capsule instead of an unexplained token", async () => {
   const h = fixture(() => new Promise<string>(() => {}));
-  void h.controller.add(new Blob(["pixels"], { type: "image/heic" }), "photo.heic");
+  const pending = h.controller.add(new Blob(["pixels"], { type: "image/heic" }), "photo.heic");
   const restored = decodeCapsuleRegistry(encodeCapsuleRegistry(h.registry()));
   const [orphan] = interruptedUploads(restored, []);
   assert.equal(orphan?.state, "failed");
   assert.equal(orphan?.label, capsuleSpans(h.draft())[0]?.label);
   assert.deepEqual(decodeCapsuleRegistry(encodeCapsuleRegistry(restored)), restored);
   h.controller.dispose();
+  await pending;
 });

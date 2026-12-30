@@ -16,7 +16,7 @@ import { chatBodyView } from "../components/Terminal/chatBodyVisibility";
 import { ChatSetupState } from "../components/Terminal/ChatSetupState";
 import { clearHostChatPictures } from "../components/Terminal/hostChatPictures";
 import { setEventStreamId } from "./eventStreamReady";
-import { hostBackfillPage, hostPage, hostStartPage } from "../components/Terminal/hostTranscript.testSupport";
+import { hostBackfillPage, hostPage, hostStartPage, seedHostPicture } from "../components/Terminal/hostTranscript.testSupport";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { __resetStreamMuxesForTest, MuxDeadlineError, OutcomeUnknown, RetryableMuxError, streamMuxDiagnostics, withStreamMux } from "./streamMux";
 import { MUX_CAPACITY_WAIT, MUX_REQUEST_TIMEOUT, type MuxRequestInit } from "./streamMuxRequestModel";
@@ -270,7 +270,7 @@ it("keeps a cold remote wake restoring and admits one older read per settled att
     frozen: true, agent_type: "fixture", session_bound: true, agent_session_id: "own", session_binding_nonce: "nonce" };
   const pathOf = (post: Posted): string => post.path === "/api/mesh/relay-to"
     ? JSON.parse(String(post.init.body)).path : post.path ?? "";
-  const olderPosts = () => f.posted.filter(post => pathOf(post).endsWith("/chat-raw/backfill"));
+  const olderPosts = () => f.posted.filter(post => pathOf(post).endsWith("/chat-raw/page"));
   const isEventStream = (post: Posted) => post.path?.startsWith("/api/mesh/relay-stream?");
   const nextPost = async (label: string, matches: (post: Posted) => boolean) => {
     const deadline = AbortSignal.timeout(5_000);
@@ -296,7 +296,7 @@ it("keeps a cold remote wake restoring and admits one older read per settled att
   };
   f.reply(async post => {
     if (pathOf(post).endsWith("/wake")) throw new TypeError("wake acknowledgement lost");
-    if (post.path && !isEventStream(post) && !/chat-raw\/(start|backfill)$/.test(pathOf(post))) finish(post, []);
+    if (post.path && !isEventStream(post) && !/chat-raw\/(start|page)$/.test(pathOf(post))) finish(post, []);
     return Response.json({ accepted: true }, { status: 202 });
   });
   const runtimeEvent = (post: Posted, seq: number, state: AgentRuntimeState) => {
@@ -305,8 +305,10 @@ it("keeps a cold remote wake restoring and admits one older read per settled att
   };
 
   const message = (content: string, seq: number) => ({ id: content, content, type: "assistant" as const, seq });
-  // Keep the fixture tail below CHAT_INITIAL_FILL_SIZE (20) so the headless Probe without a scrollRef runs one initial backfill per settled attach.
+  // Runtime history is not page authority. Keep a prior picture while the host explicitly awaits binding.
   const tail = Array.from({ length: 10 }, (_, index) => message(`tail-${index}`, index + 1));
+  seedHostPicture(tabId, "own", "nonce", hostPage(tail, { epoch: coldEpoch, revision: 1,
+    start: 1, end: tail.length + 1, older: "complete" }));
   const snapshot = (post: Posted) => finish(post, hostStartPage(
     JSON.parse(String(post.init.body)).body.subscriptionId,
     hostPage(tail, { epoch: coldEpoch, revision: 1, start: 1, end: tail.length + 1, older: "available" }),
@@ -346,15 +348,27 @@ it("keeps a cold remote wake restoring and admits one older read per settled att
 
     const awake: Tab = { ...tab, frozen: false, boot_stage: "agent_ready" };
     await render(awake, loading);
+    // daemonBootstrap shares this acknowledged /events/stream carrier across runtime and chat consumers.
+    const chatStream = runtimeStream;
     const cold = await nextPath("/chat-raw/start");
-    await act(async () => snapshot(cold));
+    await act(async () => finish(cold, { ...hostStartPage(
+      JSON.parse(String(cold.init.body)).body.subscriptionId,
+      hostPage([], { epoch: "awaiting-binding", revision: 0, start: 0, end: 0, older: "complete" }),
+    ), pending: true }));
     expect(rendered()).toEqual(tail.map(row => row.content));
     expect(button().disabled).toBe(true);
     expect(olderPosts()).toHaveLength(0);
 
     await act(async () => runtimeEvent(runtimeStream, 1, complete));
+    expect(f.posted.filter(post => pathOf(post).endsWith("/chat-raw/start"))).toHaveLength(1);
+    expect(rendered()).toEqual(tail.map(row => row.content));
+    await act(async () => f.text(chatStream, `data: ${JSON.stringify({
+      event_type: "tab-chat-msg-cold", boot: "peer-boot", seq: 2,
+      data: { tab_id: "cold", transcript_change: { epoch: coldEpoch, revision: 1, upserts: [], appends: [], removals: [] } },
+    })}\n\n`));
     const settled = await nextPath("/chat-raw/start");
-    for (let seq = 2; seq <= 3; seq++) {
+    expect(f.posted.filter(isEventStream)).toHaveLength(1);
+    for (let seq = 3; seq <= 4; seq++) {
       await act(async () => {
         runtimeEvent(runtimeStream, seq, loading);
         window.dispatchEvent(new Event(TERMINAL_VIEWER_RECONNECTED_EVENT));
@@ -363,7 +377,10 @@ it("keeps a cold remote wake restoring and admits one older read per settled att
     await render(awake, { ...loading, historyPages: 0 });
     expect(olderPosts()).toHaveLength(0);
     await act(async () => snapshot(settled));
-    const superseded = await nextPath("/chat-raw/backfill");
+    expect(button().disabled).toBe(false);
+    await act(async () => button().click());
+    const superseded = await nextPath("/chat-raw/page");
+    expect(JSON.parse(String(superseded.init.body)).body.target).toEqual({ kind: "before", id: "tail-0" });
     expect(olderPosts()).toHaveLength(1);
     expect(new Headers(superseded.init.headers).get("X-Domios-Mux-Cancellable")).toBe("1");
     expect(button().disabled).toBe(true);
@@ -377,7 +394,9 @@ it("keeps a cold remote wake restoring and admits one older read per settled att
     expect(await f.cancelled()).toBe(superseded.id);
     expect(button().disabled).toBe(false);
     await act(async () => snapshot(replacement));
-    const active = await nextPath("/chat-raw/backfill");
+    await act(async () => button().click());
+    const active = await nextPath("/chat-raw/page");
+    expect(JSON.parse(String(active.init.body)).body.target).toEqual({ kind: "before", id: "tail-0" });
     expect(olderPosts()).toHaveLength(2);
 
     await act(async () => backfill(superseded, "stale"));

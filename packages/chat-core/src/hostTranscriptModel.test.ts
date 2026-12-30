@@ -594,3 +594,114 @@ test("an explicitly trusted resume advertises its retained authoritative cut", a
     assert.deepEqual(reader.snapshot().rows.map(value => value.id), ["kept"]);
   } finally { reader.close(); }
 });
+
+for (const direction of ["older", "newer", "around"] as const) for (const mutation of ["upsert", "append"] as const)
+for (const empty of direction === "newer" && mutation === "append" ? [false, true] : [false]) {
+  test(`${direction} ${empty ? "empty " : ""}page rereads once when an off-window ${mutation} overtakes its cut`, async () => {
+    const first = deferred<HostTranscriptPage>(), requested = deferred<void>();
+    let changed!: (change: HostTranscriptChange) => void, reads = 0, starts = 0;
+    const seq = direction === "newer" ? 20 : 0;
+    const old = { ...row("tool", seq, "running"), type: "tool", toolResult: "running" };
+    const fresh = mutation === "upsert" ? { ...old, toolResult: "finished" } : { ...old, content: "running done" };
+    const readPage = async () => {
+      reads++;
+      if (reads === 1) { requested.resolve(); return first.promise; }
+      return page([fresh], 12, "epoch-A", 0, 1);
+    };
+    const port: HostTranscriptPort = {
+      async subscribe(next) { changed = next; return () => {}; },
+      async page() { starts++; return { kind: "page", page: page([row("anchor", 10)], 10) }; },
+      backfill: readPage, newer: readPage,
+      async around() { return { kind: "page", page: await readPage() }; },
+    };
+    const reader = new HostTranscriptReader(port);
+    const seen: (readonly HostTranscriptRow[])[] = [];
+    reader.subscribe(() => seen.push(reader.snapshot().rows));
+    await reader.attach();
+    await reader.focus("anchor", "anchor", false);
+    changed(change(11, direction === "newer" ? [row("beyond", 30)] : []));
+    const reading = direction === "older" ? reader.older() : direction === "newer" ? reader.newer()
+      : reader.locate({ epoch: "epoch-A", id: "tool" });
+    await requested.promise;
+    changed(mutation === "upsert" ? change(12, [fresh]) : { ...change(12), appends: [{ id: old.id, seq,
+      field: "content", base_len: old.content!.length, base_hash: liveRowHashHex(liveRowHash(old.content!)), append: " done" }] });
+    first.resolve(page(empty ? [] : [old], 11, "epoch-A", 0, 1));
+    await reading;
+    assert.equal(reads, 2, "only the same page is read again once");
+    assert.equal(starts, 1, "page recovery must not replace the transcript");
+    assert.deepEqual(reader.snapshot().rows.find(value => value.id === "tool"), fresh);
+    assert.equal(seen.some(rows => rows.some(value => value.id === "tool" && value.content === old.content && value.toolResult === old.toolResult)), false,
+      "no stale running tool is ever painted");
+    assert.equal(reader.snapshot().skippedChanges.size, 0);
+    reader.close();
+  });
+}
+
+test("off-window page protection is bounded and a newer page needs no reread", () => {
+  const begin = beginHostBackfill(attached([row("anchor", 5000)], 10));
+  assert.ok(begin.token);
+  let state = receiveHostChange(begin.state, change(11, Array.from({ length: 1100 }, (_, index) => row(`outside-${index}`, index))));
+  assert.equal(state.skippedChanges.size, 1024);
+  assert.equal(state.skippedOverflow, 11);
+  assert.equal(receiveHostBackfill(state, begin.token, page([row("outside-1099", 1099)], 10)), state,
+    "overflow cannot admit a stale page even when its ID was not retained");
+  state = receiveHostBackfill(state, begin.token, page([row("outside-1099", 1099, "current")], 12));
+  assert.equal(state.rows[0].content, "current");
+  assert.equal(state.skippedChanges.size, 0);
+  assert.equal(state.skippedOverflow, -1);
+});
+
+test("a page still behind after its single reread leaves the current picture and can be requested again", async () => {
+  let changed!: (change: HostTranscriptChange) => void, reads = 0;
+  const requested = deferred<void>(), first = deferred<HostTranscriptPage>();
+  const port: HostTranscriptPort = {
+    async subscribe(next) { changed = next; return () => {}; },
+    async page() { return { kind: "page", page: page([row("anchor", 10)], 10) }; },
+    async backfill() { reads++; if (reads === 1) { requested.resolve(); return first.promise; } return page([row("tool", 0)], 10); },
+    async newer() { return page([]); }, around: unavailableTarget,
+  };
+  const reader = new HostTranscriptReader(port);
+  await reader.attach();
+  const reading = reader.older();
+  await requested.promise;
+  changed(change(11, [row("tool", 0, "finished")]));
+  first.resolve(page([row("tool", 0)], 10));
+  await reading;
+  assert.equal(reads, 2);
+  assert.deepEqual(reader.snapshot().rows.map(value => value.id), ["anchor"]);
+  assert.equal(reader.snapshot().phase, "attached");
+  assert.equal(reader.snapshot().backfills.size, 0);
+  assert.equal(reader.snapshot().older, "available");
+  reader.close();
+});
+
+test("an Around read cannot restore a live completion evicted during its flight", async () => {
+  const all = Array.from({ length: 900 }, (_, index) => ({ ...row(`row-${index}`, index * 10), type: "tool", toolResult: "running" }));
+  const first = deferred<HostTranscriptPage>(), requested = deferred<void>();
+  let changed!: (change: HostTranscriptChange) => void, reads = 0, starts = 0;
+  const finished = { ...all[700], toolResult: "finished" };
+  const port: HostTranscriptPort = {
+    async subscribe(next) { changed = next; return () => {}; },
+    async page() { starts++; return { kind: "page", page: page(all.slice(0, 780), 10, "epoch-A", 0, 780) }; },
+    async backfill() { return page([]); }, async newer() { return page([]); },
+    async around() {
+      reads++;
+      if (reads === 1) { requested.resolve(); return { kind: "page", page: await first.promise }; }
+      return { kind: "page", page: page(all.slice(700).map(value => value.id === finished.id ? finished : value), 12, "epoch-A", 700, 900) };
+    },
+  };
+  const reader = new HostTranscriptReader(port), stale: boolean[] = [];
+  await reader.attach(); await reader.focus("row-100", "row-100", false);
+  const locating = reader.locate({ epoch: "epoch-A", id: "row-850" });
+  await requested.promise;
+  changed(change(11, [finished]));
+  changed(change(12, [row("interior", 3505)]));
+  assert.equal(reader.snapshot().index.has(finished.id), false, "retention evicts the previously loaded completed row");
+  reader.subscribe(() => stale.push(reader.snapshot().rows.some(value => value.id === finished.id && value.toolResult === "running")));
+  first.resolve(page(all.slice(700), 10, "epoch-A", 700, 900));
+  assert.equal(await locating, "found");
+  assert.equal(reads, 2); assert.equal(starts, 1);
+  assert.equal(reader.snapshot().rows.find(value => value.id === finished.id)?.toolResult, "finished");
+  assert.equal(stale.some(Boolean), false);
+  reader.close();
+});

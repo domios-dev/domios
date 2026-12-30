@@ -40,10 +40,11 @@ async function main() {
   __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
     if (command === "chat_send_status") return [];
     if (command === "chat_start") return { transcript: { kind: "page", page: page() }, subscription_id: args?.subscriptionId };
-    if (command === "chat_backfill") {
+    if (command === "chat_page") {
       backfills++;
-      assert.equal(args?.beforeOffset, 1);
-      return { transcript: { kind: "page", page: await pendingBackfill } };
+      assert.deepEqual(args?.target, { kind: "before", id: "tail-0" });
+      return { transcript: { kind: "page", page: backfills === 1 ? await pendingBackfill
+        : { ...page([{ ...row, id: "older-i", content: "already live", seq: 0 }]), start: 0, end: 1, older: "complete" } } };
     }
     return {};
   }) as Parameters<typeof __setInvokeForTest>[0]);
