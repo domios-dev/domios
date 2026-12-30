@@ -467,10 +467,11 @@ function TabSessionChatBody({
   useChatMessageReveal({
     tabId,
     epoch,
+    gestureOwned,
     ready: isActive && !chatChannelLoading,
     contentVersion: mountedContentVersion,
-    revealMessage,
-    prepareMessage: (id, targetEpoch) => mountedWindow.prepareMessage(id) || prepareMessage(id, targetEpoch ?? undefined),
+    revealMessage: (id, alignment, observer) => revealMessage(id, alignment, observer) || mountedWindow.prepareMessage(id),
+    prepareMessage: (id, targetEpoch, signal) => prepareMessage(id, targetEpoch ?? undefined, signal),
   });
 
   const handleLoadOlder = useLatestCallback((source: ChatHistoryLoadSource) => {

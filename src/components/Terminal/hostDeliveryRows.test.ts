@@ -66,3 +66,21 @@ test("before an attach page the view is exactly the kept picture or empty, never
     "relay-6", "relay-7", "relay-8", "relay-9", "relay-10", "relay-11", "relay-12", "relay-13", "relay-14", "relay-15"]);
   assert.deepEqual(finished.tail, []);
 });
+
+test("fresh local admissions remain below the kept picture through attach failure and delivery, while old receipts stay hidden", () => {
+  const historical = { ...receipt("historical-local", "delivered"), ownedLocally: true };
+  const projection = new HostDeliveryProjection([row("kept")], [historical]);
+  const pending = { rows: [row("kept")], epoch: "epoch", phase: "attaching" as const };
+  const restored = Array.from({ length: 16 }, (_, index) => ({ ...receipt(`old-${index}`, "delivered"), restored: true }));
+  assert.deepEqual(projection.project(pending, [historical, ...restored]).tail, []);
+  const failed = { ...receipt("fresh", "failed"), ownedLocally: true };
+  assert.deepEqual(projection.project({ ...pending, phase: "failed" }, [historical, ...restored, failed]).tail, [failed]);
+  assert.equal(deliverySendForRow([failed], row("fresh")), failed);
+  const delivered = { ...receipt("fresh", "delivered"), ownedLocally: true };
+  assert.deepEqual(projection.project({ ...pending, phase: "failed" }, [historical, ...restored, delivered]).tail, [delivered]);
+  const handedOff = projection.project({ ...list([row("kept"), row("fresh", 2)]), epoch: "current-epoch" }, [historical, ...restored, delivered]);
+  assert.deepEqual(handedOff.tail, []); assert.equal(handedOff.rows[1].receipt, delivered);
+  const fast = { ...receipt("fast-local", "delivered"), ownedLocally: true };
+  assert.deepEqual(projection.project({ ...pending, phase: "failed" }, [historical, ...restored, delivered, fast]).tail, [fast],
+    "an admission and its status in the same commit still retain the new local bubble");
+});

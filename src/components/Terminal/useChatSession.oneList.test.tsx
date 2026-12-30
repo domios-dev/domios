@@ -13,6 +13,7 @@ import { __setChatSendClockForTest, __setChatSendRepositoryForTest, forgetChatSe
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 import { encodeChatSend } from "./chatSendDurableModel";
 import type { ChatSendStatus } from "./chatSendStatus";
+import { canRetryChatSend, deliverySendForRow, deliveryState } from "./chatDeliveryModel";
 
 const TAB = "one-list-return";
 const SESSION = "one-list-session";
@@ -22,8 +23,9 @@ const NOW = 1_798_655_400_000;
 const content = "opaque";
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>(next => { resolve = next; });
-  return { promise, resolve };
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((next, fail) => { resolve = next; reject = fail; });
+  return { promise, resolve, reject };
 }
 const earlier: NormalizedChatMessage[] = [
   { id: "old-thinking-1", seq: 1, type: "thinking", content, toolFlowId: "past-flow" },
@@ -52,7 +54,7 @@ const hostRows: NormalizedChatMessage[] = [
 const page = (rows: NormalizedChatMessage[], revision: number): HostTranscriptPage => ({ epoch: "owning-host-visit", revision,
   rows: rows.map(row => ({ ...row, seq: row.seq! })), start: 0, end: rows.length, older: "complete" });
 
-for (const mode of ["page", "buffered-change", "buffered-gap"] as const) test(
+for (const mode of ["page", "buffered-change", "buffered-gap", "failed-local", "failed-empty-local"] as const) test(
   `one host list on return after sixteen answered relays, attach=${mode}, records every opening commit`, async () => {
   const browser = new Window({ url: "http://localhost/" });
   Object.defineProperties(globalThis, {
@@ -72,7 +74,8 @@ for (const mode of ["page", "buffered-change", "buffered-gap"] as const) test(
     status, restored: true, ownedLocally: false,
   }, 1, index));
   __setChatSendRepositoryForTest(repository);
-  const kept: NormalizedChatMessage[] = [{ id: "previous-answer", seq: 0, type: "assistant", content }, ...earlier];
+  const localFailure = mode === "failed-local" || mode === "failed-empty-local";
+  const kept: NormalizedChatMessage[] = mode === "failed-empty-local" ? [] : [{ id: "previous-answer", seq: 0, type: "assistant", content }, ...earlier];
   const initial = beginHostAttach(createHostList());
   const releasePicture = retainHostChatPicture(KEY, TAB);
   rememberHostChatPicture(KEY, receiveHostPage(initial, initial.generation, page(kept, 1)));
@@ -80,6 +83,7 @@ for (const mode of ["page", "buffered-change", "buffered-gap"] as const) test(
   const keptIds = ["previous-answer", ...earlier.map(row => row.id)];
   let pageReleased = false;
   let starts = 0;
+  const own: NormalizedChatMessage = { id: "fresh-local", seq: 40, type: "user", content };
   let publish: (change: HostTranscriptChange) => void = () => {};
   __setListenForTest((async (event: string, handler: (event: { payload: unknown }) => void) => {
     if (event === `tab-chat-msg-${TAB}`) publish = change => handler({ payload: { tab_id: TAB, transcript_change: change } });
@@ -89,7 +93,7 @@ for (const mode of ["page", "buffered-change", "buffered-gap"] as const) test(
     if (command === "chat_send_status") { await hydration.promise; return receipts; }
     if (command === "chat_start") {
       starts++;
-      return { ...(starts === 1 ? await response.promise : { transcript: { kind: "page", page: page(hostRows, 3) } }), subscription_id: args?.subscriptionId };
+      return { ...(starts === 1 ? await response.promise : { transcript: { kind: "page", page: page(localFailure ? [...hostRows, own] : hostRows, 3) } }), subscription_id: args?.subscriptionId };
     }
     return [];
   }) as Parameters<typeof __setInvokeForTest>[0]);
@@ -102,7 +106,8 @@ for (const mode of ["page", "buffered-change", "buffered-gap"] as const) test(
     latest = chat;
     const hasHeldWindow = chat.hasHeldWindow;
     const setupView = chatBodyView({ hasTranscript: chat.enrichedMessages.length > 0, hasHeldWindow,
-      snapshotReady: chat.snapshotReady, chatLoading: chat.loading, unavailable: chat.transcriptUnavailable, bootView: { kind: "none" } });
+      snapshotReady: chat.snapshotReady, chatLoading: chat.loading, attachmentError: chat.attachmentState === "failed" ? chat.error : null,
+      unavailable: chat.transcriptUnavailable, bootView: { kind: "none" } });
     const painted = chat.enrichedMessages.filter(({ msg }) => chatRowVisible(msg, { setupView,
       hasHeldWindow, snapshotReady: chat.snapshotReady, attachmentState: chat.attachmentState, preSnapshotSends: [] }));
     useLayoutEffect(() => {
@@ -124,6 +129,29 @@ for (const mode of ["page", "buffered-change", "buffered-gap"] as const) test(
     assert.equal(starts, 1, "one deferred attach was reached");
     assert.equal(readChatSends(TAB).length, 16, "sixteen durable delivered receipts hydrated while attach is pending");
     assert.equal(commits.some(commit => !commit.pageReleased), true, "opening commits were observed before page release");
+    if (localFailure) {
+      const status = (state: ChatSendStatus["state"], sequence: number): ChatSendStatus => ({ tab_id: TAB, send_id: own.id,
+        correlationId: own.id, ledger_id: "one-list-ledger", retained_from: 1, sequence, state, error: null });
+      await act(async () => { latest!.addOptimistic(content, own.id); latest!.observeChatSendStatus(status("written", 17)); });
+      assert.equal(host.querySelectorAll(`[data-chat-window-row="${own.id}"]`).length, 1, "fresh local admission is visible before the page");
+      await act(async () => { response.reject(new Error("fixture attach failed")); });
+      assert.equal(latest!.attachmentState, "failed");
+      await act(async () => latest!.observeChatSendStatus(status("submit_unconfirmed", 18)));
+      const shown = latest!.allMessages.find(row => row.id === own.id)!;
+      const receipt = deliverySendForRow(readChatSends(TAB), shown)!;
+      assert.equal(deliveryState(receipt), "uncertain"); assert.equal(canRetryChatSend(receipt), false);
+      assert.equal(host.querySelectorAll(`[data-chat-window-row="${own.id}"]`).length, 1, "failed attach keeps the admitted input and its honest actions");
+      await act(async () => latest!.observeChatSendStatus(status("delivered", 19)));
+      assert.equal(host.querySelectorAll(`[data-chat-window-row="${own.id}"]`).length, 1, "delivery before the row retains this already painted input");
+      assert.equal(commits.filter(commit => !commit.pageReleased).some(commit => commit.painted.some(id => id.startsWith("relay-"))), false,
+        "historical delivered receipts still cannot appear ahead of the page");
+      pageReleased = true;
+      await act(async () => latest!.retry());
+      assert.equal(latest!.attachmentState, "attached");
+      assert.equal(host.querySelectorAll(`[data-chat-window-row="${own.id}"]`).length, 1, "the canonical row takes over without a second bubble");
+      assert.deepEqual(latest!.allMessages.map(row => row.id), [...hostRows, own].map(row => row.id));
+      return;
+    }
     pageReleased = true;
     await act(async () => {
       if (mode !== "page") publish({ epoch: "owning-host-visit", revision: mode === "buffered-gap" ? 3 : 2,

@@ -125,7 +125,8 @@ export class HostTranscriptReader {
   older(): Promise<void> { return this.history("older"); }
   newer(): Promise<void> { return this.history("newer"); }
 
-  async locate(target: HostRowTarget): Promise<"found" | Extract<HostTranscriptPageResult, { kind: "unavailable" }>["reason"]> {
+  async locate(target: HostRowTarget, signal?: AbortSignal): Promise<"found" | Extract<HostTranscriptPageResult, { kind: "unavailable" }>["reason"]> {
+    signal?.throwIfAborted();
     if (this.closed || this.current.epoch !== target.epoch) return "epoch_changed";
     if (this.current.phase !== "attached") return "history_unavailable";
     if (this.current.index.has(target.id)) return "found";
@@ -135,7 +136,14 @@ export class HostTranscriptReader {
     if (!token) return "not_found";
     this.publish(state);
     const controller = new AbortController(); this.reads.add(controller);
+    const abort = () => {
+      controller.abort(signal?.reason);
+      if (!this.closed) this.publish(cancelHostBackfill(this.current, token));
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
     try {
+      controller.signal.throwIfAborted();
       const result = await this.port.around(target.id, target.epoch, controller.signal);
       if (controller.signal.aborted || this.closed || this.current.generation !== token.generation) return "epoch_changed";
       if (result.kind === "unavailable") {
@@ -150,7 +158,7 @@ export class HostTranscriptReader {
     } catch (error) {
       if (!this.closed) this.publish(cancelHostBackfill(this.current, token));
       throw error;
-    } finally { this.reads.delete(controller); }
+    } finally { signal?.removeEventListener("abort", abort); this.reads.delete(controller); }
   }
 
   private async history(direction: "older" | "newer"): Promise<void> {
