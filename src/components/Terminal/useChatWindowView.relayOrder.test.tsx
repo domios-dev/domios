@@ -87,7 +87,7 @@ it.each(["all", "current", "none", "orphan-loaded", "orphan-unloaded", "orphan-r
       const position = view!.enrichedMessages.findIndex(entry => entry === currentUsers[index]);
       expect(position).toBeLessThan(ids.indexOf(`answer-${n}`));
     }
-    const loadOlder = async () => {
+    const loadOlder = async (mount?: string) => {
       const older: NormalizedChatMessage[] = [1, 2].flatMap(n => [
         { id: `disk-${n}`, type: "user", content: wire(`relay ${n}`), segments: segments(`relay ${n}`),
           timestamp: new Date(Date.parse(`2026-12-30T13:3${n}:00Z`)).toISOString() },
@@ -96,7 +96,7 @@ it.each(["all", "current", "none", "orphan-loaded", "orphan-unloaded", "orphan-r
       await act(async () => {
         const outcome = reconcileTranscriptWindow(key, { kind: "backfill", authority, range: { unit: "bytes", start: 0, end: 100 }, rows: older });
         expect(outcome).toBe("adopted");
-        root.render(<Harness />);
+        root.render(<Harness key={mount} />);
       });
       expect(view!.committedRows.filter(row => row.id === "disk-1" || row.id === "disk-2").map(row => row.id)).toEqual(["disk-1", "disk-2"]);
       expect(view!.allMessages.filter(row => row.id === "disk-1" || row.id === "disk-2").map(row => row.id)).toEqual(["disk-1", "disk-2"]);
@@ -113,7 +113,7 @@ it.each(["all", "current", "none", "orphan-loaded", "orphan-unloaded", "orphan-r
       const restored = view!.enrichedMessages.filter(entry => entry.msg.type === "user" && !entry.msg.id.startsWith("provider-session:"));
       expect(restored.map(entry => entry.msg.id)).toEqual(loaded.map(n => `starter-${n}`));
       expect(new Set(view!.enrichedMessages.map(entry => entry.msg.id)).size).toBe(view!.enrichedMessages.length);
-      if (partialLegacy) await loadOlder();
+      if (partialLegacy) await loadOlder("history-remount");
     }
   } finally {
     await act(async () => root.unmount()); host.remove(); clearTranscriptWindows(); __resetWebEventsForTest();
