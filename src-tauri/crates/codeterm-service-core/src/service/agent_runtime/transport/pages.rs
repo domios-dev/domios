@@ -130,7 +130,7 @@ pub fn host_page_at(
                     (start, (start + PAGE_ROWS).min(rows.len()))
                 }
             };
-            if start > 0
+            if start < end
                 || (!cache.has_evicted() && !prefix_older)
                 || !matches!(target, HostTranscriptTarget::Before { .. })
             {
@@ -142,6 +142,12 @@ pub fn host_page_at(
                     drop(cache);
                     return super::visits::host_visit_tail(svc, tab, &cut);
                 }
+                let resident_older =
+                    if start > 0 || cache.has_evicted() || prefix_older || visit_older {
+                        HostTranscriptOlder::Available
+                    } else {
+                        HostTranscriptOlder::Complete
+                    };
                 let page = HostTranscriptPage {
                     epoch: epoch.into(),
                     revision: cache.revision(),
@@ -150,11 +156,7 @@ pub fn host_page_at(
                     end: rows
                         .get(end.saturating_sub(1))
                         .map_or(0, |row| seq_to_offset(row.seq.saturating_add(1))),
-                    older: if start > 0 || cache.has_evicted() || prefix_older || visit_older {
-                        HostTranscriptOlder::Available
-                    } else {
-                        HostTranscriptOlder::Complete
-                    },
+                    older: resident_older,
                 };
                 return Ok(HostTranscriptPageResult::Page { page });
             }
