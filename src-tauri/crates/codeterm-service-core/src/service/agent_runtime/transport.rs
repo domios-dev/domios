@@ -892,8 +892,8 @@ pub fn snapshot(
 
 mod pages;
 pub use pages::{
-    host_transcript_read, transcript_page, transcript_start_page, TranscriptPage,
-    TranscriptStartPage,
+    host_page_at, host_read, host_transcript_read, transcript_page, transcript_start_page,
+    TranscriptPage, TranscriptStartPage,
 };
 
 #[cfg(test)]

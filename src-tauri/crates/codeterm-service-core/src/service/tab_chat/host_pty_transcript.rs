@@ -85,7 +85,8 @@ struct Source {
     rows: BTreeMap<i64, ChatMsg>,
     positions: HashMap<String, i64>,
     notices: std::collections::HashSet<String>,
-    aliases: HashMap<String, i64>,
+    aliases: HashMap<String, Vec<i64>>,
+    groups: std::collections::HashSet<String>,
     sizes: HashMap<i64, usize>,
     bytes: usize,
     journal: HostChangeLog,
@@ -121,6 +122,7 @@ impl Source {
             positions: HashMap::new(),
             notices: Default::default(),
             aliases: HashMap::new(),
+            groups: Default::default(),
             sizes: HashMap::new(),
             bytes: 0,
             journal: HostChangeLog::default(),
@@ -148,8 +150,34 @@ impl Source {
     fn canonical_row(&self, id: &str) -> Option<&ChatMsg> {
         self.positions
             .get(id)
-            .or_else(|| self.aliases.get(id))
+            .or_else(|| {
+                self.aliases
+                    .get(id)
+                    .filter(|members| members.len() == 1 && !self.groups.contains(id))
+                    .and_then(|members| members.first())
+            })
             .and_then(|seq| self.rows.get(seq))
+    }
+
+    fn canonical_input_rows(&self, rows: &[ChatMsg]) -> Vec<ChatMsg> {
+        rows.iter()
+            .flat_map(|row| {
+                if row.kind == "user" {
+                    if let Some(members) = self
+                        .aliases
+                        .get(&row.id)
+                        .filter(|members| members.len() > 1 || self.groups.contains(&row.id))
+                    {
+                        return members
+                            .iter()
+                            .filter_map(|seq| self.rows.get(seq))
+                            .cloned()
+                            .collect::<Vec<_>>();
+                    }
+                }
+                vec![row.clone()]
+            })
+            .collect()
     }
 
     fn validate_backfill(&self, epoch: &str, identity: &str, end: u64) -> Result<(), String> {
@@ -228,7 +256,14 @@ impl Source {
                 .as_ref()
                 .filter(|alias| **alias != row.id)
             {
-                self.aliases.insert(alias.clone(), row.seq);
+                let members = self.aliases.entry(alias.clone()).or_default();
+                if !members.contains(&row.seq) {
+                    members.push(row.seq);
+                    members.sort_unstable();
+                }
+                if members.len() > 1 {
+                    self.groups.insert(alias.clone());
+                }
             }
         }
         self.positions.insert(row.id.clone(), row.seq);
@@ -246,6 +281,12 @@ impl Source {
             }) {
                 fresh.upsert(row, false)?;
             }
+            fresh.groups.extend(
+                self.groups
+                    .iter()
+                    .filter(|alias| fresh.aliases.contains_key(*alias))
+                    .cloned(),
+            );
             *self = fresh;
             return Ok(());
         }
@@ -253,7 +294,11 @@ impl Source {
             if let Some((_, row)) = self.rows.pop_first() {
                 self.positions.remove(&row.id);
                 self.notices.remove(&row.id);
-                self.aliases.retain(|_, seq| *seq != row.seq);
+                self.aliases.retain(|_, members| {
+                    members.retain(|seq| *seq != row.seq);
+                    !members.is_empty()
+                });
+                self.groups.retain(|alias| self.aliases.contains_key(alias));
                 self.bytes = self
                     .bytes
                     .saturating_sub(self.sizes.remove(&row.seq).unwrap_or(0));
@@ -305,7 +350,11 @@ impl Source {
         for id in removals {
             if let Some(seq) = self.positions.remove(&id) {
                 self.rows.remove(&seq);
-                self.aliases.retain(|_, held| *held != seq);
+                self.aliases.retain(|_, members| {
+                    members.retain(|held| *held != seq);
+                    !members.is_empty()
+                });
+                self.groups.retain(|alias| self.aliases.contains_key(alias));
                 self.bytes = self
                     .bytes
                     .saturating_sub(self.sizes.remove(&seq).unwrap_or(0));

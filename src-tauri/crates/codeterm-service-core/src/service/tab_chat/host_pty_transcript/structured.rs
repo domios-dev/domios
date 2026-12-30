@@ -7,6 +7,7 @@ fn identity(session: &str, nonce: Option<&str>) -> Result<String, String> {
 }
 
 fn ordered(source: &Source, rows: &[ChatMsg]) -> Result<Vec<ChatMsg>, String> {
+    let rows = source.canonical_input_rows(rows);
     let mut next = source.next_sequence.max(FIRST_SEQUENCE);
     let mut assigned = HashMap::new();
     rows.iter()
@@ -38,6 +39,7 @@ fn ordered(source: &Source, rows: &[ChatMsg]) -> Result<Vec<ChatMsg>, String> {
 }
 
 fn seed_ordered(source: &Source, rows: &[ChatMsg]) -> Result<Vec<ChatMsg>, String> {
+    let rows = source.canonical_input_rows(rows);
     let first = rows.iter().enumerate().find_map(|(index, row)| {
         source
             .canonical_row(&row.id)

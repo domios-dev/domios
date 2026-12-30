@@ -275,6 +275,23 @@ fn sourced_jsonl_send_state(
         .listen(&format!("tab-chat-msg-{tab_id}"), move |payload| {
             let _ = event_tx.try_send(payload.clone());
         });
+    let delivery_pages = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let delivery_reader = delivery_pages.clone();
+    let service = fixture.service.clone();
+    let own_tab = tab_id.clone();
+    let send_id = accepted.send_id.clone();
+    let status_listener = fixture.ui.listen("chat-send-status", move |payload| {
+        if payload["send_id"] == send_id {
+            let rows = match super::super::host_pty_transcript::read(&service, &own_tab, None, None)
+            {
+                Some(codeterm_types::host_transcript::HostTranscriptRead::Page { page }) => {
+                    Some(page.rows.into_iter().map(|row| row.id).collect::<Vec<_>>())
+                }
+                _ => None,
+            };
+            delivery_reader.lock().push(rows);
+        }
+    });
     let sink = make_flatten_sink(
         fixture.service.lifecycle_journal.clone(),
         &fixture.service,
@@ -312,6 +329,7 @@ fn sourced_jsonl_send_state(
             },
         );
         fixture.ui.unlisten(listener);
+        fixture.ui.unlisten(status_listener);
         assert!(
             super::super::host_pty_transcript::read(&fixture.service, &tab_id, None, None)
                 .is_none()
@@ -347,8 +365,15 @@ fn sourced_jsonl_send_state(
         .expect("the sourced tailer must emit through FlattenDeltaSink");
     tailer.shutdown();
     fixture.ui.unlisten(listener);
-    assert_eq!(event["transcript_change"]["upserts"][0]["type"], "user");
-    assert_eq!(event["transcript_change"]["upserts"][0]["content"], PAYLOAD);
+    fixture.ui.unlisten(status_listener);
+    assert!(event["transcript_change"]["upserts"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(!event["transcript_change"]["epoch"]
+        .as_str()
+        .unwrap()
+        .is_empty());
 
     let status = fixture
         .service
@@ -359,10 +384,6 @@ fn sourced_jsonl_send_state(
         SourcedEvidenceFault::None => {
             assert!(!absence_witness.is_empty());
             assert_eq!(status.state, ChatSendState::Sent);
-            assert_eq!(
-                event["transcript_change"]["upserts"][0]["id"],
-                accepted.send_id
-            );
             let codeterm_types::host_transcript::HostTranscriptRead::Page { page } =
                 super::super::host_pty_transcript::read(&fixture.service, &tab_id, None, None)
                     .unwrap()
@@ -371,12 +392,18 @@ fn sourced_jsonl_send_state(
             };
             assert_eq!(page.rows.len(), 1);
             assert_eq!(page.rows[0].id, accepted.send_id);
+            assert_eq!(page.rows[0].content, PAYLOAD);
+            assert_eq!(
+                *delivery_pages.lock(),
+                vec![Some(vec![accepted.send_id.clone()])]
+            );
             let events = fixture.ui.0.lock();
-            let row_at = events
+            let marker_at = events
                 .iter()
                 .position(|(name, value)| {
                     name.starts_with("tab-chat-msg-")
-                        && value["transcript_change"]["upserts"][0]["id"] == accepted.send_id
+                        && value["transcript_change"]["epoch"]
+                            == event["transcript_change"]["epoch"]
                 })
                 .unwrap();
             let status_at = events
@@ -385,7 +412,7 @@ fn sourced_jsonl_send_state(
                     name == "chat-send-status" && value["send_id"] == accepted.send_id
                 })
                 .unwrap();
-            assert!(row_at < status_at);
+            assert!(marker_at < status_at);
         }
         _ => assert_eq!(status.state, ChatSendState::Unknown),
     }
@@ -747,6 +774,17 @@ impl BackendStream {
             tab.session_binding_nonce = Some("backend-nonce".into());
         }
         let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+        super::super::host_pty_transcript::seed_structured(
+            &fixture.service,
+            &tab_id,
+            "backend-session",
+            Some("backend-nonce"),
+            &[],
+            None,
+            codeterm_types::host_transcript::HostTranscriptOlder::Complete,
+            &super::super::host_pty_transcript::cut(&fixture.service, &tab_id),
+        )
+        .unwrap();
         let dir = tempfile::tempdir().unwrap();
         let sink = ChatBackendStructuredSink {
             inner: make_sink(

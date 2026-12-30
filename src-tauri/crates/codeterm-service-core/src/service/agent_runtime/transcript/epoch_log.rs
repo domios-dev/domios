@@ -28,6 +28,10 @@ impl Drop for EpochFiles {
 }
 
 impl EpochLog {
+    pub(super) fn is_lost(&self) -> bool {
+        self.files.lost.load(Ordering::Acquire)
+    }
+
     pub(super) fn paths(&self) -> [PathBuf; 3] {
         [
             "archive.prev.jsonl",

@@ -1,6 +1,71 @@
 use super::*;
 use serde_json::json;
 
+#[test]
+fn exact_id_pages_keep_canonical_membership_and_latest_versions() {
+    use codeterm_types::host_transcript::HostTranscriptTarget;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("exact.jsonl");
+    let mut history = ChatBackendHistory::open_at(path.clone());
+    let rows: Vec<_> = (0..6)
+        .map(|seq| ChatMsg {
+            id: format!("row-{seq}"),
+            seq,
+            ..msg("", "opaque")
+        })
+        .collect();
+    history.upsert(&rows);
+    history.upsert(&[ChatMsg {
+        content: "latest".into(),
+        ..rows[2].clone()
+    }]);
+    history.fence_remove("row-1").unwrap();
+    let before = retained::page_at_id(
+        &[path.clone()],
+        &HostTranscriptTarget::Before { id: "row-4".into() },
+        3,
+        PAGE_BYTES,
+        0,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        before
+            .messages
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        ["row-0", "row-2", "row-3"]
+    );
+    assert_eq!(before.messages[1].content, "latest");
+    let after = retained::page_at_id(
+        &[path.clone()],
+        &HostTranscriptTarget::After { id: "row-2".into() },
+        2,
+        PAGE_BYTES,
+        0,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        after
+            .messages
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        ["row-3", "row-4"]
+    );
+    assert!(retained::page_at_id(
+        &[path],
+        &HostTranscriptTarget::Around { id: "row-1".into() },
+        3,
+        PAGE_BYTES,
+        0
+    )
+    .unwrap()
+    .is_none());
+}
+
 fn msg(id: &str, content: &str) -> ChatMsg {
     ChatMsg {
         id: id.into(),

@@ -10,6 +10,40 @@ fn row(id: &str, seq: i64, kind: &str) -> ChatMsg {
 }
 
 #[test]
+fn file_retention_keeps_group_identity_after_its_first_member_leaves_memory() {
+    let mut source = Source::new("own-file".into(), HostTranscriptOlder::Available, true);
+    let member = |id: &str, seq| ChatMsg {
+        id: id.into(),
+        seq,
+        kind: "user".into(),
+        content: format!("body-{id}"),
+        runtime_source_item_id: Some("provider-batch".into()),
+        ..Default::default()
+    };
+    source
+        .ingest(vec![member("send-a", 1), member("send-b", 2)], false)
+        .unwrap();
+    source
+        .ingest(
+            (3..MAX_ROWS as i64 + 2)
+                .map(|seq| row(&format!("padding-{seq}"), seq, "assistant"))
+                .collect(),
+            false,
+        )
+        .unwrap();
+    assert!(!source.positions.contains_key("send-a"));
+    let retained = source.rows[&2].clone();
+    let canonical = source.canonical_input_rows(&[ChatMsg {
+        id: "provider-batch".into(),
+        kind: "user".into(),
+        content: "combined record".into(),
+        ..Default::default()
+    }]);
+    assert_eq!(canonical, vec![retained]);
+    assert!(source.canonical_row("provider-batch").is_none());
+}
+
+#[test]
 fn a_page_and_resume_changes_use_one_committed_revision() {
     let mut source = Source::new("own-file".into(), HostTranscriptOlder::Complete, true);
     source

@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { HostTranscriptReader, HostTranscriptUnavailableError, type HostTranscriptChange, type HostTranscriptPage } from "@codeterm/chat-core";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { createHostChatPort } from "./hostChatPort";
+import { bindRemoteTabEventsTransport, remoteTabEventSubscriptionSnapshot } from "../../lib/remoteTabEvents";
+import { createTransportClient, type TransportClient } from "../../lib/transportClient";
+import { fireResync } from "../../lib/resync";
+import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
+import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "../../lib/terminalViewerEvents";
+import { HostChatSessionReader } from "./useHostChatReader";
+import { clearHostChatPictures, hostChatScope, readHostChatPicture } from "./hostChatPictures";
+import { HostDeliveryProjection } from "./hostDeliveryRows";
+import { configureDaemonTransport } from "../../lib/daemonBootstrap";
 
 const page: HostTranscriptPage = { epoch: "source/visit", revision: 1, rows: [{ id: "row", seq: 1, type: "user", content: "opaque" }], start: 0, end: 2, older: "complete" };
 const change: HostTranscriptChange = { epoch: page.epoch, revision: 2, upserts: [{ id: "next", seq: 2, type: "assistant", content: "opaque" }], removals: [], appends: [] };
@@ -15,7 +24,166 @@ function callsWith(load: (command: string, args: Args) => unknown | Promise<unkn
   }) as Parameters<typeof __setInvokeForTest>[0]);
   return calls;
 }
-afterEach(() => { __setInvokeForTest(null); __setListenForTest(null); });
+let previousWindow: PropertyDescriptor | undefined;
+beforeEach(() => {
+  previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: Object.assign(new EventTarget(), { location: { origin: "http://fixture.invalid" } }) });
+  configureDaemonTransport({ origin: "http://fixture.invalid", token: "fixture" });
+});
+afterEach(() => {
+  __setInvokeForTest(null); __setListenForTest(null);
+  clearHostChatPictures();
+  if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
+  else Reflect.deleteProperty(globalThis, "window");
+});
+
+test("a remounted session keeps only its prior picture before the new page, never newly hydrated receipt bubbles", async () => {
+  __setListenForTest(async () => () => {});
+  const secondRequested = deferred<void>(), secondPage = deferred<HostTranscriptPage>();
+  let starts = 0;
+  callsWith(async (command, args) => {
+    if (command !== "chat_start") return;
+    const snapshot = ++starts === 1 ? page : (secondRequested.resolve(), await secondPage.promise);
+    return { transcript: { kind: "page", page: snapshot }, subscription_id: args.subscriptionId, source_session_id: "session", session_binding_nonce: null };
+  });
+  const scope = hostChatScope("remount", "session", null), port = createHostChatPort("remount", "session", null);
+  const first = new HostChatSessionReader(scope, "remount", port), firstAttached = deferred<void>();
+  first.subscribe(() => { if (first.snapshot().phase === "attached") firstAttached.resolve(); });
+  first.open(); await firstAttached.promise; first.close();
+  const next = new HostChatSessionReader(scope, "remount", port), attached = deferred<void>();
+  const projection = new HostDeliveryProjection(next.snapshot().rows);
+  const receipt = { id: "local", correlationId: "local", content: "opaque", sentAtMs: 1 };
+  next.subscribe(() => { if (next.snapshot().phase === "attached") attached.resolve(); });
+  try {
+    assert.deepEqual(next.snapshot().rows.map(row => row.id), ["row"]);
+    next.open(); await secondRequested.promise;
+    const beforePage = projection.project(next.snapshot(), [receipt]);
+    assert.deepEqual(beforePage.rows.map(value => value.row.id), ["row"]);
+    assert.deepEqual(beforePage.tail, []);
+    secondPage.resolve({ ...page, revision: 2, rows: [{ id: "current", seq: 2, type: "assistant", content: "opaque" }] });
+    await attached.promise;
+    const afterPage = projection.project(next.snapshot(), [receipt]);
+    assert.deepEqual(afterPage.rows.map(value => value.row.id), ["current"]);
+    assert.deepEqual(afterPage.tail.map(value => value.id), ["local"]);
+    assert.deepEqual(readHostChatPicture(hostChatScope("remount", "session", "other-binding")).rows, []);
+  } finally { first.close(); next.close(); }
+});
+
+test("effect close and reopen owns a fresh reader, and a late page from the previous mount cannot replace it", async () => {
+  __setListenForTest(async () => () => {});
+  const requested = deferred<void>(), oldReply = deferred<HostTranscriptPage>(), attached = deferred<void>();
+  let starts = 0;
+  callsWith(async (command, args) => {
+    if (command !== "chat_start") return;
+    const snapshot = ++starts === 1 ? (requested.resolve(), await oldReply.promise)
+      : { ...page, revision: 2, rows: [{ id: "current", seq: 2, type: "assistant" as const, content: "opaque" }] };
+    return { transcript: { kind: "page", page: snapshot }, subscription_id: args.subscriptionId, source_session_id: "session", session_binding_nonce: null };
+  });
+  const scope = hostChatScope("effect", "session", null), session = new HostChatSessionReader(scope, "effect", createHostChatPort("effect", "session", null));
+  session.subscribe(() => { if (session.snapshot().phase === "attached") attached.resolve(); });
+  try {
+    session.open(); await requested.promise; session.close(); session.open(); await attached.promise;
+    oldReply.resolve(page); await oldReply.promise;
+    assert.deepEqual(session.snapshot().rows.map(row => row.id), ["current"]);
+    assert.equal(starts, 2);
+  } finally { session.close(); }
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(next => { resolve = next; });
+  return { promise, resolve };
+}
+
+function remoteCarrier() {
+  const streams: { receive: Parameters<TransportClient["subscribe"]>[1]; options: NonNullable<Parameters<TransportClient["subscribe"]>[2]> }[] = [];
+  const transport = createTransportClient({ origin: "http://fixture.invalid", token: "fixture" });
+  bindRemoteTabEventsTransport({ ...transport, subscribe(_path, receive, options = {}) {
+    streams.push({ receive, options });
+    let ended = false;
+    const stop = () => { if (!ended) { ended = true; options.onEnd?.({ reason: "abort" }); } };
+    options.signal?.addEventListener("abort", stop, { once: true });
+    void Promise.resolve().then(() => { if (!options.signal?.aborted) options.onReady?.(); });
+    return stop;
+  } });
+  return streams;
+}
+
+for (const closed of [0, 1]) test(`two composite-tab readers keep the survivor's real bridge stream when reader ${closed} closes`, async () => {
+  const streams = remoteCarrier(), tabId = "mesh:peer/tab";
+  const calls = callsWith((command, args) => command === "chat_start" ? {
+    transcript: { kind: "page", page }, subscription_id: args.subscriptionId, source_session_id: "session", session_binding_nonce: null,
+  } : undefined);
+  const port = createHostChatPort(tabId, "session", null), readers = [new HostTranscriptReader(port), new HostTranscriptReader(port)];
+  try {
+    await readers[0].attach(); await readers[1].attach();
+    assert.equal(streams.length, 1, "the production mesh bridge has one shared subscription");
+    readers[closed].close();
+    assert.equal(streams[0].options.signal?.aborted, false);
+    await streams[0].receive("message", { boot: "boot", seq: 1, event_type: "tab-chat-msg-tab", data: { tab_id: "tab", transcript_change: change } });
+    assert.deepEqual(readers[1 - closed].snapshot().rows.map(row => row.id), ["row", "next"]);
+    assert.equal(calls.filter(value => value.command === "chat_stop").length, 1);
+  } finally { readers.forEach(reader => reader.close()); }
+  assert.equal(streams[0].options.signal?.aborted, true);
+  assert.equal(remoteTabEventSubscriptionSnapshot(`tab-chat-msg-${tabId}`), null);
+});
+
+test("a quiet mesh reconnect reattaches the authoritative page without waiting for another row event", async () => {
+  const streams = remoteCarrier(), attached = deferred<void>();
+  let starts = 0;
+  const calls = callsWith((command, args) => command === "chat_start" ? {
+    transcript: { kind: "page", page: ++starts === 1 ? page : { ...page, epoch: "new-source", rows: [] } },
+    subscription_id: args.subscriptionId, source_session_id: "session", session_binding_nonce: null,
+  } : undefined);
+  const reader = new HostTranscriptReader(createHostChatPort("mesh:peer/tab", "session", null));
+  reader.subscribe(() => { if (reader.snapshot().epoch === "new-source" && reader.snapshot().phase === "attached") attached.resolve(); });
+  try {
+    await reader.attach();
+    await streams[0].receive("message", { boot: "boot", seq: 1, event_type: "heartbeat", data: {} });
+    streams[0].options.onEnd?.({ reason: "eof" });
+    await attached.promise;
+    assert.equal(starts, 2);
+    assert.deepEqual(reader.snapshot().rows, []);
+    assert.ok(calls.filter(value => value.command === "chat_start").every(value => value.args.knownCut == null));
+  } finally { reader.close(); }
+});
+
+for (const carrier of ["mesh-overflow", "local-resync", "local-reconnect", "local-stream-ready"] as const) test(`${carrier} during an attach is coalesced and cannot paint a cut captured before recovery`, async () => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: new EventTarget() });
+  const streams = carrier === "mesh-overflow" ? remoteCarrier() : null;
+  __setListenForTest(async () => () => {});
+  const captured = deferred<void>(), first = deferred<unknown>();
+  let starts = 0;
+  const calls = callsWith(async (command, args) => {
+    if (command !== "chat_start") return;
+    starts++;
+    const transcript = starts === 1 ? (captured.resolve(), await first.promise) : { kind: "page", page: { ...page, epoch: "after-recovery", rows: [] } };
+    return { transcript, subscription_id: args.subscriptionId, source_session_id: "session", session_binding_nonce: null };
+  });
+  const reader = new HostTranscriptReader(createHostChatPort(streams ? "mesh:peer/tab" : "tab", "session", null));
+  const epochs: (string | null)[] = [];
+  reader.subscribe(() => { if (reader.snapshot().phase === "attached") epochs.push(reader.snapshot().epoch); });
+  try {
+    const attaching = reader.attach(); await captured.promise;
+    for (let index = 0; index < 3; index++) {
+      if (streams) await streams[0].receive("message", { event_type: "overflow", data: {} });
+      else if (carrier === "local-resync") fireResync("overflow");
+      else window.dispatchEvent(new Event(carrier === "local-reconnect" ? TERMINAL_VIEWER_RECONNECTED_EVENT : EVENT_STREAM_READY));
+    }
+    assert.equal(starts, 1, "pending recovery signals do not start parallel attaches");
+    first.resolve({ kind: "page", page }); await attaching;
+    assert.equal(starts, 2); assert.deepEqual(epochs, ["after-recovery"]);
+    reader.close();
+    if (streams) await streams[0].receive("message", { event_type: "overflow", data: {} });
+    else fireResync("overflow");
+    assert.equal(calls.filter(value => value.command === "chat_start").length, 2);
+  } finally {
+    reader.close();
+    if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});
 
 test("the real adapter subscribes before the cut and closing one reader leaves the other reader's lease and events intact", async () => {
   const handlers = new Set<(event: { payload: { tab_id: string; transcript_change?: HostTranscriptChange } }) => void>();
@@ -56,7 +224,7 @@ test("the adapter carries the exact cut and epoch-ID targets and preserves unava
     return { transcript: unavailable ? { kind: "unavailable", reason: unavailable } : { kind: "page", page } };
   });
   const port = createHostChatPort("tab", "session", null), controller = new AbortController();
-  const release = await port.subscribe(() => {}, controller.signal);
+  const release = await port.subscribe(() => {}, controller.signal, () => {});
   try {
     const cut = { epoch: page.epoch, revision: 1 };
     assert.equal((await port.page(controller.signal, cut)).kind, "changes");
@@ -82,23 +250,24 @@ test("a failed or cancelled attachment releases only its own minted subscription
   const started = new Promise<void>(next => { captured = next; });
   const late = new Promise<unknown>(next => { resolve = next; });
   let delayed = false;
-  const calls = callsWith((command, args) => {
+  const calls = callsWith(command => {
     if (command !== "chat_start") return;
     if (delayed) { captured(); return late; }
     return { transcript: { kind: "page", page }, subscription_id: "foreign-reader", source_session_id: "session", session_binding_nonce: null };
   });
   const port = createHostChatPort("tab", "session", null), controller = new AbortController();
-  await port.subscribe(() => {}, controller.signal);
+  await port.subscribe(() => {}, controller.signal, () => {});
   await assert.rejects(port.page(controller.signal, null), /does not belong/);
   const own = calls.find(value => value.command === "chat_start")!.args.subscriptionId;
   assert.deepEqual(calls.filter(value => value.command === "chat_stop").map(value => value.args.subscriptionId), [own]);
   controller.abort();
   delayed = true;
-  const second = new AbortController(), release = await port.subscribe(() => {}, second.signal);
+  const second = new AbortController(), release = await port.subscribe(() => {}, second.signal, () => {});
   const reading = port.page(second.signal, null);
   await started; second.abort();
   await assert.rejects(reading, error => error instanceof Error && error.name === "AbortError");
-  const latest = calls.filter(value => value.command === "chat_start").at(-1)!.args.subscriptionId;
+  const starts = calls.filter(value => value.command === "chat_start");
+  const latest = starts[starts.length - 1].args.subscriptionId;
   resolve({ transcript: { kind: "page", page }, subscription_id: latest, source_session_id: "session", session_binding_nonce: null });
   await late;
   release();

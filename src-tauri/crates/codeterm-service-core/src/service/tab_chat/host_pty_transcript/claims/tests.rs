@@ -120,6 +120,165 @@ fn missing_foreign_and_many_to_one_claims_are_rejected_before_remap() {
 }
 
 #[test]
+fn a_structured_memory_cut_preserves_the_surviving_members_group_identity() {
+    let (mut mux, tab) = crate::multiplexer::state::MultiplexerState::new();
+    mux.get_tab_mut(&tab).unwrap().session_binding_nonce = None;
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    let prefix: Vec<_> = (0..MAX_ROWS - 1)
+        .map(|n| ChatMsg {
+            id: format!("padding-{n}"),
+            kind: "assistant".into(),
+            content: "padding".into(),
+            ..Default::default()
+        })
+        .collect();
+    seed_structured(
+        &fixture.service,
+        &tab,
+        "session",
+        None,
+        &prefix,
+        Some("cursor-1"),
+        HostTranscriptOlder::Complete,
+        &cut(&fixture.service, &tab),
+    )
+    .unwrap();
+    let members: Vec<_> = ["send-a", "send-b"]
+        .into_iter()
+        .map(|id| ChatMsg {
+            id: id.into(),
+            kind: "user".into(),
+            content: format!("body-{id}"),
+            runtime_source_item_id: Some("provider-batch".into()),
+            attachments: Some(vec![codeterm_types::agent::chat_types::ChatAttachment {
+                id: format!("attachment-{id}"),
+                mime_type: "image/png".into(),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        })
+        .collect();
+    publish_structured(
+        &fixture.service,
+        &tab,
+        "session",
+        None,
+        &members,
+        Some("cursor-1"),
+        Some("cursor-2"),
+    )
+    .unwrap();
+    let HostTranscriptRead::Page { page: before } =
+        read(&fixture.service, &tab, None, None).unwrap()
+    else {
+        panic!("retained cut")
+    };
+    assert_eq!(before.older, HostTranscriptOlder::Lost);
+    assert_eq!(before.rows.len(), 1);
+    assert_eq!(before.rows[0].id, "send-b");
+    publish_structured(
+        &fixture.service,
+        &tab,
+        "session",
+        None,
+        &[ChatMsg {
+            id: "provider-batch".into(),
+            kind: "user".into(),
+            content: "combined record".into(),
+            ..Default::default()
+        }],
+        Some("cursor-2"),
+        Some("cursor-3"),
+    )
+    .unwrap();
+    let HostTranscriptRead::Page { page: after } =
+        read(&fixture.service, &tab, None, None).unwrap()
+    else {
+        panic!("retained member")
+    };
+    assert_eq!(after.rows, before.rows);
+}
+
+#[test]
+fn repeated_structured_batch_preserves_each_claimed_members_body_and_attachments() {
+    let (mut mux, tab) = crate::multiplexer::state::MultiplexerState::new();
+    mux.get_tab_mut(&tab).unwrap().session_binding_nonce = None;
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    let member = |id: &str, body: &str, attachment: &str| ChatMsg {
+        id: id.into(),
+        kind: "user".into(),
+        content: body.into(),
+        runtime_source_item_id: Some("provider-batch".into()),
+        attachments: Some(vec![codeterm_types::agent::chat_types::ChatAttachment {
+            id: attachment.into(),
+            mime_type: "image/png".into(),
+            ..Default::default()
+        }]),
+        ..Default::default()
+    };
+    let members = vec![
+        member("send-a", "first body", "A"),
+        member("send-b", "second body", "B"),
+    ];
+    publish_structured(
+        &fixture.service,
+        &tab,
+        "session",
+        None,
+        &members,
+        None,
+        Some("cursor-1"),
+    )
+    .unwrap();
+    let HostTranscriptRead::Page { page: initial } =
+        read(&fixture.service, &tab, None, None).unwrap()
+    else {
+        panic!("initial member page")
+    };
+    publish_structured(
+        &fixture.service,
+        &tab,
+        "session",
+        None,
+        &[ChatMsg {
+            id: "provider-batch".into(),
+            kind: "user".into(),
+            content: "combined provider update".into(),
+            attachments: Some(
+                members
+                    .iter()
+                    .flat_map(|row| row.attachments.clone().unwrap())
+                    .collect(),
+            ),
+            ..Default::default()
+        }],
+        Some("cursor-1"),
+        Some("cursor-2"),
+    )
+    .unwrap();
+    let page = seed_structured(
+        &fixture.service,
+        &tab,
+        "session",
+        None,
+        &[ChatMsg {
+            id: "provider-batch".into(),
+            kind: "user".into(),
+            content: "combined provider update".into(),
+            ..Default::default()
+        }],
+        Some("cursor-2"),
+        HostTranscriptOlder::Complete,
+        &cut(&fixture.service, &tab),
+    )
+    .unwrap();
+    assert_eq!(page.rows, initial.rows);
+    assert_eq!(page.rows.len(), 2);
+    assert_eq!(page.rows[0].id, "send-a");
+    assert_eq!(page.rows[1].id, "send-b");
+}
+
+#[test]
 fn structured_publish_and_reattach_resolve_the_retained_provider_alias_before_ordering() {
     let (mut mux, tab) = crate::multiplexer::state::MultiplexerState::new();
     mux.get_tab_mut(&tab).unwrap().session_binding_nonce = None;

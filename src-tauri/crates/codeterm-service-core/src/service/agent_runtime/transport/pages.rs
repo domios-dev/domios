@@ -19,12 +19,149 @@ use crate::service::{
     ServiceContext,
 };
 use codeterm_types::host_transcript::{
-    HostTranscriptOlder, HostTranscriptPage, HostTranscriptRead,
+    HostTranscriptCut, HostTranscriptOlder, HostTranscriptPage, HostTranscriptPageResult,
+    HostTranscriptRead, HostTranscriptTarget, HostTranscriptUnavailable,
 };
 use std::sync::Arc;
 
 const PAGE_ROWS: usize = 200;
 const INITIAL_PAGE_ROWS: usize = 80;
+
+pub fn host_read(
+    svc: &ServiceContext,
+    tab: &str,
+    known: Option<&HostTranscriptCut>,
+) -> Result<HostTranscriptRead, String> {
+    let attached = attach(svc, tab)?;
+    if let Rows::Live(session) = &attached.rows {
+        super::super::host_transcript::bind(svc, session);
+        let cache = session.cache.lock();
+        if let Some(changes) =
+            known.and_then(|cut| cache.transcript_changes(&cut.epoch, cut.revision))
+        {
+            return Ok(HostTranscriptRead::Changes {
+                epoch: cache.counting_epoch().to_owned(),
+                revision: cache.revision(),
+                changes: changes
+                    .into_iter()
+                    .map(|change| (*change).clone())
+                    .collect(),
+            });
+        }
+    }
+    Ok(HostTranscriptRead::Page {
+        page: transcript_start_page(svc, tab, None)?.page.into_host_page(),
+    })
+}
+
+pub fn host_page_at(
+    svc: &ServiceContext,
+    tab: &str,
+    epoch: &str,
+    target: &HostTranscriptTarget,
+) -> Result<HostTranscriptPageResult, String> {
+    let unavailable = |reason| Ok(HostTranscriptPageResult::Unavailable { reason });
+    let attached = attach(svc, tab)?;
+    let Rows::Live(session) = &attached.rows else {
+        return unavailable(HostTranscriptUnavailable::HistoryUnavailable);
+    };
+    super::super::host_transcript::bind(svc, session);
+    let id = match target {
+        HostTranscriptTarget::Before { id }
+        | HostTranscriptTarget::After { id }
+        | HostTranscriptTarget::Around { id } => id,
+    };
+    {
+        let cache = session.cache.lock();
+        if cache.counting_epoch() != epoch {
+            return unavailable(HostTranscriptUnavailable::EpochChanged);
+        }
+        let rows: Vec<_> = cache.rows().collect();
+        if let Some(anchor) = rows.iter().position(|row| row.id == *id) {
+            let (start, end) = match target {
+                HostTranscriptTarget::Before { .. } => (anchor.saturating_sub(PAGE_ROWS), anchor),
+                HostTranscriptTarget::After { .. } => {
+                    (anchor + 1, (anchor + 1 + PAGE_ROWS).min(rows.len()))
+                }
+                HostTranscriptTarget::Around { .. } => {
+                    let start = anchor.saturating_sub(PAGE_ROWS / 2);
+                    (start, (start + PAGE_ROWS).min(rows.len()))
+                }
+            };
+            if start > 0
+                || !cache.has_evicted()
+                || !matches!(target, HostTranscriptTarget::Before { .. })
+            {
+                let page = HostTranscriptPage {
+                    epoch: epoch.into(),
+                    revision: cache.revision(),
+                    rows: rows[start..end].iter().map(|row| (*row).clone()).collect(),
+                    start: rows.get(start).map_or(0, |row| seq_to_offset(row.seq)),
+                    end: rows
+                        .get(end.saturating_sub(1))
+                        .map_or(0, |row| seq_to_offset(row.seq.saturating_add(1))),
+                    older: if start > 0 || cache.has_evicted() {
+                        HostTranscriptOlder::Available
+                    } else {
+                        HostTranscriptOlder::Complete
+                    },
+                };
+                return Ok(HostTranscriptPageResult::Page { page });
+            }
+        }
+    }
+    if let Some(prefix) = super::super::host_prefix::current(session) {
+        if matches!(target, HostTranscriptTarget::Before { .. }) {
+            if let Ok(page) = prefix.before(svc, session, Some(id)) {
+                return Ok(HostTranscriptPageResult::Page { page });
+            }
+        }
+    }
+    for _ in 0..3 {
+        match transcript::session_page_at_id(session, target) {
+            Ok(Some((retained, cut))) if cut.epoch == epoch => {
+                if retained.messages.is_empty()
+                    && matches!(target, HostTranscriptTarget::Before { .. })
+                {
+                    if let Some(prefix) = super::super::host_prefix::current(session) {
+                        if let Ok(page) = prefix.before(svc, session, None) {
+                            return Ok(HostTranscriptPageResult::Page { page });
+                        }
+                    }
+                }
+                let page = HostTranscriptPage {
+                    epoch: cut.epoch,
+                    revision: cut.revision,
+                    start: retained
+                        .messages
+                        .first()
+                        .map_or(0, |row| seq_to_offset(row.seq)),
+                    end: retained
+                        .messages
+                        .last()
+                        .map_or(0, |row| seq_to_offset(row.seq.saturating_add(1))),
+                    rows: retained.messages,
+                    older: if retained.more {
+                        HostTranscriptOlder::Available
+                    } else if retained.lost {
+                        HostTranscriptOlder::Lost
+                    } else {
+                        HostTranscriptOlder::Complete
+                    },
+                };
+                return Ok(HostTranscriptPageResult::Page { page });
+            }
+            Ok(Some(_)) => return unavailable(HostTranscriptUnavailable::EpochChanged),
+            Ok(None) => return unavailable(HostTranscriptUnavailable::NotFound),
+            Err(_) => {
+                if session.cache.lock().counting_epoch() != epoch {
+                    return unavailable(HostTranscriptUnavailable::EpochChanged);
+                }
+            }
+        }
+    }
+    unavailable(HostTranscriptUnavailable::HistoryUnavailable)
+}
 
 mod read_cut;
 use read_cut::ReadCut;
@@ -443,7 +580,10 @@ pub fn transcript_start_page(
             .map(|anchor| (session.clone(), anchor)),
         Rows::Kept(_, _) => None,
     };
-    let keeps_log = older_anchor.is_none() && host_keeps_log(svc, tab);
+    let keeps_log = older_anchor.is_none()
+        && (matches!(&attached.rows,
+        Rows::Live(session) if transcript::has_epoch_log(session))
+            || host_keeps_log(svc, tab));
     let (file_length, plan, cut) = match &attached.rows {
         Rows::Live(session) => {
             let cache = session.cache.lock();
@@ -535,7 +675,10 @@ fn transcript_page_once(
             .map(|anchor| (session.clone(), anchor)),
         Rows::Kept(_, _) => None,
     };
-    let keeps_log = older_anchor.is_none() && host_keeps_log(svc, tab);
+    let keeps_log = older_anchor.is_none()
+        && (matches!(&attached.rows,
+        Rows::Live(session) if transcript::has_epoch_log(session))
+            || host_keeps_log(svc, tab));
     let (plan, cut) = match &attached.rows {
         Rows::Live(session) => {
             let cache = session.cache.lock();
@@ -607,8 +750,11 @@ fn logged_page(
     }
     let (loaded, cache_first) = attached.read_loaded_and_first();
     let skip = usize::try_from(cache_first.saturating_sub(before)).unwrap_or(usize::MAX);
-    let mut older = transcript::older_thread_rows(provider, thread, &loaded, skip)
-        .map_err(|error| format!("Session log unreadable: {error}"))?;
+    let older = match &attached.rows {
+        Rows::Live(session) => transcript::older_session_rows(session, &loaded, skip),
+        Rows::Kept(_, _) => transcript::older_thread_rows(provider, thread, &loaded, skip),
+    };
+    let mut older = older.map_err(|error| format!("Session log unreadable: {error}"))?;
     bootstrap_origin::restore(tab, provider, thread, cwd, &mut older.messages);
     if target().as_ref() != Some(&bound) {
         return Err("Transcript binding changed during history read".into());

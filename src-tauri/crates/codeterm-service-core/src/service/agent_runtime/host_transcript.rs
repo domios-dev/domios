@@ -9,6 +9,7 @@ pub(in crate::service::agent_runtime) struct Publisher {
     epoch: String,
     revision: u64,
     owner: Option<Owner>,
+    pub(super) prefix: Option<Arc<super::host_prefix::Prefix>>,
 }
 
 struct Owner {
