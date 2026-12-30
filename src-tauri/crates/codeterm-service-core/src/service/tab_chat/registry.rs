@@ -9,6 +9,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::SystemTime;
 
 use super::tailer::TailerHandle;
+mod lease;
 
 const SOURCE_IDENTITY_SAMPLE_BYTES: u64 = 64;
 static BOOT_SOURCE_SALT: LazyLock<Arc<str>> =
@@ -386,6 +387,7 @@ struct Entry {
     subscribers: HashSet<String>,
     session_id: String,
     session_binding_nonce: Option<String>,
+    reader_binding: Option<String>,
 }
 
 impl Entry {
@@ -506,6 +508,7 @@ impl ChatRegistry {
                         subscribers: HashSet::from([subscriber_id]),
                         session_id,
                         session_binding_nonce,
+                        reader_binding: None,
                     },
                 );
                 drop(g);
@@ -539,6 +542,7 @@ impl ChatRegistry {
                 return false;
             }
             let subscribers = entry.subscribers.clone();
+            let reader_binding = entry.reader_binding.clone();
             g.insert(
                 tab_id.to_string(),
                 Entry {
@@ -546,6 +550,7 @@ impl ChatRegistry {
                     subscribers,
                     session_id: session_id.to_string(),
                     session_binding_nonce: session_binding_nonce.map(str::to_string),
+                    reader_binding,
                 },
             )
         };

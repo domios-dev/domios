@@ -419,8 +419,8 @@ pub(super) fn create_router_with_preview_admission(
             post(blocking_json(web_routes::chat_raw_backfill)),
         )
         .route(
-            "/api/tabs/{id}/chat-raw/history",
-            post(blocking_json(crate::chat_history_routes::chat_raw_history)),
+            "/api/tabs/{id}/chat-raw/page",
+            post(blocking_json(web_routes::chat_raw_page)),
         )
         .route(
             "/api/tabs/{id}/chat-raw/resume",

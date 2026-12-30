@@ -39,6 +39,14 @@ pub fn clear(svc: &ServiceContext, tab: &str) {
     svc.ext_or_init(Sources::default).0.lock().remove(tab);
 }
 
+pub fn owns_id(svc: &ServiceContext, tab: &str, epoch: &str, id: &str) -> bool {
+    let owner = slot(svc, tab);
+    let source = owner.lock();
+    source
+        .as_ref()
+        .is_some_and(|source| source.epoch == epoch && source.owns_id(id))
+}
+
 fn unavailable(reason: HostTranscriptUnavailable) -> HostTranscriptPageResult {
     HostTranscriptPageResult::Unavailable { reason }
 }
