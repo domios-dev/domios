@@ -14,6 +14,12 @@ lives in `git log` with no aggregated narrative.
 - Messages that simply wait for a busy agent no longer look like a warning. Your own waiting messages are a little calmer, and several waiting messages share one small grey dot. Yellow now only means that delivery is not confirmed, red that a message was not sent, blue that your answer is needed.
 - A running command shows its time and no extra mark.
 
+### Fixed
+
+- Older messages from other agents no longer collect at the end of a chat, below the newest answer or a running command. A message whose place in the history is not loaded yet appears there once it is, and each message shows once.
+- Text next to a card keeps its distance while you scroll.
+- If a chat cannot be shown, the log also notes what the chat was updating just before, without message text.
+
 ## [1.25.5]
 
 ### Highlights
