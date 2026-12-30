@@ -2,6 +2,10 @@ use codeterm_service_core::service::tab_chat::results::{
     ChatBackfillResult, ChatOffsetKind, ChatStartKind, ChatStartResult, KnownChatWindow,
 };
 use codeterm_service_core::service::ServiceState;
+mod host;
+pub use host::{
+    chat_backfill_host_core, chat_page_core, chat_resume_host_core, chat_start_host_core,
+};
 
 // Chat UI mode — thin Tauri wrappers over the tab_chat service.
 

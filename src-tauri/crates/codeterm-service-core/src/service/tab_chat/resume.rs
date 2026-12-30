@@ -58,7 +58,22 @@ pub fn host_page(
             offset: page.end,
             incarnation: Some(incarnation),
         };
-        let older = if page.start == 0 {
+        let target = svc
+            .mux
+            .read()
+            .get_tab(tab)
+            .cloned()
+            .ok_or("Transcript tab has closed")?;
+        let lower = if target.context_epoch_archives.is_empty() {
+            None
+        } else {
+            super::session_segments::current_visit_boundary(svc, &target)?
+        };
+        let reached_visit = lower
+            .as_ref()
+            .and_then(|cut| cut.end_offset)
+            .is_some_and(|end| page.start <= end);
+        let older = if page.start == 0 || reached_visit {
             HostTranscriptOlder::Complete
         } else {
             HostTranscriptOlder::Available

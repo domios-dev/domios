@@ -52,7 +52,8 @@ const hostRows: NormalizedChatMessage[] = [
   ]),
 ];
 const page = (rows: NormalizedChatMessage[], revision: number): HostTranscriptPage => ({ epoch: "owning-host-visit", revision,
-  rows: rows.map(row => ({ ...row, inheritedFromSessionId: row.inheritedFromSessionId ?? undefined, segments: row.segments ?? undefined, seq: row.seq! })), start: 0, end: rows.length, older: "complete" });
+  rows: rows.map(row => ({ ...row, inheritedFromSessionId: row.inheritedFromSessionId ?? undefined,
+    segments: row.segments ?? undefined, pluginIconSvg: row.pluginIconSvg ?? undefined, seq: row.seq! })), start: 0, end: rows.length, older: "complete" });
 
 for (const mode of ["page", "buffered-change", "buffered-gap", "failed-local", "failed-empty-local"] as const) test(
   `one host list on return after sixteen answered relays, attach=${mode}, records every opening commit`, async () => {

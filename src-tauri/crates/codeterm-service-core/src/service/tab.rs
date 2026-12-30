@@ -199,6 +199,7 @@ impl ServiceContext {
         self.forget_receiver_targets_for_tab(tab_id);
         self.dispose_closed_surface_runtimes();
         let payload_result = if self.mux.read().get_tab(tab_id).is_none() {
+            super::tab_chat::host_reader::clear(self, tab_id);
             self.pending_delivery_payloads
                 .user_sends
                 .purge_closed_tab(tab_id)

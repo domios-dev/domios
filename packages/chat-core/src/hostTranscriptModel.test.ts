@@ -73,6 +73,38 @@ test("a quiet source replacement during the deferred first page cannot leave the
   reader.close();
 });
 
+test("a contiguous same-epoch row completes the private pending page without another start or a blank publication", async () => {
+  let subscriber!: (event: HostTranscriptChange) => void;
+  let starts = 0;
+  const pending = { ...page([], 4, "unbound-owner", 0, 0), older: "complete" as const };
+  const port: HostTranscriptPort = {
+    around: unavailableTarget,
+    async subscribe(changed) { subscriber = changed; return () => {}; },
+    async page() { starts++; return { kind: "page", page: pending, pending: true }; },
+    async backfill() { return page([]); }, async newer() { return page([]); },
+  };
+  const reader = new HostTranscriptReader(port, attached([row("kept", 1)]));
+  const publications: { phase: string; ids: string[] }[] = [];
+  reader.subscribe(() => publications.push({ phase: reader.snapshot().phase, ids: reader.snapshot().rows.map(value => value.id) }));
+  try {
+    await reader.attach();
+    assert.equal(reader.snapshot().phase, "pending");
+    subscriber(change(4, [row("stale", 0)], pending.epoch));
+    assert.equal(reader.snapshot().phase, "pending");
+    subscriber(change(5, [row("first-input", 0)], pending.epoch));
+    assert.equal(starts, 1);
+    assert.equal(reader.snapshot().phase, "attached");
+    assert.equal(reader.snapshot().epoch, pending.epoch);
+    assert.equal(reader.snapshot().revision, 5);
+    assert.deepEqual(publications, [
+      { phase: "attaching", ids: ["kept"] }, { phase: "pending", ids: ["kept"] },
+      { phase: "attached", ids: ["first-input"] },
+    ]);
+    subscriber(change(6, [row("answer", 1)], pending.epoch));
+    assert.deepEqual(reader.snapshot().rows.map(value => value.id), ["first-input", "answer"]);
+  } finally { reader.close(); }
+});
+
 test("an epoch replacement accepts a restarted revision but refuses old answers and old jump targets", () => {
   const old = attached([row("same-id", 1)]);
   const target = { epoch: "epoch-A", id: "same-id" };
