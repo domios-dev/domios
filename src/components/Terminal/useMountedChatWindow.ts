@@ -137,24 +137,28 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
   const chainSource = useRef(sourceRevision);
   const settleFrame = useRef<number | null>(null);
   const settled = useRef(false);
+  const scrollChain = useRef(false);
   const settleLayout = useRef<() => void>(() => {});
   const resetLayoutChain = useCallback(() => {
     layoutChain.current.reset();
     settled.current = false;
+    scrollChain.current = false;
   }, []);
   if (chainSource.current !== sourceRevision) {
     resetLayoutChain();
     chainSource.current = sourceRevision;
   }
   const scheduleSettlement = useCallback(() => {
-    if (settled.current || settleFrame.current != null) return;
+    if (!layoutChain.current.deferred || settled.current || settleFrame.current != null
+      || scrollChain.current || userScrollingRef?.current || driftRef.current !== 0) return;
     settleFrame.current = window.requestAnimationFrame(() => {
       settleFrame.current = null;
+      if (scrollChain.current || userScrollingRef?.current || driftRef.current !== 0) return;
       layoutChain.current.reset();
       settled.current = true;
       settleLayout.current();
     });
-  }, []);
+  }, [userScrollingRef]);
   useLayoutEffect(() => () => {
     if (settleFrame.current != null) window.cancelAnimationFrame(settleFrame.current);
     settleFrame.current = null;
@@ -287,9 +291,9 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
   }, [active, sessionKey, scrollRef]);
 
   const commitRevision = useCallback((sync: boolean) => {
-    scheduleSettlement();
     if (!layoutChain.current.publish()) {
       layoutChain.current.freeze(live.current.range);
+      scheduleSettlement();
       recordChatStateWrite(journalTabId, ChatStateWriter.MountedLayoutStop, false);
       return;
     }
@@ -700,6 +704,7 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
       const programmatic = isProgrammaticScrollWrite(el);
       if (!programmatic) {
         resetLayoutChain();
+        scrollChain.current = true;
         if (el.scrollTop > 0 || userScrollingRef?.current) startIntentRef.current = "none";
         const nativeSample = chatNativeScrollTop(el);
         velocityRef.current = nextChatScrollVelocity(velocityRef.current, nativeSample, performance.now());
@@ -894,6 +899,7 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
       syncMeasuredHeights(placed.measured, true, freshIds);
     }
     if (placed) updateMountedRange(placed, userScrollingRef?.current ?? false);
+    scheduleSettlement();
     for (const row of fresh) if (observer) { observer.observe(row); observed.add(row); }
   });
 
@@ -909,8 +915,18 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
   const finishLayoutGesture = useCallback(() => {
     startIntentRef.current = "none";
     velocityRef.current = null;
-    return readViewport();
-  }, [readViewport]);
+    scrollChain.current = false;
+    const deferred = layoutChain.current.deferred && !userScrollingRef?.current;
+    if (deferred) {
+      if (settleFrame.current != null) window.cancelAnimationFrame(settleFrame.current);
+      settleFrame.current = null;
+      layoutChain.current.reset();
+      settled.current = true;
+    }
+    const placed = readViewport();
+    if (deferred) syncMeasuredHeights(placed?.measured ?? null, true);
+    return placed;
+  }, [readViewport, syncMeasuredHeights, userScrollingRef]);
 
   const applyViewportIntent = useCallback((intent: ChatViewportIntent) => readViewport(true, false, intent), [readViewport]);
 

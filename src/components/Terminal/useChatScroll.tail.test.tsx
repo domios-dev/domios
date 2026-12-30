@@ -18,9 +18,11 @@ class RecordingResizeObserver {
   disconnect(): void { this.targets.clear(); RecordingResizeObserver.instances.delete(this); }
   deliver(target: Element): void { if (this.targets.has(target)) this.callback([], this as unknown as ResizeObserver); }
   deliverSizes(): void {
-    this.callback(Array.from(this.targets, target => ({ target,
-      borderBoxSize: [{ blockSize: target.getBoundingClientRect().height, inlineSize: target.getBoundingClientRect().width }],
-    } as ResizeObserverEntry)), this as unknown as ResizeObserver);
+    this.callback(Array.from(this.targets, (target): ResizeObserverEntry => {
+      const contentRect = target.getBoundingClientRect();
+      const sizes = [{ blockSize: contentRect.height, inlineSize: contentRect.width }];
+      return { target, contentRect, borderBoxSize: sizes, contentBoxSize: sizes, devicePixelContentBoxSize: sizes };
+    }), this as unknown as ResizeObserver);
   }
 }
 

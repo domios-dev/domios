@@ -19,6 +19,7 @@ export class MountedLayoutChain {
   private writes = 0;
   private frozen: MountedChatWindow | null = null;
   stopped = false;
+  deferred = false;
 
   reset(): void {
     this.range = null;
@@ -26,12 +27,14 @@ export class MountedLayoutChain {
     this.writes = 0;
     this.frozen = null;
     this.stopped = false;
+    this.deferred = false;
   }
 
   grow(next: MountedChatWindow, geometry: ChatRowGeometry): MountedChatWindow {
     if (this.stopped && this.frozen) return this.frozen;
     const start = Math.min(next.start, this.range?.start ?? next.start);
     const end = Math.min(geometry.count, Math.max(next.end, this.range?.end ?? next.end));
+    if (start !== next.start || end !== next.end) this.deferred = true;
     this.range = { start, end };
     const total = geometry.offset(geometry.count);
     return { start, end, top: geometry.offset(start), bottom: total - geometry.offset(end), total };
@@ -50,7 +53,7 @@ export class MountedLayoutChain {
       return true;
     }
     if (Math.abs(previous.height - height) <= 0.01) return true;
-    if (previous.corrected) return false;
+    if (previous.corrected) { this.deferred = true; return false; }
     this.measured.set(id, { height, corrected: true });
     return true;
   }
@@ -60,6 +63,7 @@ export class MountedLayoutChain {
     if (this.stopped) return false;
     if (this.writes >= 12) {
       this.stopped = true;
+      this.deferred = true;
       return false;
     }
     this.writes++;
