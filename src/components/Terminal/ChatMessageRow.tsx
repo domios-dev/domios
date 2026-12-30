@@ -1,4 +1,5 @@
-import { memo, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { memo, useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { ChatStateJournalScope, ChatStateWriter, recordChatStateWrite } from "../../lib/chatStateJournal";
 import { createRowMenuOwner, MessageMarkerErrorContext, MessageMarkerFactsContext, mergeMessageMenu, mergeMessageMarkers, MessageMenuBridgeProvider, MessagePartsContext, useChatBlockHost, useLiveBinding, type ChatCardMenuItem, type MessageMenuBridge, type MessageMarkerState, type MessagePart, messageTimeLabels } from "@codeterm/chat-ui";
 import { chatMessageAccessibleName } from "./chatMessageAccessibleName";
 import type { ClipMessage } from "@codeterm/chat-core";
@@ -64,6 +65,11 @@ export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, del
   const rowRef = useRef<HTMLDivElement>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [contentMarker, setContentMarker] = useState<MessageMarkerState>();
+  const journalTabId = useContext(ChatStateJournalScope);
+  const publishContentMarker = useCallback((next: MessageMarkerState | undefined) => setContentMarker(previous => {
+    recordChatStateWrite(journalTabId, ChatStateWriter.Marker, !Object.is(previous, next));
+    return next;
+  }), [journalTabId]);
   const marker = mergeMessageMarkers(mergeMessageMarkers(sourceMarker, contentMarker), localError ? { state: "failed", label: localError } : undefined);
   const rowLabel = useMessageRowLabel(msg.type, msg.content ?? "", ariaLabel);
   const [hot, setHot] = useState(false);
@@ -192,7 +198,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, del
         {selecting && parts.length <= 1 && <span aria-hidden="true" className="ct-msg-bead" data-selected={selected || undefined} />}
         {selecting && parts.length <= 1 && selected && joinNext && <span aria-hidden="true" className="ct-msg-thread" />}
       </Gutter>
-      <MessagePartsContext.Provider value={partsContext}><MessageMenuBridgeProvider value={menuBridge}><MessageMarkerErrorContext.Provider value={setLocalError}><MessageMarkerFactsContext.Provider value={setContentMarker}>{children}</MessageMarkerFactsContext.Provider></MessageMarkerErrorContext.Provider></MessageMenuBridgeProvider></MessagePartsContext.Provider>
+      <MessagePartsContext.Provider value={partsContext}><MessageMenuBridgeProvider value={menuBridge}><MessageMarkerErrorContext.Provider value={setLocalError}><MessageMarkerFactsContext.Provider value={publishContentMarker}>{children}</MessageMarkerFactsContext.Provider></MessageMarkerErrorContext.Provider></MessageMenuBridgeProvider></MessagePartsContext.Provider>
     </div>
   );
 });

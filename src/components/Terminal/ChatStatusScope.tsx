@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useId, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnchoredPopoverVisibility } from "../shared/AnchoredPopover";
+import { ChatStateJournalScope, ChatStateWriter, recordChatStateWrite } from "../../lib/chatStateJournal";
 
 interface StatusMeta {
   attention?: boolean;
@@ -25,6 +26,7 @@ interface StatusScope {
 const ChatStatusContext = createContext<StatusScope | null>(null);
 
 function useChatStatusState(): StatusScope {
+  const journalTabId = useContext(ChatStateJournalScope);
   const [content] = useState(() => typeof document === "undefined" ? null : document.createElement("div"));
   const [signInContent] = useState(() => typeof document === "undefined" ? null : document.createElement("div"));
   const [hosted, setHosted] = useState(false);
@@ -35,13 +37,17 @@ function useChatStatusState(): StatusScope {
       const prior = previous.get(id);
       if (meta == null ? !previous.has(id) : prior != null
         && prior.attention === meta.attention && prior.label === meta.label && prior.queued === meta.queued
-        && prior.limit === meta.limit && prior.signIn === meta.signIn && prior.signInCard === meta.signInCard) return previous;
+        && prior.limit === meta.limit && prior.signIn === meta.signIn && prior.signInCard === meta.signInCard) {
+        recordChatStateWrite(journalTabId, ChatStateWriter.StatusScope, false);
+        return previous;
+      }
+      recordChatStateWrite(journalTabId, ChatStateWriter.StatusScope, true);
       const next = new Map(previous);
       if (meta) next.set(id, meta);
       else next.delete(id);
       return next;
     });
-  }, []);
+  }, [journalTabId]);
   return useMemo(() => ({ content, signInContent, hosted, setHosted, popoverOpen, setPopoverOpen, publish, entries }), [content, signInContent, hosted, popoverOpen, publish, entries]);
 }
 

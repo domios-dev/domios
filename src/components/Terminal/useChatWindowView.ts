@@ -4,7 +4,8 @@ import { useContextCompaction } from "./useContextCompaction";
 import { projectCompactionRows } from "./contextCompactionModel";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { type MutableRefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useHeldState } from "../../hooks/useHeldState";
+import { useChatHeldState } from "../../hooks/useChatHeldState";
+import { bindChatStateWindow, ChatStateWriter, recordChatLogicalState, recordChatStateWrite } from "../../lib/chatStateJournal";
 import { t } from "../../i18n";
 import {
   assignArchivedPendingSends,
@@ -138,24 +139,28 @@ export function useChatWindowView({
   loadHistoryPage?: (message: NormalizedChatMessage, signal: AbortSignal) => Promise<NormalizedChatMessage[] | null>;
 }) {
   const { sends, hydration, dismissalRevision, hostStatuses } = useChatSendSnapshot(tabId);
+  bindChatStateWindow(windowKey, tabId);
   useChatSendDismissals(tabId);
-  const [backfillLoading, setBackfillLoading] = useHeldState(false);
-  const [initialFillActive, setInitialFillActive] = useHeldState(false);
-  const [initialFillExhausted, setInitialFillExhausted] = useHeldState(false);
+  const [backfillLoading, setBackfillLoading] = useChatHeldState(false, ChatStateWriter.Fill);
+  const [initialFillActive, setInitialFillActive] = useChatHeldState(false, ChatStateWriter.Fill);
+  const [initialFillExhausted, setInitialFillExhausted] = useChatHeldState(false, ChatStateWriter.Fill);
   const initialFillActiveRef = useRef(false);
   const [initialFillTick, setInitialFillTick] = useState(0);
   const pagingLifetimeRef = useRef<AbortController | null>(null);
   const backfillInFlightRef = useRef<AbortSignal | null>(null);
-  const [pendingReveal, setPendingReveal] = useHeldState<AbortSignal | null>(null);
+  const [pendingReveal, setPendingReveal] = useChatHeldState<AbortSignal | null>(null, ChatStateWriter.Reveal);
   const [readingSize, setReadingSize] = useState({ key: windowKey, size: CHAT_PAGE_SIZE });
   const windowSize = readingSize.key === windowKey ? readingSize.size : CHAT_PAGE_SIZE;
-  const setWindowSize = (size: number) => setReadingSize(previous =>
-    previous.key === windowKey && previous.size === size ? previous : { key: windowKey, size });
+  const setWindowSize = (size: number) => setReadingSize(previous => {
+    const changed = previous.key !== windowKey || previous.size !== size;
+    recordChatStateWrite(tabId, ChatStateWriter.WindowSize, changed, size);
+    return changed ? { key: windowKey, size } : previous;
+  });
   const initialFillRef = useRef({ started: false, pages: 0, bytes: 0 });
   // Attach steps rerun the reset below; a repeated reset must not render the chat again.
-  const [backfillNotice, setBackfillNotice] = useHeldState<"exhausted" | "lost" | "limit" | "resting" | "interrupted" | "stalled_cursor" | null>(null);
-  const [pendingNewer, setPendingNewer] = useHeldState<AbortSignal | null>(null);
-  const [newerInterrupted, setNewerInterrupted] = useHeldState(false);
+  const [backfillNotice, setBackfillNotice] = useChatHeldState<"exhausted" | "lost" | "limit" | "resting" | "interrupted" | "stalled_cursor" | null>(null, ChatStateWriter.Fill);
+  const [pendingNewer, setPendingNewer] = useChatHeldState<AbortSignal | null>(null, ChatStateWriter.Reveal);
+  const [newerInterrupted, setNewerInterrupted] = useChatHeldState(false, ChatStateWriter.Reveal);
 
   useLayoutEffect(() => {
     initialFillActiveRef.current = false;
@@ -592,6 +597,9 @@ export function useChatWindowView({
   const hasHiddenOlder = hiddenMessageCount > 0 || hasUnprojectedOlder;
   const unloadedNewerCount = bounded.unprojectedNewerCount + (hole ? 1 : 0);
   const hasNewerMessages = newerMessageCount > 0 || unloadedNewerCount > 0;
+  useLayoutEffect(() => {
+    recordChatLogicalState(tabId, followTailRef.current, hasNewerMessages, hole != null);
+  });
   const backfillCursor = transcriptBackfillCursor(transcript);
   const canReadServer = backfillCursor != null && backfillCursor > 0;
   const canBackfillOlder = canReadServer || leadingGap != null;
@@ -874,8 +882,10 @@ export function useChatWindowView({
     const returningToTail = !renderedFollowTailRef.current;
     followTailRef.current = true;
     committedStartRef.current = null;
-    if (returningToTail) setReadingSize({ key: windowKey, size: CHAT_PAGE_SIZE });
-    else setWindowSize(CHAT_PAGE_SIZE);
+    if (returningToTail) {
+      recordChatStateWrite(tabId, ChatStateWriter.WindowSize, true, CHAT_PAGE_SIZE);
+      setReadingSize({ key: windowKey, size: CHAT_PAGE_SIZE });
+    } else setWindowSize(CHAT_PAGE_SIZE);
     updateWindowAnchor(null);
     setNewerInterrupted(false);
     // Pages whose place is no longer known would keep the next read from starting above the newest rows.

@@ -1,4 +1,5 @@
 import { baseDaemonTransport } from "./daemonBootstrap";
+import type { ChatCrashState } from "./chatStateJournal";
 
 export type ChatViewportCause = "scroll" | "reveal" | "restore" | "hold" | "pin";
 
@@ -9,6 +10,7 @@ export interface RenderCrash {
   code: string;
   frames: { symbol: string; asset?: string; line?: number; column?: number }[];
   truncated: boolean;
+  chatState?: ChatCrashState;
 }
 
 type ClientHealth = {

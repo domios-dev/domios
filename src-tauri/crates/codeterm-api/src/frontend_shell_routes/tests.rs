@@ -314,6 +314,34 @@ async fn client_health_render_crash_accepts_sanitized_frames_and_bounds_the_reco
             "frames":[{"symbol":"Bubble", "asset":"main-AbCd.js", "line":195, "column":739}, {"symbol":"div"}],
             "truncated":false}});
     let mut cases = vec![(valid.clone(), StatusCode::OK)];
+    let mut with_state = valid.clone();
+    with_state["crash"]["chatState"] = json!({
+        "counts":[{"writer":"window/size","changed":55,"unchanged":0},{"writer":"mode","changed":0,"unchanged":5}],
+        "last":vec![json!({"writer":"window/size","changed":true}); 8],
+        "duplicateIds":2,"mountedStart":10,"mountedEnd":30,"mountedTotal":400,
+        "mode":"pinned","newer":true,"hole":true,"turnRunning":true,
+        "alternating":{"writer":"window/size","first":118,"second":121}
+    });
+    cases.push((with_state.clone(), StatusCode::OK));
+    for (field, value, status) in [
+        ("duplicateIds", json!(401), StatusCode::BAD_REQUEST),
+        ("mountedStart", json!(31), StatusCode::BAD_REQUEST),
+        ("mountedTotal", json!(1_000_001), StatusCode::BAD_REQUEST),
+        ("mode", json!("private sentinel"), StatusCode::UNPROCESSABLE_ENTITY),
+        ("counts", json!([{"writer":"private sentinel","changed":1,"unchanged":0}]), StatusCode::UNPROCESSABLE_ENTITY),
+        ("counts", json!([{"writer":"window/size","changed":61,"unchanged":0}]), StatusCode::BAD_REQUEST),
+        ("last", json!(vec![json!({"writer":"window/size","changed":true}); 9]), StatusCode::BAD_REQUEST),
+        ("alternating", json!({"writer":"window/size","first":118,"second":118}), StatusCode::BAD_REQUEST),
+        ("alternating", json!({"writer":"window/size","first":-1,"second":118}), StatusCode::BAD_REQUEST),
+        ("alternating", json!({"writer":"private sentinel","first":118,"second":121}), StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let mut body = with_state.clone();
+        body["crash"]["chatState"][field] = value;
+        cases.push((body, status));
+    }
+    let mut private_state = with_state;
+    private_state["crash"]["chatState"]["private"] = json!("private sentinel");
+    cases.push((private_state, StatusCode::UNPROCESSABLE_ENTITY));
     let mut root = valid.clone();
     root["crash"]["scope"] = json!("root");
     root["crash"]["tabIdentity"] = json!("last-known");

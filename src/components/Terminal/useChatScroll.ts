@@ -46,7 +46,8 @@ import { chatScrollDiagnostic } from "./chatScrollDiagnostic";
 import { chatRevealIndex } from "./chatAnchorModel";
 import { useChatScrollGesture, type ChatScrollGestureStart } from "./useChatScrollGesture";
 import { chatScrollBookmark, chatScrollRestoreTarget, initialChatScrollAnchor, type ChatScrollState } from "./chatScrollMemory";
-import { useHeldState } from "../../hooks/useHeldState";
+import { useChatHeldState } from "../../hooks/useChatHeldState";
+import { ChatStateWriter, recordChatStateWrite } from "../../lib/chatStateJournal";
 import { isChatScrollReady } from "./chatScrollReadiness";
 import { journalChatNewerRevealed, journalChatViewportMode, type ChatViewportCause } from "./chatViewportJournal";
 
@@ -198,7 +199,7 @@ export function useChatScroll({
   const suppressNewerRevealRef = useRef(false);
   const detachCauseRef = useRef<ChatViewportCause>("restore");
   // Pins, resizes and scrolls repeat the held value many times a switch.
-  const [showScrollDown, setShowScrollDown] = useHeldState(false);
+  const [showScrollDown, setShowScrollDown] = useChatHeldState(false, ChatStateWriter.ScrollShowDown);
   const gestureEndRef = useRef<() => void>(() => {});
   const gestureStartRef = useRef<(detail?: ChatScrollGestureStart) => void>(() => {});
   const gestureReachedBottomRef = useRef(false);
@@ -342,6 +343,7 @@ export function useChatScroll({
 
   const setMode = useCallback((mode: ChatViewportMode, el: HTMLDivElement, cause: ChatViewportCause) => {
     const changed = modeRef.current !== mode;
+    recordChatStateWrite(newerRef.current.tabId, ChatStateWriter.Mode, changed, mode === "pinned" ? 0 : 1);
     modeRef.current = mode;
     const anchoring = overflowAnchor(mode, userScrollingRef.current);
     if (el.style.overflowAnchor !== anchoring) el.style.overflowAnchor = anchoring;

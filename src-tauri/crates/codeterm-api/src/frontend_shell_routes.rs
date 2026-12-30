@@ -57,6 +57,8 @@ struct ClientHealth {
     crash: Option<RenderCrash>,
 }
 
+mod render_crash_state;
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RenderCrash {
@@ -66,6 +68,8 @@ struct RenderCrash {
     code: String,
     frames: Vec<RenderFrame>,
     truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chat_state: Option<render_crash_state::ChatCrashState>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -97,6 +101,7 @@ impl RenderCrash {
             _ => false,
         };
         identity
+            && self.chat_state.as_ref().is_none_or(|state| state.valid())
             && diagnostic_label(&self.build, 64)
             && (self.code == "render-error"
                 || self.code.strip_prefix("react-").is_some_and(|code| {

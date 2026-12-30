@@ -3,7 +3,8 @@ import { lockPendingChatImage, unlockPendingChatImage } from "@codeterm/chat-ui"
 import { timelineItemAliases, type TimelineItem } from "@codeterm/chat-core";
 import { DEV_BUILD } from "../../lib/devBuild";
 import { chatTraceActive, chatTraceEdge, registerChatTraceProbe, traceIdentity } from "./chatGestureTraceRuntime";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
+import { ChatStateJournalScope, ChatStateWriter, recordChatMountedState, recordChatStateWrite } from "../../lib/chatStateJournal";
 import type { ChatContentAnchor } from "./chatAnchorModel";
 import { chatNativeScrollTop, chatScrollAnchorTop, getPersistedChatScrollState, isChatViewportAtBottom, isProgrammaticScrollWrite, isWritingChatScrollPosition, recordMountedScrollGeometry, writeChatScrollPosition,
   type ChatViewportGeometry, type ChatViewportIntent } from "./chatViewport";
@@ -101,6 +102,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   mountedRangeKeysRef?: MutableRefObject<MountedEnrichRange | null>;
 }) {
   const heights = useRef(new Map<string, number>());
+  const journalTabId = useContext(ChatStateJournalScope);
   const persisted = getPersistedChatScrollState(sessionKey);
   const initial = initialChatScrollAnchor(persisted);
   const activeRef = useRef(false);
@@ -217,6 +219,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     return measured;
   }, []);
   useLayoutEffect(() => {
+    recordChatMountedState(journalTabId, range.start, range.end, transcript.messages.length, transcript.duplicateIdCount);
     const previous = live.current;
     if (!Object.is(previous.prependVersion, prependVersion)) continuedTopRef.current = previous.transcript.messages[0]?.id;
     if (previous.transcript !== transcript || previous.range.start !== range.start || previous.range.end !== range.end) {
@@ -239,6 +242,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   }, [active, sessionKey, scrollRef]);
 
   const commitRevision = useCallback((sync: boolean) => {
+    recordChatStateWrite(journalTabId, ChatStateWriter.MountedRange, true, pendingRangeRef.current.start);
     if (!sync || flushingRef.current) {
       setRevision((previous) => previous + 1);
       return;
@@ -249,7 +253,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     } finally {
       flushingRef.current = false;
     }
-  }, []);
+  }, [journalTabId]);
 
   const reconcileLayout = useCallback((intent?: ChatViewportIntent, requireRows = false, nativeFrame = false): MountedViewport | null => {
     const el = scrollRef.current;
@@ -509,9 +513,10 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     if (!sameMountedChatWindow(pendingRangeRef.current, next)) {
       pendingRangeRef.current = next;
       writeMountedRangeKeys(current.transcript, next);
+      recordChatStateWrite(journalTabId, ChatStateWriter.MountedRange, true, next.start);
       setRevision((previous) => previous + 1);
     }
-  }, [followTailRef, scrollRef, writeMountedRangeKeys]);
+  }, [followTailRef, journalTabId, scrollRef, writeMountedRangeKeys]);
 
   const jumpToTail = useCallback(() => {
     const el = scrollRef.current;
@@ -529,8 +534,9 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
       viewportHeight: height, active: current.active, pinned: true });
     pendingRangeRef.current = next;
     writeMountedRangeKeys(current.transcript, next);
+    recordChatStateWrite(journalTabId, ChatStateWriter.MountedRange, true, next.start);
     setRevision((previous) => previous + 1);
-  }, [followTailRef, scrollRef, writeMountedRangeKeys]);
+  }, [followTailRef, journalTabId, scrollRef, writeMountedRangeKeys]);
 
   const prepareMessage = useCallback((id: string) => {
     const { transcript: current, range: mounted } = live.current;
@@ -541,9 +547,10 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     anchorFrameRef.current = null;
     targetRef.current = current.messages[index].id;
     writeMountedRangeKeys(current, { start: index, end: index + 1 });
+    recordChatStateWrite(journalTabId, ChatStateWriter.MountedRange, true, index);
     setRevision((previous) => previous + 1);
     return true;
-  }, [followTailRef, writeMountedRangeKeys]);
+  }, [followTailRef, journalTabId, writeMountedRangeKeys]);
 
   const applyHeightEntries = useCallback((measured: ReadonlyArray<readonly [string, number]>, notify = true) => {
     const el = scrollRef.current;
@@ -565,8 +572,10 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
       changed = current.geometry.update(index, height) || changed;
     }
     if (DEV_BUILD && chatTraceActive(keyRef.current)) chatTraceEdge(keyRef.current, "resize", [measured.length, ...deltas]);
+    recordChatStateWrite(journalTabId, ChatStateWriter.MountedHeight, changed,
+      changed ? current.geometry.offset(current.geometry.count) : undefined);
     if (notify && changed && !userScrollingRef?.current) setRevision((previous) => previous + 1);
-  }, [scrollRef, userScrollingRef]);
+  }, [journalTabId, scrollRef, userScrollingRef]);
 
   const applyHeights = useCallback((measured: ReadonlyArray<readonly [HTMLElement, number]>) => {
     const entries: Array<readonly [string, number]> = [];

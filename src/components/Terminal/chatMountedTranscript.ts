@@ -11,6 +11,7 @@ export interface ChatTranscriptIndex {
   byId: Map<string, number>;
   bySource: Map<string, number>;
   byAnchor: Map<string, Map<number, number>>;
+  duplicateIdCount: number;
 }
 
 export function indexChatTranscript(messages: readonly Message[], heights: ReadonlyMap<string, number>, previous?: ChatTranscriptIndex): ChatTranscriptIndex {
@@ -45,7 +46,7 @@ export function indexChatTranscript(messages: readonly Message[], heights: Reado
       if (!byAnchor.has(alias)) byAnchor.set(alias, new Map([[0, index]]));
     }
   });
-  return { messages, geometry, identities, byId, bySource, byAnchor };
+  return { messages, geometry, identities, byId, bySource, byAnchor, duplicateIdCount: duplicateIds.size };
 }
 
 export function indexedChatAnchor(index: ChatTranscriptIndex, anchor: ChatContentAnchor): number {

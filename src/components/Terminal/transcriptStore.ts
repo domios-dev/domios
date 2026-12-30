@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { ChatStateWriter, recordChatWindowWrite } from "../../lib/chatStateJournal";
 import {
   createTranscriptState,
   expandTranscriptGap,
@@ -246,6 +247,7 @@ export function commitTranscriptBatch(key: string, batch: TranscriptBatch, readi
 function updateTranscript(key: string, update: (state: TranscriptState) => TranscriptState): void {
   const current = readTranscriptWindow(key);
   const transcript = update(current.transcript);
+  recordChatWindowWrite(key, ChatStateWriter.TranscriptTrim, transcript !== current.transcript);
   if (transcript !== current.transcript) publish(key, { ...current, transcript });
 }
 
@@ -449,6 +451,7 @@ function stampEchoRow(key: string, stamp: EchoStamp): "stamped" | "claimed" | "a
 
 export function setTranscriptAnchor(key: string, anchorKey: string | null): void {
   const current = readTranscriptWindow(key);
+  recordChatWindowWrite(key, ChatStateWriter.TranscriptAnchor, current.anchorKey !== anchorKey);
   if (current.anchorKey === anchorKey) return;
   publish(key, { ...current, anchorKey });
 }

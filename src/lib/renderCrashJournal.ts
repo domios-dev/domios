@@ -1,5 +1,6 @@
 import { buildHash } from "./buildStamp";
 import { recordClientHealth, type RenderCrash } from "./clientJournal";
+import { readChatCrashState } from "./chatStateJournal";
 
 let lastTab: string | undefined;
 
@@ -22,6 +23,7 @@ export function recordRenderCrash(scope: "chat" | "root", tabId: string | undefi
       build: /^[A-Za-z0-9_.-]{1,64}$/.test(build) ? build : "unknown",
       scope, tabIdentity: ownTab ? scope === "chat" ? "owning" : "last-known" : "unknown",
       code: reactCode ? `react-${reactCode}` : "render-error", frames: [], truncated: componentStack.length > 65536,
+      chatState: readChatCrashState(ownTab),
     };
     for (const raw of componentStack.slice(0, 65536).split("\n")) {
       const match = raw.match(/^\s*at ([A-Za-z_$][A-Za-z0-9_.$-]{0,99})(?: \((.*)\))?\s*$/)

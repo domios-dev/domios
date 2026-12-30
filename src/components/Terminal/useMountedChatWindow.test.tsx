@@ -149,11 +149,12 @@ describe("mounted chat wiring", () => {
     rows.push({ msg: { id: "collision", sourceMessageId: "disk" }, height: 120 },
       { msg: { id: "collision", sourceMessageId: "live" }, height: 60 });
     await render();
-    expect(scroller().querySelectorAll('[data-chat-window-row="collision"]')).toHaveLength(2);
+    const heights = () => new Set(Array.from(scroller().querySelectorAll<HTMLElement>('[data-chat-window-row="collision"]'), row => Number(row.dataset.height)));
+    expect(heights()).toEqual(new Set([120, 60]));
     const committed = renders;
     await render();
     expect(renders - committed).toBe(1);
-    expect(scroller().querySelectorAll('[data-chat-window-row="collision"]')).toHaveLength(2);
+    expect(heights()).toEqual(new Set([120, 60]));
   });
 
   it("prepares and reveals a non-head folded member by its source id outside the mounted window", async () => {
