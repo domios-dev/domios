@@ -115,6 +115,7 @@ import { chatPlanRefView } from "./chatPlanRef";
 import { useChatLayoutInsets } from "./useChatLayoutInsets";
 import { ChatHighlightBudgetProvider, ownerStopEchoIds } from "@codeterm/chat-ui";
 import { useMountedChatWindow } from "./useMountedChatWindow";
+import { useChatScrollRestore } from "./useChatScrollRestore";
 import { useChatScroll } from "./useChatScroll";
 import { resolveTabNavigationTarget } from "./tabNavigation";
 import { useMeshPeerNameResolver } from "./useMeshPeerNameResolver";
@@ -434,9 +435,10 @@ function TabSessionChatBody({
   const prependVersion = useMemo(() => topRowVersion(enrichedMessages[0]?.item), [enrichedMessages[0]?.item]);
   const mountedSourceRevision = useMemo(() => [committedRows, deliverySends, hostAccountRows],
     [committedRows, deliverySends, hostAccountRows]);
+  const scrollRestore = useChatScrollRestore({ tabId, sessionId: agentSessionId, epoch, ready: snapshotReady, active: isActive, rows: allMessages, prepareMessage });
   const mountedWindow = useMountedChatWindow({ rows: renderedEnrichedMessages, scrollRef: sharedScrollRef,
     sourceRevision: mountedSourceRevision,
-    active: transcriptMounted, followTailRef: chatFollowTailRef, sessionKey: displaySessionKey, prependVersion,
+    active: transcriptMounted && scrollRestore.ready, followTailRef: chatFollowTailRef, sessionKey: displaySessionKey, scrollMemoryKey: scrollRestore.memoryKey, prependVersion,
     userScrollingRef: chatUserScrollingRef, mountedRangeKeysRef });
   const mountedContentVersion = useMemo(() => ({ enrichedMessages, start: mountedWindow.range.start,
     end: mountedWindow.range.end, revision: mountedWindow.revision }),
@@ -465,7 +467,7 @@ function TabSessionChatBody({
       showLatest();
       mountedWindow.jumpToTail();
     },
-    sessionKey: displaySessionKey, active: isActive, loading,
+    sessionKey: displaySessionKey, scrollMemoryKey: scrollRestore.memoryKey, active: isActive && scrollRestore.ready, loading: loading || !scrollRestore.ready,
     messageCount: enrichedMessages.length,
     contentVersion: mountedContentVersion,
     prependVersion,
@@ -483,7 +485,6 @@ function TabSessionChatBody({
     revealMessage: (id, alignment, observer) => revealMessage(id, alignment, observer) || mountedWindow.prepareMessage(id),
     prepareMessage: (id, targetEpoch, signal) => prepareMessage(id, targetEpoch ?? undefined, signal),
   });
-
   const handleLoadOlder = useLatestCallback((source: ChatHistoryLoadSource) => {
     if (source === "scroll" || source === "manual") detachScroll();
     return loadOlder(isAutoFillLoadSource(source, chatFollowTailRef.current)) !== false;
@@ -1052,11 +1053,12 @@ function TabSessionChatBody({
           </span>
         </div>
       )}
+      {scrollRestore.loader}
       <CompactToolRowsProvider surfaceRef={scrollRef}>
       <div
         ref={scrollRef}
         tabIndex={-1}
-        style={{ scrollbarGutter: "stable", contain: "strict" }}
+        style={{ scrollbarGutter: "stable", contain: "strict", visibility: scrollRestore.ready ? undefined : "hidden" }}
         onScroll={handleScroll}
         onKeyDown={messageSelection.onKeyDown}
         data-selecting={messageSelection.active || undefined}
@@ -1077,7 +1079,7 @@ function TabSessionChatBody({
         )}
         <ChatHistoryTopSentinel
           scrollRef={scrollRef}
-          active={isActive && !loading && !chatLoading && renderedEnrichedMessages.length > 0}
+          active={isActive && scrollRestore.ready && !loading && !chatLoading && renderedEnrichedMessages.length > 0}
           railsVisible={railsVisible}
           hasMore={hasHiddenOlder || canBackfillOlder}
           loading={backfillLoading}
