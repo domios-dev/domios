@@ -27,6 +27,7 @@ import {
   type ChatScrollVelocityState,
 } from "./chatMountedWindow";
 import { indexChatTranscript, indexedChatAnchor, type ChatTranscriptIndex } from "./chatMountedTranscript";
+import { rememberChatCardKinds, syncChatCardEdges } from "./chatMountedCardEdges";
 import type { MountedEnrichRange } from "./chatViewportEnrichment";
 import { chatShiftAnchorAt, chatShiftAnchorsForViewport, chatSpacerAfterLayout, chatSpacerHeight, chatStableShiftAnchorAt, matchChatShiftAnchor,
   chatSpacerTranslation, chatLayoutViewportTop, type ChatShiftAnchor } from "./chatSpacerDrift";
@@ -102,6 +103,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   mountedRangeKeysRef?: MutableRefObject<MountedEnrichRange | null>;
 }) {
   const heights = useRef(new Map<string, number>());
+  const cardKinds = useRef(new Map<string, boolean>());
   const journalTabId = useContext(ChatStateJournalScope);
   const persisted = getPersistedChatScrollState(sessionKey);
   const initial = initialChatScrollAnchor(persisted);
@@ -138,6 +140,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     layoutEpochRef.current += 1;
     velocityRef.current = null;
     heights.current.clear();
+    cardKinds.current.clear();
     transcriptRef.current = undefined;
     anchorRef.current = initial.anchor;
     viewport.current = { top: initial.top, height: active ? resolveInitialViewportHeight(scrollRef.current) : 0 };
@@ -153,6 +156,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     layoutEpochRef.current += 1;
     velocityRef.current = null;
     heights.current.clear();
+    cardKinds.current.clear();
     transcriptRef.current = undefined;
     anchorRef.current = initial.anchor;
     viewport.current = { top: initial.top, height: resolveInitialViewportHeight(scrollRef.current) };
@@ -175,6 +179,12 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
           heights.current.delete(id);
           if (heights.current.size <= MAX_MEASURED_HEIGHTS) break;
         }
+      }
+    }
+    if (cardKinds.current.size > MAX_MEASURED_HEIGHTS) {
+      for (const id of cardKinds.current.keys()) {
+        if (!next.byId.has(id)) cardKinds.current.delete(id);
+        if (cardKinds.current.size <= MAX_MEASURED_HEIGHTS) break;
       }
     }
     return next;
@@ -209,10 +219,12 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     const cached = measuredRowsRef.current;
     const epoch = layoutEpochRef.current;
     const elements = cached?.stamp.epoch === epoch ? cached.stamp.elements : mountedRowElements(container);
+    rememberChatCardKinds(elements, cardKinds.current);
+    if (syncChatCardEdges(elements, live.current.transcript, cardKinds.current)) layoutEpochRef.current += 1;
     const box = container.getBoundingClientRect();
     const top = box.top - origin;
     const cachedTop = cached?.stamp.top;
-    const stamp = { epoch, elements, top: cachedTop != null && Math.abs(top - cachedTop) < 0.02 ? cachedTop : top, height: box.height };
+    const stamp = { epoch: layoutEpochRef.current, elements, top: cachedTop != null && Math.abs(top - cachedTop) < 0.02 ? cachedTop : top, height: box.height };
     if (cached && sameChatRowsLayout(cached.stamp, stamp)) return cached.measured;
     const measured = mountedRowTops(el, elements, origin);
     measuredRowsRef.current = { stamp, measured };
@@ -807,9 +819,12 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     for (const row of observed) if (!current.has(row)) { observer?.unobserve(row); observed.delete(row); }
     // The observer keeps observed rows current; a newly mounted row is measured now so its first paint is placed.
     const fresh = observer ? mounted.filter((row) => !observed.has(row)) : mounted;
-    const placed = reconcileLayout(undefined, fresh.length > 0);
+    rememberChatCardKinds(fresh, cardKinds.current);
+    const edgeChanged = syncChatCardEdges(mounted, live.current.transcript, cardKinds.current);
+    if (edgeChanged) layoutEpochRef.current += 1;
+    const placed = reconcileLayout(undefined, fresh.length > 0 || edgeChanged);
     if (placed?.measured) {
-      const freshIds = fresh.length > 0 ? new Set(fresh.map((row) => row.dataset.chatWindowRow!)) : undefined;
+      const freshIds = !edgeChanged && fresh.length > 0 ? new Set(fresh.map((row) => row.dataset.chatWindowRow!)) : undefined;
       syncMeasuredHeights(placed.measured, true, freshIds);
     }
     if (placed) updateMountedRange(placed, userScrollingRef?.current ?? false);
