@@ -93,13 +93,14 @@ function placedRows(measured: MountedRowTops, delta: number): MountedRowTops {
     contentTop: row.contentTop == null ? undefined : row.contentTop + delta })) };
 }
 
-export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, active, followTailRef, sessionKey, prependVersion, userScrollingRef, mountedRangeKeysRef }: {
+export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, active, followTailRef, sessionKey, scrollMemoryKey = sessionKey, prependVersion, userScrollingRef, mountedRangeKeysRef }: {
   rows: readonly ChatWindowRow[];
   sourceRevision?: unknown;
   scrollRef: RefObject<HTMLDivElement | null>;
   active: boolean;
   followTailRef: MutableRefObject<boolean>;
   sessionKey: string;
+  scrollMemoryKey?: string;
   prependVersion?: unknown;
   userScrollingRef?: MutableRefObject<boolean>;
   mountedRangeKeysRef?: MutableRefObject<MountedEnrichRange | null>;
@@ -107,7 +108,7 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
   const heights = useRef(new Map<string, number>());
   const cardKinds = useRef(new Map<string, boolean>());
   const journalTabId = useContext(ChatStateJournalScope);
-  const persisted = getPersistedChatScrollState(sessionKey);
+  const persisted = getPersistedChatScrollState(scrollMemoryKey);
   const initial = initialChatScrollAnchor(persisted);
   const activeRef = useRef(false);
   const viewport = useRef({ top: initial.top, height: active ? resolveInitialViewportHeight(scrollRef.current) : 0 });

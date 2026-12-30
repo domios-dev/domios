@@ -10518,6 +10518,10 @@
     {
       "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/claude/catalog.rs",
       "reason": "Provider-owned native and JavaScript parity fixtures for saved model identities and dated release declarations."
+    },
+    {
+      "file": "src-tauri/crates/codeterm-service-core/src/service/agent_runtime/transport/pages/tests/visit_scope.rs",
+      "reason": "Test-only visit fixtures that run the shipped Claude plugin over its own transcript files; no runtime provider dispatch."
     }
   ]
 }
