@@ -10,6 +10,8 @@ export interface HostListState {
   readonly epoch: string | null;
   readonly revision: number;
   readonly generation: number;
+  /** Local read-completion identity; history/jump tokens never advance it. */
+  readonly attachIdentity?: object;
   readonly phase: "empty" | "attaching" | "pending" | "attached" | "resync" | "failed" | "closed";
   readonly failure: HostListFailure | null;
   readonly rows: readonly HostTranscriptRow[];
@@ -51,13 +53,14 @@ export function failHostAttach(state: HostListState, generation: number, failure
 }
 
 export function failHostList(state: HostListState, failure: HostListFailure | null = null): HostListState {
-  return { ...resync(state), phase: "failed", failure };
+  return { ...resync(state), phase: "failed", failure,
+    ...(state.phase === "attaching" && failure?.reason ? { attachIdentity: {} } : {}) };
 }
 
 export function receiveHostPending(state: HostListState, generation: number, page: HostTranscriptPage): HostListState {
   if (state.phase !== "attaching" || state.generation !== generation) return state;
   if (!pageValid(page) || page.rows.length !== 0 || page.older !== "complete") return resync(state);
-  return { ...state, phase: "pending", failure: null, buffered: [], backfills: new Map(), removals: new Map(), skippedChanges: new Map(), skippedOverflow: -1 };
+  return { ...state, attachIdentity: {}, phase: "pending", failure: null, buffered: [], backfills: new Map(), removals: new Map(), skippedChanges: new Map(), skippedOverflow: -1 };
 }
 
 function resync(state: HostListState): HostListState {
@@ -143,7 +146,7 @@ export function receiveHostPage(state: HostListState, generation: number, page: 
     next = applyChange(next, change);
     if (next.phase === "resync") return resync(state);
   }
-  return retainHostList(next);
+  return retainHostList({ ...next, attachIdentity: {} });
 }
 
 export function receiveHostCatchup(state: HostListState, generation: number, epoch: string, revision: number,
@@ -161,7 +164,7 @@ export function receiveHostCatchup(state: HostListState, generation: number, epo
     next = applyChange(next, change);
     if (next.phase === "resync") return resync(state);
   }
-  return next;
+  return { ...next, attachIdentity: {} };
 }
 
 export function beginHostBackfill(state: HostListState): { state: HostListState; token: HostBackfillToken | null } {

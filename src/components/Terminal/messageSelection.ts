@@ -23,6 +23,7 @@ export type MessageSelectionAction =
   | { type: "dragTo"; id: string; order: readonly string[] }
   | { type: "dragEnd" }
   | { type: "prune"; order: readonly string[] }
+  | { type: "remap"; aliases: ReadonlyMap<string, string> }
   | { type: "clear" };
 
 export const EMPTY_SELECTION: MessageSelection = Object.freeze({ selected: [], base: [], anchor: null, cursor: null, drag: null });
@@ -66,6 +67,11 @@ function extendTo(state: MessageSelection, id: string, order: readonly string[])
 
 export function reduceMessageSelection(state: MessageSelection, action: MessageSelectionAction): MessageSelection {
   switch (action.type) {
+    case "remap": {
+      const map = (id: string) => action.aliases.get(id) ?? id;
+      return { selected: state.selected.map(map), base: state.base.map(map), anchor: state.anchor == null ? null : map(state.anchor),
+        cursor: state.cursor == null ? null : map(state.cursor), drag: state.drag ? { ...state.drag, from: map(state.drag.from) } : null };
+    }
     case "toggle": {
       const selected = state.selected.includes(action.id)
         ? state.selected.filter((id) => id !== action.id)

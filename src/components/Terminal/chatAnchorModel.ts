@@ -26,10 +26,10 @@ export function chatVisibleAnchorIndex(rows: readonly { top: number; height?: nu
   return index >= 0 ? index : rows.length - 1;
 }
 
-export function chatAnchorIdentities(messages: readonly { id: string; sourceMessageId?: string }[]): ChatAnchorIdentity[] {
+export function chatAnchorIdentities(messages: readonly { id: string; sourceMessageId?: string; presentationKey?: string }[]): ChatAnchorIdentity[] {
   const seen = new Map<string, number>();
-  return messages.map(({ id, sourceMessageId }) => {
-    const key = sourceMessageId ?? id;
+  return messages.map(({ id, sourceMessageId, presentationKey }) => {
+    const key = presentationKey ?? sourceMessageId ?? id;
     const ordinal = seen.get(key) ?? 0;
     seen.set(key, ordinal + 1);
     return { id, key, ordinal };

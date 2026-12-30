@@ -45,7 +45,7 @@ function Gutter({ side, children }: { side: DotSide; children?: ReactNode }) {
 }
 
 export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, deliveryState, marker: sourceMarker, markerActions = [], sourceOrdinal, ariaLabel, selected, joinNext, selecting, cursor, handlers, onDelete, onForkFromHere, onRevertToHere, children }: {
-  msg: { id: string; type: string; content?: string; sourceMessageId?: string; toolFlowId?: string | null };
+  msg: { id: string; type: string; content?: string; sourceMessageId?: string; presentationKey?: string; toolFlowId?: string | null };
   timestamp?: number;
   deliveryState?: string;
   marker?: MessageMarkerState;
@@ -140,6 +140,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, del
       data-message-role={msg.type}
       data-message-id={msg.id}
       data-source-message-id={msg.sourceMessageId ?? msg.id}
+      data-presentation-key={msg.presentationKey}
       data-source-message-ordinal={sourceOrdinal}
       data-selected={selected || undefined}
       data-join-next={(selected && joinNext) || undefined}

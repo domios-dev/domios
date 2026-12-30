@@ -218,18 +218,48 @@ for (const sameId of [false, true]) for (const statusFirst of [false, true]) tes
 test("unnamed delivered handoffs survive assistant changes but retire at a newer user, turn end or next attach", () => {
   for (const signal of ["user", "idle", "page"] as const) {
     const projection = new HostDeliveryProjection();
-    const snapshot = { ...list([row("before", 1)]), revision: 1, generation: 1 };
+    const snapshot = { ...list([row("before", 1)]), revision: 1, generation: 1, attachIdentity: {} };
     const written = receipt("own", "written"), delivered = receipt("own", "delivered");
     projection.project(snapshot, [written], undefined, true);
     assert.deepEqual(projection.project(snapshot, [delivered], undefined, true).tail, [delivered]);
     const assistant = { ...snapshot, revision: 2, rows: [...snapshot.rows, { ...row("work", 2), type: "assistant" }] };
     assert.deepEqual(projection.project(assistant, [delivered], undefined, true).tail, [delivered]);
     const next = signal === "user" ? { ...assistant, revision: 3, rows: [...assistant.rows, row("newer-relay", 3)] }
-      : signal === "page" ? { ...assistant, generation: 2 } : assistant;
+      : signal === "page" ? { ...assistant, attachIdentity: {} } : assistant;
     const after = projection.project(next, [delivered], undefined, signal !== "idle");
-    assert.deepEqual(after.tail, []); assert.equal(after.history, undefined);
+    assert.deepEqual(after.tail, []); assert.deepEqual(after.history, [delivered]);
     assert.deepEqual(projection.project({ ...next, revision: 4 }, [delivered], undefined, true).tail, []);
   }
+});
+
+test("rowless confirmations have one inspectable delivered home; historical restored delivery never opens it", () => {
+  for (const working of [false, true]) {
+    const projection = new HostDeliveryProjection();
+    const written = Array.from({ length: 16 }, (_, index) => receipt(`rowless-${index}`, "written"));
+    const snapshot = { ...list([]), attachIdentity: {} };
+    projection.project(snapshot, written, undefined, working);
+    const delivered = written.map((send, index) => ({ ...send, status: { ...send.status!, state: "delivered" as const, sequence: index + 1 } }));
+    const result = projection.project(snapshot, delivered, undefined, working);
+    assert.deepEqual(result.tail, working ? [delivered[15]] : []);
+    assert.equal(result.history?.length, working ? 15 : 16);
+    assert.equal(projection.project(snapshot, delivered, undefined, false).history?.length, 16);
+    assert.equal(new HostDeliveryProjection([], delivered).project(snapshot, delivered.map(send => ({ ...send, restored: true }))).history, undefined);
+    const represented = projection.project(list(delivered.map((send, index) => row(send.status.send_id, index))), delivered);
+    assert.deepEqual(represented.tail, []); assert.equal(represented.history, undefined);
+  }
+});
+
+test("unchanged trusted relay frames are parsed once across prose updates", () => {
+  const projection = new HostDeliveryProjection();
+  let reads = 0;
+  const system = { get content() { reads++; return '<domios from="tab" label="Relay" tab="sender">opaque</domios>'; }, sent_at_ms: 1 };
+  const send = { ...receipt("relay", "written"), status: { ...receipt("relay", "written").status!, system_send: system } };
+  const first = hostReceiptSegments(send);
+  for (let index = 0; index < 30; index++) {
+    const result = projection.project(list([{ ...row("work"), type: "assistant", content: `opaque-${index}` }]), [send]);
+    assert.equal(hostReceiptSegments(result.tail[0]), first);
+  }
+  assert.equal(reads, 1);
 });
 
 test("one joined provider row represents every exact claimant while ambiguous per-send actions stay absent", () => {

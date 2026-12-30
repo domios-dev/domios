@@ -12,6 +12,7 @@ import { hostReceiptSegments, type DeliverySend } from "./chatDeliveryModel";
 import { useChatSendDismissals } from "./useChatSendDismissals";
 import type { HostChatSessionReader } from "./useHostChatReader";
 import { ChoiceTranscriptInputs } from "./choiceTranscriptInputs";
+import { HostMessagePresentation } from "./hostMessagePresentation";
 
 type HistoryNotice = "exhausted" | "lost" | "limit" | "resting" | "interrupted" | "stalled_cursor" | null;
 
@@ -33,20 +34,28 @@ export function useHostChatWindowView({ tabId, scope, state, session, cwd, follo
   useChatSendDismissals(tabId);
   const delivery = useMemo(() => new HostDeliveryProjection(state.rows, sends), [tabId]);
   const projection = useMemo(() => delivery.project(state, sends, binding, working), [delivery, state, sends, binding?.sessionId, binding?.nonce, working]);
+  const presentation = useMemo(() => new HostMessagePresentation(), [tabId]);
+  const paintKeys = useMemo(() => presentation.project(projection, state.epoch), [presentation, projection, state.epoch]);
   const displayRows = useMemo(() => new WeakMap<object, { draft: DeliverySend["draft"]; message: NormalizedChatMessage }>(), [session]);
+  const tailRows = useMemo(() => new WeakMap<DeliverySend, NormalizedChatMessage>(), [tabId]);
   const allMessages = useMemo(() => [...projection.rows.map(({ row, receipt }) => {
     const previous = displayRows.get(row);
     const sourceSessionId = row.sourceSessionId ?? (row.sourceRecord?.kind === "structured" ? row.sourceRecord.thread_id : binding?.sessionId) ?? undefined;
-    if (previous && previous.draft === receipt?.draft && previous.message.sourceSessionId === sourceSessionId) return previous.message;
+    if (previous && previous.draft === receipt?.draft && previous.message.sourceSessionId === sourceSessionId && previous.message.presentationKey === paintKeys.get(row.id)) return previous.message;
     const names = attachmentNames(receipt);
-    const message = { ...row, sourceMessageId: row.id, sourceSessionId,
+    const message = { ...row, sourceMessageId: row.id, sourceSessionId, presentationKey: paintKeys.get(row.id),
       ...(names ? { attachmentNames: names } : {}) } as NormalizedChatMessage;
     displayRows.set(row, { draft: receipt?.draft, message });
     return message;
-  }), ...projection.tail.map((send): NormalizedChatMessage => ({
-    id: send.status?.send_id ?? send.id, type: "user", content: send.content, segments: hostReceiptSegments(send),
-    timestamp: String(send.sentAtMs), correlationId: send.correlationId, attachmentNames: attachmentNames(send),
-  }))], [projection, displayRows, binding?.sessionId]);
+  }), ...projection.tail.map((send): NormalizedChatMessage => {
+    const presentationKey = paintKeys.get(send.status?.send_id ?? send.id), previous = tailRows.get(send);
+    if (previous && previous.presentationKey === presentationKey) return previous;
+    const message: NormalizedChatMessage = {
+      id: send.status?.send_id ?? send.id, type: "user", content: send.content, segments: hostReceiptSegments(send), presentationKey,
+      timestamp: String(send.sentAtMs), correlationId: send.correlationId, attachmentNames: attachmentNames(send),
+    };
+    tailRows.set(send, message); return message;
+  })], [projection, displayRows, binding?.sessionId, paintKeys, tailRows]);
   const displaySessionKey = state.epoch != null ? JSON.stringify([tabId, state.epoch]) : JSON.stringify([scope, null]);
   bindChatStateWindow(displaySessionKey, tabId);
   const choices = useMemo(() => new ChoiceTranscriptInputs(), [session, state.epoch]);

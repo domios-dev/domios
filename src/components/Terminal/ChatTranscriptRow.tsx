@@ -78,6 +78,7 @@ export interface ChatTranscriptRowProps {
   liveActivityLabel?: string;
   deliverySend?: DeliverySend;
   deliveryView?: DeliveryState;
+  historyOutcome?: boolean;
   deliveryBehindTurn?: boolean;
   /** The first message waiting while the agent loads a very large chat. */
   waitsForLargeChat?: boolean;
@@ -158,7 +159,7 @@ function sameRowProps(left: ChatTranscriptRowProps, right: ChatTranscriptRowProp
 
 /** One transcript row; it renders again only when its own message, rails, delivery or selection change. */
 export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySeparator, originProps, reports, asks, liveActivityLabel,
-  deliverySend, deliveryView, deliveryBehindTurn, waitsForLargeChat, waitsForStoppedAgent, queueHead, queueTray, queueFolded, queueFresh, queuePending, sourceOrdinal, selected, joinNext, selecting, cursor, streaming, latestFailedToolCall,
+  deliverySend, deliveryView, historyOutcome, deliveryBehindTurn, waitsForLargeChat, waitsForStoppedAgent, queueHead, queueTray, queueFolded, queueFresh, queuePending, sourceOrdinal, selected, joinNext, selecting, cursor, streaming, latestFailedToolCall,
   canContinueTurn, forkable, revertible, ariaLabel, context }: ChatTranscriptRowProps) {
   const { msg, item, origin } = entry;
   const guideQuestion = msg.type === "user" && !origin && !originProps?.origin && !msg.inboundKind && !msg.attachments?.length
@@ -182,7 +183,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   const remove = useCallback(() => { if (sendId) deleteSend(sendId); }, [deleteSend, sendId]);
   const edit = useCallback(() => { if (deliverySend) editChatDelivery(tabId, deliverySend); }, [deliverySend, tabId]);
   const onRetry = deliverySend && canRetryChatSend(deliverySend) ? retry : undefined;
-  const onRemove = !transcriptionFailed && deliverySend && canDeleteChatSend(deliverySend) ? remove : undefined;
+  const onRemove = !transcriptionFailed && deliverySend && (canDeleteChatSend(deliverySend) || (historyOutcome && !deliverySend.dismissed && deliveryView === "delivered")) ? remove : undefined;
   const onEdit = deliverySend && canEditChatSend(deliverySend) ? edit : undefined;
   const resendWithCli = Boolean(deliverySend && resendsWithCli(deliverySend));
   const message = useMemo(() => context.promptAnswers ? msg : { ...msg, interactive: [] }, [msg, context.promptAnswers]);
@@ -213,7 +214,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
     label: [waitingLabel, transcriptionFailed ? t("Not sent") : undefined, hasDroppedUploads ? t("{names} was not attached.", { names: deliverySend!.droppedUploads!.join(", ") }) : undefined].filter(Boolean).join(" · "),
     content: <>{waitingLabel && <p>{waitingLabel}</p>}{transcriptionFailed && <p>{error}</p>}{transcriber.error && <p role="alert">{transcriber.error}</p>}{hasDroppedUploads && <p>{t("{names} was not attached.", { names: deliverySend!.droppedUploads!.join(", ") })}</p>}</>,
   } : undefined;
-  const marker = mergeMessageMarkers(deliveryPresentation?.marker, notices);
+  const marker = mergeMessageMarkers(deliveryPresentation?.marker ?? (historyOutcome && deliveryView === "delivered" ? { label: t("Delivered") } : undefined), notices);
   const markerActions = [...(deliveryPresentation?.actions ?? []), ...(uploadAction ? [uploadAction] : []), ...(transcriber.action ? [transcriber.action] : [])];
   return (
     <ChatWindowRow message={msg} liveActivityLabel={liveActivityLabel}

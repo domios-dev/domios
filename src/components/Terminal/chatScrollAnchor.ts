@@ -3,7 +3,7 @@ export type { ChatContentAnchor } from "./chatAnchorModel";
 
 function renderedRows(el: HTMLElement): ChatAnchorGeometry[] {
   const rows = Array.from(el.querySelectorAll<HTMLElement>("[data-message-id]"));
-  const identities = chatAnchorIdentities(rows.map((row) => ({ id: row.dataset.messageId ?? "", sourceMessageId: row.dataset.sourceMessageId })));
+  const identities = chatAnchorIdentities(rows.map((row) => ({ id: row.dataset.messageId ?? "", sourceMessageId: row.dataset.sourceMessageId, presentationKey: row.dataset.presentationKey })));
   const origin = el.getBoundingClientRect().top - el.scrollTop;
   return rows.map((row, index) => {
     const rect = (row.closest<HTMLElement>("[data-chat-window-row]") ?? row).getBoundingClientRect();

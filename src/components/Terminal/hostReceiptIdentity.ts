@@ -10,6 +10,9 @@ export function hostReceiptIdentity(send: DeliverySend): readonly string[] {
   const matched = send.status?.matched_row ?? send.matchedRow;
   if (matched?.source.record.kind === "structured" && matched.source.record.thread_id === matched.source.source_session_id) {
     keys.push(sourceKey(matched.source.source_session_id, matched.source.record.item_id));
+  } else if (matched?.source.record.kind === "jsonl") {
+    const record = matched.source.record;
+    keys.push(JSON.stringify([matched.source.source_session_id, "jsonl", record.incarnation, record.record_start, record.record_row]));
   }
   const system = send.status?.system_send;
   const session = system?.placement?.sourceSessionId ?? matched?.source.source_session_id
@@ -25,6 +28,10 @@ export function hostRowIdentity(row: IdentityRow, currentSession?: string | null
   const session = row.sourceSessionId ?? (row.sourceRecord?.kind === "structured" ? row.sourceRecord.thread_id : currentSession);
   if (session && !row.inheritedFromSessionId) {
     for (const id of [...ids, ...(row.runtimeSourceItemId ? [row.runtimeSourceItemId] : [])]) keys.push(sourceKey(session, id));
+    if (row.sourceRecord?.kind === "jsonl") {
+      const record = row.sourceRecord;
+      keys.push(JSON.stringify([session, "jsonl", record.incarnation, record.record_start, record.record_row]));
+    }
   }
   return keys;
 }
@@ -36,7 +43,8 @@ export function hostReceiptsForRow(sends: readonly DeliverySend[], row: Identity
 
 export function hostReceiptForRow(sends: readonly DeliverySend[], row: IdentityRow, currentSession?: string | null): DeliverySend | undefined {
   const matches = hostReceiptsForRow(sends, row, currentSession);
-  const own = matches.find(send => [row.id, row.sourceMessageId].includes(send.status?.send_id ?? send.id));
+  const own = matches.find(send => (send.status?.send_id ?? send.id) === row.id)
+    ?? matches.find(send => (send.status?.send_id ?? send.id) === row.sourceMessageId);
   return own ?? (matches.length === 1 ? matches[0] : undefined);
 }
 
