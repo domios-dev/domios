@@ -100,6 +100,7 @@ pub struct ResumeDelta {
 pub enum ChatResumeResult {
     HostTranscript {
         transcript: crate::host_transcript::HostTranscriptRead,
+        pending: bool,
     },
     Resumed {
         deltas: Vec<ResumeDelta>,

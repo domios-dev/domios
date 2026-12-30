@@ -15,8 +15,10 @@ use std::{
 mod claims;
 mod file;
 pub use file::project_sourced_rows;
+mod history;
 mod structured;
 pub use claims::remap_claims;
+pub(crate) use history::commit_history;
 pub use structured::{publish_structured, seed_structured};
 
 const MAX_ROWS: usize = 8192;
@@ -86,6 +88,7 @@ struct Source {
     positions: HashMap<String, i64>,
     notices: std::collections::HashSet<String>,
     aliases: HashMap<String, Vec<i64>>,
+    groups: std::collections::HashSet<String>,
     sizes: HashMap<i64, usize>,
     bytes: usize,
     journal: HostChangeLog,
@@ -121,6 +124,7 @@ impl Source {
             positions: HashMap::new(),
             notices: Default::default(),
             aliases: HashMap::new(),
+            groups: Default::default(),
             sizes: HashMap::new(),
             bytes: 0,
             journal: HostChangeLog::default(),
@@ -151,7 +155,7 @@ impl Source {
             .or_else(|| {
                 self.aliases
                     .get(id)
-                    .filter(|members| members.len() == 1)
+                    .filter(|members| members.len() == 1 && !self.groups.contains(id))
                     .and_then(|members| members.first())
             })
             .and_then(|seq| self.rows.get(seq))
@@ -164,7 +168,7 @@ impl Source {
                     if let Some(members) = self
                         .aliases
                         .get(&row.id)
-                        .filter(|members| members.len() > 1)
+                        .filter(|members| members.len() > 1 || self.groups.contains(&row.id))
                     {
                         return members
                             .iter()
@@ -259,6 +263,9 @@ impl Source {
                     members.push(row.seq);
                     members.sort_unstable();
                 }
+                if members.len() > 1 {
+                    self.groups.insert(alias.clone());
+                }
             }
         }
         self.positions.insert(row.id.clone(), row.seq);
@@ -276,6 +283,12 @@ impl Source {
             }) {
                 fresh.upsert(row, false)?;
             }
+            fresh.groups.extend(
+                self.groups
+                    .iter()
+                    .filter(|alias| fresh.aliases.contains_key(*alias))
+                    .cloned(),
+            );
             *self = fresh;
             return Ok(());
         }
@@ -287,6 +300,7 @@ impl Source {
                     members.retain(|seq| *seq != row.seq);
                     !members.is_empty()
                 });
+                self.groups.retain(|alias| self.aliases.contains_key(alias));
                 self.bytes = self
                     .bytes
                     .saturating_sub(self.sizes.remove(&row.seq).unwrap_or(0));
@@ -342,6 +356,7 @@ impl Source {
                     members.retain(|held| *held != seq);
                     !members.is_empty()
                 });
+                self.groups.retain(|alias| self.aliases.contains_key(alias));
                 self.bytes = self
                     .bytes
                     .saturating_sub(self.sizes.remove(&seq).unwrap_or(0));

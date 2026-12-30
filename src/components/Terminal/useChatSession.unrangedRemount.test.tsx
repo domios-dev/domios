@@ -2,41 +2,51 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
-import { TRANSCRIPT_RETENTION_LIMIT, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { HOST_LOADED_ROW_LIMIT, type HostTranscriptRow } from "@codeterm/chat-core";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
-import { clearTranscriptWindows } from "./transcriptStore";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { clearHostChatPictures } from "./hostChatPictures";
+import {
+  hostChange,
+  hostChatEvent,
+  hostPage,
+  hostRow,
+  hostStartPage,
+} from "./hostTranscript.testSupport";
 import { useChatSession } from "./useChatSession";
-import type { ChatMsgEvent } from "./chatSessionAuthority";
 
-const browser = new Window();
+const browser = new Window({ url: "http://localhost/" });
 Object.defineProperties(globalThis, {
   window: { configurable: true, value: browser },
   document: { configurable: true, value: browser.document },
   navigator: { configurable: true, value: browser.navigator },
+  Event: { configurable: true, value: browser.Event },
+  CustomEvent: { configurable: true, value: browser.CustomEvent },
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
 
 async function scenario(source: string, unbound = false) {
-  clearTranscriptWindows();
+  clearHostChatPictures();
+  setEventStreamId("fixture-stream");
   const session = unbound ? null : source;
-  let handler: ((event: { payload: ChatMsgEvent }) => void) | undefined;
-  let snapshot: NormalizedChatMessage[] = [];
-  let pending = false;
+  let handler: ((event: { payload: unknown }) => void) | undefined;
+  let epoch = `epoch-${source}`;
+  let revision = 1;
+  let snapshot: HostTranscriptRow[] = [];
   let nonce = "nonce";
   let starts = 0;
   let stops = 0;
-  __setListenForTest(async (_name, callback) => {
+  __setListenForTest(async (name, callback) => {
+    if (name !== `tab-chat-msg-${source}`) return () => {};
     handler = callback as typeof handler;
     return () => { handler = undefined; };
   });
   const invoke = async (command: string, args?: Record<string, unknown>): Promise<unknown> => {
-    if (command === "chat_send_status") return [];
+    if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
     if (command === "chat_stop") { stops++; return; }
     if (command === "chat_start") {
       starts++;
-      return { text: "", start_offset: 0, offset: 0, pending,
-        messages: snapshot, source_session_id: session, session_binding_nonce: nonce,
-        subscription_id: args?.subscriptionId };
+      return hostStartPage(args?.subscriptionId, hostPage(snapshot, { epoch, revision }));
     }
     return {};
   };
@@ -50,40 +60,60 @@ async function scenario(source: string, unbound = false) {
   }
   const mount = async () => {
     const root = createRoot(host);
-    await act(async () => { root.render(createElement(Harness)); });
+    await act(async () => {
+      root.render(createElement(Harness));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     return root;
   };
-  const rows = Array.from({ length: 500 }, (_, index): NormalizedChatMessage => ({
-    id: `row-${index}`, type: "assistant", content: `row-${index}`, seq: index,
-  }));
+  const total = HOST_LOADED_ROW_LIMIT + 100;
+  const rows: HostTranscriptRow[] = Array.from({ length: total }, (_, index) =>
+    hostRow(`row-${index}`, index, `row-${index}`),
+  );
   const rendered = () => JSON.parse(host.textContent ?? "[]") as string[];
-  const expected = rows.slice(-TRANSCRIPT_RETENTION_LIMIT).map((row) => row.content);
+  const expected = rows.slice(-HOST_LOADED_ROW_LIMIT).map((row) => row.content);
+
   let root = await mount();
   await act(async () => {
-    for (const row of rows) handler?.({ payload: { tab_id: source, messages: [row],
-      source_session_id: session, session_binding_nonce: nonce } });
+    for (const row of rows) {
+      revision += 1;
+      handler?.({ payload: hostChatEvent(source, hostChange(revision, { epoch, upserts: [row] })) });
+    }
   });
   assert.deepEqual(rendered(), expected);
   await act(async () => root.unmount());
   assert.equal(handler, undefined);
-  root = await mount();
-  assert.deepEqual(rendered(), expected, `${source}: empty store replay discarded streamed history`);
-  await act(async () => root.unmount());
-  clearTranscriptWindows();
+
+  // Remount with current host page retains bounded history cleanly.
   snapshot = rows;
   root = await mount();
-  assert.deepEqual(rendered(), expected, `${source}: snapshot replay changed retained history`);
+  assert.deepEqual(rendered(), expected, `${source}: remount changed retained history`);
   await act(async () => root.unmount());
-  pending = true;
-  snapshot = [];
+
+  clearHostChatPictures();
   root = await mount();
-  await act(async () => handler?.({ payload: { tab_id: source,
-    messages: [{ id: "new-epoch", type: "assistant", content: "new-epoch" }],
-    source_session_id: session, session_binding_nonce: nonce } }));
-  assert.deepEqual(rendered(), [...expected.slice(1), "new-epoch"], `${source}: same-authority pending replay lost retained history`);
+  assert.deepEqual(rendered(), expected, `${source}: cold snapshot replay changed retained history`);
   await act(async () => root.unmount());
-  pending = false;
+
+  // Remount + live append advances the bounded window by one row.
+  root = await mount();
+  await act(async () => {
+    revision += 1;
+    handler?.({
+      payload: hostChatEvent(source, hostChange(revision, {
+        epoch,
+        upserts: [hostRow("new-epoch", total, "new-epoch")],
+      })),
+    });
+  });
+  assert.deepEqual(rendered(), [...expected.slice(1), "new-epoch"], `${source}: live append after remount lost retained history`);
+  await act(async () => root.unmount());
+
+  // Binding rotation opens a clean epoch with no leaked rows.
   nonce = "rotated";
+  epoch = `epoch-${source}-rotated`;
+  revision = 1;
   snapshot = [];
   root = await mount();
   assert.deepEqual(rendered(), [], `${source}: prior binding leaked into a new authority`);
@@ -99,7 +129,8 @@ async function main() {
     await scenario("structured-rpc");
     await scenario("chat-backend", true);
   } finally {
-    clearTranscriptWindows();
+    clearHostChatPictures();
+    setEventStreamId(null);
     __setInvokeForTest(null);
     __setListenForTest(null);
     await browser.happyDOM.abort();

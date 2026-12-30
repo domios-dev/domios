@@ -1,18 +1,26 @@
 import type { HostTranscriptChange, HostTranscriptPage, HostTranscriptRead, HostTranscriptPageResult } from "./hostTranscript";
-import { beginHostAttach, beginHostBackfill, beginHostNewer, beginHostTarget, cancelHostBackfill, closeHostList, createHostList, failHostAttach, failHostList, focusHostList,
-  receiveHostBackfill, receiveHostNewer, receiveHostTarget, receiveHostCatchup, receiveHostChange, receiveHostPage, type HostListState, type HostRowTarget } from "./hostTranscriptModel";
+import { isHostSourceUnavailable } from "./hostTranscript";
+import { beginHostAttach, beginHostBackfill, beginHostNewer, beginHostTarget, cancelHostBackfill, closeHostList, createHostList, failHostList, focusHostList,
+  receiveHostBackfill, receiveHostNewer, receiveHostTarget, receiveHostCatchup, receiveHostChange, receiveHostPage, receiveHostPending,
+  type HostListFailure, type HostListState, type HostRowTarget } from "./hostTranscriptModel";
+
+/** Pending is explicit command metadata carried beside its mandatory transcript envelope. */
+export type HostTranscriptReadOutcome = HostTranscriptRead & { pending?: boolean };
 
 export interface HostTranscriptPort {
-  subscribe(changed: (change: HostTranscriptChange) => void, signal: AbortSignal, recover: () => void): Promise<() => void>;
-  page(signal: AbortSignal, known: { epoch: string; revision: number } | null): Promise<HostTranscriptRead>;
+  subscribe(changed: (change: HostTranscriptChange) => void, signal: AbortSignal, recover: (loss?: boolean) => void): Promise<() => void>;
+  page(signal: AbortSignal, known: { epoch: string; revision: number } | null): Promise<HostTranscriptReadOutcome>;
+  isInterruptedRead?: (error: unknown) => boolean;
+  onReadFailure?: (error: unknown) => void;
+  onReadSuccess?: () => void;
   backfill(before: number, epoch: string, signal: AbortSignal, beforeId?: string): Promise<HostTranscriptPage>;
   newer(afterId: string, epoch: string, signal: AbortSignal): Promise<HostTranscriptPage>;
   around(id: string, epoch: string, signal: AbortSignal): Promise<HostTranscriptPageResult>;
 }
 
 export class HostTranscriptUnavailableError extends Error {
-  constructor(readonly reason: Extract<HostTranscriptPageResult, { kind: "unavailable" }>["reason"]) {
-    super("Chat history is unavailable");
+  constructor(readonly reason: Extract<HostTranscriptPageResult, { kind: "unavailable" }>["reason"], readonly detail?: string | null) {
+    super(detail || "Chat history is unavailable");
   }
 }
 
@@ -25,12 +33,18 @@ export class HostTranscriptReader {
   private readonly reads = new Set<AbortController>();
   private closed = false;
   private replacements = 0;
+  private interruptedRetried = false;
+  private recovery: ((loss?: boolean) => void) | null = null;
+  private pendingCut: Pick<HostTranscriptPage, "epoch" | "revision"> | null = null;
+  private ownerEpoch: string | null = null;
+  private retiredEpochs = new Set<string>();
 
   constructor(private readonly port: HostTranscriptPort, picture?: HostListState) {
     if (picture?.epoch != null && picture.phase !== "closed") {
-      this.current = { ...picture, generation: 0, phase: "empty", focus: null,
+      this.current = { ...picture, generation: 0, phase: "empty", failure: null, focus: null,
         buffered: [], backfills: new Map(), removals: new Map(), nextRequest: 0 };
       this.painted = this.current;
+      this.ownerEpoch = picture.epoch;
     }
   }
 
@@ -45,26 +59,45 @@ export class HostTranscriptReader {
     this.current = next;
     if (next.rows === this.painted.rows && next.phase === this.painted.phase && next.epoch === this.painted.epoch
       && next.start === this.painted.start && next.end === this.painted.end && next.older === this.painted.older
-      && next.afterId === this.painted.afterId
+      && next.afterId === this.painted.afterId && next.failure === this.painted.failure
       && Boolean(next.backfills.size) === Boolean(this.painted.backfills.size)) return;
     this.painted = next;
     for (const listener of this.listeners) listener();
   }
 
-  attach(): Promise<void> { this.replacements = 0; return this.startAttach(false); }
+  attach(): Promise<void> { this.replacements = 0; this.interruptedRetried = false; return this.startAttach(false); }
+  refresh(loss = true): void {
+    if (this.closed) return;
+    if (this.current.phase === "failed") void this.replace();
+    else if (this.recovery) this.recovery(loss);
+    else void this.attach();
+  }
 
-  private async replace(cut?: Pick<HostTranscriptChange, "epoch" | "revision">): Promise<void> {
+  private fail(failure: HostListFailure | null): void {
+    if (this.closed) return;
+    this.controller?.abort(); this.unsubscribe?.(); this.unsubscribe = null;
+    for (const read of this.reads) read.abort();
+    this.reads.clear();
+    this.publish(failHostList(this.current, failure));
+  }
+
+  private ownEpoch(epoch: string): void {
+    if (this.ownerEpoch && this.ownerEpoch !== epoch) this.retiredEpochs.add(this.ownerEpoch);
+    this.ownerEpoch = epoch;
+    while (this.retiredEpochs.size > 8) this.retiredEpochs.delete(this.retiredEpochs.values().next().value!);
+  }
+
+  private async replace(): Promise<void> {
     if (this.closed) return;
     if (this.replacements === 3) {
-      this.controller?.abort(); this.unsubscribe?.(); this.unsubscribe = null;
-      this.publish(failHostList(this.current));
+      this.fail(this.current.failure);
       return;
     }
     this.replacements++;
-    await this.startAttach(true, cut);
+    await this.startAttach(true);
   }
 
-  private async startAttach(full: boolean, cut?: Pick<HostTranscriptChange, "epoch" | "revision">): Promise<void> {
+  private async startAttach(full: boolean): Promise<void> {
     if (this.closed) return;
     const known = !full && this.current.afterId == null && this.current.phase === "attached" && this.current.epoch != null
       ? { epoch: this.current.epoch, revision: this.current.revision } : null;
@@ -76,48 +109,72 @@ export class HostTranscriptReader {
     this.publish(beginHostAttach(this.current));
     const generation = this.current.generation;
     const unknownEpochs = new Map<string, number>();
-    if (cut) unknownEpochs.set(cut.epoch, cut.revision);
     let unknownOverflow = false;
     let invalidated = false;
     let pageRequested = false;
+    const recover = (loss = true) => {
+      if (controller.signal.aborted || this.closed) return;
+      if (this.current.phase === "attaching") {
+        if (pageRequested) { invalidated = true; void this.replace(); }
+      } else if ((loss && this.current.phase === "attached") || this.current.phase === "pending" || this.current.phase === "failed") void this.replace();
+    };
+    this.recovery = recover;
     try {
       const unsubscribe = await this.port.subscribe(change => {
         if (controller.signal.aborted || this.closed) return;
         const previous = this.current;
+        if (previous.phase === "pending") {
+          if (this.pendingCut?.epoch === change.epoch && change.revision <= this.pendingCut.revision) return;
+          void this.replace(); return;
+        }
+        if (previous.phase === "failed") { void this.replace(); return; }
         if (previous.phase === "attaching") {
-          if (unknownEpochs.size === 8 && !unknownEpochs.has(change.epoch)) unknownOverflow = true;
-          else unknownEpochs.set(change.epoch, Math.max(unknownEpochs.get(change.epoch) ?? -1, change.revision));
+          // A fresh owning-tab page supersedes epoch hints received before its read starts.
+          if (pageRequested && !this.retiredEpochs.has(change.epoch)) {
+            if (unknownEpochs.size === 8 && !unknownEpochs.has(change.epoch)) unknownOverflow = true;
+            else unknownEpochs.set(change.epoch, Math.max(unknownEpochs.get(change.epoch) ?? -1, change.revision));
+          }
         }
         if (previous.epoch != null && previous.epoch !== change.epoch) {
-          if (previous.phase === "attached") void this.replace(change);
+          if (previous.phase === "attached") void this.replace();
           return;
         }
         const next = receiveHostChange(previous, change);
         this.publish(next);
-        if (next !== previous && next.phase === "resync") void this.replace(change);
-      }, controller.signal, () => {
-        if (controller.signal.aborted || this.closed) return;
-        if (this.current.phase === "attaching" && pageRequested) invalidated = true;
-        else if (this.current.phase === "attached") void this.replace();
-      });
+        if (next !== previous && next.phase === "resync") void this.replace();
+      }, controller.signal, recover);
       if (controller.signal.aborted || this.closed) { unsubscribe(); return; }
       this.unsubscribe = unsubscribe;
       pageRequested = true;
       const read = await this.port.page(controller.signal, known);
       if (!controller.signal.aborted && !this.closed) {
+        if (read.kind === "unavailable") {
+          if (invalidated || unknownOverflow || unknownEpochs.size > 0) { await this.replace(); return; }
+          this.fail({ reason: read.reason, detail: read.detail ?? null }); this.port.onReadSuccess?.(); return;
+        }
         if (read.kind === "changes" && known == null) { await this.replace(); return; }
-        const next = read.kind === "page" ? receiveHostPage(this.current, generation, read.page)
+        if (read.pending && read.kind !== "page") { await this.replace(); return; }
+        const next = read.kind === "page" ? (read.pending ? receiveHostPending(this.current, generation, read.page) : receiveHostPage(this.current, generation, read.page))
           : receiveHostCatchup(this.current, generation, read.epoch, read.revision, read.changes);
-        if (next.phase === "attached" && (invalidated || unknownOverflow || [...unknownEpochs].some(([epoch, revision]) =>
-          epoch !== next.epoch || revision > next.revision))) { await this.replace(); return; }
-        if (next.phase === "attached") this.replacements = 0;
+        const covered = read.kind === "page" && read.pending ? read.page : next;
+        if ((next.phase === "attached" || next.phase === "pending") && (invalidated || unknownOverflow || [...unknownEpochs].some(([epoch, revision]) =>
+          epoch !== covered.epoch || revision > covered.revision))) { await this.replace(); return; }
+        if (next.phase === "attached") { this.replacements = 0; this.interruptedRetried = false; this.pendingCut = null; this.ownEpoch(next.epoch!); }
+        if (next.phase === "pending" && read.kind === "page") { this.pendingCut = read.page; this.ownEpoch(read.page.epoch); }
         this.publish(next);
+        if (next.phase === "attached" || next.phase === "pending") this.port.onReadSuccess?.();
         if (next.phase === "resync") await this.replace();
       }
-    } catch {
+    } catch (error) {
       if (!controller.signal.aborted && !this.closed) {
-        controller.abort(); this.unsubscribe?.(); this.unsubscribe = null;
-        this.publish(failHostAttach(this.current, generation));
+        if (!this.interruptedRetried && this.port.isInterruptedRead?.(error)) {
+          this.interruptedRetried = true; await this.startAttach(true); return;
+        }
+        let detail = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+        if (!detail) { try { detail = JSON.stringify(error) ?? String(error); } catch { detail = String(error); } }
+        if (this.current.generation === generation) {
+          this.fail({ reason: null, detail: detail.slice(0, 8192) }); this.port.onReadFailure?.(error);
+        }
       }
     }
   }
@@ -148,6 +205,10 @@ export class HostTranscriptReader {
       if (controller.signal.aborted || this.closed || this.current.generation !== token.generation) return "epoch_changed";
       if (result.kind === "unavailable") {
         this.publish(cancelHostBackfill(this.current, token));
+        if (isHostSourceUnavailable(result.reason)) {
+          this.fail({ reason: result.reason, detail: result.detail ?? null });
+          throw new HostTranscriptUnavailableError(result.reason, result.detail);
+        }
         if (result.reason === "epoch_changed") await this.replace();
         return result.reason;
       }
@@ -179,7 +240,8 @@ export class HostTranscriptReader {
       if (!controller.signal.aborted && !this.closed) {
         this.publish(cancelHostBackfill(this.current, token));
         if (error instanceof HostTranscriptUnavailableError) {
-          if (error.reason === "epoch_changed" || error.reason === "not_found") await this.replace();
+          if (isHostSourceUnavailable(error.reason)) this.fail({ reason: error.reason, detail: error.detail ?? null });
+          else if (error.reason === "epoch_changed" || error.reason === "not_found") await this.replace();
           else if (direction === "older") this.publish({ ...this.current, older: "lost" });
         } else throw error;
       }

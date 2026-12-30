@@ -9,6 +9,59 @@ pub(in crate::service::agent_runtime) struct Publisher {
     epoch: String,
     revision: u64,
     owner: Option<Owner>,
+    announcement: Option<Announcement>,
+    pub(super) prefix: Option<Arc<super::host_prefix::Prefix>>,
+}
+
+#[derive(PartialEq, Eq)]
+struct Announcement {
+    launch: u64,
+    nonce: String,
+    thread: Option<String>,
+    loaded: bool,
+    epoch: String,
+}
+
+pub(in crate::service::agent_runtime) fn announce_binding(svc: &ServiceContext, session: &Session) {
+    let context = session.context.lock().clone();
+    if svc.require_public_transcript_tab(&context.tab_id).is_err()
+        || !engine::for_tab(&context.tab_id)
+            .is_some_and(|current| std::ptr::eq(current.as_ref(), session))
+        || engine::validate_binding(svc, session).is_err()
+    {
+        return;
+    }
+    bind(svc, session);
+    let mut publisher = session.host_publisher.lock();
+    {
+        let mut cache = session.cache.lock();
+        let announcement = Announcement {
+            launch: context.epoch,
+            nonce: context.binding_nonce.clone(),
+            thread: context.thread_id.clone(),
+            loaded: session
+                .thread_loaded
+                .load(std::sync::atomic::Ordering::Acquire),
+            epoch: cache.counting_epoch().to_owned(),
+        };
+        if publisher.announcement.as_ref() == Some(&announcement) {
+            return;
+        }
+        cache.publication_gap();
+        publisher.announcement = Some(announcement);
+    }
+    publisher.flush(svc.ui.as_ref(), session, &context, None);
+}
+
+pub(in crate::service::agent_runtime) async fn announce_on_worker(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+) -> Result<(), super::model::RuntimeFailure> {
+    let owner = svc.clone();
+    let runtime = session.clone();
+    codeterm_plugin::js_runtime::spawn_blocking(move || announce_binding(&owner, &runtime))
+        .await
+        .map_err(|reason| super::model::RuntimeFailure::HookFailed(reason.to_string()))
 }
 
 struct Owner {

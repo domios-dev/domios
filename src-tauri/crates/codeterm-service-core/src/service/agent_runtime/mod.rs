@@ -26,6 +26,7 @@ pub(crate) use events::RuntimeEvent;
 pub mod full_access;
 pub mod goals;
 mod host_mcp;
+mod host_prefix;
 pub(crate) mod host_runtime;
 pub(crate) mod host_transcript;
 mod idle_compaction;
