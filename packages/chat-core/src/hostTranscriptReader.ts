@@ -36,7 +36,7 @@ export class HostTranscriptReader {
   private replacements = 0;
   private interruptedRetried = false;
   private liveRecoveryUsed = false;
-  private replacing = false;
+  private replacing: symbol | null = null;
   private parkedCut: { epoch: string; revision: number } | null = null;
   private interruptedCut: { epoch: string; revision: number } | null = null;
   private recovery: ((loss?: boolean, carrier?: string) => void) | null = null;
@@ -74,6 +74,7 @@ export class HostTranscriptReader {
   }
 
   attach(): Promise<void> {
+    this.replacing = null;
     const cut = this.parkedCut ?? undefined;
     this.parkedCut = null; this.interruptedCut = null;
     this.replacements = 0; this.interruptedRetried = false; this.liveRecoveryUsed = false;
@@ -117,10 +118,9 @@ export class HostTranscriptReader {
       return;
     }
     this.replacements++;
-    this.replacing = true;
-    const operation = this.startAttach(full), controller = this.controller;
-    try { await operation; }
-    finally { if (this.controller === controller) this.replacing = false; }
+    const operation = Symbol(); this.replacing = operation;
+    try { await this.startAttach(full); }
+    finally { if (this.replacing === operation) this.replacing = null; }
   }
 
   private async startAttach(full: boolean, retainedCut?: { epoch: string; revision: number } | null): Promise<void> {

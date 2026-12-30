@@ -69,6 +69,13 @@ export async function subscribeHostChatEvents(tabId: string, changed: Reader["ch
       throw error;
     });
   }
-  try { await owned.ready; await waitHostChatCarrier(tabId, signal); signal.throwIfAborted(); return release; }
+  try {
+    await owned.ready; await waitHostChatCarrier(tabId, signal); signal.throwIfAborted();
+    if (!parseCompositeTabId(tabId)) {
+      const carrier = currentEventStreamId();
+      if (carrier != null) recover(false, carrier);
+    }
+    return release;
+  }
   catch (error) { release(); throw error; }
 }
