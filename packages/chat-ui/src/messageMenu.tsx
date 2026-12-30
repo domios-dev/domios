@@ -61,6 +61,7 @@ export function speaksForRow(owner: string | null, key: string): boolean {
 
 export interface MessageMenuBridge {
   marker?: MessageMarkerState;
+  onMarkerState?: (state: MessageMarkerState["state"]) => void;
   /** The message row's own items, built when a menu draws them. */
   messageItems(): ChatCardMenuItem[];
   owner: RowMenuOwner;

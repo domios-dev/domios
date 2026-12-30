@@ -489,11 +489,12 @@
   background: color-mix(in srgb, color-mix(in srgb, var(--ct-accent) 8%, var(--ct-surface)) 78%, var(--ct-bg));
 }
 /* Only adjacent mounted rows participate; rails, dividers and tool rows end a run. */
-[data-chat-window-row]:not([data-waiting-run-end]):has(.ct-message-marker[data-state="waiting"]):not(:has(.ct-tool-heading-card, .ct-message-marker:is([data-state="uncertain"], [data-state="question"], [data-state="failed"]))):has(+ [data-chat-window-row]:not([data-waiting-run-start]):has(.ct-message-marker[data-state="waiting"]):not(:has(.ct-tool-heading-card, .ct-message-marker:is([data-state="uncertain"], [data-state="question"], [data-state="failed"])))) {
+[data-waiting-row]:not([data-waiting-run-end]):has(+ [data-waiting-row]:not([data-waiting-run-start])) {
   --ct-waiting-marker-opacity: 0;
 }
 /* Keep menu targets and exact reasons even when a preceding run member has no ink. */
 .ct-msg-row .ct-message-marker[data-state="waiting"] { opacity: var(--ct-waiting-marker-opacity, 1); }
+.ct-msg-row:is(:hover, :focus-within, [data-actions-open]) .ct-message-marker[data-state="waiting"] { opacity: 1; }
 .ct-msg-row[data-marker-state="question"]::after { opacity: 1; background: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 55%, transparent); }
 .ct-msg-menu.ct-menu { width: min(288px, calc(100vw - 24px)); max-height: min(320px, calc(var(--ct-visual-height, 100dvh) - 24px)); overflow-y: auto; }
 @media (max-width: 480px), (pointer: coarse) {

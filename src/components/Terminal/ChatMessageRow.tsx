@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { createRowMenuOwner, MessageMarkerErrorContext, MessageMarkerFactsContext, mergeMessageMenu, mergeMessageMarkers, MessageMenuBridgeProvider, MessagePartsContext, useChatBlockHost, useLiveBinding, type ChatCardMenuItem, type MessageMenuBridge, type MessageMarkerState, type MessagePart, messageTimeLabels } from "@codeterm/chat-ui";
 import { chatMessageAccessibleName } from "./chatMessageAccessibleName";
 import type { ClipMessage } from "@codeterm/chat-core";
@@ -43,12 +43,13 @@ function Gutter({ side, children }: { side: DotSide; children?: ReactNode }) {
   return <div className="ct-msg-gutter" data-side={side} data-message-gutter="">{children}</div>;
 }
 
-export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, deliveryState, marker: sourceMarker, markerActions = [], sourceOrdinal, ariaLabel, selected, joinNext, selecting, cursor, handlers, onDelete, onForkFromHere, onRevertToHere, children }: {
+export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, deliveryState, marker: sourceMarker, markerActions = [], onMarkerStateChange, sourceOrdinal, ariaLabel, selected, joinNext, selecting, cursor, handlers, onDelete, onForkFromHere, onRevertToHere, children }: {
   msg: { id: string; type: string; content?: string; sourceMessageId?: string; toolFlowId?: string | null };
   timestamp?: number;
   deliveryState?: string;
   marker?: MessageMarkerState;
   markerActions?: readonly ChatCardMenuItem[];
+  onMarkerStateChange?: (state: MessageMarkerState["state"]) => void;
   sourceOrdinal?: number;
   ariaLabel?: string;
   selected: boolean;
@@ -65,6 +66,9 @@ export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, del
   const [localError, setLocalError] = useState<string | null>(null);
   const [contentMarker, setContentMarker] = useState<MessageMarkerState>();
   const marker = mergeMessageMarkers(mergeMessageMarkers(sourceMarker, contentMarker), localError ? { state: "failed", label: localError } : undefined);
+  const [cardMarkerState, setCardMarkerState] = useState<MessageMarkerState["state"]>();
+  const effectiveState = mergeMessageMarkers(marker, cardMarkerState ? { state: cardMarkerState, label: "" } : undefined)?.state;
+  useLayoutEffect(() => { onMarkerStateChange?.(effectiveState); }, [onMarkerStateChange, effectiveState]);
   const rowLabel = useMessageRowLabel(msg.type, msg.content ?? "", ariaLabel);
   const [hot, setHot] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -88,6 +92,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, del
   const menuBridge = useMemo<MessageMenuBridge>(() => ({
     marker,
     owner: cardOwner,
+    onMarkerState: setCardMarkerState,
     messageItems: () => {
       const target = handlers.clipFor(targetId);
       return mergeMessageMenu(target ? messageMenuItems(target, actions, { touch: true }) : [], markerActions);
