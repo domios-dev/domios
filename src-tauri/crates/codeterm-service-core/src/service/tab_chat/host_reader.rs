@@ -345,7 +345,6 @@ fn read_bound(
                     target.nonce.as_deref(),
                     path,
                     None,
-                    None,
                 ) {
                     target.validate(svc)?;
                     return Ok(unavailable(
@@ -723,6 +722,18 @@ fn page_bound(
             Ok(page) => page,
             Err(error) => {
                 binding.validate(svc)?;
+                if host::reader::current_cut(svc, tab, &binding.session, binding.nonce.as_deref())
+                    .is_none_or(|current| current.epoch != epoch)
+                {
+                    return Ok(HostTranscriptPageResult::Unavailable {
+                        reason: HostTranscriptUnavailable::EpochChanged,
+                    });
+                }
+                if host::is_canonical_call_unavailable(&error) {
+                    return Ok(HostTranscriptPageResult::Unavailable {
+                        reason: HostTranscriptUnavailable::HistoryUnavailable,
+                    });
+                }
                 return Ok(HostTranscriptPageResult::SourceUnavailable {
                     reason: HostTranscriptSourceUnavailable::Unreadable,
                     detail: Some(error),
@@ -850,13 +861,20 @@ fn page_bound(
         | HostTranscriptTarget::After { id }
         | HostTranscriptTarget::Around { id } => id,
     };
-    if let Some((cut, seq, _)) = host::reader::boundary(
+    if let Some((read_cut, seq)) = host::reader::boundary_cut(
         svc,
         tab,
         &binding.session,
         binding.nonce.as_deref(),
         Some(id),
     ) {
+        let cut = HostTranscriptCut {
+            epoch: read_cut
+                .epoch
+                .clone()
+                .ok_or("Transcript owner was removed")?,
+            revision: read_cut.revision,
+        };
         if cut.epoch != epoch {
             return Ok(HostTranscriptPageResult::Unavailable {
                 reason: HostTranscriptUnavailable::EpochChanged,
@@ -872,13 +890,15 @@ fn page_bound(
                 target,
             )?;
             if matches!(target, HostTranscriptTarget::Before { .. }) {
-                let empty = matches!(&result, HostTranscriptPageResult::Page { page } if page.rows.is_empty() && page.older == HostTranscriptOlder::Available);
+                let empty = matches!(&result, HostTranscriptPageResult::Page { page } if page.rows.is_empty() && page.older == HostTranscriptOlder::Available)
+                    || matches!(
+                        &result,
+                        HostTranscriptPageResult::Unavailable {
+                            reason: HostTranscriptUnavailable::HistoryUnavailable
+                                | HostTranscriptUnavailable::NotFound
+                        }
+                    );
                 if empty {
-                    if seq % 1024 != 0 {
-                        return Ok(HostTranscriptPageResult::Unavailable {
-                            reason: HostTranscriptUnavailable::HistoryUnavailable,
-                        });
-                    }
                     if let Some(path) = path(svc, &binding)? {
                         if let Some(provider) = binding.provider.as_deref() {
                             let page = super::resume::host_page(
@@ -888,8 +908,7 @@ fn page_bound(
                                 &binding.session,
                                 binding.nonce.as_deref(),
                                 &path,
-                                Some(seq as u64),
-                                Some(epoch),
+                                Some((id.as_str(), seq, &read_cut)),
                             );
                             binding.validate(svc)?;
                             let mut page = match page {
@@ -905,6 +924,11 @@ fn page_bound(
                                     {
                                         return Ok(HostTranscriptPageResult::Unavailable {
                                             reason: HostTranscriptUnavailable::EpochChanged,
+                                        });
+                                    }
+                                    if host::is_canonical_call_unavailable(&error) {
+                                        return Ok(HostTranscriptPageResult::Unavailable {
+                                            reason: HostTranscriptUnavailable::HistoryUnavailable,
                                         });
                                     }
                                     return Ok(HostTranscriptPageResult::SourceUnavailable {

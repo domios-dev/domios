@@ -67,8 +67,8 @@ pub fn read(
     let mux = svc.mux.read();
     validate_binding(mux.get_tab(tab), session, nonce)?;
     let slot = slot(svc, tab);
-    let owner = slot.lock();
-    let Some(source) = owner.as_ref().filter(|source| owns(source, session, nonce)) else {
+    let mut owner = slot.lock();
+    let Some(source) = owner.as_mut().filter(|source| owns(source, session, nonce)) else {
         return Ok(None);
     };
     if let Some(changes) = known
@@ -81,9 +81,9 @@ pub fn read(
             changes,
         }));
     }
-    Ok(Some(HostTranscriptRead::Page {
-        page: select(source, None)?,
-    }))
+    let page = select(source, None)?;
+    source.remember_page(&page.rows);
+    Ok(Some(HostTranscriptRead::Page { page }))
 }
 
 pub fn page(
@@ -97,9 +97,9 @@ pub fn page(
     let mux = svc.mux.read();
     validate_binding(mux.get_tab(tab), session, nonce)?;
     let slot = slot(svc, tab);
-    let owner = slot.lock();
+    let mut owner = slot.lock();
     let Some(source) = owner
-        .as_ref()
+        .as_mut()
         .filter(|source| owns(source, session, nonce) && source.epoch == epoch)
     else {
         return Ok(HostTranscriptPageResult::Unavailable {
@@ -120,9 +120,9 @@ pub fn page(
             },
         });
     }
-    Ok(HostTranscriptPageResult::Page {
-        page: select(source, Some(target))?,
-    })
+    let page = select(source, Some(target))?;
+    source.remember_page(&page.rows);
+    Ok(HostTranscriptPageResult::Page { page })
 }
 
 pub fn boundary(
@@ -132,6 +132,24 @@ pub fn boundary(
     nonce: Option<&str>,
     id: Option<&str>,
 ) -> Option<(HostTranscriptCut, Option<i64>, u64)> {
+    let (cut, seq) = boundary_cut(svc, tab, session, nonce, id)?;
+    Some((
+        HostTranscriptCut {
+            epoch: cut.epoch?,
+            revision: cut.revision,
+        },
+        seq,
+        cut.through,
+    ))
+}
+
+pub fn boundary_cut(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &str,
+    nonce: Option<&str>,
+    id: Option<&str>,
+) -> Option<(ReadCut, Option<i64>)> {
     let mux = svc.mux.read();
     validate_binding(mux.get_tab(tab), session, nonce).ok()?;
     let slot = slot(svc, tab);
@@ -140,16 +158,21 @@ pub fn boundary(
         .as_ref()
         .filter(|source| owns(source, session, nonce))?;
     let seq = match id {
-        Some(id) => source.positions.get(id).copied(),
+        Some(id) => source
+            .positions
+            .get(id)
+            .or_else(|| source.served.get(id))
+            .copied(),
         None => source.rows.keys().next().copied(),
     };
     Some((
-        HostTranscriptCut {
-            epoch: source.epoch.clone(),
+        ReadCut {
+            epoch: Some(source.epoch.clone()),
             revision: source.revision,
+            first: source.rows.keys().next().copied(),
+            through: source.through,
         },
         seq,
-        source.through,
     ))
 }
 
@@ -223,7 +246,7 @@ pub fn seed_rows(
     }
     source.binding = Some((session.into(), nonce.map(str::to_owned)));
     source.older = older;
-    let rows = match source.ingest_with_page(rows, true, true) {
+    let (rows, clipped) = match source.ingest_rows(rows, true, true, false, None) {
         Ok(rows) => rows,
         Err(error) => {
             if !replace && is_retirement_budget_error(&error) {
@@ -243,9 +266,12 @@ pub fn seed_rows(
     drop(mux);
     source.emit_since(svc, tab, &previous.0, previous.1);
     let mut page = select_from(source, rows.iter().collect(), None)?;
-    if page.rows.first().map(|row| &row.id) == rows.first().map(|row| &row.id) {
+    if clipped {
+        page.older = HostTranscriptOlder::Available;
+    } else if page.rows.first().map(|row| &row.id) == rows.first().map(|row| &row.id) {
         page.older = older;
     }
+    source.remember_page(&page.rows);
     Ok(page)
 }
 

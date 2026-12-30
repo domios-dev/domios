@@ -7,7 +7,12 @@ use super::super::{
 };
 use super::*;
 use parking_lot::Mutex;
-use std::{collections::HashMap, path::PathBuf, sync::Arc, time::SystemTime};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::PathBuf,
+    sync::Arc,
+    time::SystemTime,
+};
 
 type Slot = Arc<Mutex<Option<State>>>;
 type Stamp = Option<(String, u64, SystemTime)>;
@@ -24,6 +29,7 @@ enum Source {
         file: frozen::Source,
         adapter: Arc<dyn crate::agent::provider::AgentProvider>,
         locations: HashMap<String, (u64, u64, i64)>,
+        windows: BTreeMap<u64, u64>,
         first: u64,
     },
     Native {
@@ -133,6 +139,7 @@ pub(super) fn seed(svc: &ServiceContext, target: &Target) -> Result<bool, String
             };
             let fingerprint = incarnation.boot_id.as_str().to_owned();
             let mut locations = HashMap::new();
+            let windows = BTreeMap::from([(page.start, page.end)]);
             let first = page.start;
             let rows = stored_rows(svc, target, &file, page, &mut locations)?;
             let older = if first == file.start {
@@ -145,6 +152,7 @@ pub(super) fn seed(svc: &ServiceContext, target: &Target) -> Result<bool, String
                     file,
                     adapter,
                     locations,
+                    windows,
                     first,
                 },
                 rows,
@@ -328,52 +336,21 @@ pub(super) fn page(
             file,
             adapter,
             locations,
+            windows,
             first,
         } => {
-            let id = match requested {
-                HostTranscriptTarget::Before { id }
-                | HostTranscriptTarget::After { id }
-                | HostTranscriptTarget::Around { id } => id,
-            };
-            let Some(&(start, end, seq)) = locations.get(id) else {
-                return Ok(HostTranscriptPageResult::Unavailable {
-                    reason: HostTranscriptUnavailable::HistoryUnavailable,
-                });
-            };
-            let window = file.range(adapter.as_ref(), start, end)?;
-            let mut rows = stored_rows(svc, target, file, window, locations)?;
-            let mut window_start = start;
-            rows.retain(|row| match requested {
-                HostTranscriptTarget::Before { .. } => row.seq < seq,
-                HostTranscriptTarget::After { .. } => row.seq > seq,
-                HostTranscriptTarget::Around { .. } => row.seq >= seq,
-            });
-            if rows.is_empty()
-                && matches!(requested, HostTranscriptTarget::After { .. })
-                && end < file.end
-            {
-                return Ok(HostTranscriptPageResult::Unavailable {
-                    reason: HostTranscriptUnavailable::HistoryUnavailable,
-                });
-            }
-            if rows.is_empty()
-                && matches!(requested, HostTranscriptTarget::Before { .. })
-                && start > file.start
-            {
-                let window = file.before(adapter.as_ref(), start)?;
-                window_start = window.start;
-                *first = (*first).min(window_start);
-                rows = stored_rows(svc, target, file, window, locations)?;
-            }
-            if !matches!(requested, HostTranscriptTarget::Before { .. }) {
-                rows.truncate(200);
-            }
-            let older = if window_start <= file.start {
-                HostTranscriptOlder::Complete
-            } else {
-                HostTranscriptOlder::Available
-            };
-            (rows, older)
+            return stored_page(
+                svc,
+                target,
+                epoch,
+                requested,
+                &state.identity,
+                file,
+                adapter.as_ref(),
+                locations,
+                windows,
+                first,
+            );
         }
     };
     state.validate(svc, target)?;
@@ -393,4 +370,119 @@ pub(super) fn page(
         });
     }
     Ok(HostTranscriptPageResult::Page { page })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stored_page(
+    svc: &ServiceContext,
+    target: &Target,
+    epoch: &str,
+    requested: &HostTranscriptTarget,
+    identity: &str,
+    file: &frozen::Source,
+    adapter: &dyn crate::agent::provider::AgentProvider,
+    locations: &mut HashMap<String, (u64, u64, i64)>,
+    windows: &mut BTreeMap<u64, u64>,
+    first: &mut u64,
+) -> Result<HostTranscriptPageResult, String> {
+    let id = match requested {
+        HostTranscriptTarget::Before { id }
+        | HostTranscriptTarget::After { id }
+        | HostTranscriptTarget::Around { id } => id,
+    };
+    let Some(&(mut start, mut end, seq)) = locations.get(id) else {
+        return Ok(HostTranscriptPageResult::Unavailable {
+            reason: HostTranscriptUnavailable::HistoryUnavailable,
+        });
+    };
+    let mut before = false;
+    for _ in 0..32 {
+        let cut = host::cut(svc, &target.tab.id);
+        if cut.epoch.as_deref() != Some(epoch) {
+            return Ok(HostTranscriptPageResult::Unavailable {
+                reason: HostTranscriptUnavailable::EpochChanged,
+            });
+        }
+        let window = if before {
+            file.before(adapter, start)?
+        } else {
+            file.range(adapter, start, end)?
+        };
+        start = window.start;
+        end = window.end;
+        if windows.len() >= 32768 && !windows.contains_key(&start) {
+            return Ok(HostTranscriptPageResult::Unavailable {
+                reason: HostTranscriptUnavailable::HistoryUnavailable,
+            });
+        }
+        windows.insert(start, end);
+        *first = (*first).min(start);
+        let mut rows = stored_rows(svc, target, file, window, locations)?;
+        rows.retain(|row| match requested {
+            HostTranscriptTarget::Before { .. } => row.seq < seq,
+            HostTranscriptTarget::After { .. } => row.seq > seq,
+            HostTranscriptTarget::Around { .. } => row.seq >= seq,
+        });
+        if !matches!(requested, HostTranscriptTarget::Before { .. }) {
+            rows.truncate(200);
+        }
+        let older = if start <= file.start {
+            HostTranscriptOlder::Complete
+        } else {
+            HostTranscriptOlder::Available
+        };
+        target.validate(svc)?;
+        file.validate()?;
+        if cached_runtime(svc, &target.tab.id) {
+            return Err("Runtime replaced stopped transcript during read".into());
+        }
+        let page = host::reader::seed_rows(
+            svc,
+            &target.tab.id,
+            &target.session,
+            target.nonce.as_deref(),
+            identity,
+            rows,
+            older,
+            &cut,
+        )?;
+        if page.epoch != epoch {
+            return Ok(HostTranscriptPageResult::Unavailable {
+                reason: HostTranscriptUnavailable::EpochChanged,
+            });
+        }
+        if matches!(requested, HostTranscriptTarget::Around { .. })
+            && !page.rows.iter().any(|row| row.id == *id)
+        {
+            return Ok(HostTranscriptPageResult::Unavailable {
+                reason: HostTranscriptUnavailable::NotFound,
+            });
+        }
+        if !page.rows.is_empty() {
+            return Ok(HostTranscriptPageResult::Page { page });
+        }
+        match requested {
+            HostTranscriptTarget::Before { .. } if start > file.start => {
+                before = true;
+            }
+            HostTranscriptTarget::After { .. } if end < file.end => {
+                let Some(next_end) = windows
+                    .get(&end)
+                    .copied()
+                    .filter(|next_end| *next_end > end)
+                else {
+                    return Ok(HostTranscriptPageResult::Unavailable {
+                        reason: HostTranscriptUnavailable::HistoryUnavailable,
+                    });
+                };
+                start = end;
+                end = next_end;
+                before = false;
+            }
+            _ => return Ok(HostTranscriptPageResult::Page { page }),
+        }
+    }
+    Ok(HostTranscriptPageResult::Unavailable {
+        reason: HostTranscriptUnavailable::HistoryUnavailable,
+    })
 }
