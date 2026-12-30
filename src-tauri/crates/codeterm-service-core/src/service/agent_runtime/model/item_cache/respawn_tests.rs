@@ -1,5 +1,26 @@
 use super::*;
 
+#[test]
+fn memory_eviction_is_not_a_transcript_removal() {
+    let mut cache = ItemCache::default();
+    cache.bound_rereadable();
+    for n in 0..=REREADABLE_CACHE_ROWS {
+        cache.reconcile(ChatMsg {
+            id: format!("row-{n}"),
+            kind: "assistant".into(),
+            content: "body".into(),
+            ..Default::default()
+        });
+    }
+    let changes = cache.transcript_changes(cache.counting_epoch(), 0).unwrap();
+    assert_eq!(changes.len(), REREADABLE_CACHE_ROWS + 1);
+    assert!(changes.iter().all(|change| change.removals.is_empty()));
+    let revision = cache.revision();
+    let last = cache.rows().next_back().unwrap().clone();
+    cache.reconcile(last);
+    assert_eq!(cache.revision(), revision);
+}
+
 fn row(id: &str, kind: &str, content: &str, timestamp: Option<&str>) -> ChatMsg {
     ChatMsg {
         id: id.into(),
