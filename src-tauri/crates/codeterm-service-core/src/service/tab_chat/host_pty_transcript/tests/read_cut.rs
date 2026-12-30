@@ -51,6 +51,7 @@ fn a_captured_file_cut_reads_committed_live_records_above_the_initial_seed() {
         &range("file", 20, 40),
         HostTranscriptOlder::Available,
         &captured,
+        None,
     )
     .unwrap();
     assert_eq!(page.rows.len(), 1);
@@ -65,7 +66,8 @@ fn a_captured_file_cut_reads_committed_live_records_above_the_initial_seed() {
         &[],
         &range("file", 20, 41),
         HostTranscriptOlder::Available,
-        &captured
+        &captured,
+        None
     )
     .is_err());
 }
@@ -110,7 +112,8 @@ fn deferred_file_cut_rejects_updated_and_omitted_rows_and_reuses_current_overrid
         std::slice::from_ref(&stored),
         &range("file", 0, 50),
         HostTranscriptOlder::Complete,
-        &before_update
+        &before_update,
+        None
     )
     .is_err());
     assert_eq!(cut(&fixture.service, &tab).revision, revision);
@@ -125,6 +128,7 @@ fn deferred_file_cut_rejects_updated_and_omitted_rows_and_reuses_current_overrid
         &range("file", 0, 50),
         HostTranscriptOlder::Complete,
         &current,
+        None,
     )
     .unwrap();
     assert_eq!(page.rows[0].content, "current body");
@@ -147,7 +151,8 @@ fn deferred_file_cut_rejects_updated_and_omitted_rows_and_reuses_current_overrid
         &[stored],
         &range("file", 0, 50),
         HostTranscriptOlder::Complete,
-        &before_member
+        &before_member,
+        None
     )
     .is_err());
 }
@@ -193,7 +198,8 @@ fn a_source_reset_during_file_io_cannot_be_stamped_as_the_previous_epoch() {
         &[stored],
         &range("file", 0, 50),
         HostTranscriptOlder::Complete,
-        &captured
+        &captured,
+        None
     )
     .is_err());
     assert_eq!(

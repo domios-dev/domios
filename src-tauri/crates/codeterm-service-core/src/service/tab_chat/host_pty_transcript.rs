@@ -15,6 +15,7 @@ use std::{
 mod claims;
 mod file;
 mod retention;
+mod served;
 use retention::RecordRetention;
 pub mod reader;
 pub use file::project_sourced_rows;
@@ -99,6 +100,8 @@ struct Source {
     revision: u64,
     rows: BTreeMap<i64, ChatMsg>,
     positions: HashMap<String, i64>,
+    served: HashMap<String, i64>,
+    served_bytes: usize,
     notices: std::collections::HashSet<String>,
     aliases: HashMap<String, Vec<i64>>,
     groups: std::collections::HashSet<String>,
@@ -140,6 +143,7 @@ fn paired_calls(results: &ToolResults, rows: &[ChatMsg]) -> std::collections::Ha
 impl Source {
     fn clear_notices(&mut self) {
         for id in std::mem::take(&mut self.notices) {
+            self.forget_served(&id);
             if let Some(seq) = self.positions.remove(&id) {
                 self.forget_row(seq);
                 self.revision += 1;
@@ -155,6 +159,8 @@ impl Source {
             revision: 0,
             rows: BTreeMap::new(),
             positions: HashMap::new(),
+            served: HashMap::new(),
+            served_bytes: 0,
             notices: Default::default(),
             aliases: HashMap::new(),
             groups: Default::default(),
@@ -297,10 +303,16 @@ impl Source {
     }
 
     fn upsert(&mut self, row: ChatMsg, preserve: bool) -> Result<(), String> {
-        self.upsert_row(row, preserve, true)
+        self.upsert_row(row, preserve, true, true)
     }
 
-    fn upsert_row(&mut self, mut row: ChatMsg, preserve: bool, retain: bool) -> Result<(), String> {
+    fn upsert_row(
+        &mut self,
+        mut row: ChatMsg,
+        preserve: bool,
+        retain: bool,
+        publish: bool,
+    ) -> Result<(), String> {
         if let Some(current) = self.rows.get(&row.seq).filter(|current| {
             current.kind == "user"
                 && current.runtime_source_item_id.as_deref() == Some(row.id.as_str())
@@ -328,8 +340,10 @@ impl Source {
             .bytes
             .saturating_sub(self.sizes.insert(row.seq, bytes).unwrap_or(0))
             .saturating_add(bytes);
-        self.revision += 1;
-        self.journal.upsert(&self.epoch, self.revision, &mut row);
+        if publish {
+            self.revision += 1;
+            self.journal.upsert(&self.epoch, self.revision, &mut row);
+        }
         if row.kind == "user" {
             if let Some(alias) = row
                 .runtime_source_item_id
@@ -382,10 +396,22 @@ impl Source {
 
     fn ingest_with_page(
         &mut self,
-        mut rows: Vec<ChatMsg>,
+        rows: Vec<ChatMsg>,
         preserve: bool,
         capture: bool,
     ) -> Result<Vec<ChatMsg>, String> {
+        self.ingest_rows(rows, preserve, capture, true, None)
+            .map(|(page, _)| page)
+    }
+
+    fn ingest_rows(
+        &mut self,
+        mut rows: Vec<ChatMsg>,
+        preserve: bool,
+        capture: bool,
+        publish: bool,
+        before: Option<i64>,
+    ) -> Result<(Vec<ChatMsg>, bool), String> {
         rows.retain(|row| !self.retired_results.contains(&row.id));
         if preserve {
             for row in &mut rows {
@@ -419,11 +445,18 @@ impl Source {
             None
         };
         self.validate_record_rows(&rows)?;
-        let mut page = if capture { rows.clone() } else { Vec::new() };
+        let (mut page, clipped) = if !publish {
+            served::bounded_suffix(&rows, before)?
+        } else if capture {
+            (rows.clone(), false)
+        } else {
+            (Vec::new(), false)
+        };
         self.adopt_record_rows(
             rows,
             preserve,
             reconciliation.as_ref().map(|pairing| &pairing.calls),
+            publish,
         )?;
         if let Some(pairing) = reconciliation.filter(|pairing| pairing.epoch == self.epoch) {
             self.results = pairing.results;
@@ -431,6 +464,7 @@ impl Source {
             self.retired_results
                 .extend(pairing.removals.iter().cloned());
             for id in pairing.removals {
+                self.forget_served(&id);
                 if let Some(seq) = self.positions.remove(&id) {
                     self.forget_row(seq);
                 }
@@ -439,7 +473,7 @@ impl Source {
             }
         }
         page.sort_by_key(|row| row.seq);
-        Ok(page)
+        Ok((page, clipped))
     }
 
     fn stage_tool_results(&self, rows: &mut Vec<ChatMsg>) -> Result<ToolReconciliation, String> {
@@ -734,6 +768,7 @@ pub fn backfill_sourced(
         range,
         older,
         &cut,
+        None,
     )
 }
 
@@ -748,6 +783,7 @@ pub fn backfill_sourced_at_cut(
     range: &SourceRange,
     older: HostTranscriptOlder,
     cut: &ReadCut,
+    before: Option<i64>,
 ) -> Result<HostTranscriptPage, String> {
     if range.start_offset > range.offset {
         return Err("Transcript page has an invalid source range".into());
@@ -766,7 +802,7 @@ pub fn backfill_sourced_at_cut(
     let epoch = source.epoch.clone();
     let revision = source.revision;
     source.older = older;
-    let rows = match source.ingest_with_page(rows, true, true) {
+    let (rows, clipped) = match source.ingest_rows(rows, true, true, false, before) {
         Ok(rows) => rows,
         Err(error) => {
             if is_retirement_budget_error(&error) {
@@ -781,11 +817,21 @@ pub fn backfill_sourced_at_cut(
     };
     drop(mux);
     source.emit_since(svc, tab, &epoch, revision);
-    let mut page = source.page();
-    page.start = rows.first().map_or(0, |row| row.seq.max(0) as u64);
-    page.end = rows.last().map_or(0, |row| row.seq.max(0) as u64);
-    page.rows = rows;
-    page.older = older;
+    let page = HostTranscriptPage {
+        epoch: source.epoch.clone(),
+        revision: source.revision,
+        start: rows.first().map_or(0, |row| row.seq.max(0) as u64),
+        end: rows
+            .last()
+            .map_or(0, |row| row.seq.saturating_add(1).max(0) as u64),
+        rows,
+        older: if clipped {
+            HostTranscriptOlder::Available
+        } else {
+            older
+        },
+    };
+    source.remember_page(&page.rows);
     Ok(page)
 }
 
