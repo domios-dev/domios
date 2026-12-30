@@ -193,7 +193,7 @@ fn show(svc: &ServiceContext, session: &Session, epoch: u64, id: String, message
         (row, cursor)
     };
     let context = session.context.lock().clone();
-    crate::service::tab_chat::structured_sink::emit_chat_msgs(
+    crate::service::tab_chat::structured_sink::emit_cached_runtime_chat_msgs(
         svc.ui.as_ref(),
         &context.tab_id,
         &[row],
@@ -400,7 +400,7 @@ async fn land(
     }
     if !shown.is_empty() && svc.require_public_transcript_tab(&context.tab_id).is_ok() {
         let rows: Vec<_> = shown.into_iter().map(|shown| shown.row).collect();
-        crate::service::tab_chat::structured_sink::emit_chat_msgs(
+        crate::service::tab_chat::structured_sink::emit_cached_runtime_chat_msgs(
             svc.ui.as_ref(),
             &context.tab_id,
             &rows,

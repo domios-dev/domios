@@ -74,6 +74,9 @@ pub fn host_transcript_read(
     known: Option<&KnownChatWindow>,
     before: Option<u64>,
 ) -> Result<HostTranscriptRead, String> {
+    if let Some(session) = engine::for_tab(tab) {
+        super::super::host_transcript::bind(svc, &session);
+    }
     if before.is_none() {
         if let Some(known) = known {
             let attached = attach(svc, tab)?;

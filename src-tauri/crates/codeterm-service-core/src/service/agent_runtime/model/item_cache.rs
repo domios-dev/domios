@@ -163,6 +163,18 @@ impl ItemCache {
     ) -> Option<Vec<std::sync::Arc<codeterm_types::host_transcript::HostTranscriptChange>>> {
         self.publication.since(epoch, revision, self.revision)
     }
+    pub(in crate::service::agent_runtime) fn publication_gap(
+        &mut self,
+    ) -> codeterm_types::host_transcript::HostTranscriptChange {
+        self.bump_revision();
+        codeterm_types::host_transcript::HostTranscriptChange {
+            epoch: self.counting_epoch.clone(),
+            revision: self.revision,
+            upserts: Vec::new(),
+            removals: Vec::new(),
+            appends: Vec::new(),
+        }
+    }
     fn publish_row(&mut self, row: &mut ChatMsg) {
         self.revision = self.revision.wrapping_add(1);
         self.publication
