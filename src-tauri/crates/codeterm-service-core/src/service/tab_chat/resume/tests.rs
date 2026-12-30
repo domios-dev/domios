@@ -1,5 +1,17 @@
 use super::*;
 
+#[test]
+fn inclusive_anchor_scan_stops_at_its_captured_complete_record() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let first = format!("{}\n", "x".repeat(70 * 1024));
+    std::fs::write(file.path(), format!("{first}later-record\n")).unwrap();
+    let end = first.len() as u64;
+    assert_eq!(record_end(file.path(), 0, end).unwrap(), end);
+    assert!(record_end(file.path(), 0, end - 1).is_err());
+    assert!(record_end(file.path(), end, end + 1).is_err());
+    assert!(record_end(file.path(), end + 1, end).is_err());
+}
+
 fn fixture(
     body: &[u8],
     offset: u64,

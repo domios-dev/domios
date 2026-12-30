@@ -301,7 +301,7 @@ export function isChatSendDismissalMarker(value: unknown): value is ChatSendDism
 
 export function chatSendRetention(send: DeliverySend): "active" | "settled" {
   const state = deliveryState(send);
-  if (state === "delivered") return "settled";
+  if (state === "delivered" || state === "uncertain" || state === "failed") return "settled";
   const unresolvedStatus = send.status?.state === "held" || send.status?.state === "written"
     || send.status?.state === "submit_unconfirmed" || send.requestUncertain === true;
   if (unresolvedStatus) return "active";

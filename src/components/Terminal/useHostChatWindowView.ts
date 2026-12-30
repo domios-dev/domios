@@ -7,7 +7,7 @@ import { createEnrichmentCache } from "./chatEnrichment";
 import { chatWindowRows } from "./chatWindowRowsModel";
 import { enrichNextHistoryBatch, enrichTimelineViewportFirst, priorityViewportRange, scheduleIdleWork, type MountedEnrichRange } from "./chatViewportEnrichment";
 import { addChatSend, updateChatSendContent, useChatSendSnapshot } from "./chatSendStore";
-import { HostDeliveryProjection } from "./hostDeliveryRows";
+import { HostDeliveryProjection, type ReceiptScope } from "./hostDeliveryRows";
 import type { DeliverySend } from "./chatDeliveryModel";
 import { useChatSendDismissals } from "./useChatSendDismissals";
 import type { HostChatSessionReader } from "./useHostChatReader";
@@ -21,16 +21,17 @@ function attachmentNames(send: DeliverySend | undefined): NormalizedChatMessage[
   return names.length ? Object.fromEntries(names) : undefined;
 }
 
-export function useHostChatWindowView({ tabId, scope, state, session, cwd, followTailRef, mountedRangeKeysRef, localAttempt, visible = true, onError }: {
+export function useHostChatWindowView({ tabId, scope, state, session, cwd, followTailRef, mountedRangeKeysRef, localAttempt, visible = true, onError, binding }: {
   tabId: string; scope: string; state: HostListState; session: HostChatSessionReader; cwd?: string | null;
   followTailRef: MutableRefObject<boolean>; mountedRangeKeysRef?: MutableRefObject<MountedEnrichRange | null>;
   localAttempt?: DeliverySend["localAttempt"]; onError?: (error: unknown) => void;
   visible?: boolean;
+  binding?: ReceiptScope;
 }) {
   const { sends } = useChatSendSnapshot(tabId);
   useChatSendDismissals(tabId);
   const delivery = useMemo(() => new HostDeliveryProjection(state.rows, sends), [tabId]);
-  const projection = useMemo(() => delivery.project(state, sends), [delivery, state, sends]);
+  const projection = useMemo(() => delivery.project(state, sends, binding), [delivery, state, sends, binding?.sessionId, binding?.nonce]);
   const displayRows = useMemo(() => new WeakMap<object, { draft: DeliverySend["draft"]; message: NormalizedChatMessage }>(), [session]);
   const allMessages = useMemo(() => [...projection.rows.map(({ row, receipt }) => {
     const previous = displayRows.get(row);
@@ -143,7 +144,7 @@ export function useHostChatWindowView({ tabId, scope, state, session, cwd, follo
   const backfillNotice: HistoryNotice = state.older === "lost" ? "lost" : state.older === "complete" ? "exhausted"
     : notice.scope === scope ? notice.value : null;
   return {
-    allMessages, committedRows: state.rows as readonly NormalizedChatMessage[], enrichedMessages, documentAttachmentNames, displaySessionKey,
+    allMessages, unresolvedHistory: projection.history, committedRows: state.rows as readonly NormalizedChatMessage[], enrichedMessages, documentAttachmentNames, displaySessionKey,
     addOptimistic, updateOptimistic,
     hasHiddenOlder: state.beforeId != null, hiddenMessageCount: 0, evictedOlder: state.beforeId != null,
     canBackfillOlder: state.older === "available", backfillLoading: session.current() != null

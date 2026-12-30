@@ -1,6 +1,6 @@
 use super::*;
 use crate::agent::{
-    chat_types::{MessageBlock, RichMessage},
+    chat_types::{MessageBlock, RichMessage, SessionDelta},
     provider::{AgentLaunchParams, AgentProvider, ReadinessStrategy, TaskDelivery},
 };
 use crate::service::test_fixture::ServiceFixture;
@@ -60,6 +60,7 @@ impl AgentProvider for Provider {
     fn runtime_stored_history(&self, _: &str, records: &str) -> Result<Vec<ChatMsg>, String> {
         records
             .lines()
+            .filter(|line| !line.contains("\"visible\":false"))
             .map(|line| {
                 let value: serde_json::Value =
                     serde_json::from_str(line).map_err(|error| error.to_string())?;
@@ -71,6 +72,27 @@ impl AgentProvider for Provider {
                 })
             })
             .collect()
+    }
+    fn parse_session_delta_bounded(
+        &self,
+        path: &std::path::Path,
+        from: u64,
+        budget: u64,
+    ) -> Option<SessionDelta> {
+        let chunk = codeterm_plugin::jsonl_window::read_records_from(path, from, budget).ok()?;
+        let mut start = from;
+        let mut messages = Vec::new();
+        for line in chunk.bytes.split_inclusive(|byte| *byte == b'\n') {
+            let value: serde_json::Value = serde_json::from_slice(line).ok()?;
+            for ordinal in 0..value["rows"].as_u64()? {
+                messages.push(message(start, ordinal as u32));
+            }
+            start += line.len() as u64;
+        }
+        Some(SessionDelta {
+            new_offset: chunk.new_offset,
+            messages,
+        })
     }
 }
 
@@ -93,17 +115,16 @@ fn fixture(stored: bool) -> (ServiceFixture, String, PathBuf) {
 }
 
 #[test]
-fn cold_stored_after_an_older_physical_window_cannot_prove_the_source_tail() {
+fn cold_stored_pages_recover_the_tail_after_three_windows_and_client_retention() {
     use std::io::Write;
     let (fixture, tab, path) = fixture(true);
     let mut file = std::fs::File::create(path).unwrap();
-    for index in 0..120 {
-        writeln!(
-            file,
-            "{}",
-            serde_json::json!({"id":format!("input-{index}"), "padding":"x".repeat(8192)})
-        )
-        .unwrap();
+    let expected: Vec<_> = (0..1000)
+        .filter(|index| !(300..460).contains(index))
+        .map(|index| format!("input-{index}"))
+        .collect();
+    for index in 0..1000 {
+        writeln!(file, "{}", serde_json::json!({"id":format!("input-{index}"), "padding":"x".repeat(2048), "visible":!(300..460).contains(&index)})).unwrap();
     }
     drop(file);
     let HostTranscriptRead::Page { page: tail } =
@@ -111,55 +132,90 @@ fn cold_stored_after_an_older_physical_window_cannot_prove_the_source_tail() {
     else {
         panic!("expected cold owning tail")
     };
-    let first = tail.rows.first().unwrap();
-    let HostTranscriptPageResult::Page { page: older } = page(
-        &fixture.service,
-        &tab,
-        &tail.epoch,
-        &HostTranscriptTarget::Before {
-            id: first.id.clone(),
-        },
-    )
-    .unwrap() else {
-        panic!("expected older physical window")
-    };
-    assert!(!older.rows.is_empty());
-    assert!(older.rows.last().unwrap().seq < first.seq);
-    assert_eq!(older.epoch, tail.epoch);
-    let result = page(
-        &fixture.service,
-        &tab,
-        &tail.epoch,
-        &HostTranscriptTarget::After {
-            id: older.rows.last().unwrap().id.clone(),
-        },
-    )
-    .unwrap();
-    assert!(
-        matches!(
-            result,
-            HostTranscriptPageResult::Unavailable {
-                reason: HostTranscriptUnavailable::HistoryUnavailable
-            }
-        ),
-        "a remembered window edge is not an authoritative empty forward page"
+    let epoch = tail.epoch.clone();
+    let mut up = tail.rows.clone();
+    let mut oldest = tail;
+    let mut windows = 1;
+    for _ in 0..128 {
+        if oldest.older == HostTranscriptOlder::Complete {
+            break;
+        }
+        let HostTranscriptPageResult::Page { page: older } = page(
+            &fixture.service,
+            &tab,
+            &epoch,
+            &HostTranscriptTarget::Before {
+                id: up[0].id.clone(),
+            },
+        )
+        .unwrap() else {
+            panic!("expected older physical window")
+        };
+        assert_eq!(older.epoch, epoch);
+        assert!(
+            !older.rows.is_empty(),
+            "empty physical projections must advance to a known canonical row"
+        );
+        assert!(older.rows.last().unwrap().seq < up[0].seq);
+        up.splice(0..0, older.rows.iter().cloned());
+        oldest = older;
+        windows += 1;
+    }
+    assert!(windows >= 3);
+    assert_eq!(oldest.older, HostTranscriptOlder::Complete);
+    assert_eq!(
+        up.iter().map(|row| row.id.clone()).collect::<Vec<_>>(),
+        expected
     );
-    let HostTranscriptPageResult::Page { page: actual_end } = page(
+    drop(up);
+    let retained = oldest.rows;
+    let around_id = retained[0].id.clone();
+    let HostTranscriptPageResult::Page { page: around } = page(
         &fixture.service,
         &tab,
-        &tail.epoch,
-        &HostTranscriptTarget::After {
-            id: tail.rows.last().unwrap().id.clone(),
+        &epoch,
+        &HostTranscriptTarget::Around {
+            id: around_id.clone(),
         },
     )
     .unwrap() else {
-        panic!("expected certified actual file end")
+        panic!("expected known around window")
     };
-    assert!(actual_end.rows.is_empty());
-    assert_eq!(actual_end.epoch, tail.epoch);
+    assert!(around.rows.iter().any(|row| row.id == around_id));
+    let mut seen: Vec<_> = retained.iter().map(|row| row.id.clone()).collect();
+    let mut last = retained.last().unwrap().clone();
+    let mut reached_tail = false;
+    for _ in 0..128 {
+        let HostTranscriptPageResult::Page { page: newer } = page(
+            &fixture.service,
+            &tab,
+            &epoch,
+            &HostTranscriptTarget::After {
+                id: last.id.clone(),
+            },
+        )
+        .unwrap() else {
+            panic!("known physical neighbours must be readable after client retention")
+        };
+        assert_eq!(newer.epoch, epoch);
+        if newer.rows.is_empty() {
+            reached_tail = true;
+            break;
+        }
+        assert!(newer.rows[0].seq > last.seq);
+        seen.extend(newer.rows.iter().map(|row| row.id.clone()));
+        last = newer.rows.last().unwrap().clone();
+    }
+    assert!(
+        reached_tail,
+        "the walk must reach the actual frozen source tail"
+    );
+    assert_eq!(
+        seen, expected,
+        "every canonical row returns once and in source order"
+    );
     assert!(engine::for_tab(&tab).is_none());
 }
-
 fn message(start: u64, ordinal: u32) -> RichMessage {
     RichMessage {
         role: "user".into(),
@@ -174,82 +230,123 @@ fn message(start: u64, ordinal: u32) -> RichMessage {
 }
 
 #[test]
-fn a_partially_evicted_record_reports_a_gap_before_its_first_retained_member() {
+fn whole_record_retention_reads_back_every_projected_member_once() {
     use crate::service::tab_chat::registry::SourceObservation;
     use crate::service::tab_chat::tailer::SourceRange;
-    let (fixture, tab, path) = fixture(false);
-    std::fs::write(&path, "{}\n".repeat(9000)).unwrap();
-    let SourceObservation::Present {
-        incarnation: Some(incarnation),
-        ..
-    } = fixture
-        .service
-        .chat_registry
-        .jsonl_source(&tab)
-        .observe("own-session", &path, None, 0)
-    else {
-        panic!("expected file incarnation")
-    };
-    let cut = host::cut(&fixture.service, &tab);
-    let initial = host::seed_sourced(
-        &fixture.service,
-        &tab,
-        "own-session",
-        None,
-        &[message(0, 0), message(0, 1), message(0, 2)],
-        &SourceRange {
-            start_offset: 0,
-            offset: 3,
-            incarnation: Some(incarnation.clone()),
-        },
-        HostTranscriptOlder::Complete,
-        &cut,
-    )
-    .unwrap();
-    let padding: Vec<_> = (1..8192).map(|index| message(index * 3, 0)).collect();
-    host::publish_sourced(
-        &fixture.service,
-        &tab,
-        "own-session",
-        None,
-        &padding,
-        &SourceRange {
-            start_offset: 3,
-            offset: 8192 * 3,
+    for (members, later_records) in [(3_u32, 8191_u64), (500, 7694), (500, 16384)] {
+        let (fixture, tab, path) = fixture(false);
+        let first_record = format!("{{\"rows\":{members}}}\n");
+        let later_record = "{\"rows\":1}\n";
+        let first_bytes = first_record.len() as u64;
+        let record_bytes = later_record.len() as u64;
+        std::fs::write(
+            &path,
+            format!(
+                "{first_record}{}",
+                later_record.repeat(later_records as usize)
+            ),
+        )
+        .unwrap();
+        let SourceObservation::Present {
             incarnation: Some(incarnation),
-        },
-    )
-    .unwrap();
-    let (_, Some(first_seq), _) =
-        host::reader::boundary(&fixture.service, &tab, "own-session", None, None).unwrap()
-    else {
-        panic!("expected retained source boundary")
-    };
-    assert_eq!(
-        first_seq, 2,
-        "real row retention cuts inside the original record"
-    );
-    let original = crate::service::tab_chat::rich_to_chat_msgs_at(
-        &message(0, 2),
-        crate::service::tab_chat::RowOrigin::at(0, 0),
-    );
-    let result = page(
-        &fixture.service,
-        &tab,
-        &initial.epoch,
-        &HostTranscriptTarget::Before {
-            id: original[0].id.clone(),
-        },
-    )
-    .unwrap();
-    assert!(
-        matches!(
-            result,
-            HostTranscriptPageResult::Unavailable {
-                reason: HostTranscriptUnavailable::HistoryUnavailable
+            ..
+        } = fixture
+            .service
+            .chat_registry
+            .jsonl_source(&tab)
+            .observe("own-session", &path, None, 0)
+        else {
+            panic!("expected file incarnation")
+        };
+        let cut = host::cut(&fixture.service, &tab);
+        let original: Vec<_> = (0..members).map(|ordinal| message(0, ordinal)).collect();
+        let initial = host::seed_sourced(
+            &fixture.service,
+            &tab,
+            "own-session",
+            None,
+            &original,
+            &SourceRange {
+                start_offset: 0,
+                offset: first_bytes,
+                incarnation: Some(incarnation.clone()),
+            },
+            HostTranscriptOlder::Complete,
+            &cut,
+        )
+        .unwrap();
+        let padding: Vec<_> = (1..=later_records)
+            .map(|index| message(first_bytes + (index - 1) * record_bytes, 0))
+            .collect();
+        let expected: Vec<_> = original
+            .iter()
+            .chain(&padding)
+            .flat_map(|row| {
+                crate::service::tab_chat::rich_to_chat_msgs_at(
+                    row,
+                    crate::service::tab_chat::RowOrigin::at(row.record_start.unwrap(), 0),
+                )
+            })
+            .map(|row| row.id)
+            .collect();
+        host::publish_sourced(
+            &fixture.service,
+            &tab,
+            "own-session",
+            None,
+            &padding,
+            &SourceRange {
+                start_offset: first_bytes,
+                offset: first_bytes + later_records * record_bytes,
+                incarnation: Some(incarnation),
+            },
+        )
+        .unwrap();
+        let (_, Some(first_seq), _) =
+            host::reader::boundary(&fixture.service, &tab, "own-session", None, None).unwrap()
+        else {
+            panic!("expected retained source boundary")
+        };
+        assert_eq!(
+            first_seq,
+            ((first_bytes + later_records.saturating_sub(8192) * record_bytes) * 1024) as i64,
+            "row retention drops the entire three-member record"
+        );
+        let Some(HostTranscriptRead::Page { page: tail }) =
+            host::reader::read(&fixture.service, &tab, "own-session", None, None).unwrap()
+        else {
+            panic!("expected retained tail")
+        };
+        let mut rows = tail.rows;
+        let mut older = tail.older;
+        for _ in 0..128 {
+            if older == HostTranscriptOlder::Complete {
+                break;
             }
-        ),
-        "earlier members cannot be silently skipped by an exclusive record-start cut"
-    );
-    assert!(engine::for_tab(&tab).is_none());
+            let HostTranscriptPageResult::Page { page: previous } = page(
+                &fixture.service,
+                &tab,
+                &initial.epoch,
+                &HostTranscriptTarget::Before {
+                    id: rows[0].id.clone(),
+                },
+            )
+            .unwrap() else {
+                panic!("a whole evicted record must be recoverable")
+            };
+            assert_eq!(previous.epoch, initial.epoch);
+            assert!(!previous.rows.is_empty());
+            assert!(previous.rows.len() <= 200);
+            assert!(previous.rows.last().unwrap().seq < rows[0].seq);
+            older = previous.older;
+            rows.splice(0..0, previous.rows);
+        }
+        assert_eq!(older, HostTranscriptOlder::Complete);
+        assert_eq!(
+            rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>(),
+            expected,
+            "the walk returns every member once without a hole at the retention boundary"
+        );
+        assert!(engine::for_tab(&tab).is_none());
+    }
 }

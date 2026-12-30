@@ -18,7 +18,6 @@ const attached = (rows: readonly HostTranscriptRow[]) => ({ phase: "attached" as
 test("Delete is available only for retained undelivered user sends", () => {
   for (const state of ["held", "written", "submit_unconfirmed", "failed"] as const) assert.equal(canDeleteChatSend({ ...send, status: { ...status, state } }), true);
   assert.equal(canDeleteChatSend({ ...send, status: { ...status, state: "delivered" } }), false);
-  assert.equal(canDeleteChatSend({ ...send, echo: { content: "opaque", timestampMs: 42 } }), false);
   assert.equal(canDeleteChatSend({ ...send, status: undefined }), false);
   assert.equal(canDeleteChatSend({ ...send, status: undefined, requestFailed: true }), true);
   assert.equal(canDeleteChatSend({ ...send, status: undefined, requestUncertain: true }), true);

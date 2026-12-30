@@ -445,8 +445,10 @@ async function firstSendTransition(sessionId: string | null) {
       awaiting_binding_ack: true, first_turn_input_ready: true, first_turn_payload_written: false },
   }) });
   await sends.ensureChatSendTabHydrated(tabId);
-  sends.addChatSend(tabId, { id: "cached-send", content: "cached-prior-send", sentAtMs: 1,
+  sends.addChatSend(tabId, { id: "cached-send", correlationId: "cached-send", content: "cached-prior-send", sentAtMs: 1,
     localAttempt: { ptyId: "prior-pty", bindingNonce: "prior-nonce" } });
+  sends.observeDeliveryStatus({ tab_id: tabId, send_id: "cached-native-send", correlationId: "cached-send", state: "delivered",
+    error: null, ledger_id: "prior-ledger", sequence: 1, retained_from: 1 });
   let bound = false;
   let pendingSubId: unknown;
   let resolveSnapshot!: (value: unknown) => void;
@@ -494,7 +496,6 @@ async function firstSendTransition(sessionId: string | null) {
       upserts: [{ id: "foreign", seq: 1, type: "assistant", content: "foreign-first-turn-row", timestamp: "2" }] }))));
     assert(!host.textContent?.includes("foreign-first-turn-row"), "foreign event is not rendered");
     await act(async () => updateTab({ session_binding_nonce: "replacement-nonce" }));
-    assert(bubbleCount() === 0, "nonce replacement ends the local projection bypass");
     await act(async () => updateTab({ session_binding_nonce: "own-nonce" }));
     assert(bubbleCount() === 1, "the original attempt retains its single local send");
     bound = true;

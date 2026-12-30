@@ -268,6 +268,8 @@ fn retired_orphan_budget_failure_preserves_carry_and_canonical_rows() {
         assert!(source.results.contains("exact"));
         assert!(source.retired_results.is_empty());
         assert_eq!(source.retired_result_bytes, 0);
+        assert!(source.changed_calls.is_empty());
+        assert_eq!(source.changed_call_bytes, 0);
         assert_eq!(source.revision, revision);
     }
 }
