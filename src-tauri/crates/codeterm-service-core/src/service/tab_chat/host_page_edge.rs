@@ -16,7 +16,7 @@ impl Write for CountBytes {
     }
 }
 
-pub(super) fn row_bytes(row: &ChatMsg) -> Result<usize, String> {
+pub(crate) fn row_bytes(row: &ChatMsg) -> Result<usize, String> {
     let mut bytes = CountBytes::default();
     serde_json::to_writer(&mut bytes, row).map_err(|error| error.to_string())?;
     Ok(bytes.0)
@@ -28,7 +28,7 @@ pub fn turn_start(rows: &[ChatMsg], desired: usize) -> Option<usize> {
         .rposition(|row| row.kind == "user" && row.input_mid_turn != Some(true))
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ToolResults {
     results: HashMap<String, ChatMsg>,
 }

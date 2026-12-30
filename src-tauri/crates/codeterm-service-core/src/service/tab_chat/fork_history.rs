@@ -172,6 +172,14 @@ pub(super) fn stored_inherited_messages(
     tab_id: &str,
     since: usize,
 ) -> Result<Option<(Vec<ChatMsg>, usize)>, String> {
+    Ok(stored_inherited_window(svc, tab_id, since)?.map(|(rows, total, _)| (rows, total)))
+}
+
+fn stored_inherited_window(
+    svc: &ServiceContext,
+    tab_id: &str,
+    since: usize,
+) -> Result<Option<(Vec<ChatMsg>, usize, bool)>, String> {
     let tab = {
         let mux = svc.mux.read();
         mux.get_tab(tab_id).cloned().ok_or("Tab not found")?
@@ -237,14 +245,14 @@ pub(super) fn stored_inherited_messages(
     let inherited = codeterm_plugin::provider_account::with_store_environment(store_env, || {
         if let Some(own_path) = provider.session_file_path_checked(cwd, own_session)? {
             if own_path.try_exists().map_err(|error| error.to_string())? {
-                return Ok::<Option<Vec<ChatMsg>>, String>(None);
+                return Ok::<Option<(Vec<ChatMsg>, bool)>, String>(None);
             }
         }
         let Some(source_path) = provider.session_file_path_checked(cwd, source_session)? else {
             return if fork_cursor.is_some() {
                 Err("source_transcript_unavailable: inherited fork source transcript is unavailable".into())
             } else {
-                Ok(Some(Vec::new()))
+                Ok(Some((Vec::new(), false)))
             };
         };
         if !source_path
@@ -256,30 +264,107 @@ pub(super) fn stored_inherited_messages(
                     "source_transcript_unavailable: inherited fork source transcript is missing for session '{source_session}'"
                 ))
             } else {
-                Ok(Some(Vec::new()))
+                Ok(Some((Vec::new(), false)))
             };
         }
-        let Some((projected, _start_offset)) =
+        let Some((projected, start_offset)) =
             super::runtime_stored::archived_window(svc, provider_id, cwd, source_session)?
         else {
             return if fork_cursor.is_some() {
                 Err("source_transcript_unavailable: bounded stored history is unavailable".into())
             } else {
-                Ok(Some(Vec::new()))
+                Ok(Some((Vec::new(), false)))
             };
         };
         let scoped = match fork_cursor.as_deref() {
             Some(cursor) => slice_inherited_prefix_by_cursor(projected, cursor)?,
             None => projected,
         };
-        Ok(Some(mark_inherited(scoped, source_session)))
+        Ok(Some((
+            mark_inherited(scoped, source_session),
+            start_offset > 0,
+        )))
     })?;
 
-    let Some(messages) = inherited else {
+    let Some((messages, lost)) = inherited else {
         return Ok(None);
     };
     let total = messages.len();
-    Ok(Some((messages.into_iter().skip(since).collect(), total)))
+    Ok(Some((
+        messages.into_iter().skip(since).collect(),
+        total,
+        lost,
+    )))
+}
+
+pub(super) fn host_inherited_messages(
+    svc: &ServiceContext,
+    tab_id: &str,
+) -> Result<Option<(Vec<ChatMsg>, bool)>, String> {
+    let tab = svc
+        .mux
+        .read()
+        .get_tab(tab_id)
+        .cloned()
+        .ok_or("Tab not found")?;
+    let (Some(provider), Some(session), Some(parent)) = (
+        tab.agent_type.as_deref(),
+        tab.agent_session_id.as_deref(),
+        tab.fork_source_session_id.as_deref(),
+    ) else {
+        return Ok(None);
+    };
+    if parent.is_empty() || parent == session {
+        return Ok(None);
+    }
+    let invocation = crate::service::provider_accounts::recorded_invocation(
+        svc,
+        provider,
+        tab.restorable_launch.account_id.as_deref(),
+        tab.restorable_launch.account_namespace.as_deref(),
+    )?;
+    let result = codeterm_plugin::provider_account::with_context(
+        invocation,
+        || -> Result<Option<(Vec<ChatMsg>, bool)>, String> {
+            if let Some((rows, _, lost)) = stored_inherited_window(svc, tab_id, 0)? {
+                return Ok(Some((rows, lost)));
+            }
+            let cwd = tab.cwd.as_deref().unwrap_or_default();
+            let own_path = svc
+                .agent_registry
+                .with_provider(provider, |agent| agent.session_jsonl_path(cwd, session))
+                .flatten();
+            let Some(own_path) = own_path else {
+                return Ok(None);
+            };
+            match history_source(svc, tab_id, provider, cwd, session, &own_path) {
+                HistorySource::Own => Ok(None),
+                HistorySource::Unavailable => Err("Inherited fork source is unavailable".into()),
+                HistorySource::Inherited { session_id, path } => {
+                    let snapshot = session_window::snapshot(&svc.agent_registry, provider, &path);
+                    Ok(Some((
+                        mark_inherited(snapshot.messages, &session_id),
+                        snapshot.start_offset > 0,
+                    )))
+                }
+            }
+        },
+    )?;
+    let Some((mut rows, mut lost)) = result else {
+        return Ok(None);
+    };
+    rows.retain(|row| {
+        if matches!(
+            row.timeline_marker,
+            Some(crate::agent::chat_types::ChatTimelineMarker::HistoryGap { .. })
+        ) {
+            lost = true;
+            false
+        } else {
+            true
+        }
+    });
+    Ok(Some((rows, lost)))
 }
 
 pub fn snapshot(

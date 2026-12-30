@@ -9,6 +9,7 @@ use std::{
 };
 
 mod archive;
+mod history;
 mod missed;
 mod settled;
 
