@@ -27,6 +27,7 @@ pub mod full_access;
 pub mod goals;
 mod host_mcp;
 pub(crate) mod host_runtime;
+pub(crate) mod host_transcript;
 mod idle_compaction;
 pub(super) mod inbound;
 mod initialize;
