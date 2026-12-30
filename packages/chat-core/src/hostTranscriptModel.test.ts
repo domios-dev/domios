@@ -180,10 +180,16 @@ test("older read, adjacent forward reads and a forced tail read recover newer ev
   await reader.tail();
   await reader.focus("row-1220", "row-1240", false); await reader.older();
   assert.ok(reader.snapshot().afterId);
+  const detached = reader.snapshot();
   await reader.attach();
-  assert.equal(cuts[cuts.length - 1], null, "evicted newer rows prohibit an unchanged catchup");
+  assert.deepEqual(cuts[cuts.length - 1], { epoch: detached.epoch, revision: detached.revision },
+    "an ordinary reconnect replays the retained window rather than silently returning to the tail");
+  assert.equal(reader.snapshot().rows, detached.rows);
+  assert.equal(reader.snapshot().afterId, detached.afterId);
+  assert.deepEqual(reader.snapshot().focus, detached.focus);
   const shown = reader.snapshot().rows;
   await reader.focus(shown[Math.max(0, shown.length - 20)].id, shown[shown.length - 1].id, true);
+  assert.equal(cuts[cuts.length - 1], null, "returning to following explicitly obtains a fresh tail page");
   assert.equal(reader.snapshot().rows[reader.snapshot().rows.length - 1].id, "row-1999");
   reader.close();
 });
