@@ -982,5 +982,4 @@ fn kept(svc: &ServiceContext, tab: &str) -> Option<Attached> {
 }
 
 #[cfg(test)]
-#[path = "pages/tests.rs"]
 mod tests;
