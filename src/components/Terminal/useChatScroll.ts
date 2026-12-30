@@ -542,7 +542,7 @@ export function useChatScroll({
       }
       persist(el);
     }
-    else if (!userScrolling || mode !== modeRef.current) setMode(mode, el, "scroll");
+    else setMode(mode, el, "scroll");
     updateScrollDown(el);
   }, [active, cancelStartSeek, loading, holdContentAnchor, persist, readMountedAnchor, recordGestureScroll, setMode, updateScrollDown, userScrollingRef, moveViewport]);
 

@@ -468,12 +468,12 @@ function TabSessionChatBody({
       showLatest();
       mountedWindow.jumpToTail();
     },
-    sessionKey: scrollRestore.sessionKey, scrollMemoryKey: scrollRestore.memoryKey, active: isActive && scrollRestore.ready, loading: (loading && !scrollRestore.holding) || !scrollRestore.ready,
+    sessionKey: scrollRestore.sessionKey, scrollMemoryKey: scrollRestore.memoryKey, active: isActive && scrollRestore.ready, loading: (loading && renderedEnrichedMessages.length === 0) || !scrollRestore.ready,
     messageCount: enrichedMessages.length,
     contentVersion: mountedContentVersion,
     prependVersion,
     followTailRef: chatFollowTailRef,
-    onModeChange: (mode) => setHistoryReading(mode === "detached"),
+    onModeChange: (mode) => { scrollRestore.onModeChange(mode); setHistoryReading(mode === "detached"); },
     newerCount: hasNewerMessages ? Math.max(1, newerMessageCount) : 0, onNewerEdge: revealNewer, journalTabId: tabId,
   });
   useChatMessageReveal({
@@ -1058,7 +1058,7 @@ function TabSessionChatBody({
       <div
         ref={scrollRef}
         tabIndex={-1}
-        style={{ scrollbarGutter: "stable", contain: "strict", visibility: scrollRestore.ready ? undefined : "hidden" }}
+        style={{ scrollbarGutter: "stable", contain: "strict" }}
         onScroll={handleScroll}
         onKeyDown={messageSelection.onKeyDown}
         data-selecting={messageSelection.active || undefined}
@@ -1093,8 +1093,8 @@ function TabSessionChatBody({
         {isActive && (reportPlacement.afterIndex.get(-1) ?? []).map(renderOutboundReport)}
         {isActive && (askPlacement.afterIndex.get(-1) ?? []).map(renderAsk)}
         {isActive && railsVisible && <BlueprintChatCards tabId={tabId} workspaceId={workspaceId} />}
-        <div ref={mountedWindow.topSpacerRef} aria-hidden="true" />
-        <div ref={mountedWindow.rowsRef}>
+        <div ref={mountedWindow.topSpacerRef} aria-hidden="true" style={{ visibility: scrollRestore.ready ? undefined : "hidden" }} />
+        <div ref={mountedWindow.rowsRef} style={{ visibility: scrollRestore.ready ? undefined : "hidden" }}>
         <ReportPresentationScope ownedCallIds={ownedReportCallIds}>
         <MountedChatRows
           epoch={scrollRestore.epoch}
@@ -1132,7 +1132,7 @@ function TabSessionChatBody({
         />
         </ReportPresentationScope>
         </div>
-        <div ref={mountedWindow.bottomSpacerRef} aria-hidden="true" />
+        <div ref={mountedWindow.bottomSpacerRef} aria-hidden="true" style={{ visibility: scrollRestore.ready ? undefined : "hidden" }} />
         {Boolean(unresolvedHistory?.length) && <UndeliveredHistory key={displaySessionKey} sends={unresolvedHistory!} context={rowContext}
           expanded={historyDisclosure.expanded} entries={historyDisclosure.entries} selecting={messageSelection.active}
           onToggle={historyDisclosure.toggle} />}

@@ -6,6 +6,7 @@ import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { setEventStreamId } from "../../lib/eventStreamReady";
 import { clearHostChatPictures } from "./hostChatPictures";
 import { hostPage, hostRow } from "./hostTranscript.testSupport";
+import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { useChatSession } from "./useChatSession";
 import { useChatScrollRestore } from "./useChatScrollRestore";
 import { useMountedChatWindow } from "./useMountedChatWindow";
@@ -20,6 +21,7 @@ let requests: Array<{ epoch: unknown; target: unknown }>;
 let answer: ((value: unknown) => void) | undefined;
 let rejectAnswer: ((reason: unknown) => void) | undefined;
 let slowStart = false;
+let failStart = false;
 let finishStart: (() => void) | undefined;
 let changed: ((event: { payload: unknown }) => void) | undefined;
 let frames: Map<number, FrameRequestCallback>;
@@ -53,18 +55,18 @@ function Harness() {
   const version = useMemo(() => ({ rows: restore.rows, range: mounted.range, revision: mounted.revision }),
     [restore.rows, mounted.range.start, mounted.range.end, mounted.revision]);
   scroll = useChatScroll({ scrollRef: ref, contentRef: mounted.contentRef, sessionKey: restore.sessionKey,
-    scrollMemoryKey: restore.memoryKey, active: restore.ready, loading: (session.loading && !restore.holding) || !restore.ready,
+    scrollMemoryKey: restore.memoryKey, active: restore.ready, loading: (session.loading && restore.rows.length === 0) || !restore.ready,
     messageCount: restore.rows.length, contentVersion: version, prependVersion: restore.rows[0]?.msg.id,
     followTailRef: follow, onViewportChange: mounted.syncViewport, readMountedAnchor: mounted.readContentAnchor,
     reconcileDetachedLayout: mounted.reconcileDetachedLayout, applyViewportIntent: mounted.applyViewportIntent,
-    finishLayoutGesture: mounted.finishLayoutGesture, onModeChange: mode => session.setHistoryReading(mode === "detached") });
+    finishLayoutGesture: mounted.finishLayoutGesture, onModeChange: mode => { restore.onModeChange(mode); session.setHistoryReading(mode === "detached"); } });
   useLayoutEffect(() => {
     if (!restore.ready || !session.snapshotReady) return;
     const id = window.requestAnimationFrame(() => paints.push({ epoch: restore.epoch, top: ref.current!.scrollTop,
       anchor: row("row-30") ? offset(row("row-30")!) - ref.current!.scrollTop : null }));
     return () => window.cancelAnimationFrame(id);
   });
-  return <>{restore.loader}<div data-testid="viewport" style={{ visibility: restore.ready ? undefined : "hidden" }}
+  return <>{restore.loader}<div data-testid="viewport"
     ref={el => {
       ref.current = el;
       if (!el || Object.prototype.hasOwnProperty.call(el, "scrollHeight")) return;
@@ -76,8 +78,9 @@ function Harness() {
         scrollTop: { configurable: true, get: () => Math.min(top, maximum()), set: value => { top = Math.max(0, Math.min(value, maximum())); } },
       });
     }} onScroll={scroll.handleScroll}>
+    {session.error && <InlineErrorNotice error={session.error} actions={[{ label: "Retry", onClick: session.retry }]} />}
     <div ref={mounted.extentGuardRef}><div ref={mounted.contentRef}>
-      <div ref={mounted.topSpacerRef} /><div ref={mounted.rowsRef}>
+      <div ref={mounted.topSpacerRef} /><div ref={mounted.rowsRef} data-testid="restore-rows" style={{ visibility: restore.ready ? undefined : "hidden" }}>
       {restore.rows.slice(mounted.range.start, mounted.range.end).map(({ msg }, i) => <div key={msg.id} data-chat-window-row={msg.id} data-height="100">
         <div data-message-id={msg.id} data-source-message-id={msg.id} data-source-message-ordinal={mounted.identities[mounted.range.start + i].ordinal}>{msg.content}</div>
       </div>)}
@@ -102,7 +105,7 @@ async function readMiddle() {
 async function open() { await act(async () => root.render(<Harness />)); }
 
 beforeEach(() => {
-  page = makePage("before-restart"); requests = []; paints = []; answer = undefined; rejectAnswer = undefined; slowStart = false; finishStart = undefined; frames = new Map();
+  page = makePage("before-restart"); requests = []; paints = []; answer = undefined; rejectAnswer = undefined; slowStart = false; failStart = false; finishStart = undefined; frames = new Map();
   clearHostChatPictures(); clearPersistedChatScrollState(MEMORY); setEventStreamId("before-carrier");
   __setListenForTest((async (name: string, callback: (event: { payload: unknown }) => void) => {
     if (name === `tab-chat-msg-${TAB}`) changed = callback;
@@ -110,6 +113,7 @@ beforeEach(() => {
   }) as never);
   __setInvokeForTest((async (command: string, args: Record<string, unknown> = {}) => {
     if (command === "chat_start") {
+      if (failStart) throw new Error("attachment refused");
       if (slowStart) await new Promise<void>(resolve => { finishStart = resolve; });
       return { transcript: { kind: "page", page }, subscription_id: args.subscriptionId };
     }
@@ -146,11 +150,11 @@ for (const mounted of [false, true]) {
       if (outcome !== "loaded") {
         expect(requests).toEqual([{ epoch: "after-restart", target: { kind: "around", id: "row-31" } }]);
         if (mounted) {
-          expect(viewport().style.visibility).not.toBe("hidden");
+          expect((host.querySelector<HTMLElement>('[data-testid="restore-rows"]')!.style.visibility)).not.toBe("hidden");
           expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
           expect(host.querySelector('.ct-deferred-loader')).toBeNull();
         } else {
-          expect(viewport().style.visibility).toBe("hidden");
+          expect((host.querySelector<HTMLElement>('[data-testid="restore-rows"]')!.style.visibility)).toBe("hidden");
           expect(host.querySelector('.ct-deferred-loader')).not.toBeNull();
           expect(host.querySelector('.ct-deferred-loader')?.textContent).toBe("");
         }
@@ -160,7 +164,7 @@ for (const mounted of [false, true]) {
           : { transcript: { kind: "page", page: makePage("after-restart", 20, 50) } }));
       } else expect(requests).toEqual([]);
       await frame();
-      expect(viewport().style.visibility).not.toBe("hidden");
+      expect((host.querySelector<HTMLElement>('[data-testid="restore-rows"]')!.style.visibility)).not.toBe("hidden");
       const first = paints.find(paint => paint.epoch === "after-restart");
       expect(first).toBeDefined();
       if (outcome === "gone") {
@@ -191,7 +195,7 @@ it("shows a detached kept picture immediately on return while the host is slow",
   await act(async () => root.render(null));
   slowStart = true;
   await open();
-  expect(viewport().style.visibility).not.toBe("hidden");
+  expect((host.querySelector<HTMLElement>('[data-testid="restore-rows"]')!.style.visibility)).not.toBe("hidden");
   expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
   expect(host.querySelector(".ct-deferred-loader")).toBeNull();
   expect(host.querySelector('[role="status"]')).toBeNull();
@@ -216,7 +220,7 @@ it("adopts live rows at the current reading anchor after scrolling during Around
   await frame();
   expect(kept).not.toBeNull();
   expect(offset(row("row-30")!) - viewport().scrollTop).toBe(ownedOffset);
-  expect(viewport().style.visibility).not.toBe("hidden");
+  expect((host.querySelector<HTMLElement>('[data-testid="restore-rows"]')!.style.visibility)).not.toBe("hidden");
   expect(requests).toHaveLength(1);
 });
 it("releases live rows on a transport failure instead of freezing a kept picture", async () => {
@@ -238,11 +242,12 @@ it("releases a held picture immediately when a new live user row arrives", async
   page = makePage("after-restart", 60);
   await act(async () => setEventStreamId("after-carrier"));
   expect(requests).toHaveLength(1);
+  await act(async () => scroll.followSend());
   await act(async () => changed!({ payload: { tab_id: TAB, transcript_change: {
     epoch: "after-restart", revision: 2, upserts: [hostRow("new-own-send", 80, "new own input", { type: "user" })], removals: [], appends: [],
   } } }));
   expect(host.textContent).toContain("new own input");
-  expect(viewport().style.visibility).not.toBe("hidden");
+  expect((host.querySelector<HTMLElement>('[data-testid="restore-rows"]')!.style.visibility)).not.toBe("hidden");
   expect(row("row-30")).toBeNull();
   await act(async () => answer!({ transcript: { kind: "page", page: makePage("after-restart", 20, 50) } }));
   expect(host.textContent).toContain("new own input");
@@ -267,4 +272,43 @@ it("uses only one additional Around when scrolling moves beyond the first answer
   } } }));
   expect(host.textContent).toContain("live amendment");
   expect(row("row-45")).toBeNull();
+});
+
+it("places a pinned kept picture at the tail before a slow host answers", async () => {
+  await open();
+  await act(async () => root.render(null));
+  slowStart = true;
+  await open();
+  expect(viewport().scrollTop).toBe(viewport().scrollHeight - HEIGHT);
+  expect(host.querySelector(".ct-deferred-loader")).toBeNull();
+  await act(async () => finishStart!());
+  expect(viewport().scrollTop).toBe(viewport().scrollHeight - HEIGHT);
+});
+it("keeps failure and Retry visible without a kept picture or an epoch", async () => {
+  await open(); await readMiddle();
+  await act(async () => root.render(null)); clearHostChatPictures();
+  failStart = true;
+  await open();
+  expect(host.querySelector(".ct-error-notice")).not.toBeNull();
+  expect(Array.from(host.querySelectorAll("button")).some(button => button.textContent === "Retry")).toBe(true);
+  expect(viewport().style.visibility).not.toBe("hidden");
+  expect(host.querySelector(".ct-deferred-loader")).toBeNull();
+  expect(requests).toEqual([]);
+});
+it("does not mistake a relay or historical user on another slice for an own send", async () => {
+  await open(); await readMiddle();
+  page = makePage("after-restart", 60);
+  page.rows[10] = { ...page.rows[10], type: "user" };
+  await act(async () => setEventStreamId("after-carrier"));
+  expect(requests).toHaveLength(1);
+  await act(async () => changed!({ payload: { tab_id: TAB, transcript_change: {
+    epoch: "after-restart", revision: 2, upserts: [hostRow("relay-input", 80, "a relay", { type: "user" })], removals: [], appends: [],
+  } } }));
+  expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
+  const around = makePage("after-restart", 20, 50); around.revision = 2;
+  around.rows[5] = { ...around.rows[5], type: "user" };
+  await act(async () => answer!({ transcript: { kind: "page", page: around } }));
+  await frame();
+  expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
+  expect(requests).toHaveLength(1);
 });
