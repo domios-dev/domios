@@ -39,6 +39,10 @@ pub struct LoadedRows {
 }
 
 impl LoadedRows {
+    pub fn first_sequence(&self) -> Option<i64> {
+        self.first.as_ref().map(|(seq, _)| *seq)
+    }
+
     pub fn of<'a>(rows: impl IntoIterator<Item = &'a ChatMsg>) -> Self {
         let mut loaded = Self::default();
         for row in rows {
@@ -65,7 +69,8 @@ pub fn all(paths: &[PathBuf]) -> io::Result<Option<Vec<ChatMsg>>> {
         return Ok(None);
     };
     let nothing = LoadedRows::default();
-    page_of(&mut files, &index, &nothing, 0, usize::MAX, u64::MAX).map(|page| Some(page.messages))
+    page_of(&mut files, &index, &nothing, 0, usize::MAX, u64::MAX, 0)
+        .map(|page| Some(page.messages))
 }
 
 /// Up to `limit` rows or about `budget` bytes, ending `skip` rows above the first `loaded` row.
@@ -76,6 +81,18 @@ pub fn page_before(
     limit: usize,
     budget: u64,
 ) -> io::Result<Option<RetainedPage>> {
+    page_before_from(paths, loaded, skip, limit, budget, 0)
+}
+
+/// A post-seed log begins at `first_sequence`; its provider-owned prefix is outside this log.
+pub fn page_before_from(
+    paths: &[PathBuf],
+    loaded: &LoadedRows,
+    skip: usize,
+    limit: usize,
+    budget: u64,
+    first_sequence: i64,
+) -> io::Result<Option<RetainedPage>> {
     let known = {
         let mut recent = RECENT.lock();
         let at = recent.iter().position(|index| index.paths == paths);
@@ -84,7 +101,15 @@ pub fn page_before(
     let Some((mut files, index)) = open(paths, known)? else {
         return Ok(None);
     };
-    let page = page_of(&mut files, &index, loaded, skip, limit, budget)?;
+    let page = page_of(
+        &mut files,
+        &index,
+        loaded,
+        skip,
+        limit,
+        budget,
+        first_sequence,
+    )?;
     let mut recent = RECENT.lock();
     recent.retain(|other| other.paths != index.paths);
     recent.push(index);
@@ -184,6 +209,7 @@ fn page_of(
     skip: usize,
     limit: usize,
     budget: u64,
+    first_sequence: i64,
 ) -> io::Result<RetainedPage> {
     let mut rows: HashMap<&str, (i64, usize, u64)> = HashMap::new();
     let mut withdrawn: HashMap<&str, i64> = HashMap::new();
@@ -228,14 +254,17 @@ fn page_of(
     messages.reverse();
     // Rows are numbered from zero: a lower number than the oldest row's that nobody took back was dropped.
     let oldest = older
-        .first()
+        .iter()
+        .find(|(seq, ..)| *seq >= first_sequence)
         .map(|(seq, ..)| *seq)
-        .or(first.map(|(seq, _)| seq))
-        .unwrap_or_default();
+        .or(first
+            .filter(|(seq, _)| *seq >= first_sequence)
+            .map(|(seq, _)| seq))
+        .unwrap_or(first_sequence);
     let withdrawn: HashSet<i64> = withdrawn.into_values().collect();
     Ok(RetainedPage {
         messages,
         more: start > 0,
-        lost: start == 0 && (0..oldest).any(|seq| !withdrawn.contains(&seq)),
+        lost: start == 0 && (first_sequence..oldest).any(|seq| !withdrawn.contains(&seq)),
     })
 }

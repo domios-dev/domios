@@ -55,6 +55,42 @@ fn structured_snapshot_fits_wire_budget_and_marks_unavailable_older_rows() {
 }
 
 #[test]
+fn owning_transcript_snapshot_passes_through_without_rewriting_rows_or_its_cut() {
+    use codeterm_types::host_transcript::{
+        HostTranscriptOlder, HostTranscriptPage, HostTranscriptRead,
+    };
+    let (mux, tab) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let binding = Binding::read(&fixture.service, &tab).unwrap();
+    let mut result = start(None, 0);
+    result.messages = None;
+    result.transcript = Some(HostTranscriptRead::Page {
+        page: HostTranscriptPage {
+            epoch: "owning-daemon:binding:visit".into(),
+            revision: 23,
+            rows: vec![ChatMsg {
+                id: "exact-owner-row".into(),
+                seq: 1234,
+                kind: "assistant".into(),
+                content: "x".repeat(WIRE_BYTES + 1),
+                ..Default::default()
+            }],
+            start: 1234,
+            end: 1234,
+            older: HostTranscriptOlder::Available,
+        },
+    });
+    let expected = serde_json::to_value(&result).unwrap();
+    let bytes = snapshot(binding, result).unwrap();
+    let actual: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(actual, expected);
+    assert!(
+        bytes.len() > WIRE_BYTES,
+        "the relay must not apply the legacy snapshot splitter to an authoritative source page"
+    );
+}
+
+#[test]
 fn stateless_pages_walk_older_rows_within_the_same_wire_budget() {
     let (mux, tab) = MultiplexerState::new();
     let fixture = ServiceFixture::new(mux);
