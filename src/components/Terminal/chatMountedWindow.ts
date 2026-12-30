@@ -12,6 +12,80 @@ export interface MountedChatWindow {
   total: number;
 }
 
+export class MountedLayoutChain {
+  private range: { start: number; end: number } | null = null;
+  private readonly ranges = new Set<string>();
+  private lastRange: string | null = null;
+  private guarding = false;
+  private readonly measured = new Map<string, { height: number; seen: number[]; corrected: boolean }>();
+  private writes = 0;
+  private frozen: MountedChatWindow | null = null;
+  stopped = false;
+  deferred = false;
+
+  reset(): void {
+    this.range = null;
+    this.ranges.clear();
+    this.lastRange = null;
+    this.guarding = false;
+    this.measured.clear();
+    this.writes = 0;
+    this.frozen = null;
+    this.stopped = false;
+    this.deferred = false;
+  }
+
+  grow(next: MountedChatWindow, geometry: ChatRowGeometry, gestureOwned = false): MountedChatWindow {
+    if (this.stopped && this.frozen) return this.frozen;
+    if (gestureOwned) return next;
+    const start = Math.min(next.start, this.range?.start ?? next.start);
+    const end = Math.min(geometry.count, Math.max(next.end, this.range?.end ?? next.end));
+    this.range = { start, end };
+    const key = `${next.start}:${next.end}`;
+    if (key !== this.lastRange) {
+      if (this.ranges.has(key)) this.guarding = true;
+      this.ranges.add(key);
+      this.lastRange = key;
+    }
+    if (!this.guarding) return next;
+    if (start !== next.start || end !== next.end) this.deferred = true;
+    const total = geometry.offset(geometry.count);
+    return { start, end, top: geometry.offset(start), bottom: total - geometry.offset(end), total };
+  }
+
+  freeze(range: MountedChatWindow): void {
+    this.stopped = true;
+    this.frozen = range;
+  }
+
+  acceptHeight(id: string, height: number, gestureOwned = false): boolean {
+    if (this.stopped || !Number.isFinite(height) || height < 0) return false;
+    if (gestureOwned) return true;
+    const previous = this.measured.get(id);
+    if (!previous) {
+      this.measured.set(id, { height, seen: [height], corrected: false });
+      return true;
+    }
+    if (Math.abs(previous.height - height) <= 0.01) return true;
+    if (previous.seen.some(value => Math.abs(value - height) <= 0.01)) this.guarding = true;
+    if (this.guarding && previous.corrected) { this.deferred = true; return false; }
+    this.measured.set(id, { height, seen: [...previous.seen, height], corrected: this.guarding });
+    return true;
+  }
+
+  /** Count every attempted changed-state publication, even when React would batch it. */
+  publish(): boolean {
+    if (this.stopped) return false;
+    if (this.writes >= 12) {
+      this.stopped = true;
+      this.deferred = true;
+      return false;
+    }
+    this.writes++;
+    return true;
+  }
+}
+
 export interface ChatScrollVelocityState {
   scrollTop: number;
   timestampMs: number;
