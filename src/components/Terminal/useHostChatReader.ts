@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { HostTranscriptReader, type HostListState } from "@codeterm/chat-core";
 import { createHostChatPort, type HostChatPort } from "./hostChatPort";
-import { hostChatScope, readHostChatPicture, rememberHostChatPicture, retainHostChatPicture, subscribeHostChatPicture } from "./hostChatPictures";
+import { hostChatScope, readHostChatPicture, readLatestHostChatPicture, rememberHostChatPicture, retainHostChatPicture, subscribeHostChatTabPicture } from "./hostChatPictures";
 
 export class HostChatSessionReader {
   private reader: HostTranscriptReader | null = null;
@@ -11,7 +11,8 @@ export class HostChatSessionReader {
 
   constructor(readonly scope: string, private readonly tabId: string, readonly port: HostChatPort, kept?: HostListState) {
     const cached = readHostChatPicture(scope);
-    this.state = { ...(cached.epoch != null ? cached : kept ?? cached), phase: "empty", failure: null,
+    const latest = kept?.epoch != null ? kept : readLatestHostChatPicture(tabId);
+    this.state = { ...(latest.epoch != null ? latest : cached), phase: "empty", failure: null,
       buffered: [], backfills: new Map(), removals: new Map() };
   }
 
@@ -60,8 +61,8 @@ export function useHostChatReader({ tabId, sessionId, nonce, active, retain = fa
   return { scope, state, session, wanted };
 }
 
-export function useHostChatPictureReady(scope: string): boolean {
-  const subscribe = useCallback((changed: () => void) => subscribeHostChatPicture(scope, changed), [scope]);
-  const snapshot = useCallback(() => readHostChatPicture(scope).epoch != null && readHostChatPicture(scope).rows.length > 0, [scope]);
+export function useHostChatPictureReady(tabId: string): boolean {
+  const subscribe = useCallback((changed: () => void) => subscribeHostChatTabPicture(tabId, changed), [tabId]);
+  const snapshot = useCallback(() => readLatestHostChatPicture(tabId).rows.length > 0, [tabId]);
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
