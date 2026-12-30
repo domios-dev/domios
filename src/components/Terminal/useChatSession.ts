@@ -65,7 +65,8 @@ export function useChatSession(options: ChatSessionOptions) {
     if (reader) void reader.attach();
     else session.open();
   }, [session, scope]);
-  const reconcile = useLatestCallback(() => {
+  const reconcile = useLatestCallback((cause: string) => {
+    if (cause === "stream_reconnected") return;
     const reader = session.current();
     if (reader) void reader.attach();
   }, [session]);
@@ -92,7 +93,7 @@ export function useChatSession(options: ChatSessionOptions) {
   return {
     ...view, attachmentState, epoch: state.epoch, snapshotReady: state.phase === "attached",
     hasHeldWindow: view.allMessages.length > 0,
-    loading: state.phase !== "attached" && state.phase !== "failed",
+    loading: state.phase !== "attached" && state.phase !== "failed" && state.phase !== "pending",
     recovering: (state.phase === "attaching" && state.rows.length > 0) || (state.phase === "pending" && agentSessionId != null),
     holdingSwitchWindow: Boolean(options.switchHandoff?.active) && state.phase !== "attached" && view.allMessages.length > 0,
     transcriptUnavailable: (state.phase === "failed" ? state.failure?.reason ?? null : null) as ChatUnavailableReason | null,

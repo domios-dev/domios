@@ -11,6 +11,7 @@ export interface HostTranscriptPort {
   subscribe(changed: (change: HostTranscriptChange) => void, signal: AbortSignal, recover: (loss?: boolean) => void): Promise<() => void>;
   page(signal: AbortSignal, known: { epoch: string; revision: number } | null): Promise<HostTranscriptReadOutcome>;
   isInterruptedRead?: (error: unknown) => boolean;
+  isCarrierInterruptedRead?: (error: unknown) => boolean;
   onReadFailure?: (error: unknown) => void;
   onReadSuccess?: () => void;
   backfill(before: number, epoch: string, signal: AbortSignal, beforeId?: string): Promise<HostTranscriptPage>;
@@ -35,6 +36,9 @@ export class HostTranscriptReader {
   private replacements = 0;
   private interruptedRetried = false;
   private liveRecoveryUsed = false;
+  private replacing = false;
+  private parkedCut: { epoch: string; revision: number } | null = null;
+  private interruptedCut: { epoch: string; revision: number } | null = null;
   private recovery: ((loss?: boolean) => void) | null = null;
   private pendingCut: Pick<HostTranscriptPage, "epoch" | "revision"> | null = null;
   private ownerEpoch: string | null = null;
@@ -76,7 +80,10 @@ export class HostTranscriptReader {
   }
   refresh(loss = true): void {
     if (this.closed) return;
-    if (this.current.phase === "failed") void this.replace();
+    if (this.parkedCut) {
+      const cut = this.parkedCut; this.parkedCut = null;
+      void this.startAttach(false, cut);
+    } else if (this.current.phase === "failed") void this.replace(false);
     else if (this.recovery) this.recovery(loss);
     else void this.attach();
   }
@@ -95,14 +102,16 @@ export class HostTranscriptReader {
     while (this.retiredEpochs.size > 8) this.retiredEpochs.delete(this.retiredEpochs.values().next().value!);
   }
 
-  private async replace(): Promise<void> {
+  private async replace(full = true): Promise<void> {
     if (this.closed) return;
     if (this.replacements === 3) {
       this.fail(this.current.failure);
       return;
     }
     this.replacements++;
-    await this.startAttach(true);
+    this.replacing = true;
+    try { await this.startAttach(full); }
+    finally { this.replacing = false; }
   }
 
   private async startAttach(full: boolean, retainedCut?: { epoch: string; revision: number } | null): Promise<void> {
@@ -125,6 +134,7 @@ export class HostTranscriptReader {
     let pageRequested = false;
     const recover = (loss = true) => {
       if (controller.signal.aborted || this.closed) return;
+      if (this.replacing) return;
       if (this.current.phase === "attaching") {
         if (pageRequested) { invalidated = true; if (this.current.rows.length > 0) void this.replace(); }
       } else if ((loss && this.current.phase === "attached") || this.current.phase === "pending" || this.current.phase === "failed") void this.replace();
@@ -179,7 +189,17 @@ export class HostTranscriptReader {
     } catch (error) {
       if (!controller.signal.aborted && !this.closed) {
         if (!this.interruptedRetried && this.port.isInterruptedRead?.(error)) {
-          this.interruptedRetried = true; await this.startAttach(false, known); return;
+          this.interruptedRetried = true;
+          this.interruptedCut = known;
+          await this.startAttach(this.current.afterId == null, this.current.afterId != null ? known : undefined);
+          return;
+        }
+        const interruptedCut = known ?? this.interruptedCut;
+        if (interruptedCut && this.current.rows.length > 0 && this.port.isCarrierInterruptedRead?.(error)) {
+          controller.abort(); this.unsubscribe?.(); this.unsubscribe = null;
+          this.parkedCut = interruptedCut;
+          this.publish({ ...this.current, phase: "resync", failure: null });
+          return;
         }
         let detail = error instanceof Error ? error.message : typeof error === "string" ? error : "";
         if (!detail) { try { detail = JSON.stringify(error) ?? String(error); } catch { detail = String(error); } }

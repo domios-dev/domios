@@ -3,6 +3,7 @@ import { invoke } from "../../lib/bridge";
 import { readChatHistoryPage } from "./chatHistorySearch";
 import { subscribeHostChatEvents } from "./hostChatEvents";
 import { isInterruptedChatRead } from "./chatStartFlight";
+import { RetryableMuxError } from "../../lib/streamMux";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 import { remoteChatFailure } from "../../lib/remoteChatState";
 import { setRemoteChatFailure } from "../../lib/remoteChatStatus";
@@ -39,6 +40,7 @@ export function createHostChatPort(tabId: string): HostChatPort {
   };
   return {
     isInterruptedRead: isInterruptedChatRead,
+    isCarrierInterruptedRead: error => error instanceof RetryableMuxError,
     onReadFailure(error) { if (remote) setRemoteChatFailure(tabId, remoteChatFailure(error)); },
     onReadSuccess() {
       if (remote) { setRemoteChatFailure(tabId); publishRemoteTransportState(tabId, "chat", "available"); }
