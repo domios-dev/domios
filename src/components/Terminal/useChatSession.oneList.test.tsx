@@ -83,7 +83,8 @@ for (const mode of ["page", "buffered-change", "buffered-gap", "failed-local", "
   const keptIds = ["previous-answer", ...earlier.map(row => row.id)];
   let pageReleased = false;
   let starts = 0;
-  const own: NormalizedChatMessage = { id: "fresh-local", seq: 40, type: "user", content };
+  const localId = "fresh-local";
+  const own: NormalizedChatMessage = { id: "fresh-host-identity", seq: 40, type: "user", content };
   let publish: (change: HostTranscriptChange) => void = () => {};
   __setListenForTest((async (event: string, handler: (event: { payload: unknown }) => void) => {
     if (event === `tab-chat-msg-${TAB}`) publish = change => handler({ payload: { tab_id: TAB, transcript_change: change } });
@@ -131,16 +132,19 @@ for (const mode of ["page", "buffered-change", "buffered-gap", "failed-local", "
     assert.equal(commits.some(commit => !commit.pageReleased), true, "opening commits were observed before page release");
     if (localFailure) {
       const status = (state: ChatSendStatus["state"], sequence: number): ChatSendStatus => ({ tab_id: TAB, send_id: own.id,
-        correlationId: own.id, ledger_id: "one-list-ledger", retained_from: 1, sequence, state, error: null });
-      await act(async () => { latest!.addOptimistic(content, own.id); latest!.observeChatSendStatus(status("written", 17)); });
-      assert.equal(host.querySelectorAll(`[data-chat-window-row="${own.id}"]`).length, 1, "fresh local admission is visible before the page");
+        correlationId: localId, ledger_id: "one-list-ledger", retained_from: 1, sequence, state, error: null });
+      await act(async () => { latest!.addOptimistic(content, localId); });
+      const admittedAt = commits.length - 1;
+      assert.equal(host.querySelectorAll(`[data-chat-window-row="${localId}"]`).length, 1, "fresh local admission is visible before the page");
       await act(async () => { response.reject(new Error("fixture attach failed")); });
       assert.equal(latest!.attachmentState, "failed");
-      await act(async () => latest!.observeChatSendStatus(status("submit_unconfirmed", 18)));
-      const shown = latest!.allMessages.find(row => row.id === own.id)!;
-      const receipt = deliverySendForRow(readChatSends(TAB), shown)!;
-      assert.equal(deliveryState(receipt), "uncertain"); assert.equal(canRetryChatSend(receipt), false);
-      assert.equal(host.querySelectorAll(`[data-chat-window-row="${own.id}"]`).length, 1, "failed attach keeps the admitted input and its honest actions");
+      if (mode === "failed-local") {
+        await act(async () => latest!.observeChatSendStatus(status("submit_unconfirmed", 18)));
+        const shown = latest!.allMessages.find(row => row.id === own.id)!;
+        const receipt = deliverySendForRow(readChatSends(TAB), shown)!;
+        assert.equal(receipt.id, localId); assert.equal(deliveryState(receipt), "uncertain"); assert.equal(canRetryChatSend(receipt), false);
+        assert.equal(host.querySelectorAll(`[data-chat-window-row="${own.id}"]`).length, 1, "failed attach keeps the admitted input and its honest actions");
+      }
       await act(async () => latest!.observeChatSendStatus(status("delivered", 19)));
       assert.equal(host.querySelectorAll(`[data-chat-window-row="${own.id}"]`).length, 1, "delivery before the row retains this already painted input");
       assert.equal(commits.filter(commit => !commit.pageReleased).some(commit => commit.painted.some(id => id.startsWith("relay-"))), false,
@@ -150,6 +154,8 @@ for (const mode of ["page", "buffered-change", "buffered-gap", "failed-local", "
       assert.equal(latest!.attachmentState, "attached");
       assert.equal(host.querySelectorAll(`[data-chat-window-row="${own.id}"]`).length, 1, "the canonical row takes over without a second bubble");
       assert.deepEqual(latest!.allMessages.map(row => row.id), [...hostRows, own].map(row => row.id));
+      assert.equal(commits.slice(admittedAt).every(commit => commit.painted.filter(id => id === localId || id === own.id).length === 1), true,
+        "every admission/status/canonical-row commit has exactly one representation, including direct local-to-host delivered adoption");
       return;
     }
     pageReleased = true;
