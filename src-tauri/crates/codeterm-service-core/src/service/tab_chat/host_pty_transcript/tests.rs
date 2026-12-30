@@ -84,6 +84,191 @@ fn older_call_replaces_served_orphan_with_exact_completed_call() {
 }
 
 #[test]
+fn public_file_owner_retires_orphans_through_eviction_and_overlapping_rereads() {
+    for evict_before_pair in [false, true] {
+        let (mut mux, tab) = crate::multiplexer::state::MultiplexerState::new();
+        mux.get_tab_mut(&tab).unwrap().session_binding_nonce = None;
+        let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+        let session = "own-session";
+        let message = |record, kind: &str, data| RichMessage {
+            role: "assistant".into(),
+            record_start: Some(record),
+            blocks: vec![crate::agent::chat_types::MessageBlock {
+                kind: kind.into(),
+                data,
+            }],
+            ..Default::default()
+        };
+        let initial_cut = cut(&fixture.service, &tab);
+        let initial = seed_sourced(
+            &fixture.service,
+            &tab,
+            session,
+            None,
+            &[message(
+                150,
+                "text",
+                serde_json::json!({"text":"opaque tail"}),
+            )],
+            &range("file", 100, 200),
+            HostTranscriptOlder::Available,
+            &initial_cut,
+        )
+        .unwrap();
+        let result = message(
+            30,
+            "tool_result",
+            serde_json::json!({"tool_use_id":"exact","content":"opaque result"}),
+        );
+        let orphan = backfill_sourced(
+            &fixture.service,
+            &tab,
+            session,
+            None,
+            &initial.epoch,
+            std::slice::from_ref(&result),
+            &range("file", 20, 40),
+            HostTranscriptOlder::Available,
+        )
+        .unwrap();
+        assert_eq!(orphan.rows.len(), 1);
+        let orphan_id = orphan.rows[0].id.clone();
+        let readers = [
+            Arc::new(Mutex::new(Vec::new())),
+            Arc::new(Mutex::new(Vec::new())),
+        ];
+        let listeners: Vec<_> = readers
+            .iter()
+            .map(|reader| {
+                let reader = reader.clone();
+                fixture
+                    .ui
+                    .listen(&format!("tab-chat-msg-{tab}"), move |payload| {
+                        reader.lock().push(payload["transcript_change"].clone())
+                    })
+            })
+            .collect();
+        let fill = || {
+            publish_sourced_rows(
+                &fixture.service,
+                &tab,
+                session,
+                None,
+                (0..MAX_ROWS)
+                    .map(|index| {
+                        row(
+                            &format!("padding-{index}"),
+                            (200 + index as i64) * 1024,
+                            "assistant",
+                        )
+                    })
+                    .collect(),
+                &range("file", 200, 200 + MAX_ROWS as u64),
+            )
+            .unwrap()
+        };
+        if evict_before_pair {
+            fill();
+        }
+        let call = message(
+            10,
+            "tool_use",
+            serde_json::json!({"id":"exact","name":"opaque-tool","input":{}}),
+        );
+        let paired = backfill_sourced(
+            &fixture.service,
+            &tab,
+            session,
+            None,
+            &initial.epoch,
+            &[call],
+            &range("file", 10, 20),
+            HostTranscriptOlder::Complete,
+        )
+        .unwrap();
+        assert_eq!(paired.rows.len(), 1);
+        assert_eq!(paired.rows[0].tool_result.as_deref(), Some("opaque result"));
+        let call_id = paired.rows[0].id.clone();
+        for reader in &readers {
+            let changes = reader.lock();
+            assert!(changes
+                .iter()
+                .any(|change| change["removals"] == serde_json::json!([orphan_id])));
+            assert!(changes
+                .iter()
+                .filter_map(|change| change["upserts"].as_array())
+                .flatten()
+                .any(|row| row["id"] == call_id && row["toolResult"] == "opaque result"));
+        }
+        if !evict_before_pair {
+            fill();
+        }
+        assert!(!slot(&fixture.service, &tab)
+            .lock()
+            .as_ref()
+            .unwrap()
+            .positions
+            .contains_key(&call_id));
+        let revision = cut(&fixture.service, &tab).revision;
+        for reader in &readers {
+            reader.lock().clear();
+        }
+        let overlap = backfill_sourced(
+            &fixture.service,
+            &tab,
+            session,
+            None,
+            &initial.epoch,
+            &[result],
+            &range("file", 20, 40),
+            HostTranscriptOlder::Available,
+        )
+        .unwrap();
+        assert!(overlap.rows.is_empty());
+        assert_eq!(overlap.epoch, initial.epoch);
+        assert_eq!(overlap.revision, revision);
+        for reader in &readers {
+            assert!(reader.lock().is_empty());
+        }
+        let HostTranscriptRead::Page { page } = read(&fixture.service, &tab, None, None).unwrap()
+        else {
+            panic!("canonical owner page expected")
+        };
+        assert!(!page.rows.iter().any(|row| row.id == orphan_id));
+        for listener in listeners {
+            fixture.ui.unlisten(listener);
+        }
+    }
+}
+
+#[test]
+fn retired_orphan_budget_failure_preserves_carry_and_canonical_rows() {
+    let mut source = Source::new("own-file".into(), HostTranscriptOlder::Available, true);
+    let mut result = row(
+        &"r".repeat(MAX_RETIRED_RESULT_BYTES + 1),
+        2048,
+        "tool_result",
+    );
+    result.tool_id = Some("exact".into());
+    result.tool_result = Some("opaque result".into());
+    source.ingest(vec![result.clone()], false).unwrap();
+    let revision = source.revision;
+    let mut call = row("call", 1024, "tool_call");
+    call.tool_id = Some("exact".into());
+    for _ in 0..2 {
+        assert!(source
+            .ingest_with_page(vec![call.clone()], true, true)
+            .is_err());
+        assert!(source.positions.contains_key(&result.id));
+        assert!(!source.positions.contains_key("call"));
+        assert!(source.results.contains("exact"));
+        assert!(source.retired_results.is_empty());
+        assert_eq!(source.retired_result_bytes, 0);
+        assert_eq!(source.revision, revision);
+    }
+}
+
+#[test]
 fn a_new_source_cut_cannot_resume_a_previous_visit() {
     let mut a = Source::new("A".into(), HostTranscriptOlder::Complete, true);
     a.ingest(vec![row("first", 1, "user")], false).unwrap();

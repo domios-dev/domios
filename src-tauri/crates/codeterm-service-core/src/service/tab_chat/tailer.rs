@@ -241,143 +241,151 @@ fn spawn_sourced_tailer_inner(
     let thread_wake = wake.clone();
     let reattach = Arc::new(AtomicBool::new(false));
     let thread_reattach = reattach.clone();
+    let scope = super::reader_scope::ReaderScope::current();
     let join = thread::Builder::new()
         .name(format!("chat-jsonl-{}", cfg.tab_id))
         .spawn(move || {
-            let path = registry
-                .with_provider(&cfg.provider_id, |provider| {
-                    provider.session_jsonl_path(&cfg.cwd, &cfg.session_id)
-                })
-                .flatten();
-            let Some(path) = path else {
-                log::warn!("[tab_chat] no JSONL path for tab={}", cfg.tab_id);
-                return;
-            };
-            let mut armed_on_parent = parent_present(&path);
-            let mut watcher = match watch(&path, thread_wake.clone()) {
-                Ok(watcher) => watcher,
-                Err(error) => {
-                    log::error!("[tab_chat] tab={} watcher failed: {}", cfg.tab_id, error);
+            scope.run(|| {
+                let path = registry
+                    .with_provider(&cfg.provider_id, |provider| {
+                        provider.session_jsonl_path(&cfg.cwd, &cfg.session_id)
+                    })
+                    .flatten();
+                let Some(path) = path else {
+                    log::warn!("[tab_chat] no JSONL path for tab={}", cfg.tab_id);
                     return;
-                }
-            };
-            log::info!("[tab_chat] tab={} tailing {}", cfg.tab_id, path.display());
-            on_ready();
-            let _ = thread_wake.try_send(());
-            let mut source_incarnation: Option<SourceIncarnation> = None;
-            while events.recv().is_ok() {
-                if stop.load(Ordering::Acquire) {
-                    return;
-                }
-                // Every send reattaches, so a live watch only reads: rebuilding the stream
-                // per send churns fseventsd. A watch armed before the session directory
-                // existed may never see it appear; re-arm once on it, then read below.
-                let dead = !watcher.as_ref().is_some_and(|current| current.armed());
-                let rearm = (thread_reattach.swap(false, Ordering::AcqRel) && dead)
-                    || (!armed_on_parent && parent_present(&path));
-                if rearm {
-                    drop(watcher.take());
-                    armed_on_parent = parent_present(&path);
-                    match watch(&path, thread_wake.clone()) {
-                        Ok(current) => watcher = current,
-                        Err(error) => {
-                            log::error!("[tab_chat] tab={} reattach failed: {}", cfg.tab_id, error);
-                            return;
+                };
+                let mut armed_on_parent = parent_present(&path);
+                let mut watcher = match watch(&path, thread_wake.clone()) {
+                    Ok(watcher) => watcher,
+                    Err(error) => {
+                        log::error!("[tab_chat] tab={} watcher failed: {}", cfg.tab_id, error);
+                        return;
+                    }
+                };
+                log::info!("[tab_chat] tab={} tailing {}", cfg.tab_id, path.display());
+                on_ready();
+                let _ = thread_wake.try_send(());
+                let mut source_incarnation: Option<SourceIncarnation> = None;
+                while events.recv().is_ok() {
+                    if stop.load(Ordering::Acquire) {
+                        return;
+                    }
+                    // Every send reattaches, so a live watch only reads: rebuilding the stream
+                    // per send churns fseventsd. A watch armed before the session directory
+                    // existed may never see it appear; re-arm once on it, then read below.
+                    let dead = !watcher.as_ref().is_some_and(|current| current.armed());
+                    let rearm = (thread_reattach.swap(false, Ordering::AcqRel) && dead)
+                        || (!armed_on_parent && parent_present(&path));
+                    if rearm {
+                        drop(watcher.take());
+                        armed_on_parent = parent_present(&path);
+                        match watch(&path, thread_wake.clone()) {
+                            Ok(current) => watcher = current,
+                            Err(error) => {
+                                log::error!(
+                                    "[tab_chat] tab={} reattach failed: {}",
+                                    cfg.tab_id,
+                                    error
+                                );
+                                return;
+                            }
                         }
                     }
-                }
-                let observation = source.as_ref().map(|source| {
-                    source.observe(
-                        &cfg.session_id,
-                        &path,
-                        source_incarnation.as_ref(),
-                        off.load(Ordering::Acquire),
-                    )
-                });
-                let (exists, restart) = match observation {
-                    Some(SourceObservation::Present {
-                        incarnation,
-                        restart,
-                    }) => {
-                        source_incarnation = incarnation;
-                        (true, restart)
+                    let observation = source.as_ref().map(|source| {
+                        source.observe(
+                            &cfg.session_id,
+                            &path,
+                            source_incarnation.as_ref(),
+                            off.load(Ordering::Acquire),
+                        )
+                    });
+                    let (exists, restart) = match observation {
+                        Some(SourceObservation::Present {
+                            incarnation,
+                            restart,
+                        }) => {
+                            source_incarnation = incarnation;
+                            (true, restart)
+                        }
+                        Some(SourceObservation::Absent) => (false, false),
+                        None => (path.exists(), false),
+                    };
+                    if !exists {
+                        continue;
                     }
-                    Some(SourceObservation::Absent) => (false, false),
-                    None => (path.exists(), false),
-                };
-                if !exists {
-                    continue;
-                }
-                if restart {
-                    off.store(0, Ordering::Release);
-                }
-                let from = off.load(Ordering::Acquire);
-                // I4: parse_session_delta is fault-tolerant — it advances offset past chunks the plugin couldn't handle, so we never busy-loop on broken bytes.
-                let delta = registry
-                    .with_provider(&cfg.provider_id, |p| {
-                        let parsed = if p.record_source("sessionTranscript").is_some() {
-                            super::jsonl_kernel::try_delta(
-                                p,
-                                &path,
-                                from,
-                                super::resume::RESUME_PAGE_BYTES,
-                            )
-                        } else {
-                            Ok(Some(
-                                p.parse_session_delta_bounded(
+                    if restart {
+                        off.store(0, Ordering::Release);
+                    }
+                    let from = off.load(Ordering::Acquire);
+                    // I4: parse_session_delta is fault-tolerant — it advances offset past chunks the plugin couldn't handle, so we never busy-loop on broken bytes.
+                    let delta = registry
+                        .with_provider(&cfg.provider_id, |p| {
+                            let parsed = if p.record_source("sessionTranscript").is_some() {
+                                super::jsonl_kernel::try_delta(
+                                    p,
                                     &path,
                                     from,
                                     super::resume::RESUME_PAGE_BYTES,
                                 )
-                                .unwrap_or_else(|| p.parse_session_delta(&path, from)),
-                            ))
-                        };
-                        let mut delta = match parsed {
-                            Ok(Some(delta)) => delta,
-                            Ok(None) => crate::agent::chat_types::SessionDelta {
-                                new_offset: from,
-                                messages: Vec::new(),
-                            },
-                            Err(error) => {
-                                log::warn!(
-                                    "[tab_chat] tab={} transcript read failed: {error}",
-                                    cfg.tab_id
-                                );
-                                return crate::agent::chat_types::SessionDelta {
+                            } else {
+                                Ok(Some(
+                                    p.parse_session_delta_bounded(
+                                        &path,
+                                        from,
+                                        super::resume::RESUME_PAGE_BYTES,
+                                    )
+                                    .unwrap_or_else(|| p.parse_session_delta(&path, from)),
+                                ))
+                            };
+                            let mut delta = match parsed {
+                                Ok(Some(delta)) => delta,
+                                Ok(None) => crate::agent::chat_types::SessionDelta {
                                     new_offset: from,
                                     messages: Vec::new(),
-                                };
+                                },
+                                Err(error) => {
+                                    log::warn!(
+                                        "[tab_chat] tab={} transcript read failed: {error}",
+                                        cfg.tab_id
+                                    );
+                                    return crate::agent::chat_types::SessionDelta {
+                                        new_offset: from,
+                                        messages: Vec::new(),
+                                    };
+                                }
+                            };
+                            for m in &mut delta.messages {
+                                crate::service::tab_chat::enrich_interactive(m, p);
                             }
-                        };
-                        for m in &mut delta.messages {
-                            crate::service::tab_chat::enrich_interactive(m, p);
+                            delta
+                        })
+                        .unwrap_or_else(|| crate::agent::chat_types::SessionDelta {
+                            new_offset: from,
+                            messages: vec![],
+                        });
+                    if delta.new_offset != from {
+                        off.store(delta.new_offset, Ordering::Release);
+                        if delta.new_offset > from
+                            && std::fs::metadata(&path)
+                                .is_ok_and(|file| file.len() > delta.new_offset)
+                        {
+                            let _ = thread_wake.try_send(());
                         }
-                        delta
-                    })
-                    .unwrap_or_else(|| crate::agent::chat_types::SessionDelta {
-                        new_offset: from,
-                        messages: vec![],
-                    });
-                if delta.new_offset != from {
-                    off.store(delta.new_offset, Ordering::Release);
-                    if delta.new_offset > from
-                        && std::fs::metadata(&path).is_ok_and(|file| file.len() > delta.new_offset)
-                    {
-                        let _ = thread_wake.try_send(());
+                    }
+                    if delta.new_offset != from || !delta.messages.is_empty() {
+                        sink.emit_sourced(
+                            &cfg.tab_id,
+                            delta.messages,
+                            SourceRange {
+                                start_offset: from,
+                                offset: delta.new_offset,
+                                incarnation: source_incarnation.clone(),
+                            },
+                        );
                     }
                 }
-                if delta.new_offset != from || !delta.messages.is_empty() {
-                    sink.emit_sourced(
-                        &cfg.tab_id,
-                        delta.messages,
-                        SourceRange {
-                            start_offset: from,
-                            offset: delta.new_offset,
-                            incarnation: source_incarnation.clone(),
-                        },
-                    );
-                }
-            }
+            })
         })
         .expect("chat worker thread could not start");
 
