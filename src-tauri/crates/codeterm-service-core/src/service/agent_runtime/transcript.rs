@@ -26,6 +26,9 @@ const ARCHIVE_TICK_MS: u64 = 5_000;
 
 mod archive;
 pub(super) use archive::older_session_rows;
+mod epoch_log;
+pub(crate) use epoch_log::cleanup_epoch_logs;
+pub(crate) use epoch_log::{has_epoch_log, start_epoch_log};
 
 struct ArchiveWriter {
     path: PathBuf,
@@ -39,7 +42,8 @@ pub(super) struct TranscriptIo {
     archive_failed: AtomicBool,
     handoff_saved: AtomicBool,
     archive: Mutex<Option<ArchiveWriter>>,
-    pending_withdrawals: Mutex<std::collections::HashMap<String, archive::Withdrawal>>,
+    epoch_log: Mutex<Option<epoch_log::EpochLog>>,
+    pending_withdrawals: Mutex<archive::Withdrawals>,
     last_archive_tick_ms: AtomicU64,
 }
 
@@ -55,7 +59,7 @@ impl TranscriptIo {
         tab: &str,
     ) {
         let mut writer = self.archive.lock();
-        if let Err(error) = self.flush_archive(&mut writer, cache, path, rotated, rotate_at) {
+        if let Err(error) = self.flush_archive(&mut writer, cache, path, rotated, rotate_at, None) {
             warn_once(&self.archive_failed, tab, "archive", error);
         }
     }
@@ -490,7 +494,8 @@ pub(super) fn older_thread_rows(
 
 /// Takes back a row shown for a message that never reached the agent, from the session log too.
 pub(super) fn withdraw(session: &Arc<Session>, id: &str) {
-    let keeps_archive = selected(session);
+    let epoch_log = epoch_log::current(session);
+    let keeps_archive = selected(session) || epoch_log.is_some();
     let row = {
         let mut cache = session.cache.lock();
         let row = cache.get(id).cloned();
@@ -514,8 +519,15 @@ pub(super) fn withdraw(session: &Arc<Session>, id: &str) {
     let id = id.to_owned();
     drop(tokio::task::spawn_blocking(move || {
         let io = &worker.transcript_io;
-        if let Err(error) = io.withdraw(&retained_paths(&worker.provider, &thread), row, &id) {
+        let paths = epoch_log.as_ref().map_or_else(
+            || retained_paths(&worker.provider, &thread),
+            |log| log.paths(),
+        );
+        if let Err(error) = io.withdraw(&paths, row, &id) {
             warn_once(&io.archive_failed, &tab, "withdrawal", error);
+        }
+        if epoch_log.is_some() {
+            return;
         }
         // A restart before the next settled turn reads the snapshot first.
         let shared = ChatBackendHistory::runtime_shared(&worker.provider, &thread);
@@ -533,6 +545,26 @@ fn archive_now(worker: &Session) {
     let Some(thread) = context.thread_id.as_deref() else {
         return;
     };
+    if let Some(log) = epoch_log::current(worker) {
+        let paths = log.paths();
+        let io = &worker.transcript_io;
+        let mut writer = io.archive.lock();
+        if let Err(error) = io.flush_archive(
+            &mut writer,
+            &worker.cache,
+            &paths[2],
+            &paths[0],
+            chatbackend_history::ARCHIVE_ROTATE_BYTES,
+            Some(&log.epoch),
+        ) {
+            log.mark_lost();
+            warn_once(&io.archive_failed, &context.tab_id, "epoch archive", error);
+        }
+        return;
+    }
+    if !selected(worker) {
+        return;
+    }
     worker.transcript_io.append_archive(
         &worker.cache,
         &chatbackend_history::archive_path(&worker.provider, thread),
@@ -545,7 +577,7 @@ fn archive_now(worker: &Session) {
 /// Flush the session log as the runtime stops. The restart snapshot stays as the
 /// last settled turn left it, so restore never sees a half-finished one.
 pub(crate) async fn archive(session: &Arc<Session>) {
-    if !selected(session) {
+    if !selected(session) && !has_epoch_log(session) {
         preserve_stored_handoff(session).await;
         persist_fallback(session).await;
         return;
@@ -560,6 +592,7 @@ pub(crate) async fn archive(session: &Arc<Session>) {
             error,
         );
     }
+    preserve_stored_handoff(session).await;
 }
 
 fn archive_tick_due(last: &AtomicU64, now_ms: u64) -> bool {
@@ -573,7 +606,7 @@ fn archive_tick_due(last: &AtomicU64, now_ms: u64) -> bool {
 /// Mid-turn append, off the event loop and rate-limited before any other work.
 pub(crate) fn archive_tick(session: &Arc<Session>) {
     if !archive_tick_due(&session.transcript_io.last_archive_tick_ms, now_ms())
-        || !selected(session)
+        || (!selected(session) && !has_epoch_log(session))
     {
         return;
     }
@@ -728,6 +761,20 @@ fn apply_restored_rows_at_with_provider(
 
 pub(crate) async fn persist(session: &Arc<Session>) {
     if !selected(session) {
+        if has_epoch_log(session) {
+            let worker = session.clone();
+            if let Err(error) = tokio::task::spawn_blocking(move || archive_now(&worker)).await {
+                if let Some(log) = epoch_log::current(session) {
+                    log.mark_lost();
+                }
+                warn_once(
+                    &session.transcript_io.archive_failed,
+                    &session.context.lock().tab_id,
+                    "epoch archive task",
+                    error,
+                );
+            }
+        }
         preserve_stored_handoff(session).await;
         persist_fallback(session).await;
         return;

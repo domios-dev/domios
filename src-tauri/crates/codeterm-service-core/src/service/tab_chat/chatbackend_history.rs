@@ -426,6 +426,7 @@ enum Operation {
     Meta(serde_json::Value),
     Upsert(Vec<ChatMsg>),
     Remove(String),
+    Tombstone(String),
     Compact,
     Snapshot(Vec<ChatMsg>),
 }
@@ -574,6 +575,10 @@ impl ChatBackendHistory {
                 false
             }
         }
+    }
+
+    pub(crate) fn fence_remove(&mut self, id: &str) -> std::io::Result<()> {
+        self.request(Operation::Tombstone(id.into())).map(|_| ())
     }
 
     pub fn compact(&mut self) -> std::io::Result<()> {

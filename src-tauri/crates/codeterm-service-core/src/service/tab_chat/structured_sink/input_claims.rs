@@ -33,33 +33,100 @@ pub(super) fn apply(
 ) -> Result<Vec<ChatMsg>, String> {
     let mut output = Vec::with_capacity(rows.len());
     let mut represented = std::collections::HashSet::new();
-    for row in rows {
+    let templates: std::collections::HashMap<_, _> = rows
+        .iter()
+        .filter(|row| {
+            statuses
+                .iter()
+                .any(|status| status.send_id == row.id && owns(row, session, status))
+        })
+        .map(|row| (row.id.as_str(), row))
+        .collect();
+    for row in &rows {
         let mut claims: Vec<_> = statuses
             .iter()
             .filter(|status| owns(&row, session, status))
             .collect();
         claims.sort_by_key(|status| status.matched_row.as_ref().map(|claim| claim.ordinal));
         if claims.is_empty() {
-            output.push(row);
+            output.push(row.clone());
             continue;
         }
-        for status in claims {
+        if claims
+            .iter()
+            .all(|status| represented.contains(status.send_id.as_str()))
+        {
+            continue;
+        }
+        let texts: Vec<_> = claims
+            .iter()
+            .map(|status| {
+                content(status)
+                    .or_else(|| status.system_send.as_ref().map(|send| send.content.clone()))
+                    .unwrap_or_else(|| row.content.clone())
+            })
+            .collect();
+        let expanding = claims.len() > 1
+            && claims
+                .iter()
+                .any(|status| !templates.contains_key(status.send_id.as_str()));
+        let (attachments, unassigned) = if expanding {
+            crate::service::agent_runtime::inbound::distribute_input_attachments(
+                row.attachments.clone(),
+                texts.iter().map(String::as_str),
+            )
+        } else {
+            (vec![None; claims.len()], None)
+        };
+        for (index, status) in claims.into_iter().enumerate() {
             if !represented.insert(status.send_id.as_str()) {
                 continue;
             }
-            let mut mapped = row.clone();
-            mapped
-                .runtime_source_item_id
-                .get_or_insert_with(|| row.id.clone());
-            mapped.id.clone_from(&status.send_id);
-            if let Some(text) = content(status)
-                .or_else(|| status.system_send.as_ref().map(|send| send.content.clone()))
+            let exact = templates.get(status.send_id.as_str()).copied();
+            let mut mapped = match exact {
+                Some(template) => template.clone(),
+                None if expanding => ChatMsg {
+                    kind: "user".into(),
+                    timestamp: row.timestamp.clone(),
+                    tool_flow_id: row.tool_flow_id.clone(),
+                    source_record: row.source_record.clone(),
+                    attachments: attachments[index].clone(),
+                    ..Default::default()
+                },
+                None => row.clone(),
+            };
+            let alias = match &status
+                .matched_row
+                .as_ref()
+                .expect("exact source claim")
+                .source
+                .record
             {
-                mapped.content = text;
+                SourceRecord::Structured { item_id, .. } => item_id.clone(),
+                SourceRecord::Jsonl { .. } => templates
+                    .values()
+                    .filter(|template| template.source_record == row.source_record)
+                    .find_map(|template| template.runtime_source_item_id.clone())
+                    .unwrap_or_else(|| row.id.clone()),
+            };
+            mapped.runtime_source_item_id.get_or_insert(alias);
+            mapped.id.clone_from(&status.send_id);
+            if exact.is_none() {
+                mapped.content.clone_from(&texts[index]);
                 mapped.segments = None;
                 mapped.segments_version = None;
             }
             output.push(mapped.with_segments());
+        }
+        if let Some(attachments) = unassigned {
+            output.push(ChatMsg {
+                id: format!("{}:attachments", row.id),
+                kind: "user".into(),
+                source_record: row.source_record.clone(),
+                attachments: Some(attachments),
+                timestamp: row.timestamp.clone(),
+                ..Default::default()
+            });
         }
     }
     if statuses

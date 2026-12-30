@@ -1,5 +1,14 @@
 use super::*;
 
+const MAX_PENDING_WITHDRAWALS: usize = 4096;
+
+#[derive(Default)]
+pub(super) struct Withdrawals {
+    pub(super) epoch: String,
+    pub(super) entries: std::collections::HashMap<String, Withdrawal>,
+    pub(super) lost: bool,
+}
+
 #[derive(Clone)]
 pub(super) struct Withdrawal {
     epoch: String,
@@ -11,13 +20,31 @@ impl TranscriptIo {
     pub(super) fn record_withdrawal(&self, cache: &ItemCache, id: &str, row: Option<ChatMsg>) {
         let epoch = cache.counting_epoch().to_owned();
         let mut pending = self.pending_withdrawals.lock();
-        pending.retain(|_, entry| entry.epoch == epoch);
-        pending.insert(
+        if pending.epoch != epoch {
+            *pending = Withdrawals {
+                epoch: epoch.clone(),
+                ..Default::default()
+            };
+        }
+        if pending.lost {
+            return;
+        }
+        if pending.entries.len() >= MAX_PENDING_WITHDRAWALS && !pending.entries.contains_key(id) {
+            pending.entries.clear();
+            pending.lost = true;
+            return;
+        }
+        pending.entries.insert(
             id.into(),
             Withdrawal {
                 epoch,
                 revision: cache.revision(),
-                row,
+                row: row.map(|row| ChatMsg {
+                    id: row.id,
+                    seq: row.seq,
+                    kind: row.kind,
+                    ..Default::default()
+                }),
             },
         );
     }
@@ -29,14 +56,25 @@ impl TranscriptIo {
         path: &Path,
         rotated: &Path,
         rotate_at: u64,
+        expected_epoch: Option<&str>,
     ) -> std::io::Result<()> {
         let (rows, pending) = {
             let mut cache = cache.lock();
+            if expected_epoch.is_some_and(|epoch| cache.counting_epoch() != epoch) {
+                return Err(std::io::Error::other(
+                    "Transcript epoch changed before its writer fence",
+                ));
+            }
             let epoch = cache.counting_epoch().to_owned();
+            let pending = self.pending_withdrawals.lock();
+            if pending.epoch == epoch && pending.lost {
+                return Err(std::io::Error::other(
+                    "Transcript withdrawal fence exceeded its retained bound",
+                ));
+            }
             let rows = cache.take_archive_rows();
-            let pending: Vec<_> = self
-                .pending_withdrawals
-                .lock()
+            let pending: Vec<_> = pending
+                .entries
                 .iter()
                 .filter(|(_, entry)| entry.epoch == epoch)
                 .map(|(id, entry)| (id.clone(), entry.clone()))
@@ -56,11 +94,7 @@ impl TranscriptIo {
                 if let Some(row) = entry.row.as_ref() {
                     log.try_upsert(&[bounded_row(row.clone()).0])?;
                 }
-                if !log.remove(id) {
-                    return Err(std::io::Error::other(
-                        "Transcript withdrawal could not be fenced",
-                    ));
-                }
+                log.fence_remove(id)?;
             }
             Ok(())
         })();
@@ -71,17 +105,18 @@ impl TranscriptIo {
         let mut current = self.pending_withdrawals.lock();
         for (id, entry) in pending {
             if current
+                .entries
                 .get(&id)
                 .is_some_and(|held| held.epoch == entry.epoch && held.revision == entry.revision)
             {
-                current.remove(&id);
+                current.entries.remove(&id);
             }
         }
         Ok(())
     }
 }
 
-pub(super) fn older_session_rows(
+pub(in crate::service::agent_runtime) fn older_session_rows(
     session: &Arc<Session>,
     loaded: &LoadedRows,
     skip: usize,
@@ -91,22 +126,44 @@ pub(super) fn older_session_rows(
         .thread_id
         .as_deref()
         .ok_or_else(|| std::io::Error::other("Transcript session has no thread"))?;
-    let paths = retained_paths(&session.provider, thread);
     let io = &session.transcript_io;
     let mut writer = io.archive.lock();
-    io.flush_archive(
+    let epoch_log = epoch_log::current(session);
+    if epoch_log.is_none() && !selected(session) {
+        return Err(std::io::Error::other("Transcript epoch log is not active"));
+    }
+    let epoch = epoch_log
+        .as_ref()
+        .map(|log| log.epoch.clone())
+        .unwrap_or_else(|| session.cache.lock().counting_epoch().to_owned());
+    let paths = epoch_log.as_ref().map_or_else(
+        || retained_paths(&session.provider, thread),
+        |log| log.paths(),
+    );
+    let flushed = io.flush_archive(
         &mut writer,
         &session.cache,
         &paths[2],
         &paths[0],
         chatbackend_history::ARCHIVE_ROTATE_BYTES,
-    )?;
+        Some(&epoch),
+    );
+    if let Err(error) = flushed {
+        if let Some(log) = epoch_log.as_ref() {
+            log.mark_lost();
+            return epoch_log::older_rows(log, loaded, skip);
+        }
+        return Err(error);
+    }
     if !same_binding(&session.context.lock(), &context) {
         return Err(std::io::Error::other(
             "Transcript source changed during its writer fence",
         ));
     }
-    older_thread_rows(&session.provider, thread, loaded, skip)
+    match epoch_log {
+        Some(log) => epoch_log::older_rows(&log, loaded, skip),
+        None => older_thread_rows(&session.provider, thread, loaded, skip),
+    }
 }
 
 #[cfg(test)]

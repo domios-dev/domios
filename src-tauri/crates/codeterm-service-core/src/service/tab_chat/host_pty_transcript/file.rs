@@ -29,7 +29,7 @@ pub(super) fn rows(
             .pending_delivery_payloads
             .user_sends
             .source_claims(tab)?;
-        apply_claims(session, &mut rows, &claims)?;
+        apply_claims(session, &mut rows, &claims);
     }
     Ok(rows)
 }
@@ -95,7 +95,7 @@ pub(super) fn apply_claims(
     session: &str,
     rows: &mut [ChatMsg],
     claims: &[crate::service::chat_send_transaction::SendRowClaim],
-) -> Result<(), String> {
+) {
     for row in rows.iter_mut().filter(|row| row.kind == "user") {
         let Some(record) = row.source_record.as_ref() else {
             continue;
@@ -110,20 +110,13 @@ pub(super) fn apply_claims(
         if matching.iter().any(|claim| claim.send_id == row.id) {
             continue;
         }
-        match matching.as_slice() {
-            [] => {}
-            [claim] if claim.matched_row.ordinal == 1 => {
-                row.runtime_source_item_id
-                    .get_or_insert_with(|| row.id.clone());
-                row.id.clone_from(&claim.send_id);
-            }
-            _ => {
-                return Err(
-                    "Transcript input has multiple exact send claims without projected members"
-                        .into(),
-                )
-            }
+        if let Some(claim) = matching
+            .iter()
+            .min_by_key(|claim| claim.matched_row.ordinal)
+        {
+            row.runtime_source_item_id
+                .get_or_insert_with(|| row.id.clone());
+            row.id.clone_from(&claim.send_id);
         }
     }
-    Ok(())
 }
