@@ -1,6 +1,7 @@
-import { HostTranscriptUnavailableError, type HostTranscriptChange, type HostTranscriptPageResult, type HostTranscriptPort, type HostTranscriptRead } from "@codeterm/chat-core";
-import { invoke, listen } from "../../lib/bridge";
+import { HostTranscriptUnavailableError, type HostTranscriptPageResult, type HostTranscriptPort, type HostTranscriptRead } from "@codeterm/chat-core";
+import { invoke } from "../../lib/bridge";
 import { readChatHistoryPage } from "./chatHistorySearch";
+import { subscribeHostChatEvents } from "./hostChatEvents";
 
 interface StartReply {
   transcript?: HostTranscriptRead;
@@ -32,12 +33,10 @@ export function createHostChatPort(tabId: string, sessionId: string | null, bind
     return result.page;
   };
   return {
-    async subscribe(changed, signal) {
+    async subscribe(changed, signal, recover) {
       const id = globalThis.crypto?.randomUUID?.() ?? `${tabId}-host-reader-${++subscriptionSequence}`;
       let released = false;
-      const unlisten = await listen<{ tab_id: string; transcript_change?: HostTranscriptChange }>(`tab-chat-msg-${tabId}`, event => {
-        if (!signal.aborted && event.payload.tab_id === tabId && event.payload.transcript_change) changed(event.payload.transcript_change);
-      });
+      const unlisten = await subscribeHostChatEvents(tabId, changed, signal, recover);
       const release = () => {
         if (released) return;
         released = true;

@@ -3,7 +3,7 @@ import { beginHostAttach, beginHostBackfill, beginHostNewer, cancelHostBackfill,
   receiveHostBackfill, receiveHostNewer, receiveHostCatchup, receiveHostChange, receiveHostPage, type HostListState } from "./hostTranscriptModel";
 
 export interface HostTranscriptPort {
-  subscribe(changed: (change: HostTranscriptChange) => void, signal: AbortSignal): Promise<() => void>;
+  subscribe(changed: (change: HostTranscriptChange) => void, signal: AbortSignal, recover: () => void): Promise<() => void>;
   page(signal: AbortSignal, known: { epoch: string; revision: number } | null): Promise<HostTranscriptRead>;
   backfill(before: number, epoch: string, signal: AbortSignal, beforeId?: string): Promise<HostTranscriptPage>;
   newer(afterId: string, epoch: string, signal: AbortSignal): Promise<HostTranscriptPage>;
@@ -71,6 +71,7 @@ export class HostTranscriptReader {
     const unknownEpochs = new Map<string, number>();
     if (cut) unknownEpochs.set(cut.epoch, cut.revision);
     let unknownOverflow = false;
+    let invalidated = false;
     try {
       const unsubscribe = await this.port.subscribe(change => {
         if (controller.signal.aborted || this.closed) return;
@@ -86,14 +87,18 @@ export class HostTranscriptReader {
         const next = receiveHostChange(previous, change);
         this.publish(next);
         if (next !== previous && next.phase === "resync") void this.replace(change);
-      }, controller.signal);
+      }, controller.signal, () => {
+        if (controller.signal.aborted || this.closed) return;
+        if (this.current.phase === "attaching") invalidated = true;
+        else if (this.current.phase === "attached") void this.replace();
+      });
       if (controller.signal.aborted || this.closed) { unsubscribe(); return; }
       this.unsubscribe = unsubscribe;
       const read = await this.port.page(controller.signal, known);
       if (!controller.signal.aborted && !this.closed) {
         const next = read.kind === "page" ? receiveHostPage(this.current, generation, read.page)
           : receiveHostCatchup(this.current, generation, read.epoch, read.revision, read.changes);
-        if (next.phase === "attached" && (unknownOverflow || [...unknownEpochs].some(([epoch, revision]) =>
+        if (next.phase === "attached" && (invalidated || unknownOverflow || [...unknownEpochs].some(([epoch, revision]) =>
           epoch !== next.epoch || revision > next.revision))) { await this.replace(); return; }
         if (next.phase === "attached") this.replacements = 0;
         this.publish(next);
