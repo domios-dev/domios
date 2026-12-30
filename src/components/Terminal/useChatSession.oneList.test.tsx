@@ -3,29 +3,29 @@ import { test } from "node:test";
 import { act, createElement, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
-import { timelineItemAliases, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { beginHostAttach, createHostList, receiveHostPage, timelineItemAliases, type HostTranscriptChange, type HostTranscriptPage, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { useChatSession } from "./useChatSession";
 import { chatBodyView, chatRowVisible } from "./chatBodyVisibility";
-import { clearTranscriptWindows, commitTranscriptReplay, markTranscriptSnapshotReady, readTranscriptWindow,
-  reconcileTranscriptWindow, transcriptWindowKey } from "./transcriptStore";
+import { clearHostChatPictures, hostChatScope, rememberHostChatPicture, retainHostChatPicture } from "./hostChatPictures";
+import { setEventStreamId } from "../../lib/eventStreamReady";
 import { __setChatSendClockForTest, __setChatSendRepositoryForTest, forgetChatSendsInMemory, readChatSends } from "./chatSendStore";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 import { encodeChatSend } from "./chatSendDurableModel";
 import type { ChatSendStatus } from "./chatSendStatus";
+import { canRetryChatSend, deliverySendForRow, deliveryState } from "./chatDeliveryModel";
 
 const TAB = "one-list-return";
 const SESSION = "one-list-session";
 const NONCE = "one-list-binding";
-const KEY = transcriptWindowKey(TAB, SESSION);
-const authority = { sourceSessionId: SESSION, sessionBindingNonce: NONCE };
-const wireAuthority = { source_session_id: SESSION, session_binding_nonce: NONCE };
+const KEY = hostChatScope(TAB, SESSION, NONCE);
 const NOW = 1_798_655_400_000;
 const content = "opaque";
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>(next => { resolve = next; });
-  return { promise, resolve };
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((next, fail) => { resolve = next; reject = fail; });
+  return { promise, resolve, reject };
 }
 const earlier: NormalizedChatMessage[] = [
   { id: "old-thinking-1", seq: 1, type: "thinking", content, toolFlowId: "past-flow" },
@@ -51,12 +51,10 @@ const hostRows: NormalizedChatMessage[] = [
       toolFlowId: `flow-${index}`, timestamp: new Date(status.system_send!.sent_at_ms + 500).toISOString() },
   ]),
 ];
-const diskPage: NormalizedChatMessage[] = hostRows.map(row => {
-  const { toolFlowId, runtimeSourceItemId, ...stored } = row;
-  return { ...stored, id: runtimeSourceItemId ?? `disk-${row.id}` };
-});
+const page = (rows: NormalizedChatMessage[], revision: number): HostTranscriptPage => ({ epoch: "owning-host-visit", revision,
+  rows: rows.map(row => ({ ...row, inheritedFromSessionId: row.inheritedFromSessionId ?? undefined, segments: row.segments ?? undefined, seq: row.seq! })), start: 0, end: rows.length, older: "complete" });
 
-for (const mode of ["unchanged", "delta", "snapshot"] as const) test(
+for (const mode of ["page", "buffered-change", "buffered-gap", "failed-local", "failed-empty-local"] as const) test(
   `one host list on return after sixteen answered relays, attach=${mode}, records every opening commit`, async () => {
   const browser = new Window({ url: "http://localhost/" });
   Object.defineProperties(globalThis, {
@@ -65,7 +63,7 @@ for (const mode of ["unchanged", "delta", "snapshot"] as const) test(
     Event: { configurable: true, value: browser.Event }, CustomEvent: { configurable: true, value: browser.CustomEvent },
     IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
   });
-  clearTranscriptWindows(); forgetChatSendsInMemory();
+  clearHostChatPictures(); forgetChatSendsInMemory(); setEventStreamId("fixture-stream");
   __setChatSendClockForTest(() => NOW);
   const hydration = deferred<void>();
   const response = deferred<Record<string, unknown>>();
@@ -76,19 +74,27 @@ for (const mode of ["unchanged", "delta", "snapshot"] as const) test(
     status, restored: true, ownedLocally: false,
   }, 1, index));
   __setChatSendRepositoryForTest(repository);
-  reconcileTranscriptWindow(KEY, { kind: "snapshot", authority, range: { unit: "bytes", start: 0, end: 100 },
-    rows: [{ id: "previous-answer", seq: 0, type: "assistant", content, timestamp: new Date(NOW - 8_000_000).toISOString() }] });
-  commitTranscriptReplay(KEY, [{ authority, range: null, messages: earlier }]);
-  markTranscriptSnapshotReady(KEY, NONCE);
+  const localFailure = mode === "failed-local" || mode === "failed-empty-local";
+  const kept: NormalizedChatMessage[] = mode === "failed-empty-local" ? [] : [{ id: "previous-answer", seq: 0, type: "assistant", content }, ...earlier];
+  const initial = beginHostAttach(createHostList());
+  const releasePicture = retainHostChatPicture(KEY, TAB);
+  rememberHostChatPicture(KEY, receiveHostPage(initial, initial.generation, page(kept, 1)));
+  releasePicture();
   const keptIds = ["previous-answer", ...earlier.map(row => row.id)];
   let pageReleased = false;
   let starts = 0;
-  __setListenForTest(async () => () => {});
+  const localId = "fresh-local";
+  const own: NormalizedChatMessage = { id: "fresh-host-identity", seq: 40, type: "user", content };
+  let publish: (change: HostTranscriptChange) => void = () => {};
+  __setListenForTest((async (event: string, handler: (event: { payload: unknown }) => void) => {
+    if (event === `tab-chat-msg-${TAB}`) publish = change => handler({ payload: { tab_id: TAB, transcript_change: change } });
+    return () => {};
+  }) as Parameters<typeof __setListenForTest>[0]);
   __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
     if (command === "chat_send_status") { await hydration.promise; return receipts; }
     if (command === "chat_start") {
       starts++;
-      return { ...await response.promise, subscription_id: args?.subscriptionId };
+      return { ...(starts === 1 ? await response.promise : { transcript: { kind: "page", page: page(localFailure ? [...hostRows, own] : hostRows, 3) } }), subscription_id: args?.subscriptionId };
     }
     return [];
   }) as Parameters<typeof __setInvokeForTest>[0]);
@@ -99,10 +105,10 @@ for (const mode of ["unchanged", "delta", "snapshot"] as const) test(
     const chat = useChatSession({ tabId: TAB, agentSessionId: SESSION, sessionBindingNonce: NONCE,
       active: true, activityKind: "idle", transcriptOrder: "source" });
     latest = chat;
-    const held = readTranscriptWindow(KEY).transcript.authority;
-    const hasHeldWindow = held?.sourceSessionId === SESSION && held.sessionBindingNonce === NONCE;
+    const hasHeldWindow = chat.hasHeldWindow;
     const setupView = chatBodyView({ hasTranscript: chat.enrichedMessages.length > 0, hasHeldWindow,
-      snapshotReady: chat.snapshotReady, chatLoading: chat.loading, unavailable: chat.transcriptUnavailable, bootView: { kind: "none" } });
+      snapshotReady: chat.snapshotReady, chatLoading: chat.loading, attachmentError: chat.attachmentState === "failed" ? chat.error : null,
+      unavailable: chat.transcriptUnavailable, bootView: { kind: "none" } });
     const painted = chat.enrichedMessages.filter(({ msg }) => chatRowVisible(msg, { setupView,
       hasHeldWindow, snapshotReady: chat.snapshotReady, attachmentState: chat.attachmentState, preSnapshotSends: [] }));
     useLayoutEffect(() => {
@@ -124,11 +130,39 @@ for (const mode of ["unchanged", "delta", "snapshot"] as const) test(
     assert.equal(starts, 1, "one deferred attach was reached");
     assert.equal(readChatSends(TAB).length, 16, "sixteen durable delivered receipts hydrated while attach is pending");
     assert.equal(commits.some(commit => !commit.pageReleased), true, "opening commits were observed before page release");
+    if (localFailure) {
+      const status = (state: ChatSendStatus["state"], sequence: number): ChatSendStatus => ({ tab_id: TAB, send_id: own.id,
+        correlationId: localId, ledger_id: "one-list-ledger", retained_from: 1, sequence, state, error: null });
+      await act(async () => { latest!.addOptimistic(content, localId); });
+      const admittedAt = commits.length - 1;
+      assert.equal(host.querySelectorAll(`[data-chat-window-row="${localId}"]`).length, 1, "fresh local admission is visible before the page");
+      await act(async () => { response.reject(new Error("fixture attach failed")); });
+      assert.equal(latest!.attachmentState, "failed");
+      if (mode === "failed-local") {
+        await act(async () => latest!.observeChatSendStatus(status("submit_unconfirmed", 18)));
+        const shown = latest!.allMessages.find(row => row.id === own.id)!;
+        const receipt = deliverySendForRow(readChatSends(TAB), shown)!;
+        assert.equal(receipt.id, localId); assert.equal(deliveryState(receipt), "uncertain"); assert.equal(canRetryChatSend(receipt), false);
+        assert.equal(host.querySelectorAll(`[data-chat-window-row="${own.id}"]`).length, 1, "failed attach keeps the admitted input and its honest actions");
+      }
+      await act(async () => latest!.observeChatSendStatus(status("delivered", 19)));
+      assert.equal(host.querySelectorAll(`[data-chat-window-row="${own.id}"]`).length, 1, "delivery before the row retains this already painted input");
+      assert.equal(commits.filter(commit => !commit.pageReleased).some(commit => commit.painted.some(id => id.startsWith("relay-"))), false,
+        "historical delivered receipts still cannot appear ahead of the page");
+      pageReleased = true;
+      await act(async () => latest!.retry());
+      assert.equal(latest!.attachmentState, "attached");
+      assert.equal(host.querySelectorAll(`[data-chat-window-row="${own.id}"]`).length, 1, "the canonical row takes over without a second bubble");
+      assert.deepEqual(latest!.allMessages.map(row => row.id), [...hostRows, own].map(row => row.id));
+      assert.equal(commits.slice(admittedAt).every(commit => commit.painted.filter(id => id === localId || id === own.id).length === 1), true,
+        "every admission/status/canonical-row commit has exactly one representation, including direct local-to-host delivered adoption");
+      return;
+    }
     pageReleased = true;
     await act(async () => {
-      response.resolve({ ...wireAuthority, text: "", pending: false, kind: mode,
-        start_offset: mode === "snapshot" ? 0 : 100, offset: mode === "unchanged" ? 100 : 200,
-        messages: mode === "snapshot" ? diskPage : mode === "delta" ? diskPage.slice(-1) : [], file_length: mode === "unchanged" ? 100 : 200 });
+      if (mode !== "page") publish({ epoch: "owning-host-visit", revision: mode === "buffered-gap" ? 3 : 2,
+        upserts: page(hostRows, 2).rows, removals: ["previous-answer"], appends: [] });
+      response.resolve({ transcript: { kind: "page", page: mode === "page" ? page(hostRows, 2) : page(kept, 1) } });
       await response.promise;
     });
     assert.equal(latest?.attachmentState, "attached", "the requested attach response was applied");
@@ -154,9 +188,9 @@ for (const mode of ["unchanged", "delta", "snapshot"] as const) test(
       { prePageReceipts: [], duplicateCommits: [], orderChanges: [], finalIds: expected, finalRunning: [], finalCoverageFailures: [] },
       "opening keeps only the retained picture, then the host's current rows replace it atomically, in order, with the old tool completed");
   } finally {
-    response.resolve({ ...wireAuthority, text: "", pending: false, messages: [], start_offset: 100, offset: 100, kind: "unchanged" });
+    response.resolve({ transcript: { kind: "page", page: page(hostRows, 3) } });
     hydration.resolve();
-    await act(async () => root.unmount()); host.remove(); clearTranscriptWindows(); forgetChatSendsInMemory();
+    await act(async () => root.unmount()); host.remove(); clearHostChatPictures(); forgetChatSendsInMemory(); setEventStreamId(null);
     __setChatSendRepositoryForTest(null); __setChatSendClockForTest(null); __setInvokeForTest(null); __setListenForTest(null);
     await browser.happyDOM.abort();
   }

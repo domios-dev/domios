@@ -9,8 +9,10 @@ export class HostChatSessionReader {
   private readonly listeners = new Set<() => void>();
   private state: HostListState;
 
-  constructor(readonly scope: string, private readonly tabId: string, readonly port: HostChatPort) {
-    this.state = { ...readHostChatPicture(scope), phase: "empty" };
+  constructor(readonly scope: string, private readonly tabId: string, readonly port: HostChatPort, kept?: HostListState) {
+    const cached = readHostChatPicture(scope);
+    this.state = { ...(cached.epoch != null ? cached : kept ?? cached), phase: "empty", failure: null,
+      buffered: [], backfills: new Map(), removals: new Map() };
   }
 
   snapshot = (): HostListState => this.state;
@@ -42,17 +44,20 @@ export function useHostChatReader({ tabId, sessionId, nonce, active, retain = fa
   tabId: string; sessionId: string | null; nonce: string | null | undefined; active: boolean; retain?: boolean; paused?: boolean; live?: boolean;
 }) {
   const scope = hostChatScope(tabId, sessionId, nonce);
-  const bindingNonce = nonce ?? null;
-  const session = useMemo(() => new HostChatSessionReader(scope, tabId, createHostChatPort(tabId, sessionId, bindingNonce)), [scope, tabId, sessionId, bindingNonce]);
+  const prior = useRef<{ tabId: string; session: HostChatSessionReader } | null>(null);
+  const session = useMemo(() => new HostChatSessionReader(scope, tabId, createHostChatPort(tabId),
+    prior.current?.tabId === tabId ? prior.current.session.snapshot() : undefined), [scope, tabId]);
+  prior.current = { tabId, session };
   const activated = useRef<string | null>(null);
   if (active) activated.current = scope;
-  const running = !paused && (active || (retain && activated.current === scope));
+  const wanted = active || (retain && activated.current === scope);
+  const running = !paused && wanted;
   useEffect(() => { if (running) session.open(); return () => session.close(); }, [session, running]);
   const held = useMemo(() => live ? null : session.snapshot(), [session, live]);
   const subscribe = useCallback((changed: () => void) => session.subscribe(held ? () => {} : changed), [session, held]);
   const snapshot = useCallback(() => held ?? session.snapshot(), [session, held]);
   const state = useSyncExternalStore(subscribe, snapshot, snapshot);
-  return { scope, state, session };
+  return { scope, state, session, wanted };
 }
 
 export function useHostChatPictureReady(scope: string): boolean {

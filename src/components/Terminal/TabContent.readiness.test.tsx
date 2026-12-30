@@ -12,7 +12,9 @@ import type { ExtendedState } from "../../store/multiplexer/tree";
 import { TabContent } from "./TabContent";
 import { TerminalTab } from "./TerminalTab";
 import { FIRST_RUN_GA_TAB_MARKER } from "../AgentPicker/constants";
-import { clearTranscriptWindows } from "./transcriptStore";
+import { clearHostChatPictures } from "./hostChatPictures";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { hostStartPending } from "./hostTranscript.testSupport";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 import { __setChatSendRepositoryForTest, readChatSends } from "./chatSendStore";
 import { openChatStatus } from "./chatStatus.testSupport";
@@ -40,11 +42,11 @@ async function mount(chat: boolean, protectedTab = false, sessionId: string | nu
     focused_tab_id: tabId, notifications: [], tabStatuses: {}, toasts: [], activeTabIds: {}, generation: 1, pendingCloses: [] };
   const store = createMuxStateStore(() => state);
   const commands: string[] = [];
+  setEventStreamId("fixture-stream");
   __setChatSendRepositoryForTest(new MemoryChatSendRepository());
   __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
     commands.push(command);
-    if (command === "chat_start") return { source_session_id: tab.agent_session_id, session_binding_nonce: tab.session_binding_nonce,
-      subscription_id: args?.subscriptionId, pending: true, messages: [], text: "", offset: 0 } as T;
+    if (command === "chat_start") return hostStartPending(args?.subscriptionId, `unbound:${tabId}`) as T;
     if (["delayed_send_list", "system_heartbeat_list", "chat_send_status", "chat_send_dismissals", "chat_send_admissions", "list_agent_providers"].includes(command)) return [] as T;
     if (command === "plugin_manager_snapshot") return { plugins: [], channels: [], diff: [], marketplace: [] } as T;
     if (command === "plugin_tab_menu") return { items: [], receiverTargets: {} } as T;
@@ -76,7 +78,7 @@ async function mount(chat: boolean, protectedTab = false, sessionId: string | nu
     async dispose() {
       await act(async () => root.unmount()); host.remove();
       __setInvokeForTest(null); __setListenForTest(null); __setChatSendRepositoryForTest(null);
-      clearTranscriptWindows(); setAgentDescriptors([], false); lifecycle.current = null;
+      clearHostChatPictures(); setEventStreamId(null); setAgentDescriptors([], false); lifecycle.current = null;
     },
   };
 }
@@ -260,9 +262,10 @@ it("never renders PTY readiness alerts or Terminal starting on a chat_backend ta
   const store = createMuxStateStore(() => state);
   const actions = new Proxy({}, { get: () => () => {} }) as MultiplexerActionsContextType;
   const commands: string[] = [];
+  setEventStreamId("fixture-stream");
   __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
     commands.push(command);
-    if (command === "chat_start") return { source_session_id: null, session_binding_nonce: null, subscription_id: args?.subscriptionId, pending: true, messages: [], text: "", offset: 0 } as T;
+    if (command === "chat_start") return hostStartPending(args?.subscriptionId, `unbound:${tabId}`) as T;
     if (["delayed_send_list", "system_heartbeat_list", "chat_send_status", "chat_send_dismissals", "chat_send_admissions", "list_agent_providers"].includes(command)) return [] as T;
     if (command === "plugin_manager_snapshot") return { plugins: [], channels: [], diff: [], marketplace: [] } as T;
     return {} as T;
@@ -310,7 +313,8 @@ it("never renders PTY readiness alerts or Terminal starting on a chat_backend ta
     host.remove();
     __setInvokeForTest(null);
     __setListenForTest(null);
-    clearTranscriptWindows();
+    clearHostChatPictures();
+    setEventStreamId(null);
   }
 });
 

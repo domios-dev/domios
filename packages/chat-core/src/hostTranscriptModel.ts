@@ -1,15 +1,17 @@
-import type { HostTranscriptChange, HostTranscriptOlder, HostTranscriptPage, HostTranscriptRow } from "./hostTranscript";
+import type { HostTranscriptChange, HostTranscriptOlder, HostTranscriptPage, HostTranscriptRow, HostTranscriptSourceUnavailable } from "./hostTranscript";
 import { changeHostRows } from "./hostTranscriptChanges";
 import { cutContains, hostPageCut, pageCutVersion, pruneHostPageCuts, rememberHostPageCut, type HostPageCut } from "./hostTranscriptCoverage";
 
 export interface HostBackfillToken { readonly epoch: string; readonly generation: number; readonly revision: number; readonly request: number;
   readonly direction: "older" | "newer" | "around"; readonly before: number; readonly beforeId?: string; readonly afterId?: string; readonly targetId?: string; readonly edgeSeq?: number }
 export interface HostRowTarget { readonly epoch: string; readonly id: string }
+export interface HostListFailure { readonly reason: HostTranscriptSourceUnavailable | null; readonly detail: string | null }
 export interface HostListState {
   readonly epoch: string | null;
   readonly revision: number;
   readonly generation: number;
-  readonly phase: "empty" | "attaching" | "attached" | "resync" | "failed" | "closed";
+  readonly phase: "empty" | "attaching" | "pending" | "attached" | "resync" | "failed" | "closed";
+  readonly failure: HostListFailure | null;
   readonly rows: readonly HostTranscriptRow[];
   readonly start: number;
   readonly end: number;
@@ -33,21 +35,27 @@ const integer = (value: number) => Number.isSafeInteger(value) && value >= 0;
 const rowValid = (row: HostTranscriptRow) => Boolean(row.id) && Number.isSafeInteger(row.seq);
 
 export function createHostList(): HostListState {
-  return { epoch: null, revision: 0, generation: 0, phase: "empty", rows: [], start: 0, end: 0, older: "complete",
+  return { epoch: null, revision: 0, generation: 0, phase: "empty", failure: null, rows: [], start: 0, end: 0, older: "complete",
     versions: [], pageCuts: [], index: new Map(), focus: null, beforeId: null, afterId: null, latestSeq: null, latestRevision: 0,
     removals: new Map(), buffered: [], backfills: new Map(), nextRequest: 0 };
 }
 
 export function beginHostAttach(state: HostListState): HostListState {
-  return { ...state, generation: state.generation + 1, phase: "attaching", buffered: [], backfills: new Map(), removals: new Map() };
+  return { ...state, generation: state.generation + 1, phase: "attaching", failure: null, buffered: [], backfills: new Map(), removals: new Map() };
 }
 
-export function failHostAttach(state: HostListState, generation: number): HostListState {
-  return state.phase === "attaching" && state.generation === generation ? failHostList(state) : state;
+export function failHostAttach(state: HostListState, generation: number, failure: HostListFailure | null = null): HostListState {
+  return state.phase === "attaching" && state.generation === generation ? failHostList(state, failure) : state;
 }
 
-export function failHostList(state: HostListState): HostListState {
-  return { ...resync(state), phase: "failed" };
+export function failHostList(state: HostListState, failure: HostListFailure | null = null): HostListState {
+  return { ...resync(state), phase: "failed", failure };
+}
+
+export function receiveHostPending(state: HostListState, generation: number, page: HostTranscriptPage): HostListState {
+  if (state.phase !== "attaching" || state.generation !== generation) return state;
+  if (!pageValid(page) || page.rows.length !== 0 || page.older !== "complete") return resync(state);
+  return { ...state, phase: "pending", failure: null, buffered: [], backfills: new Map(), removals: new Map() };
 }
 
 function resync(state: HostListState): HostListState {
@@ -188,7 +196,8 @@ export function receiveHostTarget(state: HostListState, token: HostBackfillToken
   if (!coherentRows(rows)) return resync(state);
   if (!token.targetId || !index.has(token.targetId)) return released;
   const latestSeq = Math.max(state.latestSeq ?? -Infinity, rows[rows.length - 1]?.seq ?? -Infinity);
-  return retainHostList({ ...released, rows, versions: entries.map(value => value.version), index, start: page.start, end: page.end,
+  return retainHostList({ ...released, generation: state.generation + 1, backfills: new Map(), removals: new Map(),
+    rows, versions: entries.map(value => value.version), index, start: page.start, end: page.end,
     beforeId: null, older: page.older, latestSeq,
     latestRevision: rows[rows.length - 1].seq >= (state.latestSeq ?? -Infinity) ? Math.max(state.latestRevision, page.revision) : state.latestRevision,
     pageCuts: rememberHostPageCut(state.pageCuts, cut, state.revision),
@@ -221,11 +230,17 @@ function receiveHistoryPage(state: HostListState, token: HostBackfillToken, page
   const rows = entries.map(value => value.row);
   if (!coherentRows(rows)) return resync(state);
   const incomingLatest = page.rows.reduce((latest, row) => Math.max(latest, row.seq), -Infinity);
-  const latestSeq = incomingLatest === -Infinity ? state.latestSeq : Math.max(state.latestSeq ?? -Infinity, incomingLatest);
-  const latestRevision = incomingLatest >= (state.latestSeq ?? -Infinity) && incomingLatest !== -Infinity
+  let latestSeq = incomingLatest === -Infinity ? state.latestSeq : Math.max(state.latestSeq ?? -Infinity, incomingLatest);
+  let latestRevision = incomingLatest >= (state.latestSeq ?? -Infinity) && incomingLatest !== -Infinity
     ? Math.max(state.latestRevision, page.revision) : state.latestRevision;
-  const atTail = page.rows.length === 0 ? page.revision >= Math.max(state.revision, state.latestRevision)
+  const knownRevision = Math.max(state.revision, state.latestRevision,
+    state.versions.reduce((revision, value) => Math.max(revision, value), 0),
+    state.pageCuts.reduce((revision, cut) => Math.max(revision, cut.revision), 0));
+  const emptyTail = token.direction === "newer" && page.rows.length === 0 && rows.length > 0
+    && rows[rows.length - 1].id === token.afterId && page.revision >= knownRevision;
+  const atTail = page.rows.length === 0 ? emptyTail
     : page.revision <= state.revision && state.latestSeq != null && incomingLatest <= state.latestSeq && (rows[rows.length - 1]?.seq ?? -Infinity) >= state.latestSeq;
+  if (emptyTail) { latestSeq = rows[rows.length - 1].seq; latestRevision = page.revision; }
   const replacesLowerCursor = token.direction === "older" && state.beforeId != null;
   return retainHostList({ ...released, rows, versions: entries.map(value => value.version), index: new Map(rows.map((row, index) => [row.id, index])),
     pageCuts: rememberHostPageCut(state.pageCuts, cut, state.revision), latestSeq, latestRevision,

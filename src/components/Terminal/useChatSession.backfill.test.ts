@@ -1,9 +1,19 @@
 // Run: npx tsx src/components/Terminal/useChatSession.backfill.test.ts
-// Pins paged byte ordering, own-session authority, and one detached window.
-import type { NormalizedChatMessage } from "@codeterm/chat-core";
+// Pins paged host ordering, foreign-epoch rejection, and one bounded reading window.
+import { HOST_LOADED_ROW_LIMIT, type HostTranscriptPage, type HostTranscriptRow, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { clearHostChatPictures } from "./hostChatPictures";
+import {
+  DEFAULT_HOST_EPOCH,
+  hostBackfillPage,
+  hostPage,
+  hostPageResult,
+  hostRow,
+  hostStartPage,
+} from "./hostTranscript.testSupport";
 
 function assert(condition: unknown, label: string): asserts condition {
   if (!condition) throw new Error(label);
@@ -20,26 +30,16 @@ function setupHookDom(): void {
   Object.defineProperty(globalThis, "CustomEvent", { configurable: true, value: hookWindow.CustomEvent });
 }
 
-function msg(id: string, content: string, ts: number, seq = 0): NormalizedChatMessage {
-  return { id, type: "assistant", content, timestamp: String(ts), seq };
-}
-
-function fileRow(row: NormalizedChatMessage, recordStart: number): NormalizedChatMessage {
-  return { ...row, sourceRecord: { kind: "jsonl", incarnation: "file", record_start: recordStart, record_row: 0 } };
-}
-
-interface BackfillPage {
-  start_offset: number;
-  end_offset: number;
-  messages: NormalizedChatMessage[];
-  source_session_id: string | null;
+function msg(id: string, content: string, ts: number, seq: number): HostTranscriptRow {
+  return hostRow(id, seq, content, { timestamp: String(ts) });
 }
 
 interface HookView {
   loading: boolean;
   allMessages: NormalizedChatMessage[];
   enrichedCount: number;
-  hiddenOlder: number;
+  hasHiddenOlder: boolean;
+  hasNewerMessages: boolean;
   canBackfillOlder: boolean;
   backfillLoading: boolean;
   loadOlder: () => unknown;
@@ -58,39 +58,50 @@ async function main(): Promise<void> {
   setupHookDom();
   const bridge = await import("../../lib/bridge");
   const { useChatSession } = await import("./useChatSession");
-  const { useOlderRowsReveal } = await import("./useChatWindowView");
-  const { CHAT_PAGE_SIZE, CHAT_READING_SIZE } = await import("./chatPagingModel");
-  const { clearTranscriptWindows } = await import("./transcriptStore");
+  setEventStreamId("fixture-stream");
+  clearHostChatPictures();
 
+  const PAGE_SIZE = 100;
   const state = {
-    snapshot: [] as NormalizedChatMessage[],
-    startOffset: 0,
-    pages: new Map<number, BackfillPage>(),
-    endOffset: 0,
-    backfillCalls: [] as Array<{ beforeOffset: number }>,
+    epoch: DEFAULT_HOST_EPOCH,
+    snapshot: [] as HostTranscriptRow[],
+    start: 0,
+    end: 0,
+    older: "complete" as HostTranscriptPage["older"],
+    pages: new Map<number, HostTranscriptPage>(),
+    beforePages: new Map<string, HostTranscriptPage>(),
+    backfillCalls: [] as Array<{ beforeOffset?: number; beforeId?: string }>,
   };
 
   (bridge as { __setListenForTest: (fn: unknown) => void }).__setListenForTest(async () => () => {});
   (bridge as { __setInvokeForTest: (fn: unknown) => void }).__setInvokeForTest(
-    async (command: string, args: Record<string, unknown>) => {
+    async (command: string, args: Record<string, unknown> = {}) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       if (command === "chat_start") {
-        return {
-          text: "",
-          start_offset: state.startOffset,
-          offset: state.endOffset,
-          pending: false,
-          messages: [...state.snapshot],
-          source_session_id: "sid-1",
-          session_binding_nonce: "nonce-1",
-          subscription_id: String(args.subscriptionId ?? ""),
-        };
+        return hostStartPage(
+          args.subscriptionId,
+          hostPage([...state.snapshot], {
+            epoch: state.epoch,
+            revision: 1,
+            start: state.start,
+            end: state.end,
+            older: state.older,
+          }),
+        );
       }
       if (command === "chat_backfill") {
         const beforeOffset = Number(args.beforeOffset);
         state.backfillCalls.push({ beforeOffset });
         const page = state.pages.get(beforeOffset);
         if (!page) throw new Error(`no page for ${beforeOffset}`);
-        return { text: "", session_binding_nonce: "nonce-1", ...page };
+        return hostBackfillPage(page);
+      }
+      if (command === "chat_page") {
+        const target = args.target as { kind: string; id: string } | undefined;
+        state.backfillCalls.push({ beforeId: target?.id });
+        const page = target?.id ? state.beforePages.get(target.id) : undefined;
+        if (!page) throw new Error(`no page before ${target?.id}`);
+        return hostPageResult(page);
       }
       return {};
     },
@@ -101,19 +112,19 @@ async function main(): Promise<void> {
     if (!view) throw new Error("hook view not rendered");
     return view;
   };
-  function Harness() {
+  function Harness({ tabId = "tab" }: { tabId?: string }) {
     const session = useChatSession({
-      tabId: "tab",
+      tabId,
       agentSessionId: "sid-1",
       sessionBindingNonce: "nonce-1",
       active: true,
     });
-    useOlderRowsReveal(session, false);
     view = {
       loading: session.loading,
       allMessages: session.allMessages,
       enrichedCount: session.enrichedMessages.length,
-      hiddenOlder: session.hiddenMessageCount,
+      hasHiddenOlder: session.hasHiddenOlder,
+      hasNewerMessages: session.hasNewerMessages,
       canBackfillOlder: session.canBackfillOlder,
       backfillLoading: session.backfillLoading,
       loadOlder: session.loadOlder,
@@ -122,133 +133,156 @@ async function main(): Promise<void> {
     return null;
   }
 
-  // Large session: bounded snapshot tail + a positive start_offset cursor.
-  state.snapshot = Array.from({ length: CHAT_PAGE_SIZE }, (_, i) => fileRow(msg(`s-${i}`, `snap-${i}`, 20_000 + i, i), 5000 + i));
-  state.startOffset = 5000;
-  state.endOffset = 8000;
-  state.pages.set(5000, {
-    start_offset: 3000,
-    end_offset: 5000,
-    messages: Array.from({ length: CHAT_PAGE_SIZE }, (_, i) =>
-      fileRow(msg(`p1-${i}`, `page1-${i}`, i === CHAT_PAGE_SIZE - 1 ? 20_000 : 10_000 + i, i), 3000 + i)),
-    source_session_id: "sid-1",
-  });
-  // Page 2: reaches the start of the file.
-  state.pages.set(3000, {
-    start_offset: 0,
-    end_offset: 3000,
-    messages: Array.from({ length: 10 }, (_, i) => fileRow(msg(`p2-${i}`, `page2-${i}`, 5_000 + i, i), i)),
-    source_session_id: "sid-1",
-  });
+  try {
+    // Large session: bounded tail page with older history available.
+    state.snapshot = Array.from({ length: PAGE_SIZE }, (_, i) => msg(`s-${i}`, `snap-${i}`, 20_000 + i, 5000 + i));
+    state.start = 5000;
+    state.end = 8000;
+    state.older = "available";
+    state.pages.set(5000, hostPage(
+      Array.from({ length: PAGE_SIZE }, (_, i) =>
+        msg(`p1-${i}`, `page1-${i}`, i === PAGE_SIZE - 1 ? 20_000 : 10_000 + i, 3000 + i)),
+      { epoch: DEFAULT_HOST_EPOCH, revision: 1, start: 3000, end: 5000, older: "available" },
+    ));
+    state.pages.set(3000, hostPage(
+      Array.from({ length: 10 }, (_, i) => msg(`p2-${i}`, `page2-${i}`, 5_000 + i, i)),
+      { epoch: DEFAULT_HOST_EPOCH, revision: 1, start: 0, end: 3000, older: "complete" },
+    ));
 
-  const host = document.createElement("div");
-  document.body.appendChild(host);
-  const root = createRoot(host);
-  await act(async () => {
-    root.render(createElement(Harness));
-  });
-  await flush();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => { root.render(createElement(Harness)); });
+    await flush();
 
-  assert(!v().loading, "session attached");
-  assert(v().hiddenOlder === 0, "small snapshot hides nothing locally");
-  assert(v().canBackfillOlder, "positive start_offset exposes the backfill control");
+    assert(!v().loading, "session attached");
+    assert(!v().hasHiddenOlder, "small snapshot hides nothing locally");
+    assert(v().canBackfillOlder, "available older history exposes the backfill control");
 
-  // --- page 1: fetch, merge before snapshot, boundary tie kept in page order ---
-  await act(async () => {
-    void v().loadOlder();
-  });
-  await flush();
-  assert((state.backfillCalls.length as number) === 1, "one bounded backfill request per click");
-  assert(state.backfillCalls[0].beforeOffset === 5000, "backfill pages from the snapshot window start");
-  {
-    const contents = v().allMessages.map((m) => m.content);
-    assert(contents[0] === "page1-0", `older page sorts first (got ${contents[0]})`);
-    const boundary = contents.indexOf(`page1-${CHAT_PAGE_SIZE - 1}`);
-    const snapFirst = contents.indexOf("snap-0");
-    assert(boundary >= 0 && snapFirst >= 0 && boundary < snapFirst,
-      "the page's byte range keeps its rows before the snapshot despite an equal timestamp");
-    assert(v().canBackfillOlder, "cursor advanced to the next older window");
+    // --- page 1: fetch, merge before snapshot, boundary tie kept in host seq order ---
+    await act(async () => { void v().loadOlder(); });
+    await flush();
+    assert((state.backfillCalls.length as number) === 1, "one bounded backfill request per click");
+    assert(state.backfillCalls[0].beforeOffset === 5000, "backfill pages from the snapshot window start");
+    {
+      const contents = v().allMessages.map((m) => m.content);
+      assert(contents[0] === "page1-0", `older page sorts first (got ${contents[0]})`);
+      const boundary = contents.indexOf(`page1-${PAGE_SIZE - 1}`);
+      const snapFirst = contents.indexOf("snap-0");
+      assert(boundary >= 0 && snapFirst >= 0 && boundary < snapFirst,
+        "host seq order keeps older page rows before the snapshot despite an equal timestamp");
+      assert(v().canBackfillOlder, "cursor advanced to the next older window");
+    }
+
+    // --- page 2: exhausts history, control disappears ---
+    await act(async () => { void v().loadOlder(); });
+    await flush();
+    assert((state.backfillCalls.length as number) === 2, "second click pages once more");
+    assert(state.backfillCalls[1].beforeOffset === 3000, "second page uses the advanced cursor");
+    assert(!v().canBackfillOlder, "reaching complete history ends paging");
+    assert(v().allMessages.some((m) => m.content === "page2-0"), "second page merged");
+    assert(
+      v().allMessages.map((m) => m.content).indexOf("page2-9") <
+        v().allMessages.map((m) => m.content).indexOf("page1-0"),
+      "pages keep order across fetches",
+    );
+
+    // Exhausted cursor does not request again.
+    {
+      const before = v().allMessages.length;
+      await act(async () => { void v().loadOlder(); });
+      await flush();
+      assert((state.backfillCalls.length as number) === 2, "no backfill once older is complete");
+      assert(v().allMessages.length === before, "no extra messages merged");
+    }
+
+    await act(async () => root.unmount());
+    host.remove();
+    clearHostChatPictures();
+
+    // --- authority: a foreign-epoch backfill response is never merged ---
+    {
+      state.epoch = "epoch-own";
+      state.snapshot = [msg("own-0", "own-0", 1000, 500)];
+      state.start = 500;
+      state.end = 501;
+      state.older = "available";
+      state.pages.clear();
+      state.pages.set(500, hostPage([msg("foreign", "foreign", 1, 0)], {
+        epoch: "epoch-foreign",
+        revision: 1,
+        start: 0,
+        end: 500,
+        older: "complete",
+      }));
+      const hostForeign = document.createElement("div");
+      document.body.appendChild(hostForeign);
+      const rootForeign = createRoot(hostForeign);
+      await act(async () => { rootForeign.render(createElement(Harness, { tabId: "tab-foreign" })); });
+      await flush();
+      await act(async () => { void v().loadOlder(); });
+      await flush();
+      assert(!v().allMessages.some((m) => m.content === "foreign"), "foreign-epoch backfill row was merged");
+      await act(async () => rootForeign.unmount());
+      hostForeign.remove();
+      clearHostChatPictures();
+    }
+
+    // --- detached history is one bounded reading window; show-latest returns to the tail ---
+    {
+      const total = HOST_LOADED_ROW_LIMIT + 220;
+      const allBulk = Array.from({ length: total }, (_, i) => msg(`b-${i}`, `bulk-${i}`, 30_000 + i, i));
+      state.epoch = "epoch-bulk";
+      state.snapshot = allBulk;
+      state.start = 0;
+      state.end = total;
+      state.older = "complete";
+      state.backfillCalls = [];
+      state.beforePages.clear();
+      const firstTailId = `b-${total - HOST_LOADED_ROW_LIMIT}`;
+      state.beforePages.set(firstTailId, hostPage(allBulk.slice(0, total - HOST_LOADED_ROW_LIMIT), {
+        epoch: "epoch-bulk",
+        revision: 1,
+        start: 0,
+        end: total - HOST_LOADED_ROW_LIMIT,
+        older: "complete",
+      }));
+
+      const host2 = document.createElement("div");
+      document.body.appendChild(host2);
+      const root2 = createRoot(host2);
+      await act(async () => { root2.render(createElement(Harness, { tabId: "tab-bulk" })); });
+      await flush();
+
+      assert(v().allMessages.length === HOST_LOADED_ROW_LIMIT, `initial window holds bounded tail (${v().allMessages.length})`);
+      assert(v().hasHiddenOlder && v().canBackfillOlder, "evicted older items remain reachable by exact ID");
+      assert(!v().hasNewerMessages, "initial tail has no newer evicted rows");
+
+      await act(async () => { void v().loadOlder(); });
+      await flush();
+      assert(state.backfillCalls.length === 1 && state.backfillCalls[0].beforeId === firstTailId,
+        "detached reading pages before the exact evicted edge ID");
+      assert(v().allMessages.length <= HOST_LOADED_ROW_LIMIT, "detached reading stays bounded within window limit");
+      assert(v().allMessages[0]?.id === "b-0", "older evicted rows are loaded in order");
+      assert(v().hasNewerMessages, "sliding into older history records newer tail eviction");
+
+      await act(async () => { v().showLatest(); });
+      await flush();
+      assert(!v().hasNewerMessages, "show-latest returns to the tail");
+      assert(v().allMessages.length === HOST_LOADED_ROW_LIMIT, "show-latest holds bounded tail");
+      assert(v().allMessages[v().allMessages.length - 1]?.id === `b-${total - 1}`, "show-latest ends at the newest row");
+
+      await act(async () => root2.unmount());
+      host2.remove();
+    }
+
+    console.log("chat backfill paging checks passed");
+  } finally {
+    clearHostChatPictures();
+    setEventStreamId(null);
+    (bridge as { __setInvokeForTest: (fn: unknown) => void }).__setInvokeForTest(null);
+    (bridge as { __setListenForTest: (fn: unknown) => void }).__setListenForTest(null);
   }
-
-  // --- page 2: exhausts the file, control disappears ---
-  await act(async () => {
-    void v().loadOlder();
-  });
-  await flush();
-  assert((state.backfillCalls.length as number) === 2, "second click pages once more");
-  assert(state.backfillCalls[1].beforeOffset === 3000, "second page uses the advanced cursor");
-  assert(!v().canBackfillOlder, "reaching offset 0 ends paging");
-  assert(v().allMessages.some((m) => m.content === "page2-0"), "second page merged");
-  assert(
-    v().allMessages.map((m) => m.content).indexOf("page2-9") <
-      v().allMessages.map((m) => m.content).indexOf("page1-0"),
-    "pages keep chronological order across fetches",
-  );
-
-  // --- authority: a foreign-session response is discarded ---
-  {
-    const before = v().allMessages.length;
-    state.pages.set(9999, {
-      start_offset: 100,
-      end_offset: 9999,
-      messages: [msg("foreign", "foreign", 1, 0)],
-      source_session_id: "other-sid",
-    });
-    // Force the cursor by simulating a fresh session state? Not needed: cursor is
-    // null now, so loadOlder with local hidden items only slides. Assert no call.
-    await act(async () => {
-      void v().loadOlder();
-    });
-    await flush();
-    assert((state.backfillCalls.length as number) === 2, "no backfill without a cursor");
-    assert(v().allMessages.length === before, "no foreign messages merged");
-  }
-
-  await act(async () => root.unmount());
-  host.remove();
-  clearTranscriptWindows();
-
-  // --- detached history is one bounded reading window; show-latest returns to the tail ---
-  {
-    state.snapshot = Array.from({ length: 300 }, (_, i) => msg(`b-${i}`, `bulk-${i}`, 30_000 + i, i));
-    state.startOffset = 0;
-    state.endOffset = 30_000;
-    state.backfillCalls = [];
-    const host2 = document.createElement("div");
-    document.body.appendChild(host2);
-    const root2 = createRoot(host2);
-    await act(async () => {
-      root2.render(createElement(Harness));
-    });
-    await flush();
-    await act(async () => v().showLatest());
-    await flush();
-
-    const loadedMessageCount = v().allMessages.length;
-    assert(v().enrichedCount === CHAT_PAGE_SIZE, `initial DOM window holds one page (${v().enrichedCount})`);
-    assert(v().hiddenOlder === loadedMessageCount - CHAT_PAGE_SIZE, "older loaded items beyond the window are hidden, not rendered");
-
-    await act(async () => {
-      void v().loadOlder();
-    });
-    await flush();
-    assert((state.backfillCalls.length as number) === 0, "local hidden items slide without a backfill request");
-    assert(v().enrichedCount === 2 * CHAT_PAGE_SIZE && v().enrichedCount <= CHAT_READING_SIZE, "detached reading reveals one more bounded page");
-    assert(v().enrichedCount < loadedMessageCount, "detached reading never mounts rows outside its window");
-    assert(v().allMessages.length === loadedMessageCount, "sliding never drops data, only DOM");
-
-    await act(async () => {
-      v().showLatest();
-    });
-    await flush();
-    assert(v().enrichedCount === CHAT_PAGE_SIZE, "show-latest collapses to the bounded tail");
-    assert(v().hiddenOlder === loadedMessageCount - CHAT_PAGE_SIZE, "tail window hides older items again");
-
-    await act(async () => root2.unmount());
-    host2.remove();
-  }
-
-  console.log("chat backfill paging checks passed");
 }
 
 main().catch((error) => {

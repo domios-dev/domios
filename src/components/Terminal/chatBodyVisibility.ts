@@ -15,7 +15,7 @@ export type ChatBodyView =
   | { kind: "launch_failed"; reason: string | null }
   | { kind: "attach_failed"; reason: string }
   | { kind: "locked" }
-  | { kind: "failed"; reason: ChatUnavailableReason };
+  | { kind: "failed"; reason: ChatUnavailableReason; detail?: string };
 
 export interface ChatBodyInput {
   firstTurnReady?: boolean;
@@ -39,16 +39,13 @@ export function chatBodyView(input: ChatBodyInput): ChatBodyView {
   if (input.locked) return CHAT_BODY_LOCKED;
   if (input.restoreLoadRefused) return CHAT_BODY_NONE;
   if (input.bootView.kind === "launch_failed" || input.bootView.kind === "terminal_prompt" || input.bootView.kind === "exited") return input.bootView;
+  if (input.unavailable) return { kind: "failed", reason: input.unavailable, ...(input.attachmentError ? { detail: input.attachmentError } : {}) };
   if (input.attachmentError) return { kind: "attach_failed", reason: input.attachmentError };
-  if (input.unavailable === "authority_mismatch") return { kind: "failed", reason: input.unavailable };
-  if ((input.firstTurnReady || input.hasPreSnapshotSends) && !input.unavailable) return CHAT_BODY_NONE;
+  if (input.firstTurnReady || input.hasPreSnapshotSends) return CHAT_BODY_NONE;
   if (input.hasHeldWindow) return CHAT_BODY_NONE;
-  if (input.snapshotReady === false) {
-    return input.unavailable ? { kind: "failed", reason: input.unavailable } : CHAT_BODY_LOADING;
-  }
+  if (input.snapshotReady === false) return CHAT_BODY_LOADING;
   if (input.snapshotReady === true) return CHAT_BODY_NONE;
   if (input.hasTranscript) return CHAT_BODY_NONE;
-  if (input.unavailable) return { kind: "failed", reason: input.unavailable };
   return input.bootView;
 }
 
