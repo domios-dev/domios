@@ -229,13 +229,12 @@ fn owner_segments(body: &str) -> Vec<MessageSegment> {
 }
 
 /// Counts media attachment markers per member matching `transport::turn_input`'s deduplication.
-fn member_attachment_counts(members: &[DigestMember]) -> Vec<usize> {
+fn member_attachment_counts<'a>(members: impl Iterator<Item = &'a str>) -> Vec<usize> {
     let mut seen_paths = HashSet::new();
     members
-        .iter()
-        .map(|member| {
+        .map(|body| {
             let mut count = 0;
-            for segment in parse_envelope_without_frames(&member.body) {
+            for segment in parse_envelope_without_frames(body) {
                 if let MessageSegment::Attachment { kind, path, .. } = segment {
                     if (kind == "image" || kind == "voice")
                         && !path.is_empty()
@@ -257,11 +256,24 @@ fn distribute_attachments(
     Vec<Option<Vec<ChatAttachment>>>,
     Option<Vec<ChatAttachment>>,
 ) {
-    let empty = || vec![None; members.len()];
+    distribute_input_attachments(
+        attachments,
+        members.iter().map(|member| member.body.as_str()),
+    )
+}
+
+pub(crate) fn distribute_input_attachments<'a>(
+    attachments: Option<Vec<ChatAttachment>>,
+    bodies: impl Iterator<Item = &'a str>,
+) -> (
+    Vec<Option<Vec<ChatAttachment>>>,
+    Option<Vec<ChatAttachment>>,
+) {
+    let counts = member_attachment_counts(bodies);
+    let empty = || vec![None; counts.len()];
     let Some(list) = attachments.filter(|items| !items.is_empty()) else {
         return (empty(), None);
     };
-    let counts = member_attachment_counts(members);
     let expected_total: usize = counts.iter().sum();
     if list.len() != expected_total {
         // Never guess which member owns an unmatched attachment block; surface once neutrally at batch end.

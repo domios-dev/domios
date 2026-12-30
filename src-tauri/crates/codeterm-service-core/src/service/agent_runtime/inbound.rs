@@ -28,7 +28,7 @@ pub(super) use digest_sync::{
     confirm_digest_members, requeue_withdrawn_digest_members, sync_digest_members,
 };
 pub(crate) use owner_digest::{
-    expand_rows_for_session as expand_owner_digest_rows_for_session,
+    distribute_input_attachments, expand_rows_for_session as expand_owner_digest_rows_for_session,
     extract_single_owner_lookalike_body, record_owner_batch as record_owner_digest_batch,
     record_single_owner as record_single_owner_digest_lookalike,
 };

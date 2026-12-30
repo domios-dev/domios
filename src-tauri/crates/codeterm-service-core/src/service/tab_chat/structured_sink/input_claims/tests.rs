@@ -74,6 +74,48 @@ fn one_record_claiming_identical_inputs_publishes_each_exact_send_once_before_la
 }
 
 #[test]
+fn projected_members_keep_their_own_attachments_and_sender_metadata() {
+    let attachment = |id: &str| codeterm_types::agent::chat_types::ChatAttachment {
+        id: id.into(),
+        mime_type: "image/png".into(),
+        ..Default::default()
+    };
+    let first = ChatMsg {
+        id: "send-a".into(),
+        kind: "user".into(),
+        content: "first body".into(),
+        source_record: Some(record()),
+        runtime_source_item_id: Some("provider-input".into()),
+        attachments: Some(vec![attachment("A")]),
+        from_label: Some("first sender".into()),
+        ..Default::default()
+    };
+    let second = ChatMsg {
+        id: "send-b".into(),
+        kind: "user".into(),
+        content: "second body".into(),
+        source_record: Some(record()),
+        attachments: Some(vec![attachment("B")]),
+        from_label: Some("second sender".into()),
+        ..Default::default()
+    };
+    let mapped = apply(
+        "session",
+        vec![first.clone(), second.clone()],
+        &[status("send-a", 1), status("send-b", 2)],
+        |_| Some("aggregate payload".into()),
+    )
+    .unwrap();
+    assert_eq!(mapped.len(), 2);
+    assert_eq!(mapped[0].content, first.content);
+    assert_eq!(mapped[1].content, second.content);
+    assert_eq!(mapped[0].attachments, first.attachments);
+    assert_eq!(mapped[1].attachments, second.attachments);
+    assert_eq!(mapped[0].from_label, first.from_label);
+    assert_eq!(mapped[1].from_label, second.from_label);
+}
+
+#[test]
 fn an_inherited_or_foreign_source_cannot_supply_a_claimed_input_row() {
     let row = ChatMsg {
         id: "provider-input".into(),
