@@ -774,6 +774,17 @@ impl BackendStream {
             tab.session_binding_nonce = Some("backend-nonce".into());
         }
         let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+        super::super::host_pty_transcript::seed_structured(
+            &fixture.service,
+            &tab_id,
+            "backend-session",
+            Some("backend-nonce"),
+            &[],
+            None,
+            codeterm_types::host_transcript::HostTranscriptOlder::Complete,
+            &super::super::host_pty_transcript::cut(&fixture.service, &tab_id),
+        )
+        .unwrap();
         let dir = tempfile::tempdir().unwrap();
         let sink = ChatBackendStructuredSink {
             inner: make_sink(

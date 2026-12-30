@@ -19,12 +19,243 @@ use crate::service::{
     ServiceContext,
 };
 use codeterm_types::host_transcript::{
-    HostTranscriptOlder, HostTranscriptPage, HostTranscriptRead,
+    HostTranscriptCut, HostTranscriptOlder, HostTranscriptPage, HostTranscriptPageResult,
+    HostTranscriptRead, HostTranscriptTarget, HostTranscriptUnavailable,
 };
 use std::sync::Arc;
 
 const PAGE_ROWS: usize = 200;
 const INITIAL_PAGE_ROWS: usize = 80;
+
+pub(super) fn host_session(svc: &ServiceContext, tab: &str) -> Result<Arc<Session>, String> {
+    svc.require_public_transcript_tab(tab)?;
+    let session = engine::for_tab(tab).ok_or("Transcript has no retained runtime owner")?;
+    engine::validate_binding(svc, &session).map_err(|error| error.to_string())?;
+    Ok(session)
+}
+
+pub fn host_read(
+    svc: &ServiceContext,
+    tab: &str,
+    known: Option<&HostTranscriptCut>,
+) -> Result<HostTranscriptRead, String> {
+    let session = host_session(svc, tab)?;
+    super::super::host_transcript::bind(svc, &session);
+    let prefix_older =
+        super::super::host_prefix::current(&session).is_some_and(|prefix| prefix.has_older());
+    let visit_older = svc.mux.read().get_tab(tab).is_some_and(|tab| {
+        !tab.context_epoch_archives.is_empty() || tab.fork_source_session_id.is_some()
+    });
+    let cache = session.cache.lock();
+    if let Some(changes) = known.and_then(|cut| cache.transcript_changes(&cut.epoch, cut.revision))
+    {
+        return Ok(HostTranscriptRead::Changes {
+            epoch: cache.counting_epoch().to_owned(),
+            revision: cache.revision(),
+            changes: changes
+                .into_iter()
+                .map(|change| (*change).clone())
+                .collect(),
+        });
+    }
+    let skipped = cache.rows().len().saturating_sub(INITIAL_PAGE_ROWS);
+    let rows: Vec<_> = cache.rows().skip(skipped).cloned().collect();
+    if rows.is_empty() && visit_older {
+        let cut = HostTranscriptCut {
+            epoch: cache.counting_epoch().into(),
+            revision: cache.revision(),
+        };
+        drop(cache);
+        return match super::visits::host_visit_tail(svc, tab, &cut)? {
+            HostTranscriptPageResult::Page { page } => Ok(HostTranscriptRead::Page { page }),
+            HostTranscriptPageResult::Unavailable { .. } => {
+                Err("Archived transcript is unavailable at the current cut".into())
+            }
+        };
+    }
+    Ok(HostTranscriptRead::Page {
+        page: HostTranscriptPage {
+            epoch: cache.counting_epoch().into(),
+            revision: cache.revision(),
+            start: rows.first().map_or(0, |row| seq_to_offset(row.seq)),
+            end: rows
+                .last()
+                .map_or(0, |row| seq_to_offset(row.seq.saturating_add(1))),
+            rows,
+            older: if skipped > 0 || cache.has_evicted() || prefix_older || visit_older {
+                HostTranscriptOlder::Available
+            } else {
+                HostTranscriptOlder::Complete
+            },
+        },
+    })
+}
+
+pub fn host_page_at(
+    svc: &ServiceContext,
+    tab: &str,
+    epoch: &str,
+    target: &HostTranscriptTarget,
+) -> Result<HostTranscriptPageResult, String> {
+    let unavailable = |reason| Ok(HostTranscriptPageResult::Unavailable { reason });
+    let session = host_session(svc, tab)?;
+    super::super::host_transcript::bind(svc, &session);
+    let prefix = super::super::host_prefix::current(&session);
+    let prefix_older = prefix.as_ref().is_some_and(|prefix| prefix.has_older());
+    let visit_older = svc.mux.read().get_tab(tab).is_some_and(|tab| {
+        !tab.context_epoch_archives.is_empty() || tab.fork_source_session_id.is_some()
+    });
+    let id = match target {
+        HostTranscriptTarget::Before { id }
+        | HostTranscriptTarget::After { id }
+        | HostTranscriptTarget::Around { id } => id,
+    };
+    {
+        let cache = session.cache.lock();
+        if cache.counting_epoch() != epoch {
+            return unavailable(HostTranscriptUnavailable::EpochChanged);
+        }
+        let rows: Vec<_> = cache.rows().collect();
+        if let Some(anchor) = rows.iter().position(|row| row.id == *id) {
+            let (start, end) = match target {
+                HostTranscriptTarget::Before { .. } => (anchor.saturating_sub(PAGE_ROWS), anchor),
+                HostTranscriptTarget::After { .. } => {
+                    (anchor + 1, (anchor + 1 + PAGE_ROWS).min(rows.len()))
+                }
+                HostTranscriptTarget::Around { .. } => {
+                    let start = anchor.saturating_sub(PAGE_ROWS / 2);
+                    (start, (start + PAGE_ROWS).min(rows.len()))
+                }
+            };
+            if start > 0
+                || (!cache.has_evicted() && !prefix_older)
+                || !matches!(target, HostTranscriptTarget::Before { .. })
+            {
+                if start == end && matches!(target, HostTranscriptTarget::Before { .. }) {
+                    let cut = HostTranscriptCut {
+                        epoch: epoch.into(),
+                        revision: cache.revision(),
+                    };
+                    drop(cache);
+                    return super::visits::host_visit_tail(svc, tab, &cut);
+                }
+                let page = HostTranscriptPage {
+                    epoch: epoch.into(),
+                    revision: cache.revision(),
+                    rows: rows[start..end].iter().map(|row| (*row).clone()).collect(),
+                    start: rows.get(start).map_or(0, |row| seq_to_offset(row.seq)),
+                    end: rows
+                        .get(end.saturating_sub(1))
+                        .map_or(0, |row| seq_to_offset(row.seq.saturating_add(1))),
+                    older: if start > 0 || cache.has_evicted() || prefix_older || visit_older {
+                        HostTranscriptOlder::Available
+                    } else {
+                        HostTranscriptOlder::Complete
+                    },
+                };
+                return Ok(HostTranscriptPageResult::Page { page });
+            }
+        }
+    }
+    if let Some(prefix) = prefix.as_ref() {
+        if matches!(target, HostTranscriptTarget::Before { .. }) {
+            if let Ok(mut page) = prefix.before(svc, &session, Some(id)) {
+                if page.rows.is_empty() && page.older == HostTranscriptOlder::Complete {
+                    return super::visits::host_visit_tail(
+                        svc,
+                        tab,
+                        &HostTranscriptCut {
+                            epoch: page.epoch,
+                            revision: page.revision,
+                        },
+                    );
+                }
+                if page.older == HostTranscriptOlder::Complete && visit_older {
+                    page.older = HostTranscriptOlder::Available;
+                }
+                return Ok(HostTranscriptPageResult::Page { page });
+            }
+        }
+        if prefix.owns(id) {
+            return unavailable(HostTranscriptUnavailable::HistoryUnavailable);
+        }
+    }
+    let visit_cut = HostTranscriptCut {
+        epoch: epoch.into(),
+        revision: session.cache.lock().revision(),
+    };
+    match super::visits::host_visit_page(svc, tab, &visit_cut, target)? {
+        page @ HostTranscriptPageResult::Page { .. } => return Ok(page),
+        result @ HostTranscriptPageResult::Unavailable {
+            reason: HostTranscriptUnavailable::EpochChanged,
+        } => return Ok(result),
+        _ => (),
+    }
+    for _ in 0..3 {
+        match transcript::session_page_at_id(&session, target) {
+            Ok(Some((retained, cut))) if cut.epoch == epoch => {
+                if retained.messages.is_empty()
+                    && matches!(target, HostTranscriptTarget::Before { .. })
+                {
+                    if let Some(prefix) = super::super::host_prefix::current(&session) {
+                        if let Ok(mut page) = prefix.before(svc, &session, None) {
+                            if page.rows.is_empty() && page.older == HostTranscriptOlder::Complete {
+                                return super::visits::host_visit_tail(svc, tab, &cut);
+                            }
+                            if page.older == HostTranscriptOlder::Complete && visit_older {
+                                page.older = HostTranscriptOlder::Available;
+                            }
+                            return Ok(HostTranscriptPageResult::Page { page });
+                        }
+                    }
+                    if !retained.lost {
+                        return super::visits::host_visit_tail(svc, tab, &cut);
+                    }
+                }
+                let page = HostTranscriptPage {
+                    epoch: cut.epoch,
+                    revision: cut.revision,
+                    start: retained
+                        .messages
+                        .first()
+                        .map_or(0, |row| seq_to_offset(row.seq)),
+                    end: retained
+                        .messages
+                        .last()
+                        .map_or(0, |row| seq_to_offset(row.seq.saturating_add(1))),
+                    rows: retained.messages,
+                    older: if retained.more {
+                        HostTranscriptOlder::Available
+                    } else if retained.lost {
+                        HostTranscriptOlder::Lost
+                    } else if visit_older
+                        || super::super::host_prefix::current(&session)
+                            .is_some_and(|prefix| prefix.has_rows())
+                    {
+                        HostTranscriptOlder::Available
+                    } else {
+                        HostTranscriptOlder::Complete
+                    },
+                };
+                return Ok(HostTranscriptPageResult::Page { page });
+            }
+            Ok(Some(_)) => return unavailable(HostTranscriptUnavailable::EpochChanged),
+            Ok(None) => {
+                let cut = HostTranscriptCut {
+                    epoch: epoch.into(),
+                    revision: session.cache.lock().revision(),
+                };
+                return super::visits::host_visit_page(svc, tab, &cut, target);
+            }
+            Err(_) => {
+                if session.cache.lock().counting_epoch() != epoch {
+                    return unavailable(HostTranscriptUnavailable::EpochChanged);
+                }
+            }
+        }
+    }
+    unavailable(HostTranscriptUnavailable::HistoryUnavailable)
+}
 
 mod read_cut;
 use read_cut::ReadCut;
@@ -443,7 +674,10 @@ pub fn transcript_start_page(
             .map(|anchor| (session.clone(), anchor)),
         Rows::Kept(_, _) => None,
     };
-    let keeps_log = older_anchor.is_none() && host_keeps_log(svc, tab);
+    let keeps_log = older_anchor.is_none()
+        && (matches!(&attached.rows,
+        Rows::Live(session) if transcript::has_epoch_log(session))
+            || host_keeps_log(svc, tab));
     let (file_length, plan, cut) = match &attached.rows {
         Rows::Live(session) => {
             let cache = session.cache.lock();
@@ -535,7 +769,10 @@ fn transcript_page_once(
             .map(|anchor| (session.clone(), anchor)),
         Rows::Kept(_, _) => None,
     };
-    let keeps_log = older_anchor.is_none() && host_keeps_log(svc, tab);
+    let keeps_log = older_anchor.is_none()
+        && (matches!(&attached.rows,
+        Rows::Live(session) if transcript::has_epoch_log(session))
+            || host_keeps_log(svc, tab));
     let (plan, cut) = match &attached.rows {
         Rows::Live(session) => {
             let cache = session.cache.lock();
@@ -607,8 +844,11 @@ fn logged_page(
     }
     let (loaded, cache_first) = attached.read_loaded_and_first();
     let skip = usize::try_from(cache_first.saturating_sub(before)).unwrap_or(usize::MAX);
-    let mut older = transcript::older_thread_rows(provider, thread, &loaded, skip)
-        .map_err(|error| format!("Session log unreadable: {error}"))?;
+    let older = match &attached.rows {
+        Rows::Live(session) => transcript::older_session_rows(session, &loaded, skip),
+        Rows::Kept(_, _) => transcript::older_thread_rows(provider, thread, &loaded, skip),
+    };
+    let mut older = older.map_err(|error| format!("Session log unreadable: {error}"))?;
     bootstrap_origin::restore(tab, provider, thread, cwd, &mut older.messages);
     if target().as_ref() != Some(&bound) {
         return Err("Transcript binding changed during history read".into());

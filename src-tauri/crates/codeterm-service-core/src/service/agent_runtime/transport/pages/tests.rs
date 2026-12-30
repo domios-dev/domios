@@ -521,14 +521,7 @@ fn evicted_span_above_older_anchor_flags_older_lost_without_jumping() {
     }
     let fixture = ServiceFixture::new(mux);
     let tab = fixture.service.mux.read().get_tab(&tab_id).unwrap().clone();
-    fixture
-        .service
-        .agent_registry
-        .register_provider(Box::new(LoggedFixtureProvider {
-            id: provider.clone(),
-        }));
-    let adapter = fixture.service.agent_registry.provider_arc(&provider);
-    let _live = test_support::loaded_runtime(&tab, adapter);
+    let _live = test_support::loaded_runtime(&tab, None);
     let session = engine::for_tab(&tab_id).unwrap();
 
     // Cache holds seq 50..100 while older_anchor was recorded at seq 0 (50 rows evicted in between).
@@ -557,7 +550,7 @@ fn evicted_span_above_older_anchor_flags_older_lost_without_jumping() {
 }
 
 #[test]
-fn transcript_start_page_returns_initial_tail_and_unchanged_until_cache_mutates() {
+fn host_read_replays_mutations_and_pages_without_waking_runtime() {
     let cwd = tempfile::tempdir().unwrap();
     let provider = format!("pages-start-{}", uuid::Uuid::new_v4());
     let (mut mux, root) = MultiplexerState::new();
@@ -573,7 +566,14 @@ fn transcript_start_page_returns_initial_tail_and_unchanged_until_cache_mutates(
     }
     let fixture = ServiceFixture::new(mux);
     let tab = fixture.service.mux.read().get_tab(&tab_id).unwrap().clone();
-    let _live = test_support::loaded_runtime(&tab, None);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(LoggedFixtureProvider {
+            id: provider.clone(),
+        }));
+    let adapter = fixture.service.agent_registry.provider_arc(&provider);
+    let _live = test_support::loaded_runtime(&tab, adapter);
     {
         let session = engine::for_tab(&tab_id).unwrap();
         let mut cache = session.cache.lock();
@@ -582,31 +582,25 @@ fn transcript_start_page_returns_initial_tail_and_unchanged_until_cache_mutates(
         }
     }
 
-    let first = transcript_start_page(&fixture.service, &tab_id, None).unwrap();
-    assert_eq!(first.kind, ChatStartKind::Snapshot);
-    assert_eq!(first.page.messages.len(), INITIAL_PAGE_ROWS);
-    assert_eq!(first.page.messages.first().unwrap().id, "m170");
-    assert_eq!(first.page.messages.last().unwrap().id, "m249");
-    let revision = first.file_length.expect("live start must emit revision");
-    assert_eq!(first.page.revision, revision);
-    assert_eq!(
-        first.page.epoch,
-        parse_cursor(&first.page.cursor)["epoch"].as_str().unwrap()
-    );
-
-    let known = KnownChatWindow {
-        source_session_id: "own-thread".into(),
-        session_binding_nonce: Some("own-nonce".into()),
-        end_offset: first.page.end,
-        file_length: revision,
-        cursor: first.page.cursor.clone().expect("items cursor"),
+    let session = engine::for_tab(&tab_id).unwrap();
+    session
+        .thread_loaded
+        .store(false, std::sync::atomic::Ordering::Release);
+    let HostTranscriptRead::Page { page: first } =
+        host_read(&fixture.service, &tab_id, None).unwrap()
+    else {
+        panic!("initial host read must return a page")
     };
-    let unchanged = transcript_start_page(&fixture.service, &tab_id, Some(&known)).unwrap();
-    assert_eq!(unchanged.kind, ChatStartKind::Unchanged);
-    assert!(unchanged.page.messages.is_empty());
-    assert_eq!(unchanged.page.end, first.page.end);
-    assert_eq!(unchanged.file_length, Some(revision));
-    match host_transcript_read(&fixture.service, &tab_id, Some(&known), None).unwrap() {
+    assert_eq!(first.rows.len(), INITIAL_PAGE_ROWS);
+    assert_eq!(first.rows.first().unwrap().id, "m170");
+    assert_eq!(first.rows.last().unwrap().id, "m249");
+    let revision = first.revision;
+    assert_eq!(first.epoch, session.cache.lock().counting_epoch());
+    let known = HostTranscriptCut {
+        epoch: first.epoch.clone(),
+        revision,
+    };
+    match host_read(&fixture.service, &tab_id, Some(&known)).unwrap() {
         HostTranscriptRead::Changes {
             revision: cut,
             changes,
@@ -618,7 +612,7 @@ fn transcript_start_page_returns_initial_tail_and_unchanged_until_cache_mutates(
         _ => panic!("the retained exact cut must be caught up"),
     }
 
-    // Amending the tail row in place keeps `end_offset` identical, so `revision` must reject `Unchanged`.
+    // An in-place amendment keeps the order key but must advance the replay cut.
     {
         let session = engine::for_tab(&tab_id).unwrap();
         session
@@ -626,21 +620,22 @@ fn transcript_start_page_returns_initial_tail_and_unchanged_until_cache_mutates(
             .lock()
             .reconcile_live(msg("m249", "amended body"), 999);
     }
-    let amended = transcript_start_page(&fixture.service, &tab_id, Some(&known)).unwrap();
-    assert_eq!(amended.kind, ChatStartKind::Snapshot);
-    assert_ne!(amended.file_length, Some(revision));
-    assert_eq!(amended.page.messages.len(), INITIAL_PAGE_ROWS);
-    assert_eq!(
-        amended.page.messages.last().unwrap().content,
-        "amended body"
-    );
-    match host_transcript_read(&fixture.service, &tab_id, Some(&known), None).unwrap() {
+    let HostTranscriptRead::Page { page: amended } =
+        host_read(&fixture.service, &tab_id, None).unwrap()
+    else {
+        panic!("full host read must return a page")
+    };
+    assert_ne!(amended.revision, revision);
+    assert_eq!(amended.end, first.end);
+    assert_eq!(amended.rows.len(), INITIAL_PAGE_ROWS);
+    assert_eq!(amended.rows.last().unwrap().content, "amended body");
+    match host_read(&fixture.service, &tab_id, Some(&known)).unwrap() {
         HostTranscriptRead::Changes {
             revision: cut,
             changes,
             ..
         } => {
-            assert_eq!(cut, amended.page.revision);
+            assert_eq!(cut, amended.revision);
             assert_eq!(changes.len(), 1);
             assert_eq!(changes[0].upserts[0].id, "m249");
             assert_eq!(changes[0].upserts[0].seq, 249);
@@ -650,12 +645,25 @@ fn transcript_start_page_returns_initial_tail_and_unchanged_until_cache_mutates(
     }
 
     // Backfill directly before the initial tail returns m0..m169 with zero gaps or duplicates.
-    let older = transcript_page(&fixture.service, &tab_id, Some(first.page.start)).unwrap();
-    assert_eq!(older.start, 0);
-    assert_eq!(older.end, first.page.start);
-    assert_eq!(older.messages.len(), 170);
-    assert_eq!(older.messages.first().unwrap().id, "m0");
-    assert_eq!(older.messages.last().unwrap().id, "m169");
+    let target = HostTranscriptTarget::Before {
+        id: first.rows[0].id.clone(),
+    };
+    let HostTranscriptPageResult::Page { page: older } =
+        host_page_at(&fixture.service, &tab_id, &known.epoch, &target).unwrap()
+    else {
+        panic!("exact adjacent read must return a page")
+    };
+    assert_eq!(older.epoch, known.epoch);
+    assert_eq!(older.revision, amended.revision);
+    assert_eq!(older.older, HostTranscriptOlder::Complete);
+    assert_eq!(older.end, first.start);
+    assert_eq!(older.rows.len(), 170);
+    assert_eq!(older.rows.first().unwrap().id, "m0");
+    assert_eq!(older.rows.last().unwrap().id, "m169");
+    assert!(!session
+        .thread_loaded
+        .load(std::sync::atomic::Ordering::Acquire));
+    assert!(Arc::ptr_eq(&session, &engine::for_tab(&tab_id).unwrap()));
 }
 
 #[test]

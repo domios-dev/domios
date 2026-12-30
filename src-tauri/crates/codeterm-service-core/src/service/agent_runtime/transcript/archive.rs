@@ -58,11 +58,16 @@ impl TranscriptIo {
         rotate_at: u64,
         expected_epoch: Option<&str>,
     ) -> std::io::Result<()> {
-        let (rows, pending) = {
+        let (epoch, rows, pending) = {
             let mut cache = cache.lock();
             if expected_epoch.is_some_and(|epoch| cache.counting_epoch() != epoch) {
                 return Err(std::io::Error::other(
                     "Transcript epoch changed before its writer fence",
+                ));
+            }
+            if cache.archive_rows_lost() {
+                return Err(std::io::Error::other(
+                    "Transcript archive queue exceeded its retained bound",
                 ));
             }
             let epoch = cache.counting_epoch().to_owned();
@@ -79,7 +84,7 @@ impl TranscriptIo {
                 .filter(|(_, entry)| entry.epoch == epoch)
                 .map(|(id, entry)| (id.clone(), entry.clone()))
                 .collect();
-            (rows, pending)
+            (epoch, rows, pending)
         };
         if rows.is_empty() && pending.is_empty() {
             return Ok(());
@@ -99,7 +104,10 @@ impl TranscriptIo {
             Ok(())
         })();
         if result.is_err() {
-            cache.lock().mark_archive_rows(&rows);
+            let mut cache = cache.lock();
+            if cache.counting_epoch() == epoch {
+                cache.mark_archive_rows(&rows);
+            }
             return result;
         }
         let mut current = self.pending_withdrawals.lock();
@@ -168,3 +176,73 @@ pub(in crate::service::agent_runtime) fn older_session_rows(
 
 #[cfg(test)]
 mod tests;
+
+pub(in crate::service::agent_runtime) fn session_page_at_id(
+    session: &Arc<Session>,
+    target: &codeterm_types::host_transcript::HostTranscriptTarget,
+) -> std::io::Result<
+    Option<(
+        RetainedPage,
+        codeterm_types::host_transcript::HostTranscriptCut,
+    )>,
+> {
+    let context = session.context.lock().clone();
+    let thread = context
+        .thread_id
+        .as_deref()
+        .ok_or_else(|| std::io::Error::other("Transcript session has no thread"))?;
+    let io = &session.transcript_io;
+    let mut writer = io.archive.lock();
+    let log = epoch_log::current(session);
+    if log.is_none() && !selected(session) {
+        return Err(std::io::Error::other("Transcript log is not active"));
+    }
+    let cut = {
+        let cache = session.cache.lock();
+        codeterm_types::host_transcript::HostTranscriptCut {
+            epoch: cache.counting_epoch().to_owned(),
+            revision: cache.revision(),
+        }
+    };
+    let paths = log.as_ref().map_or_else(
+        || retained_paths(&session.provider, thread),
+        |log| log.paths(),
+    );
+    if let Err(error) = io.flush_archive(
+        &mut writer,
+        &session.cache,
+        &paths[2],
+        &paths[0],
+        chatbackend_history::ARCHIVE_ROTATE_BYTES,
+        Some(&cut.epoch),
+    ) {
+        if let Some(log) = log.as_ref() {
+            log.mark_lost();
+        }
+        return Err(error);
+    }
+    if log.as_ref().is_some_and(|log| log.is_lost()) {
+        return Err(std::io::Error::other(
+            "Transcript epoch history is unavailable",
+        ));
+    }
+    let page = retained::page_at_id(
+        &paths,
+        target,
+        OLDER_PAGE_ROWS,
+        chatbackend_history::PAGE_BYTES,
+        log.as_ref().map_or(0, |log| log.first_sequence),
+    )?;
+    if !same_binding(&session.context.lock(), &context) {
+        return Err(std::io::Error::other(
+            "Transcript source changed during exact page read",
+        ));
+    }
+    let cache = session.cache.lock();
+    if cache.counting_epoch() != cut.epoch || cache.revision() != cut.revision {
+        return Err(std::io::Error::other(
+            "Transcript changed during exact page read",
+        ));
+    }
+    Ok(page.map(|page| (page, cut)))
+}
