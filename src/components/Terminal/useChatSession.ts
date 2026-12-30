@@ -73,6 +73,12 @@ export function useChatSession(options: ChatSessionOptions) {
   }, [session]);
   useChatActivationReconcile(active && !pauseAttachment, reconcile);
   useHostChatRecovery(tabId, session, wanted);
+  const previousActivity = useRef(options.activityKind);
+  useLayoutEffect(() => {
+    const leftWorking = previousActivity.current === "working" && options.activityKind !== "working";
+    previousActivity.current = options.activityKind;
+    if (leftWorking) session.current()?.flush();
+  }, [session, options.activityKind]);
   useEffect(() => {
     if (state.phase === "failed") reportError(state.failure?.detail || t("Could not load {title}", { title: t("Conversation") }));
     else if (state.phase === "attached" || state.phase === "pending") setError(null);
