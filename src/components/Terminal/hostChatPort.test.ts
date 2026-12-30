@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { HostTranscriptReader, HostTranscriptUnavailableError, type HostTranscriptChange, type HostTranscriptPage } from "@codeterm/chat-core";
+import { beginHostAttach, createHostList, receiveHostPage, HostTranscriptReader, HostTranscriptUnavailableError,
+  type HostTranscriptChange, type HostTranscriptPage } from "@codeterm/chat-core";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { createHostChatPort } from "./hostChatPort";
 import { bindRemoteTabEventsTransport, remoteTabEventSubscriptionSnapshot } from "../../lib/remoteTabEvents";
@@ -37,6 +38,49 @@ afterEach(() => {
   setEventStreamId(null);
   if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
   else Reflect.deleteProperty(globalThis, "window");
+});
+
+test("an explicit pending unbound page keeps its prior picture until a quiet binding supplies the first real page", async () => {
+  let event!: (change: HostTranscriptChange) => void, starts = 0;
+  __setListenForTest((async (_name: string, handler: (event: { payload: unknown }) => void) => {
+    event = change => handler({ payload: { tab_id: "pending-source", transcript_change: change } });
+    return () => {};
+  }) as Parameters<typeof __setListenForTest>[0]);
+  const pending: HostTranscriptPage = { ...page, epoch: "unbound/tab/nonce", rows: [] };
+  const bound: HostTranscriptPage = { ...page, epoch: "bound-visit", rows: [] };
+  callsWith((command, args) => command === "chat_start" ? { subscription_id: args.subscriptionId,
+    pending: ++starts === 1, transcript: { kind: "page", page: starts === 1 ? pending : bound } } : undefined);
+  const initial = beginHostAttach(createHostList()), kept = receiveHostPage(initial, initial.generation, page);
+  const reader = new HostTranscriptReader(createHostChatPort("pending-source"), kept), attached = deferred<void>();
+  reader.subscribe(() => { if (reader.snapshot().epoch === bound.epoch && reader.snapshot().phase === "attached") attached.resolve(); });
+  try {
+    await reader.attach();
+    assert.equal(reader.snapshot().phase, "pending");
+    assert.deepEqual(reader.snapshot().rows.map(row => row.id), ["row"]);
+    assert.equal(reader.snapshot().epoch, kept.epoch, "an unbound cut is control metadata, not the visible rows' epoch");
+    event({ epoch: bound.epoch, revision: 1, upserts: [], removals: [], appends: [] });
+    await attached.promise;
+    assert.equal(starts, 2); assert.deepEqual(reader.snapshot().rows, []);
+    assert.equal(reader.snapshot().failure, null);
+  } finally { reader.close(); }
+});
+
+for (const reason of ["no_source", "missing", "unreadable", "provider_removed"] as const) test(`typed ${reason} keeps the picture and the source detail, then Retry can replace it`, async () => {
+  __setListenForTest(async () => () => {});
+  let unavailable = true;
+  const detail = `fixture:${reason}:opaque`;
+  callsWith((command, args) => command === "chat_start" ? { subscription_id: args.subscriptionId,
+    transcript: unavailable ? { kind: "unavailable", reason, detail } : { kind: "page", page: { ...page, revision: 2 } } } : undefined);
+  const initial = beginHostAttach(createHostList()), kept = receiveHostPage(initial, initial.generation, page);
+  const reader = new HostTranscriptReader(createHostChatPort("source-failure"), kept);
+  try {
+    await reader.attach();
+    assert.equal(reader.snapshot().phase, "failed");
+    assert.deepEqual(reader.snapshot().failure, { reason, detail });
+    assert.deepEqual(reader.snapshot().rows.map(row => row.id), ["row"]);
+    unavailable = false; await reader.attach();
+    assert.equal(reader.snapshot().phase, "attached"); assert.equal(reader.snapshot().failure, null);
+  } finally { reader.close(); }
 });
 
 test("a remounted session follows its owning host cut despite stale outer binding props and keeps only its prior picture before the page", async () => {
