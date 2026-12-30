@@ -167,7 +167,7 @@ fn an_oversized_closed_image_keeps_the_row_readable_with_its_exact_identity() {
     let closed = snapshot(&fixture.service, &record(&provider, &session), 0).unwrap();
     assert_eq!(closed.messages.len(), 1);
     assert_eq!(closed.messages[0].id, "exact-image");
-    assert_eq!(closed.messages[0].seq, 7);
+    assert_eq!(closed.messages[0].seq, 0); // a closed transcript is renumbered from its first row
     assert!(closed.messages[0]
         .image_data
         .as_deref()
