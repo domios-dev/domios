@@ -108,9 +108,7 @@ fn backfill_publishes_orphan_replacement_to_both_readers_before_returning_page()
             fixture
                 .ui
                 .listen(&format!("tab-chat-msg-{tab}"), move |payload| {
-                    let change: HostTranscriptChange =
-                        serde_json::from_value(payload["transcript_change"].clone()).unwrap();
-                    reader.lock().push(change);
+                    reader.lock().push(payload["transcript_change"].clone());
                 }),
         );
     }
@@ -137,17 +135,20 @@ fn backfill_publishes_orphan_replacement_to_both_readers_before_returning_page()
     for reader in &readers {
         let changes = reader.lock();
         assert!(
-            changes.iter().any(|change| change.removals == ["result"]),
+            changes
+                .iter()
+                .any(|change| change["removals"] == serde_json::json!(["result"])),
             "each attached reader receives the orphan removal"
         );
         assert!(
             changes
                 .iter()
-                .flat_map(|change| &change.upserts)
-                .any(|row| row.tool_result.as_deref() == Some("opaque result")),
+                .filter_map(|change| change["upserts"].as_array())
+                .flatten()
+                .any(|row| row["tool_result"] == "opaque result"),
             "each attached reader receives the exact completed call"
         );
-        assert_eq!(changes.last().unwrap().revision, page.revision);
+        assert_eq!(changes.last().unwrap()["revision"], page.revision);
     }
     assert_eq!(page.rows.len(), 1);
     assert_eq!(page.rows[0].tool_result.as_deref(), Some("opaque result"));

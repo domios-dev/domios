@@ -33,7 +33,7 @@ const EMPTY_HASH: LiveRowHash = { a: 0x811c9dc5, b: 0x7f4a7c15 };
 const HASH_CACHE_LIMIT = 64;
 
 /** The host's live-row hash: two 32-bit lanes over UTF-16 code units. */
-function extendLiveRowHash(hash: LiveRowHash, text: string, start = 0, end = text.length): LiveRowHash {
+export function extendLiveRowHash(hash: LiveRowHash, text: string, start = 0, end = text.length): LiveRowHash {
   let { a, b } = hash;
   for (let index = start; index < end; index++) {
     const unit = text.charCodeAt(index);
