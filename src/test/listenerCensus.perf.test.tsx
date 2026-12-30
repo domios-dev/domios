@@ -18,7 +18,9 @@ import { workspaceAppWindowStore } from "../components/Apps/workspaceAppWindowSt
 import { Sidebar } from "../components/Sidebar/Sidebar";
 import { Titlebar } from "../components/Titlebar/Titlebar";
 import { TabContent } from "../components/Terminal/TabContent";
-import { clearTranscriptWindows } from "../components/Terminal/transcriptStore";
+import { clearHostChatPictures } from "../components/Terminal/hostChatPictures";
+import { setEventStreamId } from "../lib/eventStreamReady";
+import { hostPage, hostStartPage } from "../components/Terminal/hostTranscript.testSupport";
 import { installRegistrationLedger, type RegistrationLedger } from "./registrationLedger";
 
 vi.mock("../hooks/useAgentProviders", () => { const value = { providers: [], loading: false, error: null }; return { useAgentProviders: () => value }; });
@@ -105,7 +107,7 @@ async function census(shape: ShellShape): Promise<Map<string, number>> {
   const after = ledger.liveListeners();
   await act(async () => root.unmount());
   host.remove();
-  clearTranscriptWindows();
+  clearHostChatPictures();
   const net = new Map<string, number>();
   for (const [key, count] of after) {
     const delta = count - (before.get(key) ?? 0);
@@ -139,14 +141,14 @@ beforeAll(() => {
   Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1440 });
   Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 900 });
   setAgentDescriptors([descriptor], false);
+  setEventStreamId("fixture-stream");
   __setListenForTest(async () => () => {});
   __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
     if (command === "chat_start") {
       const tabId = String(args?.tabId ?? "");
-      const messages = Array.from({ length: rows }, (_, row) => ({ id: `${tabId}-h${row}`, type: row % 2 ? "assistant" : "user",
+      const messages = Array.from({ length: rows }, (_, row) => ({ id: `${tabId}-h${row}`, type: row % 2 ? "assistant" as const : "user" as const,
         content: row % 10 === 9 ? "opaque\n\n```sh\nopaque\n```" : `opaque ${row}`, timestamp: String(1_700_000_000_000 + row * 1000), seq: row + 1 }));
-      return { messages, pending: false, text: "", start_offset: 0, offset: messages.length, source_session_id: `thread-${tabId}`,
-        session_binding_nonce: `binding-${tabId}`, subscription_id: args?.subscriptionId } as T;
+      return hostStartPage(args?.subscriptionId, hostPage(messages, { epoch: `epoch-${tabId}` })) as T;
     }
     if (command === "plugin_manager_snapshot") return { plugins: [], channels: [], diff: [], marketplace: [] } as T;
     if (command === "plugin_tab_menu") return { items: [], receiverTargets: {} } as T;
@@ -154,7 +156,7 @@ beforeAll(() => {
     return {} as T;
   });
 });
-afterAll(() => { ledger.restore(); vi.unstubAllGlobals(); setAgentDescriptors([], false); __setInvokeForTest(null); __setListenForTest(null); });
+afterAll(() => { ledger.restore(); vi.unstubAllGlobals(); clearHostChatPictures(); setEventStreamId(null); setAgentDescriptors([], false); __setInvokeForTest(null); __setListenForTest(null); });
 
 it.runIf(OUT)("listener census: titlebar, 20-tab sidebar, one 200-row chat with composer, one docked app", async () => {
   // Warm-up: React registers its listeners on document.body once per page, on the first portal into it.

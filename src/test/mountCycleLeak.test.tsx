@@ -31,7 +31,9 @@ import { ChatStatusScope } from "../components/Terminal/ChatStatusScope";
 import { ChatStatusStrip } from "../components/Terminal/ChatStatusStrip";
 import { ChatBlockActivityProvider } from "../../packages/chat-ui/src/blocks/liveBinding";
 import { TabContent } from "../components/Terminal/TabContent";
-import { clearTranscriptWindows } from "../components/Terminal/transcriptStore";
+import { clearHostChatPictures } from "../components/Terminal/hostChatPictures";
+import { setEventStreamId } from "../lib/eventStreamReady";
+import { hostChange, hostChatEvent, hostPage, hostStartPage } from "../components/Terminal/hostTranscript.testSupport";
 import { installRegistrationLedger, ledgerGrowth, type RegistrationLedger } from "./registrationLedger";
 
 vi.mock("../hooks/useAgentProviders", () => ({ useAgentProviders: () => ({ providers: [], loading: false, error: null }) }));
@@ -343,10 +345,16 @@ function chatState(tabs: readonly Tab[], focused: string): ExtendedState {
     focused_tab_id: focused, notifications: [], tabStatuses: {}, toasts: [], activeTabIds: {}, generation: 1, pendingCloses: [] };
 }
 
+const chatRevisions = new Map<string, number>();
+
 async function streamInto(tabId: string, content: string) {
+  const revision = (chatRevisions.get(tabId) ?? 1) + 1;
+  chatRevisions.set(tabId, revision);
   await act(async () => {
-    const payload = { tab_id: tabId, source_session_id: `thread-${tabId}`, session_binding_nonce: `binding-${tabId}`,
-      messages: [{ id: `${tabId}-live`, type: "assistant", content, timestamp: "1700001000000", seq: HISTORY_ROWS + 1 }] };
+    const payload = hostChatEvent(tabId, hostChange(revision, {
+      epoch: `epoch-${tabId}`,
+      upserts: [{ id: `${tabId}-live`, seq: HISTORY_ROWS + 1, type: "assistant", content, timestamp: "1700001000000" }],
+    }));
     for (const handler of chatListeners.get(`tab-chat-msg-${tabId}`) ?? []) handler({ payload });
   });
   await settlePacedFrames();
@@ -355,6 +363,8 @@ async function streamInto(tabId: string, content: string) {
 describe("chat surfaces release everything they register per mount cycle", () => {
   beforeEach(() => {
     chatListeners.clear();
+    chatRevisions.clear();
+    setEventStreamId("fixture-stream");
     __setListenForTest(async (name, handler) => {
       const handlers = chatListeners.get(name) ?? new Set();
       handlers.add(handler as (event: { payload: unknown }) => void);
@@ -365,10 +375,10 @@ describe("chat surfaces release everything they register per mount cycle", () =>
       if (["list_agent_providers", "cron_list", "list_shell_profiles", "chat_send_status", "delayed_send_list"].includes(command)) return [] as T;
       if (command === "chat_start") {
         const tabId = String(args?.tabId ?? "");
-        const messages = Array.from({ length: HISTORY_ROWS }, (_, row) => ({ id: `${tabId}-h${row}`, type: row % 2 ? "assistant" : "user",
+        const messages = Array.from({ length: HISTORY_ROWS }, (_, row) => ({ id: `${tabId}-h${row}`, type: row % 2 ? "assistant" as const : "user" as const,
           content: `opaque ${row}`, timestamp: String(1_700_000_000_000 + row * 1000), seq: row + 1 }));
-        return { messages, pending: false, text: "", start_offset: 0, offset: messages.length, source_session_id: `thread-${tabId}`,
-          session_binding_nonce: `binding-${tabId}`, subscription_id: args?.subscriptionId } as T;
+        chatRevisions.set(tabId, 1);
+        return hostStartPage(args?.subscriptionId, hostPage(messages, { epoch: `epoch-${tabId}`, revision: 1 })) as T;
       }
       if (command === "plugin_manager_snapshot") return { plugins: [], channels: [], diff: [], marketplace: [] } as T;
       if (command === "plugin_tab_menu") return { items: [], receiverTargets: {} } as T;
@@ -379,7 +389,7 @@ describe("chat surfaces release everything they register per mount cycle", () =>
     vi.stubGlobal("matchMedia", (media: string) => Object.assign(new EventTarget(), { media, matches: false, onchange: null }));
     setAgentDescriptors([chatDescriptor], false);
   });
-  afterEach(() => { clearTranscriptWindows(); setAgentDescriptors([], false); });
+  afterEach(() => { clearHostChatPictures(); setEventStreamId(null); chatRevisions.clear(); setAgentDescriptors([], false); });
 
   it("tab churn: open a distinct chat tab with a 500-row history, stream into it, type and close it", async () => {
     const { growth } = await measure("chat tab open/close", async (index) => {

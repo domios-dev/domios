@@ -4,11 +4,13 @@ import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 import { onRemoteTabEventSignal } from "../../lib/remoteTabEvents";
 import { onResync } from "../../lib/resync";
+import { resyncRequiresTranscriptRecovery } from "../../lib/resyncModel";
 import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "../../lib/terminalViewerEvents";
+import { waitHostChatCarrier } from "./hostChatCarrier";
 
 interface Reader {
   changed: (change: HostTranscriptChange) => void;
-  recover: () => void;
+  recover: (loss?: boolean) => void;
 }
 interface Stream {
   readers: Set<Reader>;
@@ -37,20 +39,21 @@ export async function subscribeHostChatEvents(tabId: string, changed: Reader["ch
   };
   signal.addEventListener("abort", release, { once: true });
   if (first) {
-    const recoverReaders = () => { for (const reader of [...owned.readers]) reader.recover(); };
+    const recoverReaders = (loss = true) => { for (const reader of [...owned.readers]) reader.recover(loss); };
     if (parseCompositeTabId(tabId)) {
       owned.stopRecovery = onRemoteTabEventSignal(`tab-chat-msg-${tabId}`, value => { if (value === "resync") recoverReaders(); });
     } else {
-      const stopResync = onResync(recoverReaders);
+      const stopResync = onResync(reason => recoverReaders(resyncRequiresTranscriptRecovery(reason)));
+      const ready = () => recoverReaders(false);
       if (typeof window !== "undefined") {
-        window.addEventListener(EVENT_STREAM_READY, recoverReaders);
-        window.addEventListener(TERMINAL_VIEWER_RECONNECTED_EVENT, recoverReaders);
+        window.addEventListener(EVENT_STREAM_READY, ready);
+        window.addEventListener(TERMINAL_VIEWER_RECONNECTED_EVENT, ready);
       }
       owned.stopRecovery = () => {
         stopResync();
         if (typeof window !== "undefined") {
-          window.removeEventListener(EVENT_STREAM_READY, recoverReaders);
-          window.removeEventListener(TERMINAL_VIEWER_RECONNECTED_EVENT, recoverReaders);
+          window.removeEventListener(EVENT_STREAM_READY, ready);
+          window.removeEventListener(TERMINAL_VIEWER_RECONNECTED_EVENT, ready);
         }
       };
     }
@@ -66,6 +69,6 @@ export async function subscribeHostChatEvents(tabId: string, changed: Reader["ch
       throw error;
     });
   }
-  try { await owned.ready; signal.throwIfAborted(); return release; }
+  try { await owned.ready; await waitHostChatCarrier(tabId, signal); signal.throwIfAborted(); return release; }
   catch (error) { release(); throw error; }
 }

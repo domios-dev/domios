@@ -1,10 +1,21 @@
 // addOptimistic reaches memoized rows: identity survives streaming, the send key is captured once.
-import { transcriptRows, type NormalizedChatMessage } from "@codeterm/chat-core";
+import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import type { ChatSendStatus } from "./chatSendStatus";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { test } from "vitest";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { deliverySendForRow } from "./chatDeliveryModel";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
+import { clearHostChatPictures } from "./hostChatPictures";
+import {
+  DEFAULT_HOST_EPOCH,
+  hostChange,
+  hostChatEvent,
+  hostPage,
+  hostRow,
+  hostStartPage,
+} from "./hostTranscript.testSupport";
 
 function assert(condition: unknown, label: string): asserts condition {
   if (!condition) throw new Error(label);
@@ -14,8 +25,8 @@ function setupHookDom(): void {
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
 }
 
-function msg(id: string, content: string, seq: number): NormalizedChatMessage {
-  return { id, type: "assistant", content, timestamp: String(1_700_000_000_000 + seq * 1000), seq };
+function msg(id: string, content: string, seq: number) {
+  return hostRow(id, seq, content, { timestamp: String(1_700_000_000_000 + seq * 1000) });
 }
 
 type Handler = (event: { payload: unknown }) => void;
@@ -28,10 +39,12 @@ interface HookView {
 
 test("optimistic chat session preserves committed send identity across stream updates", async () => {
   setupHookDom();
+  setEventStreamId("fixture-stream");
+  clearHostChatPictures();
   const bridge = await import("../../lib/bridge");
   const sendStore = await import("./chatSendStore");
   const { useChatSession } = await import("./useChatSession");
-  const transcriptStore = await import("./transcriptStore");
+  sendStore.forgetChatSendsInMemory();
   sendStore.__setChatSendRepositoryForTest(new MemoryChatSendRepository());
   await sendStore.ensureChatSendTabHydrated("tab");
 
@@ -52,22 +65,18 @@ test("optimistic chat session preserves committed send identity across stream up
     },
   );
   (bridge as { __setInvokeForTest: (fn: unknown) => void }).__setInvokeForTest(
-    async (command: string) => {
+    async (command: string, args: Record<string, unknown> = {}) => {
       if (command === "chat_start") {
-        return {
-          text: "",
-          start_offset: 0,
-          offset: 0,
-          pending: false,
-          messages: [msg("a-0", "hello", 0)],
-          source_session_id: "sid-1",
-          session_binding_nonce: "nonce-1",
-        };
+        return hostStartPage(
+          args.subscriptionId,
+          hostPage([msg("a-0", "hello", 0)], { epoch: DEFAULT_HOST_EPOCH, revision: 1 }),
+        );
       }
       if (command === "chat_send_status") {
         ledgerReads++;
         return confirmedStatuses;
       }
+      if (command === "chat_send_dismissals") return [];
       return {};
     },
   );
@@ -102,137 +111,127 @@ test("optimistic chat session preserves committed send identity across stream up
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
-  await act(async () => {
-    root.render(createElement(Harness));
-  });
-  await flush();
+  try {
+    await act(async () => {
+      root.render(createElement(Harness));
+    });
+    await flush();
 
-  const mountedIdentity = v().addOptimistic;
-  let chipToken = "";
-  await act(async () => {
-    chipToken = v().addOptimistic("see task_x");
-    v().observeChatSendStatus({
+    const mountedIdentity = v().addOptimistic;
+    let chipToken = "";
+    await act(async () => {
+      chipToken = v().addOptimistic("see task_x");
+      v().observeChatSendStatus({
+        send_id: "send-chip",
+        tab_id: "tab",
+        state: "held",
+        error: null,
+        ledger_id: "ledger",
+        sequence: 1,
+        retained_from: 1,
+        correlationId: chipToken,
+      });
+    });
+    assert(chipToken !== "send-chip", "local admission ID differs from canonical host send ID");
+    confirmedStatuses = [{
       send_id: "send-chip",
       tab_id: "tab",
-      state: "held",
+      state: "delivered",
       error: null,
       ledger_id: "ledger",
-      sequence: 1,
+      sequence: 2,
       retained_from: 1,
       correlationId: chipToken,
+    }];
+    // The host announces delivery before the change that carries the canonical row.
+    await act(async () => { v().observeChatSendStatus(confirmedStatuses[0]!); });
+    await flush();
+    const ledgerReadsBeforeChunks = ledgerReads;
+    await act(async () => {
+      for (const handler of listeners.get("tab-chat-msg-tab") ?? []) {
+        handler({
+          payload: hostChatEvent("tab", hostChange(2, {
+            epoch: DEFAULT_HOST_EPOCH,
+            upserts: [hostRow("send-chip", 1, "◆ task_x — enriched chip label ◆", {
+              type: "user",
+              timestamp: String(Date.now()),
+            })],
+          })),
+        });
+      }
+      await Promise.resolve();
     });
-  });
-  confirmedStatuses = [{
-    send_id: "send-chip",
-    tab_id: "tab",
-    state: "delivered",
-    error: null,
-    ledger_id: "ledger",
-    sequence: 1,
-    retained_from: 1,
-    correlationId: chipToken,
-    matched_row: {
-      source: { source_session_id: "sid-1", record: {
-        kind: "structured", thread_id: "sid-1", item_id: "chip-echo",
-      } },
-      ordinal: 1,
-    },
-  }];
-  // The host announces delivery before the chunk that carries the echo row.
-  await act(async () => { v().observeChatSendStatus(confirmedStatuses[0]!); });
-  await flush();
-  const ledgerReadsBeforeChunks = ledgerReads;
-  await act(async () => {
-    for (const handler of listeners.get("tab-chat-msg-tab") ?? []) {
-      handler({
-        payload: {
-          tab_id: "tab",
-          source_session_id: "sid-1",
-          session_binding_nonce: "nonce-1",
-          messages: [{
-            id: "chip-echo",
-            type: "user",
-            content: "◆ task_x — enriched chip label ◆",
-            timestamp: String(Date.now()),
-          }],
-        },
-      });
-    }
-    await Promise.resolve();
-  });
-  await flush();
-  const chipRows = v().allMessages.filter((row) => row.type === "user");
-  assert(chipRows.length === 1, "chip-divergent optimistic and committed turns render one bubble");
-  assert(chipRows[0]?.id === "chip-echo", "the committed item wins by its matched row identity");
-  const committedEcho = transcriptRows(transcriptStore.readTranscriptWindow(transcriptStore.transcriptWindowKey("tab", "sid-1")).transcript)
-    .find((row) => row.id === "chip-echo");
-  assert(committedEcho?.correlationId === chipToken, "the echo chunk's commit stamps the status announced before it");
+    await flush();
+    const chipRows = v().allMessages.filter((row) => row.type === "user");
+    assert(chipRows.length === 1, "chip-divergent optimistic and committed turns render one bubble");
+    assert(chipRows[0]?.id === "send-chip", "the committed item wins by its canonical host send identity");
+    assert(
+      deliverySendForRow(sendStore.readChatSends("tab"), chipRows[0]!)?.id === chipToken,
+      "the canonical row retains its exact receipt binding",
+    );
 
-  let firstId = "";
-  await act(async () => {
-    firstId = v().addOptimistic("first");
-  });
-  await flush();
-  const firstKey = v().allMessages.find((row) => row.id === firstId)?.timestamp;
-  assert(typeof firstKey === "string", "a pending send projects with its captured send key");
+    let firstId = "";
+    await act(async () => {
+      firstId = v().addOptimistic("first");
+    });
+    await flush();
+    const firstKey = v().allMessages.find((row) => row.id === firstId)?.timestamp;
+    assert(typeof firstKey === "string", "a pending send projects with its captured send key");
 
-  await act(async () => {
-    for (const handler of listeners.get("tab-chat-msg-tab") ?? []) {
-      handler({
-        payload: {
-          tab_id: "tab",
-          source_session_id: "sid-1",
-          session_binding_nonce: "nonce-1",
-          messages: [msg("a-1", "streamed", 1)],
-        },
-      });
-    }
-  });
-  await flush();
-  assert(
-    v().allMessages.some((row) => row.content === "streamed"),
-    "the streamed delta landed (ordinal assertions below depend on it)",
-  );
-  assert(ledgerReads === ledgerReadsBeforeChunks, "the echo and streamed chunks stamp locally without re-reading the send ledger");
-  assert(
-    v().allMessages.findIndex((row) => row.id === "a-1") < v().allMessages.findIndex((row) => row.id === "chip-echo"),
-    "display chronology places the latest appended row before the prior echo",
-  );
+    await act(async () => {
+      for (const handler of listeners.get("tab-chat-msg-tab") ?? []) {
+        handler({
+          payload: hostChatEvent("tab", hostChange(3, {
+            epoch: DEFAULT_HOST_EPOCH,
+            upserts: [msg("a-1", "streamed", 2)],
+          })),
+        });
+      }
+    });
+    await flush();
+    assert(
+      v().allMessages.some((row) => row.content === "streamed"),
+      "the streamed delta landed (order assertions below depend on it)",
+    );
+    assert(ledgerReads === ledgerReadsBeforeChunks, "the canonical row and streamed chunks commit locally without re-reading the send ledger");
+    assert(
+      v().allMessages.findIndex((row) => row.id === "send-chip") < v().allMessages.findIndex((row) => row.id === "a-1"),
+      "host seq order places the canonical user turn before the streamed reply",
+    );
 
-  assert(
-    v().addOptimistic === mountedIdentity,
-    "addOptimistic keeps identity across streamed transcript updates",
-  );
-  assert(
-    v().allMessages.find((row) => row.id === firstId)?.timestamp === firstKey,
-    "streamed output never rewrites a pending send's key",
-  );
+    assert(
+      v().addOptimistic === mountedIdentity,
+      "addOptimistic keeps identity across streamed transcript updates",
+    );
+    assert(
+      v().allMessages.find((row) => row.id === firstId)?.timestamp === firstKey,
+      "streamed output never rewrites a pending send's key",
+    );
 
-  let secondId = "";
-  await act(async () => {
-    secondId = v().addOptimistic("second");
-  });
-  await flush();
-  const rows = v().allMessages;
-  const secondKey = rows.find((row) => row.id === secondId)?.timestamp;
-  const { readChatSends } = await import("./chatSendStore");
-  const boundary = readChatSends("tab").find((send) => send.id === secondId)?.echoBoundary;
-  assert(boundary?.lastRowId === "a-1", "the stable send callback captures the append boundary");
-  assert(boundary.sourceSessionId === "sid-1" && boundary.sessionBindingNonce === "nonce-1", "the boundary belongs to the attached session");
-  assert(typeof secondKey === "string", "the second send projects with its own key");
-  assert(
-    Number(secondKey) >= Number(firstKey),
-    `a later send never takes an earlier key (${firstKey} -> ${secondKey})`,
-  );
-  assert(
-    rows.findIndex((row) => row.id === firstId) < rows.findIndex((row) => row.id === secondId),
-    "two pending sends project in send order",
-  );
-
-  try {
-    await act(async () => root.unmount());
+    let secondId = "";
+    await act(async () => {
+      secondId = v().addOptimistic("second");
+    });
+    await flush();
+    const rows = v().allMessages;
+    const secondKey = rows.find((row) => row.id === secondId)?.timestamp;
+    assert(typeof secondKey === "string", "the second send projects with its own key");
+    assert(
+      Number(secondKey) >= Number(firstKey),
+      `a later send never takes an earlier key (${firstKey} -> ${secondKey})`,
+    );
+    assert(
+      rows.findIndex((row) => row.id === firstId) < rows.findIndex((row) => row.id === secondId),
+      "two pending sends project in send order",
+    );
   } finally {
+    await act(async () => root.unmount());
     host.remove();
+    clearHostChatPictures();
+    setEventStreamId(null);
+    sendStore.forgetChatSendsInMemory();
     sendStore.__setChatSendRepositoryForTest(null);
+    (bridge as { __setInvokeForTest: (fn: unknown) => void }).__setInvokeForTest(null);
+    (bridge as { __setListenForTest: (fn: unknown) => void }).__setListenForTest(null);
   }
 });

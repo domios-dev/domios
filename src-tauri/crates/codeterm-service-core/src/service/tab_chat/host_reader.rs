@@ -753,6 +753,15 @@ fn page_bound(
                 reason: HostTranscriptUnavailable::NotFound
                     | HostTranscriptUnavailable::HistoryUnavailable
             }
+        ) && super::host_visits::owns_id(
+            svc,
+            tab,
+            epoch,
+            match target {
+                HostTranscriptTarget::Before { id }
+                | HostTranscriptTarget::After { id }
+                | HostTranscriptTarget::Around { id } => id,
+            },
         ) {
             return history(svc, &binding, &cut, Some(target));
         }
@@ -865,6 +874,11 @@ fn page_bound(
             if matches!(target, HostTranscriptTarget::Before { .. }) {
                 let empty = matches!(&result, HostTranscriptPageResult::Page { page } if page.rows.is_empty() && page.older == HostTranscriptOlder::Available);
                 if empty {
+                    if seq % 1024 != 0 {
+                        return Ok(HostTranscriptPageResult::Unavailable {
+                            reason: HostTranscriptUnavailable::HistoryUnavailable,
+                        });
+                    }
                     if let Some(path) = path(svc, &binding)? {
                         if let Some(provider) = binding.provider.as_deref() {
                             let page = super::resume::host_page(

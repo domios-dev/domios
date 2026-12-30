@@ -8,6 +8,9 @@ import { MultiplexerActionsContext, MuxStateStoreContext, type MultiplexerAction
 import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import { remoteTransportCall } from "../../lib/remoteTabTransport";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { clearHostChatPictures } from "./hostChatPictures";
+import { hostPage, hostStartPage } from "./hostTranscript.testSupport";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -31,12 +34,26 @@ const actions = new Proxy({}, { get: () => () => undefined }) as MultiplexerActi
 async function main() {
   const testWindow = setupDom();
   const { __setInvokeForTest, __setListenForTest } = await import("../../lib/bridge");
+  const { bindRemoteTabEventsTransport } = await import("../../lib/remoteTabEvents");
+  const { createTransportClient } = await import("../../lib/transportClient");
   const { TabSessionChat } = await import("./TabSessionChat");
+  setEventStreamId("fixture-stream");
+  const remoteTransport = createTransportClient({ origin: "http://localhost", token: "fixture" });
+  bindRemoteTabEventsTransport({
+    ...remoteTransport,
+    subscribe(_path, _receive, options = {}) {
+      let ended = false;
+      const stop = () => { if (!ended) { ended = true; options.onEnd?.({ reason: "abort" }); } };
+      options.signal?.addEventListener("abort", stop, { once: true });
+      void Promise.resolve().then(() => { if (!options.signal?.aborted) options.onReady?.(); });
+      return stop;
+    },
+  });
   const interrupts: unknown[] = [];
   let receipt: unknown;
-  __setInvokeForTest((async (cmd: string, args?: unknown) => {
+  __setInvokeForTest((async (cmd: string, args?: Record<string, unknown>) => {
     if (cmd === "interrupt_agent") { interrupts.push(args); return receipt; }
-    if (cmd === "chat_start") return { source_session_id: "thread-1", session_binding_nonce: null, subscription_id: "s", text: "", offset: 0, messages: [] };
+    if (cmd === "chat_start") return hostStartPage(String(args?.subscriptionId ?? ""), hostPage([]));
     if (cmd === "delayed_send_list") return [];
     return {};
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -196,6 +213,8 @@ async function main() {
 
   __setInvokeForTest(null);
   __setListenForTest(null);
+  clearHostChatPictures();
+  setEventStreamId(null);
   await testWindow.happyDOM.abort();
   testWindow.close();
 }

@@ -55,7 +55,7 @@ export function attachmentActivity(
 
 /** Why the host cannot show a transcript for a session it is bound to. Both are
  *  reported states, not waits: an observed delta is what clears either. */
-export type ChatUnavailableReason = "no_transcript_source" | "authority_mismatch";
+export type ChatUnavailableReason = "no_transcript_source" | "authority_mismatch" | import("@codeterm/chat-core").HostTranscriptSourceUnavailable;
 
 export type ChatStartResult = Omit<import("../../../gen/ChatStartResult").ChatStartResult, "messages" | "archived_messages" | "kind" | "offset_kind" | "start_offset" | "pending" | "source_missing"> & Partial<Pick<import("../../../gen/ChatStartResult").ChatStartResult, "kind" | "offset_kind" | "start_offset" | "pending" | "source_missing">> & {messages?: ChatMessage[]; archived_messages?: ChatMessage[]};
 

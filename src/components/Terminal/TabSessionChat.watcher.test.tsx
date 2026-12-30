@@ -15,6 +15,9 @@ import { MultiplexerActionsContext, MuxStateStoreContext, type MultiplexerAction
 import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import { openChatStatus } from "./chatStatus.testSupport";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { clearHostChatPictures } from "./hostChatPictures";
+import { hostChange, hostChatEvent, hostPage, hostStartPage, hostStartPending, hostStartUnavailable, seedHostPicture } from "./hostTranscript.testSupport";
 
 const headerStore = () => createMuxStateStore((): ExtendedState => ({
   workspaces: [], tabs: {}, teams: [], active_workspace_id: null, focused_tab_id: null, notifications: [],
@@ -63,6 +66,7 @@ function setupDom() {
     disconnect(): void {}
   }
   Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: StubResizeObserver });
+  setEventStreamId("fixture-stream");
   return window;
 }
 
@@ -140,32 +144,31 @@ function muxStateFor(tabs: Record<string, Tab>): ExtendedState {
 async function renderTabSessionChat(
   tabId: string,
   state: ExtendedState,
-  chatStart: () => unknown = () => ({ text: "", offset: 0, messages: [] }),
+  chatStart: (args?: Record<string, unknown>) => unknown = (args) => hostStartPage(args?.subscriptionId, hostPage([], { epoch: `epoch-${tabId}` })),
   command?: (name: string, args?: Record<string, unknown>) => unknown,
 ): Promise<{
   host: HTMLDivElement;
   root: Root;
   commands: string[];
+  stopSubscriptions: string[];
+  startSubscriptions: string[];
   updateTab: (patch: Partial<Tab>) => void;
-  emitChat: (payload: { tab_id: string; messages: Array<{ id: string; type: "assistant" | "user"; content: string; timestamp: string; correlationId?: string }>; source_session_id: string | null; session_binding_nonce: string | null }) => void;
+  emitChat: (payload: unknown) => void;
 }> {
   const { __setInvokeForTest, __setListenForTest } = await import("../../lib/bridge");
   const { TabSessionChat } = await import("./TabSessionChat");
 
   const commands: string[] = [];
+  const stopSubscriptions: string[] = [];
+  const startSubscriptions: string[] = [];
   let chatListener: ((event: { payload: unknown }) => void) | null = null;
   __setInvokeForTest((async (cmd: string, args?: Record<string, unknown>) => {
     commands.push(cmd);
+    if (cmd === "chat_start" && typeof args?.subscriptionId === "string") startSubscriptions.push(args.subscriptionId);
+    if (cmd === "chat_stop" && typeof args?.subscriptionId === "string") stopSubscriptions.push(args.subscriptionId);
     const overridden = await command?.(cmd, args);
     if (overridden !== undefined) return overridden;
-    if (cmd === "chat_start") {
-      return {
-        source_session_id: state.tabs[tabId]?.agent_session_id ?? null,
-        session_binding_nonce: state.tabs[tabId]?.session_binding_nonce ?? null,
-        subscription_id: "test-subscription",
-        ...((await chatStart()) as object),
-      };
-    }
+    if (cmd === "chat_start") return await chatStart(args);
     if (cmd === "delayed_send_list") return [];
     if (cmd === "system_heartbeat_list") return [];
     return {};
@@ -202,6 +205,8 @@ async function renderTabSessionChat(
     host,
     root,
     commands,
+    stopSubscriptions,
+    startSubscriptions,
     updateTab: patch => {
       state = { ...state, tabs: { ...state.tabs, [tabId]: { ...state.tabs[tabId], ...patch } } };
       store.notify();
@@ -218,13 +223,27 @@ function meshPeer(online: boolean) {
 test("remote chat keeps selectable cached rows and the composer when pairing is removed", async () => {
   resetRemoteChatStatus();
   meshPeer(true);
+  const { bindRemoteTabEventsTransport } = await import("../../lib/remoteTabEvents");
+  const { createTransportClient } = await import("../../lib/transportClient");
+  const remoteTransport = createTransportClient({ origin: "http://localhost", token: "fixture" });
+  bindRemoteTabEventsTransport({
+    ...remoteTransport,
+    subscribe(_path, _receive, options = {}) {
+      let ended = false;
+      const stop = () => { if (!ended) { ended = true; options.onEnd?.({ reason: "abort" }); } };
+      options.signal?.addEventListener("abort", stop, { once: true });
+      void Promise.resolve().then(() => { if (!options.signal?.aborted) options.onReady?.(); });
+      return stop;
+    },
+  });
   const id = "mesh:remote-fixture/cached";
   const tab = tabBase(id, { remote_peer_id: "remote-fixture", remote_peer_name: "Local label",
     remote_tab_id: "cached", agent_session_id: "session", session_binding_nonce: "nonce",
     remote_channels: { chat: "reconnecting" } });
-  const { host, root, commands } = await renderTabSessionChat(id, muxStateFor({ [id]: tab }), () => ({
-    text: "", offset: 1, start_offset: 0, pending: false, messages: [{ id: "reply", type: "assistant", content: "cached reply" }],
-  }));
+  const { host, root, commands } = await renderTabSessionChat(id, muxStateFor({ [id]: tab }), (args) => hostStartPage(
+    args?.subscriptionId,
+    hostPage([{ id: "reply", seq: 1, type: "assistant", content: "cached reply" }], { epoch: "epoch-remote-cached" }),
+  ));
   const log = host.querySelector('[role="log"]')!;
   const composer = host.querySelector("textarea")!;
   const placeholder = composer.placeholder;
@@ -390,17 +409,17 @@ test("fresh and resumed ordinary and General lazy PTY chats accept input before 
         awaiting_binding_ack: true, first_turn_input_ready: true, first_turn_payload_written: false },
     }) });
     const { host, root, commands, emitChat } = await renderTabSessionChat(tabId, state,
-      () => ({ text: "", offset: 0, pending: true, messages: [] }));
+      (args) => hostStartPending(args?.subscriptionId, `unbound:${tabId}`));
     const chat = host.querySelector('[data-testid="tab-session-chat"]');
     assert(chat, "chat region is mounted");
     assert(chat.getAttribute("data-snapshot-ready") === "false", "readiness never fabricates transcript authority");
     assert(chat.getAttribute("aria-busy") === "false", "idle first-turn input is not announced as connecting");
     assert(!host.querySelector('[data-testid="chat-setup-state"]'), "ready composer removes Starting");
     assert(host.querySelector('[data-testid="chat-composer"]'), "composer is available before the first turn");
-    await act(async () => emitChat({ tab_id: tabId, source_session_id: "foreign-session",
-      session_binding_nonce: "own-nonce", messages: [{ id: "foreign", type: "assistant", content: "foreign-session-row", timestamp: "1" }] }));
-    await act(async () => emitChat({ tab_id: tabId, source_session_id: null,
-      session_binding_nonce: "own-nonce", messages: [{ id: "unbound", type: "assistant", content: "unbound-transcript-row", timestamp: "2" }] }));
+    await act(async () => emitChat(hostChatEvent(tabId, hostChange(1, { epoch: "foreign-epoch",
+      upserts: [{ id: "foreign", seq: 1, type: "assistant", content: "foreign-session-row", timestamp: "1" }] }))));
+    await act(async () => emitChat(hostChatEvent("foreign-tab", hostChange(2, { epoch: `unbound:${tabId}`,
+      upserts: [{ id: "unbound", seq: 2, type: "assistant", content: "unbound-transcript-row", timestamp: "2" }] }))));
     assert(!host.textContent?.includes("foreign-session-row"), "foreign history is never adopted");
     assert(!host.textContent?.includes("unbound-transcript-row"), "unbound transcript rows remain unauthoritative");
     assert(!commands.includes("restart_agent_tab") && !commands.includes("chat_send"), "readiness performs no restart or synthetic turn");
@@ -429,6 +448,7 @@ async function firstSendTransition(sessionId: string | null) {
   sends.addChatSend(tabId, { id: "cached-send", content: "cached-prior-send", sentAtMs: 1,
     localAttempt: { ptyId: "prior-pty", bindingNonce: "prior-nonce" } });
   let bound = false;
+  let pendingSubId: unknown;
   let resolveSnapshot!: (value: unknown) => void;
   // A resumed binding keeps its SID/nonce, so its existing attach must stay pending.
   const snapshot = new Promise<unknown>(resolve => { resolveSnapshot = resolve; });
@@ -436,9 +456,10 @@ async function firstSendTransition(sessionId: string | null) {
   let token = "";
   const text = "opaque-first-user-value";
   const { host, root, updateTab, commands, emitChat } = await renderTabSessionChat(tabId, state,
-    () => {
-      if (!bound && sessionId == null) return { text: "", offset: 0, pending: true, messages: [] };
+    (args) => {
+      if (!bound && sessionId == null) return hostStartPending(args?.subscriptionId, `unbound:${tabId}`);
       pendingSnapshotRequests += 1;
+      pendingSubId = args?.subscriptionId;
       return snapshot;
     },
     (name, args) => {
@@ -469,8 +490,8 @@ async function firstSendTransition(sessionId: string | null) {
     assert(!host.querySelector('[data-testid="chat-setup-state"]'), "first send never restores Starting");
     assert(host.querySelector('[data-testid="tab-session-chat"]')?.getAttribute("aria-busy") === "false", "pending binding remains interactive");
     assert(host.querySelector('[data-testid="tab-session-chat"]')?.getAttribute("data-snapshot-ready") === "false", "local send never fabricates snapshot authority");
-    await act(async () => emitChat({ tab_id: tabId, source_session_id: "foreign-session", session_binding_nonce: "own-nonce",
-      messages: [{ id: "foreign", type: "assistant", content: "foreign-first-turn-row", timestamp: "2" }] }));
+    await act(async () => emitChat(hostChatEvent(tabId, hostChange(1, { epoch: "foreign-epoch",
+      upserts: [{ id: "foreign", seq: 1, type: "assistant", content: "foreign-first-turn-row", timestamp: "2" }] }))));
     assert(!host.textContent?.includes("foreign-first-turn-row"), "foreign event is not rendered");
     await act(async () => updateTab({ session_binding_nonce: "replacement-nonce" }));
     assert(bubbleCount() === 0, "nonce replacement ends the local projection bypass");
@@ -483,11 +504,11 @@ async function firstSendTransition(sessionId: string | null) {
     const local = sends.readChatSends(tabId).find(send => send.correlationId === token);
     assert(local, "own local record remains retained");
     assert(pendingSnapshotRequests > 0, "the current session has requested its deferred snapshot");
-    const echo = { id: "provider-user-row", type: "user" as const, content: text, timestamp: String(local.sentAtMs + 1), correlationId: token };
-    await act(async () => resolveSnapshot({ text: "", offset: 1, messages: [echo] }));
+    const echo = { id: token, seq: 1, type: "user" as const, content: text, timestamp: String(local.sentAtMs + 1), correlationId: token };
+    await act(async () => resolveSnapshot(hostStartPage(pendingSubId, hostPage([echo], { epoch: `epoch-${tabId}`, revision: 1 }))));
     assert(host.querySelector('[data-testid="tab-session-chat"]')?.getAttribute("data-snapshot-ready") === "true", "the bound session adopts its authoritative snapshot");
     assert(bubbleCount() === 1, "snapshot echo replaces the local projection without a duplicate");
-    await act(async () => emitChat({ tab_id: tabId, source_session_id: "own-session", session_binding_nonce: "own-nonce", messages: [echo] }));
+    await act(async () => emitChat(hostChatEvent(tabId, hostChange(2, { epoch: `epoch-${tabId}`, upserts: [echo] }))));
     assert(bubbleCount() === 1, "live echo keeps the same logical send once");
     assert(commands.filter(name => name === "chat_send_text").length === 1, "binding and echo never replay the payload");
   } finally {
@@ -507,7 +528,7 @@ test("lazy PTY chat with stale composer authority still waits for its own launch
       awaiting_binding_ack: true, first_turn_input_ready: true, first_turn_payload_written: false },
   }) });
   const { host, root } = await renderTabSessionChat(tabId, state,
-    () => ({ text: "", offset: 0, pending: true, messages: [] }));
+    (args) => hostStartPending(args?.subscriptionId, `unbound:${tabId}`));
   assert(host.querySelector('[data-testid="chat-setup-state"]'), "foreign readiness cannot remove the setup overlay");
   await act(async () => root.unmount());
   host.remove();
@@ -691,7 +712,7 @@ test("bound-session pending snapshot uses the shared loading door", async () => 
   const { host, root } = await renderTabSessionChat(
     tabId,
     state,
-    () => ({ text: "", offset: 0, pending: true }),
+    (args) => hostStartPending(args?.subscriptionId, `unbound:${tabId}`),
   );
   assert(host.querySelector('[data-testid="chat-setup-state"] [role="progressbar"]'), "snapshot loading uses the shared progress panel");
   assert(!host.querySelector('[data-chat-window-row]'), "unloaded rows cannot paint");
@@ -709,7 +730,7 @@ test("a host that names no transcript source is reported, and a reported chat is
   const { host, root } = await renderTabSessionChat(
     tabId,
     state,
-    () => ({ text: "", offset: 0, pending: true, source_missing: true }),
+    (args) => hostStartUnavailable(args?.subscriptionId, "no_source"),
   );
   await act(async () => {
     await Promise.resolve();
@@ -739,7 +760,7 @@ test("fresh unbound PTY launch failure exposes recovery", async () => {
   const { host, root } = await renderTabSessionChat(
     tabId,
     state,
-    () => ({ text: "", offset: 0, pending: true }),
+    (args) => hostStartPending(args?.subscriptionId, `unbound:${tabId}`),
   );
   await act(async () => {
     await Promise.resolve();
@@ -800,43 +821,40 @@ test("the durable session rejects stale launch nonces and attaches to current au
       protected: true,
     }),
   });
+  let bound = false;
+  const currentRow = { id: "current-session-event", seq: 1, type: "assistant" as const, content: "attached", timestamp: "2" };
+  const currentEpoch = "epoch:bound-session:current-epoch";
   const { host, root, emitChat } = await renderTabSessionChat(
     tabId,
     state,
-    () => ({ text: "", offset: 0, pending: true }),
+    (args) => bound
+      ? hostStartPage(args?.subscriptionId, hostPage([currentRow], { epoch: currentEpoch, revision: 1 }))
+      : hostStartPending(args?.subscriptionId, `unbound:${tabId}:current-epoch`),
   );
   const composer = host.querySelector('[data-testid="chat-composer"]');
   assert(host.querySelector('[data-testid="chat-setup-state"]'), "pre-attach state remains neutral loading");
 
   await act(async () => {
-    emitChat({
-      tab_id: tabId,
-      source_session_id: "bound-session",
-      session_binding_nonce: "previous-epoch",
-      messages: [{ id: "same-session-event", type: "assistant", content: "attached", timestamp: "1" }],
-    });
+    emitChat(hostChatEvent(tabId, hostChange(1, {
+      epoch: "epoch:bound-session:previous-epoch",
+      upserts: [{ id: "same-session-event", seq: 1, type: "assistant", content: "attached", timestamp: "1" }],
+    })));
   });
   assert(host.querySelector('[data-testid="chat-setup-state"]'), "stale launch nonce cannot claim current authority");
   assert(!host.textContent?.includes("attached"), "stale launch nonce cannot alter the transcript");
 
+  bound = true;
   await act(async () => {
-    emitChat({
-      tab_id: tabId,
-      source_session_id: "bound-session",
-      session_binding_nonce: "current-epoch",
-      messages: [{ id: "current-session-event", type: "assistant", content: "attached", timestamp: "2" }],
-    });
+    emitChat(hostChatEvent(tabId, hostChange(1, { epoch: currentEpoch, upserts: [currentRow] })));
   });
   assert(!host.querySelector('[data-testid="chat-launch-failed"]'), "current authority never exposes a failure surface");
   assert(host.textContent?.includes("attached"), "current-authority event updates the transcript");
 
   await act(async () => {
-    emitChat({
-      tab_id: tabId,
-      source_session_id: "foreign-session",
-      session_binding_nonce: "current-epoch",
-      messages: [{ id: "foreign-event", type: "assistant", content: "foreign", timestamp: "3" }],
-    });
+    emitChat(hostChatEvent(tabId, hostChange(2, {
+      epoch: "epoch:foreign-session:current-epoch",
+      upserts: [{ id: "foreign-event", seq: 2, type: "assistant", content: "foreign", timestamp: "3" }],
+    })));
   });
   assert(host.querySelector('[data-testid="chat-composer"]') === composer, "attachment keeps the composer mounted");
   assert(!host.textContent?.includes("foreign"), "a different session cannot alter the transcript");
@@ -856,7 +874,7 @@ test("launch failure uses the shared failure surface without an automatic retry"
   const { host, root, commands } = await renderTabSessionChat(
     tabId,
     state,
-    () => ({ text: "", offset: 0, pending: true }),
+    (args) => hostStartPending(args?.subscriptionId, `unbound:${tabId}`),
   );
   assert(!host.querySelector('[data-testid="chat-setup-state"]'), "boot failure ends the loader");
   assert(!host.querySelector('[data-testid="chat-launch-retry"]'), "inline retry is absent");
@@ -878,7 +896,7 @@ test("T7 awaiting-store keeps the ready composer identity, draft, and focus", as
     const { host, root, commands, updateTab } = await renderTabSessionChat(
       tabId,
       state,
-      () => ({ text: "", offset: 0, pending: true }),
+      (args) => hostStartPending(args?.subscriptionId, `unbound:${tabId}`),
     );
     const composer = host.querySelector('[data-testid="chat-composer"]') as HTMLTextAreaElement | null;
     assert(composer, "empty chat keeps its composer available");
@@ -935,20 +953,19 @@ test("Retry attaches after a mount failure without releasing a shared tailer", a
     [tabId]: tabBase(tabId, { agent_session_id: "bound-session" }),
   });
   let starts = 0;
-  const { host, root, commands } = await renderTabSessionChat(tabId, state, () => {
+  const { host, root, commands, startSubscriptions, stopSubscriptions } = await renderTabSessionChat(tabId, state, (args) => {
     starts += 1;
     if (starts === 1) throw new Error("snapshot unavailable");
-    return {
-      text: "",
-      offset: 42,
-      messages: [{ id: "history-1", type: "assistant", content: "restored history" }],
-    };
+    return hostStartPage(args?.subscriptionId, hostPage(
+      [{ id: "history-1", seq: 1, type: "assistant", content: "restored history" }],
+      { epoch: "epoch-reattach" },
+    ));
   });
   assert(!host.querySelector('[data-testid="chat-setup-state"]'), "failed attach releases the loader");
   const status = await openChatStatus(host);
   const retry = status.querySelector<HTMLButtonElement>('[data-testid="chat-retry"]');
   assert(retry, "Retry is available");
-  assert(commands.filter((command) => command === "chat_stop").length === 0, "manual reconnect never releases another view lease");
+  assert(stopSubscriptions.every((id) => startSubscriptions.includes(id)), "manual reconnect never releases another view lease");
   assert(commands.filter((command) => command === "chat_start").length === 1, "mount performs one attach attempt");
   await act(async () => retry.click());
   assert(starts === 2, "Retry requests one fresh snapshot");
@@ -1110,49 +1127,46 @@ test("Tab header does not repeat the mobile top safe area", async () => {
 });
 
 test("a cached authority window paints before a revisit attach resolves", async () => {
-  const { clearTranscriptWindows, commitTranscriptBatch, transcriptWindowKey } = await import("./transcriptStore");
-  clearTranscriptWindows();
+  clearHostChatPictures();
   const tabId = "cached-revisit";
   const tab = tabBase(tabId, { agent_session_id: "held-session", session_binding_nonce: "held-nonce" });
-  const row = { id: "held-row", type: "assistant" as const, content: "cached answer", timestamp: "1700000000000" };
-  commitTranscriptBatch(transcriptWindowKey(tabId, tab.agent_session_id ?? null), {
-    kind: "snapshot", authority: { sourceSessionId: "held-session", sessionBindingNonce: "held-nonce" },
-    range: null, rows: [row],
-  });
+  const row = { id: "held-row", seq: 1, type: "assistant" as const, content: "cached answer", timestamp: "1700000000000" };
+  seedHostPicture(tabId, "held-session", "held-nonce", hostPage([row], { epoch: "epoch-held" }));
+  let subId: unknown;
   let resolveAttach!: (value: unknown) => void;
   const attach = new Promise((resolve) => { resolveAttach = resolve; });
-  const rendered = await renderTabSessionChat(tabId, muxStateFor({ [tabId]: tab }), () => attach);
+  const rendered = await renderTabSessionChat(tabId, muxStateFor({ [tabId]: tab }), (args) => { subId = args?.subscriptionId; return attach; });
   try {
     assert(rendered.commands.includes("chat_start"), "revisit attach started");
     assert(rendered.host.querySelector('[role="log"]')?.textContent?.includes(row.content), "held rows visible while attach is unresolved");
-    await act(async () => { resolveAttach({ text: "", offset: 0, messages: [row] }); });
+    await act(async () => { resolveAttach(hostStartPage(subId, hostPage([row], { epoch: "epoch-held" }))); });
     assert(rendered.host.querySelector('[role="log"]')?.textContent?.includes(row.content), "rows remain after reconciliation");
   } finally {
-    await act(async () => { resolveAttach({ text: "", offset: 0, messages: [row] }); rendered.root.unmount(); });
+    await act(async () => { resolveAttach(hostStartPage(subId, hostPage([row], { epoch: "epoch-held" }))); rendered.root.unmount(); });
     rendered.host.remove();
-    clearTranscriptWindows();
+    clearHostChatPictures();
   }
 });
 
 test("a held window from an older binding stays hidden during attach", async () => {
-  const { clearTranscriptWindows, commitTranscriptBatch, transcriptWindowKey } = await import("./transcriptStore");
-  clearTranscriptWindows();
+  clearHostChatPictures();
   const tabId = "rebound-revisit";
   const tab = tabBase(tabId, { agent_session_id: "held-session", session_binding_nonce: "new-nonce" });
-  commitTranscriptBatch(transcriptWindowKey(tabId, tab.agent_session_id ?? null), {
-    kind: "snapshot", authority: { sourceSessionId: "held-session", sessionBindingNonce: "old-nonce" },
-    range: null, rows: [{ id: "stale-row", type: "assistant", content: "stale answer", timestamp: "1700000000000" }],
-  });
+  seedHostPicture(tabId, "held-session", "old-nonce", hostPage(
+    [{ id: "stale-row", seq: 1, type: "assistant", content: "stale answer", timestamp: "1700000000000" }],
+    { epoch: "epoch-old" },
+  ));
+  let subId: unknown;
   let resolveAttach!: (value: unknown) => void;
   const attach = new Promise((resolve) => { resolveAttach = resolve; });
-  const rendered = await renderTabSessionChat(tabId, muxStateFor({ [tabId]: tab }), () => attach);
+  const rendered = await renderTabSessionChat(tabId, muxStateFor({ [tabId]: tab }), (args) => { subId = args?.subscriptionId; return attach; });
   try {
     assert(rendered.commands.includes("chat_start"), "new binding attach started");
     assert(!rendered.host.querySelector('[role="log"]')?.textContent?.includes("stale answer"), "old binding rows remain hidden");
   } finally {
-    await act(async () => { resolveAttach({ text: "", offset: 0, messages: [] }); rendered.root.unmount(); });
+    await act(async () => { resolveAttach(hostStartPage(subId, hostPage([], { epoch: "epoch-new" }))); rendered.root.unmount(); });
     rendered.host.remove();
-    clearTranscriptWindows();
+    clearHostChatPictures();
   }
 });
 
@@ -1173,6 +1187,8 @@ async function main() {
   const { __setInvokeForTest, __setListenForTest } = await import("../../lib/bridge");
   __setInvokeForTest(null);
   __setListenForTest(null);
+  clearHostChatPictures();
+  setEventStreamId(null);
   await testWindow.happyDOM.abort();
   testWindow.close();
 }

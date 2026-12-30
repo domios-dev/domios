@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createTranscriptState, reduceTranscript, projectTranscript, envelopeRows, formatAttachmentMarker, type MessageSegment, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { envelopeRows, formatAttachmentMarker, type MessageSegment, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { ChatBlockHostProvider, MessageBubble, type ChoiceBlockHost } from "@codeterm/chat-ui";
 import fixtures from "../../../tests/fixtures/message-envelope.json";
 import { useTabChoiceHost } from "./useTabChoiceHost";
@@ -331,17 +331,14 @@ it.each([
 });
 
 it("does no historical choice work or storage reads for a streaming tail in a 1000-row chat", async () => {
-  const authority = { sourceSessionId: "long-history", sessionBindingNonce: "long-binding" };
   const history: NormalizedChatMessage[] = Array.from({ length: 999 }, (_, index) => ({
     id: `old-${index}`, type: index % 2 ? "assistant" : "user", content: `Opaque history ${index}`, timestamp: String(1700000000000 + index),
   }));
   let tail: NormalizedChatMessage = { id: "streaming-tail", type: "assistant", content: "Opaque tail", seq: 1000, timestamp: "1700000001000" };
-  let transcript = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows: [...history, tail] }, 2000).state;
-  let messages = projectTranscript(transcript, []).rows;
+  let messages = [...history, tail];
   expect(messages).toHaveLength(1000);
   const selector = new ChoiceTranscriptInputs();
-  const dependencies: readonly unknown[] = [];
-  selector.project(messages, transcript, dependencies);
+  selector.projectRows(messages);
   const sends: ReturnType<typeof readChatSends> = [];
   let firstRun = false;
   function StreamingChat() {
@@ -356,10 +353,9 @@ it("does no historical choice work or storage reads for a streaming tail in a 10
   const reads = vi.spyOn(rowUi, "readChatRowUiValue");
   try {
     async function append(delta: string) {
-      tail = { ...tail, seq: tail.seq! + 1, content: tail.content + delta };
-      transcript = reduceTranscript(transcript, { kind: "delta", authority, range: null, rows: [tail] }, 2000).state;
-      messages = projectTranscript(transcript, []).rows;
-      selector.project(messages, transcript, dependencies);
+      tail = { ...tail, content: tail.content + delta };
+      messages = [...history, tail];
+      selector.projectRows(messages);
       await act(async () => root.render(<StreamingChat />));
       expect(element.textContent).toBe(tail.content);
     }
@@ -373,9 +369,8 @@ it("does no historical choice work or storage reads for a streaming tail in a 10
     expect(firstRun).toBe(true);
     expect(rebuild).toHaveBeenCalledTimes(1);
     expect(reset).not.toHaveBeenCalled();
-    transcript = reduceTranscript(transcript, { kind: "delta", authority, range: null, rows: [{ id: "typed-answer", type: "user", content: "Accept", timestamp: "1700000001001" }] }, 2000).state;
-    messages = projectTranscript(transcript, []).rows;
-    selector.project(messages, transcript, dependencies);
+    messages = [...messages, { id: "typed-answer", type: "user", content: "Accept", timestamp: "1700000001001" }];
+    selector.projectRows(messages);
     await act(async () => root.render(<StreamingChat />));
     expect(firstRun).toBe(false);
     expect(choice.binding.read("streaming-tail")?.reply).toBe("Accept");

@@ -51,12 +51,16 @@ async function setupHappyDom() {
 async function main() {
   const { act, useLayoutEffect, React, createRoot, window } = await setupHappyDom();
   const { __setInvokeForTest, __setListenForTest } = await import("../../lib/bridge");
+  const { setEventStreamId } = await import("../../lib/eventStreamReady");
+  const { clearHostChatPictures } = await import("../../components/Terminal/hostChatPictures");
+  const { hostPage, hostStartPage } = await import("../../components/Terminal/hostTranscript.testSupport");
   const { MultiplexerProvider } = await import("./index");
   const { TabSessionChat } = await import("../../components/Terminal/TabSessionChat");
 
+  setEventStreamId("fixture-stream");
   __setListenForTest(async () => () => {});
-  __setInvokeForTest((async (cmd: string) => {
-    if (cmd === "chat_start") return { text: "", offset: 0, messages: [], source_session_id: null, session_binding_nonce: null };
+  __setInvokeForTest((async (cmd: string, args?: Record<string, unknown>) => {
+    if (cmd === "chat_start") return hostStartPage(args?.subscriptionId, hostPage([], { epoch: `epoch-${String(args?.tabId ?? "")}` }));
     if (cmd === "delayed_send_list") return [];
     if (cmd === "list_notifications") return [];
     if (cmd === "ordinary_tabs_list") return [];
@@ -158,6 +162,8 @@ async function main() {
   await act(async () => root.unmount());
   __setInvokeForTest(null);
   __setListenForTest(null);
+  clearHostChatPictures();
+  setEventStreamId(null);
   await window.happyDOM.abort();
   window.close();
 
