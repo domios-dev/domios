@@ -1,3 +1,4 @@
+import { omittedImageBytes } from "./omittedImage";
 import { parseMarker } from "./markers";
 import { attachmentMarkerSegments, imageMimeType, parseAttachmentMarkers, splitReplyAttachment, type AttachmentMarker, type AttachmentSegment } from "./attachmentMarker";
 import type { ChatAttachment } from "./types";
@@ -83,6 +84,7 @@ export function attachmentFileName(attachment: ChatAttachment): string {
 
 /** A renderable `src` available without IO; local paths need the host loader. */
 export function inlineAttachmentSrc(attachment: ChatAttachment): string | null {
+  if (omittedImageBytes(attachment.data) != null || omittedImageBytes(attachment.url) != null) return null;
   if (attachment.data) return `data:${attachment.mimeType};base64,${attachment.data}`;
   if (attachment.url?.startsWith("data:image/")) return attachment.url;
   return null;

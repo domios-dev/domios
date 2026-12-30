@@ -344,3 +344,5 @@ export {
   type TranslationParams,
   type UiLocale,
 } from "./i18n";
+
+export { omittedImageBytes } from "./omittedImage";

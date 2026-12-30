@@ -1,3 +1,5 @@
+import { omittedImageBytes } from "@codeterm/chat-core";
+import { OmittedImage } from "./OmittedImage";
 import React, { useState, useMemo, useCallback, useContext, useEffect, useLayoutEffect, useRef } from "react";
 import { describeTurnStop, isBareTurnError, isOwnerTurnStop } from "./turnStopCopy";
 import "./turnStop.css";
@@ -268,6 +270,8 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   }
 
   if (message.type === "image") {
+    const omitted = omittedImageBytes(message.imageData);
+    if (omitted != null) return <div className="mb-1.5 w-full min-w-0"><OmittedImage bytes={omitted} /></div>;
     if (message.imageData && message.imageMimeType) {
       return (
         <div className="mb-1.5 w-full min-w-0">

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { msg, t } from "@codeterm/chat-core";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { msg, omittedImageBytes, t } from "@codeterm/chat-core";
 import { ChevronLeft, ChevronRight, Download, FolderOpen, Image as ImageIcon, Link2, X } from "lucide-react";
 import { ZoomCanvas } from "./ZoomCanvas";
 import { useImageCanvasGallery } from "./useImageCanvasGallery";
@@ -27,19 +27,28 @@ export function revealLocalFile(path: string) {
 export const REVEAL_UNAVAILABLE = msg("Revealing files is available only in the desktop app");
 
 function triggerDownload(href: string, name: string) {
+  if (omittedImageBytes(href) != null) return;
   const link = document.createElement("a");
   link.href = href;
   link.download = name;
   link.click();
 }
 
-export function ImageFullscreen({ image, images, anchorRef, onClose, onImageError }: {
+interface ImageFullscreenProps {
   images?: FullscreenImage[];
   image: FullscreenImage;
   anchorRef: RefObject<HTMLElement | null>;
   onClose: () => void;
   onImageError?: () => void;
-}) {
+}
+
+export function ImageFullscreen(props: ImageFullscreenProps) {
+  const images = useMemo(() => props.images?.filter(image => omittedImageBytes(image.src) == null), [props.images]);
+  if (omittedImageBytes(props.image.src) != null) return null;
+  return <AvailableImageFullscreen {...props} images={images} />;
+}
+
+function AvailableImageFullscreen({ image, images, anchorRef, onClose, onImageError }: ImageFullscreenProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const tabId = useLocalArtifactTabId();
   const { gallery, active, selected, layout, cameraKey, initialFit, focus, select, measure, navigate } = useImageCanvasGallery(image, images);
@@ -52,6 +61,7 @@ export function ImageFullscreen({ image, images, anchorRef, onClose, onImageErro
     setSaveAttempts(current => new Map(current).set(sourcePath, "saving"));
     try {
       const file = await loadLocalArtifact(sourcePath, "image-original", tabId);
+      if (omittedImageBytes(file.data) != null) throw new Error("Original image unavailable");
       if (!file.data.startsWith(`data:${file.media_type};base64,`)) throw new Error("Original image unavailable");
       triggerDownload(file.data, name);
       setSaveAttempts(current => {

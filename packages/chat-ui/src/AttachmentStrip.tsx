@@ -1,3 +1,5 @@
+import { omittedImageBytes } from "@codeterm/chat-core";
+import { OmittedImage } from "./OmittedImage";
 import { useCallback, useRef, useState } from "react";
 import { Film, FileText, Image as ImageIcon } from "lucide-react";
 import { attachmentFileName, inlineAttachmentSrc, type AttachmentMarker, type ChatAttachment, t } from "@codeterm/chat-core";
@@ -12,7 +14,12 @@ import { MediaLoading } from "./media/MediaPlaceholder";
 
 const TILE_BORDER = "color-mix(in srgb, var(--ct-accent, #58a6ff) 38%, transparent)";
 
-function ImageTile({ attachment, onOpen }: { attachment: ChatAttachment; onOpen: (image: FullscreenImage) => void }) {
+function ImageTile(props: { attachment: ChatAttachment; onOpen: (image: FullscreenImage) => void }) {
+  const omitted = omittedImageBytes(props.attachment.data) ?? omittedImageBytes(props.attachment.url);
+  return omitted != null ? <OmittedImage bytes={omitted} /> : <AvailableImageTile {...props} />;
+}
+
+function AvailableImageTile({ attachment, onOpen }: { attachment: ChatAttachment; onOpen: (image: FullscreenImage) => void }) {
   const tabId = useLocalArtifactTabId();
   const inline = inlineAttachmentSrc(attachment);
   const local = useLocalImage(inline ? undefined : attachment.path);

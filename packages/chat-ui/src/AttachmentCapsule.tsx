@@ -1,3 +1,5 @@
+import { omittedImageBytes } from "@codeterm/chat-core";
+import { OmittedImage } from "./OmittedImage";
 import { attachmentPathName as fileName, inlineArtifactBlockBoundary, msg, presentedAttachmentSegments, quoteTitlePreview, t } from "@codeterm/chat-core";
 import { Fragment, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
 import { Button } from "./Button";
@@ -136,6 +138,8 @@ function CapsuleContent({ attachment, labelContent, decoration, spanProps }: Att
 }
 
 export function AttachmentCapsule(props: AttachmentCapsuleProps) {
+  const omitted = omittedImageBytes(props.image?.data) ?? omittedImageBytes(props.image?.url);
+  if (omitted != null) return <OmittedImage bytes={omitted} />;
   return props.inert ? <CapsuleContent {...props} /> : <InteractiveAttachmentCapsule {...props} />;
 }
 
