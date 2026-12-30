@@ -137,6 +137,7 @@ function awaitsAgentRead(send: DeliverySend): boolean {
 export function deliveryState(send: DeliverySend): DeliveryState {
   if (!send.correlationId && !send.status) return "uncertain";
   if (send.status?.state === "failed" || (!send.status && (send.requestFailed || isRemoteMessageAttachmentRefusal(send.remoteFailure)))) return "failed";
+  if (send.restored && send.status?.state === "written") return "uncertain";
   if (hostSaysUnread(send)) return "uncertain";
   if (awaitsAgentRead(send)) return "sending";
   if (send.status?.state === "delivered") return "delivered";

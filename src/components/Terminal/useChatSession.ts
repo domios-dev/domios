@@ -52,7 +52,8 @@ export function useChatSession(options: ChatSessionOptions) {
   const { tabId, agentSessionId, sessionBindingNonce, active = true, live = true, pauseAttachment = false } = options;
   const ownFollowTail = useRef(true), followTailRef = options.followTailRef ?? ownFollowTail;
   const { scope, state, session, wanted } = useHostChatReader({ tabId, sessionId: agentSessionId, nonce: sessionBindingNonce,
-    active, retain: options.retainAttachment, paused: pauseAttachment, live });
+    active, retain: options.retainAttachment, paused: pauseAttachment, live,
+    switching: options.switchHandoff?.active });
   const [notice, setNotice] = useState<{ scope: string; message: string | null }>({ scope, message: null });
   const setError = useLatestCallback((message: string | null) => setNotice(previous => previous.scope === scope && previous.message === message ? previous : { scope, message }), [scope]);
   const reportError = useLatestCallback((error: unknown) => {
@@ -82,7 +83,8 @@ export function useChatSession(options: ChatSessionOptions) {
   }, [tabId]);
   useChatSendStatusSubscription(tabId, observeChatSendStatus);
   const view = useHostChatWindowView({ tabId, scope, state, session, cwd: options.cwd, followTailRef,
-    mountedRangeKeysRef: options.mountedRangeKeysRef, localAttempt: options.localAttempt, visible: options.visible ?? active, onError: reportError });
+    mountedRangeKeysRef: options.mountedRangeKeysRef, localAttempt: options.localAttempt, visible: options.visible ?? active, onError: reportError,
+    binding: { sessionId: agentSessionId, nonce: sessionBindingNonce } });
   const attachmentState: ChatAttachmentState = state.phase === "attached" ? "attached" : state.phase === "failed" ? "failed"
     : state.phase === "pending" ? (agentSessionId != null ? "awaiting_store" : "awaiting_session")
       : state.phase === "attaching" || state.phase === "resync" ? "attaching" : "idle";
@@ -104,7 +106,7 @@ export function useChatSession(options: ChatSessionOptions) {
   }, [view.allMessages, options.diagnosticSink, tabId, agentSessionId, sessionBindingNonce]);
   return {
     ...view, attachmentState, epoch: state.epoch, snapshotReady: state.phase === "attached",
-    hasHeldWindow: view.allMessages.length > 0,
+    hasHeldWindow: view.allMessages.length > 0 || Boolean(view.unresolvedHistory?.length),
     loading: state.phase !== "attached" && state.phase !== "failed" && state.phase !== "pending",
     recovering: (state.phase === "attaching" && state.rows.length > 0) || (state.phase === "pending" && agentSessionId != null),
     holdingSwitchWindow: Boolean(options.switchHandoff?.active) && state.phase !== "attached" && view.allMessages.length > 0,

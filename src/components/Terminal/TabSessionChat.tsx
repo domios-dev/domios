@@ -1,6 +1,7 @@
 import { ReportPresentationScope } from "@codeterm/chat-ui";
 import { useTranscriptBlockHost } from "./useTranscriptBlockHost";
 import { switchHandoffForTab } from "./useProviderSwitchHold";
+import { UndeliveredHistory } from "./UndeliveredHistory";
 import { tabProviderPlainName } from "../../lib/tabProvider";
 import { getLocale, t } from "../../i18n";
 import { createChatErrorNotice, type ChatErrorIssue } from "./chatErrorNotice";
@@ -291,7 +292,7 @@ function TabSessionChatBody({
     attachmentState,
     snapshotReady, hasHeldWindow, epoch,
     transcriptUnavailable,
-    allMessages, committedRows, documentAttachmentNames, enrichedMessages, holdingSwitchWindow, displaySessionKey, hasHiddenOlder, evictedOlder,
+    allMessages, unresolvedHistory, committedRows, documentAttachmentNames, enrichedMessages, holdingSwitchWindow, displaySessionKey, hasHiddenOlder, evictedOlder,
     olderMessageLabel, olderProgressLabel,
     newerMessageCount,
     hasNewerMessages,
@@ -1125,6 +1126,7 @@ function TabSessionChatBody({
         </ReportPresentationScope>
         </div>
         <div ref={mountedWindow.bottomSpacerRef} aria-hidden="true" />
+        {Boolean(unresolvedHistory?.length) && <UndeliveredHistory key={displaySessionKey} sends={unresolvedHistory!} context={rowContext} />}
         {hostAccountRows.map(message => <AccountContinuationNoticeCard key={message.id} message={message} />)}
         {!closedChatReadOnly && runtime.questions.map((item) => <RuntimeQuestionCard key={JSON.stringify([tab?.session_binding_nonce, item.threadId, item.itemId])} tabId={tabId} item={item} onReceipt={observeChatSendStatus} />)}
         {!closedChatReadOnly && promptPart && <ChatMessageRow

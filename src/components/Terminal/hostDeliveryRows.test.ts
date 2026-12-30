@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HostTranscriptRow, NormalizedChatMessage } from "@codeterm/chat-core";
 import { HostDeliveryProjection } from "./hostDeliveryRows";
-import { deliverySendForRow, type DeliverySend } from "./chatDeliveryModel";
+import { deliverySendForRow, deliveryState, type DeliverySend } from "./chatDeliveryModel";
 
 const row = (id: string, seq = 1): HostTranscriptRow & NormalizedChatMessage => ({ id, seq, type: "user", content: "opaque" });
 const list = (rows: HostTranscriptRow[]) => ({ rows, phase: "attached" as const, epoch: "epoch" });
@@ -60,19 +60,59 @@ test("before an attach page the view is exactly the kept picture or empty, never
   const loading = { rows: [], epoch: null, phase: "attaching" as const };
   assert.deepEqual(projection.project(loading, sends), { rows: [], tail: [] });
   const picture = projection.project(list([row("old")]), []);
-  assert.equal(projection.project(loading, [...sends, receipt("pending", "written")]), picture);
+  assert.equal(projection.project(loading, [...sends, { ...receipt("pending", "written"), restored: true }]), picture);
   const restored = ["held", "failed", "submit_unconfirmed"].map((state, index) => ({
     ...receipt(`unsettled-${index}`, state as "held" | "failed" | "submit_unconfirmed"), restored: true,
   }));
   const waiting = [...sends, ...restored];
-  assert.deepEqual(projection.project(loading, waiting).tail, []);
-  assert.deepEqual(projection.project({ ...loading, phase: "failed" }, waiting).tail, restored,
-    "the phase transition alone reveals restored undelivered receipts when no page is coming");
+  assert.deepEqual(projection.project(loading, waiting).tail, [restored[0]]);
+  const failed = projection.project({ ...loading, phase: "failed" }, waiting);
+  assert.deepEqual(failed.tail, [restored[0]]);
+  assert.deepEqual(failed.history, restored.slice(1), "failed attachment keeps old unresolved outcomes reachable in one disclosure");
   assert.deepEqual(projection.project({ ...loading, phase: "failed" }, waiting.map(send => ({ ...send, dismissed: true }))).tail, []);
   const finished = projection.project(list(sends.map((send, index) => row(send.id, index))), sends);
   assert.deepEqual(finished.rows.map(entry => entry.row.id), ["relay-0", "relay-1", "relay-2", "relay-3", "relay-4", "relay-5",
     "relay-6", "relay-7", "relay-8", "relay-9", "relay-10", "relay-11", "relay-12", "relay-13", "relay-14", "relay-15"]);
   assert.deepEqual(finished.tail, []);
+});
+
+test("38 legacy unresolved outcomes form one history group beside three waiting sends and fresh local failure, independently of clocks", () => {
+  const scope = { sessionId: "current", nonce: "current" };
+  const legacy = Array.from({ length: 38 }, (_, index) => ({ ...receipt(`old-${index}`, index % 2 ? "failed" : "submit_unconfirmed"),
+    restored: true, sentAtMs: 100 + index }));
+  const queued = Array.from({ length: 3 }, (_, index) => ({ ...receipt(`queued-${index}`, "held"), restored: true }));
+  for (const skew of [-3_600_000, 3_600_000]) {
+    const records = legacy.map(send => ({ ...send, sentAtMs: send.sentAtMs + skew }));
+    const projection = new HostDeliveryProjection([], records);
+    const picture = list([row("host", 100)]);
+    const first = projection.project(picture, [...records, ...queued], scope);
+    assert.equal(first.history?.length, 38); assert.deepEqual(first.tail, queued);
+    const local = { ...receipt("fresh", "failed"), ownedLocally: true, sentAtMs: skew,
+      target: { expectedRecipient: { provider_id: "opaque", session_id: "current", binding_nonce: "current" } } };
+    const second = projection.project(picture, [...records, ...queued, local], scope);
+    assert.equal(second.history?.length, 38); assert.ok(second.tail.includes(local));
+    const older = projection.project(list([row("older", -1), ...picture.rows]), [...records, ...queued, local], scope);
+    assert.deepEqual(older.history, second.history, "loading older pages never promotes the old outcomes to the tail");
+    const loaded = projection.project(list([row("old-0", 0), ...picture.rows]), [...records, ...queued, local], scope);
+    assert.equal(loaded.history?.length, 37); assert.equal(loaded.rows[0].receipt, records[0]);
+    const trimmed = projection.project(picture, [...records, ...queued, local], scope);
+    assert.equal(trimmed.history?.length, 37, "seen rows in this epoch do not resurrect after trimming or withdrawal");
+    const otherScope = projection.project(picture, [...records, ...queued, local], { sessionId: "other", nonce: "other" });
+    assert.ok(!otherScope.tail.includes(local));
+  }
+});
+
+test("an old matched_row is not current membership proof and a restored written outcome is uncertain", () => {
+  const send = { ...receipt("unknown", "written"), restored: true,
+    matchedRow: { ordinal: 1, source: { source_session_id: "current", record: { kind: "structured" as const, thread_id: "current", item_id: "old-source-row" } } } };
+  const projection = new HostDeliveryProjection([], [send]);
+  const result = projection.project(list([]), [send], { sessionId: "current", nonce: "current" });
+  assert.equal(deliveryState(send), "uncertain");
+  assert.deepEqual(result.history, [send]); assert.deepEqual(result.tail, []);
+  projection.project(list([row("unknown")]), [send]);
+  const replaced = projection.project({ ...list([]), epoch: "replacement" }, [send]);
+  assert.deepEqual(replaced.rows, []); assert.deepEqual(replaced.tail, []);
+  assert.deepEqual(replaced.history, [send], "a removed source row remains only an inspectable outcome, never a recreated transcript bubble");
 });
 
 test("fresh local admissions remain below the kept picture through attach failure and delivery, while old receipts stay hidden", () => {

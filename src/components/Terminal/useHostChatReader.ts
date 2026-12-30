@@ -10,9 +10,9 @@ export class HostChatSessionReader {
   private state: HostListState;
   private trustedResume: boolean;
 
-  constructor(readonly scope: string, private readonly tabId: string, readonly port: HostChatPort, kept?: HostListState) {
+  constructor(readonly scope: string, private readonly tabId: string, readonly port: HostChatPort, kept?: HostListState, switching = false) {
     const cached = readHostChatPicture(scope);
-    const latest = kept?.epoch != null ? kept : readLatestHostChatPicture(tabId);
+    const latest = kept?.epoch != null ? kept : switching ? readLatestHostChatPicture(tabId) : cached;
     this.state = { ...(latest.epoch != null ? latest : cached), phase: "empty", failure: null,
       buffered: [], backfills: new Map(), removals: new Map() };
     this.trustedResume = cached.phase === "attached" && this.state.epoch === cached.epoch && this.state.revision === cached.revision;
@@ -44,13 +44,13 @@ export class HostChatSessionReader {
   }
 }
 
-export function useHostChatReader({ tabId, sessionId, nonce, active, retain = false, paused = false, live = true }: {
-  tabId: string; sessionId: string | null; nonce: string | null | undefined; active: boolean; retain?: boolean; paused?: boolean; live?: boolean;
+export function useHostChatReader({ tabId, sessionId, nonce, active, retain = false, paused = false, live = true, switching = false }: {
+  tabId: string; sessionId: string | null; nonce: string | null | undefined; active: boolean; retain?: boolean; paused?: boolean; live?: boolean; switching?: boolean;
 }) {
   const scope = hostChatScope(tabId, sessionId, nonce);
   const prior = useRef<{ tabId: string; session: HostChatSessionReader } | null>(null);
   const session = useMemo(() => new HostChatSessionReader(scope, tabId, createHostChatPort(tabId),
-    prior.current?.tabId === tabId ? prior.current.session.snapshot() : undefined), [scope, tabId]);
+    prior.current?.tabId === tabId ? prior.current.session.snapshot() : undefined, switching), [scope, tabId, switching]);
   prior.current = { tabId, session };
   const activated = useRef<string | null>(null);
   if (active) activated.current = scope;

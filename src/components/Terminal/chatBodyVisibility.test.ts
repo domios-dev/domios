@@ -280,7 +280,7 @@ describe("chat loader terminal state", () => {
     const view = chatBodyView({
       hasTranscript: true,
       chatLoading: false,
-      unavailable: "no_transcript_source",
+      unavailable: null,
       bootView: { kind: "none" },
     });
     expect(view.kind).toBe("none");
