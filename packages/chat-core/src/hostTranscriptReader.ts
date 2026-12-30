@@ -44,8 +44,10 @@ export class HostTranscriptReader {
   private pendingPage: HostTranscriptPage | null = null;
   private ownerEpoch: string | null = null;
   private retiredEpochs = new Set<string>();
+  private readonly trustedResume: boolean;
 
-  constructor(private readonly port: HostTranscriptPort, picture?: HostListState) {
+  constructor(private readonly port: HostTranscriptPort, picture?: HostListState, options?: { trustedResume?: boolean }) {
+    this.trustedResume = options?.trustedResume === true;
     if (picture?.epoch != null && picture.phase !== "closed") {
       this.current = { ...picture, generation: 0, phase: "empty", failure: null, focus: null,
         buffered: [], backfills: new Map(), removals: new Map(), nextRequest: 0 };
@@ -126,7 +128,7 @@ export class HostTranscriptReader {
     const known = retainedCut !== undefined ? retainedCut : !full && this.current.epoch != null
       && (this.current.phase === "attached" && this.current.afterId == null
         || this.current.phase === "failed" && this.current.failure?.reason == null
-        || this.current.phase === "empty" && this.current.rows.length > 0 && this.current.afterId == null)
+        || this.current.phase === "empty" && this.trustedResume && this.current.rows.length > 0 && this.current.afterId == null)
       ? { epoch: this.current.epoch, revision: this.current.revision } : null;
     this.controller?.abort();
     this.unsubscribe?.(); this.unsubscribe = null;

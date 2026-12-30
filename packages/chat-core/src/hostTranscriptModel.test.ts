@@ -538,3 +538,22 @@ test("a remounted reader cannot accept an unsolicited catchup without an adverti
     assert.deepEqual(reader.snapshot().rows.map(row => row.id), ["current"]);
   } finally { reader.close(); }
 });
+
+test("an explicitly trusted resume advertises its retained authoritative cut", async () => {
+  const picture = attached([row("kept", 1)], 2);
+  const port: HostTranscriptPort = {
+    around: unavailableTarget,
+    async subscribe() { return () => {}; },
+    async page(_signal, known) {
+      assert.deepEqual(known, { epoch: "epoch-A", revision: 2 });
+      return { kind: "changes", epoch: "epoch-A", revision: 2, changes: [] };
+    },
+    async backfill() { return page([]); }, async newer() { return page([]); },
+  };
+  const reader = new HostTranscriptReader(port, picture, { trustedResume: true });
+  try {
+    await reader.attach();
+    assert.equal(reader.snapshot().phase, "attached");
+    assert.deepEqual(reader.snapshot().rows.map(value => value.id), ["kept"]);
+  } finally { reader.close(); }
+});
