@@ -18,12 +18,17 @@ use crate::service::{
     },
     ServiceContext,
 };
+use codeterm_types::host_transcript::{
+    HostTranscriptOlder, HostTranscriptPage, HostTranscriptRead,
+};
 use std::sync::Arc;
 
 const PAGE_ROWS: usize = 200;
 const INITIAL_PAGE_ROWS: usize = 80;
 
 pub struct TranscriptPage {
+    pub epoch: String,
+    pub revision: u64,
     pub messages: Vec<ChatMsg>,
     /// Offset of the first row; zero when nothing older exists.
     pub start: u64,
@@ -39,6 +44,76 @@ pub struct TranscriptStartPage {
     pub kind: ChatStartKind,
     pub file_length: Option<u64>,
     pub page: TranscriptPage,
+}
+
+impl TranscriptPage {
+    pub fn into_host_page(self) -> HostTranscriptPage {
+        HostTranscriptPage {
+            epoch: self.epoch,
+            revision: self.revision,
+            rows: self.messages,
+            start: self.start,
+            end: self.end,
+            older: if self.older_lost {
+                HostTranscriptOlder::Lost
+            } else if self.start > 0 {
+                HostTranscriptOlder::Available
+            } else {
+                HostTranscriptOlder::Complete
+            },
+        }
+    }
+}
+
+pub fn host_transcript_read(
+    svc: &ServiceContext,
+    tab: &str,
+    known: Option<&KnownChatWindow>,
+    before: Option<u64>,
+) -> Result<HostTranscriptRead, String> {
+    if before.is_none() {
+        if let Some(known) = known {
+            let attached = attach(svc, tab)?;
+            if attached.thread_id.as_deref() == Some(known.source_session_id.as_str())
+                && attached.binding_nonce == known.session_binding_nonce
+            {
+                if let Rows::Live(session) = &attached.rows {
+                    let cache = session.cache.lock();
+                    let epoch = serde_json::from_str::<serde_json::Value>(&known.cursor)
+                        .ok()
+                        .and_then(|cursor| {
+                            cursor
+                                .get("epoch")
+                                .and_then(|epoch| epoch.as_str())
+                                .map(str::to_owned)
+                        });
+                    if let Some(changes) = epoch
+                        .as_deref()
+                        .and_then(|epoch| cache.transcript_changes(epoch, known.file_length))
+                    {
+                        let epoch = cache.counting_epoch().to_owned();
+                        let revision = cache.revision();
+                        drop(cache);
+                        return Ok(HostTranscriptRead::Changes {
+                            epoch,
+                            revision,
+                            changes: changes
+                                .into_iter()
+                                .map(|change| (*change).clone())
+                                .collect(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    let page = match before {
+        Some(before) => transcript_page(svc, tab, Some(before))?,
+        None => transcript_start_page(svc, tab, None)?.page,
+    };
+    Ok(HostTranscriptRead::Page {
+        page: page.into_host_page(),
+    })
 }
 
 enum Rows {
@@ -94,8 +169,11 @@ impl Attached {
         end: u64,
         cursor: Option<String>,
         older_lost: bool,
+        cut: (String, u64),
     ) -> TranscriptPage {
         TranscriptPage {
+            epoch: cut.0,
+            revision: cut.1,
             messages,
             start,
             end,
@@ -309,6 +387,7 @@ fn finish_plan(
     tab: &str,
     attached: Attached,
     plan: PagePlan,
+    cut: (String, u64),
 ) -> Result<TranscriptPage, String> {
     match plan {
         PagePlan::Ready {
@@ -317,9 +396,9 @@ fn finish_plan(
             end,
             older_lost,
             cursor,
-        } => Ok(attached.page(messages, start, end, cursor, older_lost)),
+        } => Ok(attached.page(messages, start, end, cursor, older_lost, cut)),
         PagePlan::Err(error) => Err(error),
-        PagePlan::Logged { before, cursor } => logged_page(svc, tab, attached, before, cursor),
+        PagePlan::Logged { before, cursor } => logged_page(svc, tab, attached, before, cursor, cut),
         PagePlan::Older {
             session,
             before,
@@ -337,7 +416,7 @@ fn finish_plan(
                     }
                     reason => format!("Older messages could not be loaded: {reason}"),
                 })?;
-            Ok(attached.page(page.messages, page.start, before, cursor, false))
+            Ok(attached.page(page.messages, page.start, before, cursor, false, cut))
         }
     }
 }
@@ -358,7 +437,7 @@ pub fn transcript_start_page(
         Rows::Kept(_) => None,
     };
     let keeps_log = older_anchor.is_none() && host_keeps_log(svc, tab);
-    let (file_length, plan) = match &attached.rows {
+    let (file_length, plan, cut) = match &attached.rows {
         Rows::Live(session) => {
             let cache = session.cache.lock();
             let revision = cache.revision();
@@ -376,11 +455,12 @@ pub fn transcript_start_page(
                     revision,
                 ) {
                     let cursor = Some(encode_items_cursor(cache.counting_epoch(), None));
+                    let cut = (cache.counting_epoch().to_owned(), revision);
                     drop(cache);
                     return Ok(TranscriptStartPage {
                         kind: ChatStartKind::Unchanged,
                         file_length: Some(revision),
-                        page: attached.page(Vec::new(), cache_end, cache_end, cursor, false),
+                        page: attached.page(Vec::new(), cache_end, cache_end, cursor, false, cut),
                     });
                 }
             }
@@ -394,7 +474,11 @@ pub fn transcript_start_page(
                 None,
                 INITIAL_PAGE_ROWS,
             );
-            (Some(revision), plan)
+            (
+                Some(revision),
+                plan,
+                (cache.counting_epoch().to_owned(), revision),
+            )
         }
         Rows::Kept(rows) => {
             let evicted = rows.first().is_some_and(|row| row.seq > 0);
@@ -408,10 +492,10 @@ pub fn transcript_start_page(
                 None,
                 INITIAL_PAGE_ROWS,
             );
-            (None, plan)
+            (None, plan, (kept_counting_epoch(tab), 0))
         }
     };
-    let page = finish_plan(svc, tab, attached, plan)?;
+    let page = finish_plan(svc, tab, attached, plan, cut)?;
     Ok(TranscriptStartPage {
         kind: ChatStartKind::Snapshot,
         file_length,
@@ -435,10 +519,10 @@ pub fn transcript_page(
         Rows::Kept(_) => None,
     };
     let keeps_log = older_anchor.is_none() && host_keeps_log(svc, tab);
-    let plan = match &attached.rows {
+    let (plan, cut) = match &attached.rows {
         Rows::Live(session) => {
             let cache = session.cache.lock();
-            plan_from_rows(
+            let plan = plan_from_rows(
                 cache.rows(),
                 cache.counting_epoch().to_owned(),
                 cache.has_evicted(),
@@ -446,11 +530,12 @@ pub fn transcript_page(
                 older_anchor,
                 keeps_log,
                 before,
-            )
+            );
+            (plan, (cache.counting_epoch().to_owned(), cache.revision()))
         }
         Rows::Kept(rows) => {
             let evicted = rows.first().is_some_and(|row| row.seq > 0);
-            plan_from_rows(
+            let plan = plan_from_rows(
                 rows.iter(),
                 kept_counting_epoch(tab),
                 evicted,
@@ -458,10 +543,11 @@ pub fn transcript_page(
                 older_anchor,
                 keeps_log,
                 before,
-            )
+            );
+            (plan, (kept_counting_epoch(tab), 0))
         }
     };
-    finish_plan(svc, tab, attached, plan)
+    finish_plan(svc, tab, attached, plan, cut)
 }
 
 fn host_keeps_log(svc: &ServiceContext, tab: &str) -> bool {
@@ -485,6 +571,7 @@ fn logged_page(
     attached: Attached,
     before: u64,
     cursor: Option<String>,
+    cut: (String, u64),
 ) -> Result<TranscriptPage, String> {
     let target = || {
         let mux = svc.mux.read();
@@ -513,7 +600,7 @@ fn logged_page(
         true => before.saturating_sub(older.messages.len().max(1) as u64),
         false => 0,
     };
-    Ok(attached.page(older.messages, start, before, cursor, older.lost))
+    Ok(attached.page(older.messages, start, before, cursor, older.lost, cut))
 }
 
 /// Reading history never needs a live runtime: when this tab's runtime cannot

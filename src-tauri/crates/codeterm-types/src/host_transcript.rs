@@ -26,3 +26,16 @@ pub struct HostTranscriptChange {
     pub removals: Vec<String>,
     pub appends: Vec<ChatRowAppend>,
 }
+
+#[derive(Clone, Debug, serde::Serialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HostTranscriptRead {
+    Page {
+        page: HostTranscriptPage,
+    },
+    Changes {
+        epoch: String,
+        revision: u64,
+        changes: Vec<HostTranscriptChange>,
+    },
+}

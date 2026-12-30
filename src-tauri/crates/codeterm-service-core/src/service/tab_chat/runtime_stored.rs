@@ -1090,6 +1090,7 @@ pub fn start_with_known(
         start_runtime(svc, tab_id, nonce.as_deref());
     }
     Ok(Some(ChatStartResult {
+        transcript: None,
         kind,
         file_length: Some(file_length),
         text: String::new(),
@@ -1120,6 +1121,7 @@ pub fn backfill(
         1,
     )?
     .map(|window| ChatBackfillResult {
+        transcript: None,
         text: String::new(),
         offset_kind: ChatOffsetKind::Bytes,
         start_offset: window.start,

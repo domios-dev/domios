@@ -18,3 +18,6 @@ export interface HostTranscriptChange {
   removals: string[];
   appends: LiveRowAppend[];
 }
+export type HostTranscriptRead =
+  | { kind: "page"; page: HostTranscriptPage }
+  | { kind: "changes"; epoch: string; revision: number; changes: HostTranscriptChange[] };

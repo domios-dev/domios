@@ -28,6 +28,9 @@ pub struct KnownChatWindow {
 
 #[derive(serde::Serialize, ts_rs::TS)]
 pub struct ChatStartResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub transcript: Option<crate::host_transcript::HostTranscriptRead>,
     pub kind: ChatStartKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -66,6 +69,9 @@ pub struct ChatStartResult {
 
 #[derive(serde::Serialize, ts_rs::TS)]
 pub struct ChatBackfillResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub transcript: Option<crate::host_transcript::HostTranscriptRead>,
     pub text: String,
     pub offset_kind: ChatOffsetKind,
     pub start_offset: u64,
@@ -92,6 +98,9 @@ pub struct ResumeDelta {
 #[derive(serde::Serialize, ts_rs::TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChatResumeResult {
+    HostTranscript {
+        transcript: crate::host_transcript::HostTranscriptRead,
+    },
     Resumed {
         deltas: Vec<ResumeDelta>,
         caught_up: bool,

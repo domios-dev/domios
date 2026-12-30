@@ -20,10 +20,8 @@ pub(in crate::service::agent_runtime) const LOADED_ROWS_START: u64 = 1 << 40;
 /// A backfill position past every source; matches `SOURCE_END` in `transcript.ts`.
 pub(in crate::service::agent_runtime) const SOURCE_END: u64 = (1 << 53) - 1;
 
-static BOOT_COUNTING_PREFIX: LazyLock<String> = LazyLock::new(|| {
-    let id = uuid::Uuid::new_v4().simple().to_string();
-    id[..8].to_owned()
-});
+static BOOT_COUNTING_PREFIX: LazyLock<String> =
+    LazyLock::new(|| uuid::Uuid::new_v4().simple().to_string());
 static NEXT_COUNTING_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(in crate::service::agent_runtime) fn next_counting_epoch() -> String {

@@ -598,6 +598,11 @@ fn transcript_start_page_returns_initial_tail_and_unchanged_until_cache_mutates(
     assert_eq!(first.page.messages.first().unwrap().id, "m170");
     assert_eq!(first.page.messages.last().unwrap().id, "m249");
     let revision = first.file_length.expect("live start must emit revision");
+    assert_eq!(first.page.revision, revision);
+    assert_eq!(
+        first.page.epoch,
+        parse_cursor(&first.page.cursor)["epoch"].as_str().unwrap()
+    );
 
     let known = KnownChatWindow {
         source_session_id: "own-thread".into(),
@@ -611,6 +616,17 @@ fn transcript_start_page_returns_initial_tail_and_unchanged_until_cache_mutates(
     assert!(unchanged.page.messages.is_empty());
     assert_eq!(unchanged.page.end, first.page.end);
     assert_eq!(unchanged.file_length, Some(revision));
+    match host_transcript_read(&fixture.service, &tab_id, Some(&known), None).unwrap() {
+        HostTranscriptRead::Changes {
+            revision: cut,
+            changes,
+            ..
+        } => {
+            assert_eq!(cut, revision);
+            assert!(changes.is_empty());
+        }
+        _ => panic!("the retained exact cut must be caught up"),
+    }
 
     // Amending the tail row in place keeps `end_offset` identical, so `revision` must reject `Unchanged`.
     {
@@ -628,6 +644,20 @@ fn transcript_start_page_returns_initial_tail_and_unchanged_until_cache_mutates(
         amended.page.messages.last().unwrap().content,
         "amended body"
     );
+    match host_transcript_read(&fixture.service, &tab_id, Some(&known), None).unwrap() {
+        HostTranscriptRead::Changes {
+            revision: cut,
+            changes,
+            ..
+        } => {
+            assert_eq!(cut, amended.page.revision);
+            assert_eq!(changes.len(), 1);
+            assert_eq!(changes[0].upserts[0].id, "m249");
+            assert_eq!(changes[0].upserts[0].seq, 249);
+            assert_eq!(changes[0].upserts[0].content, "amended body");
+        }
+        _ => panic!("the retained cut must replay the amended row"),
+    }
 
     // Backfill directly before the initial tail returns m0..m169 with zero gaps or duplicates.
     let older = transcript_page(&fixture.service, &tab_id, Some(first.page.start)).unwrap();
