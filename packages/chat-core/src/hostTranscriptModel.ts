@@ -1,8 +1,9 @@
 import type { HostTranscriptChange, HostTranscriptOlder, HostTranscriptPage, HostTranscriptRow } from "./hostTranscript";
 import { changeHostRows } from "./hostTranscriptChanges";
+import { cutContains, hostPageCut, pageCutVersion, pruneHostPageCuts, rememberHostPageCut, type HostPageCut } from "./hostTranscriptCoverage";
 
 export interface HostBackfillToken { readonly epoch: string; readonly generation: number; readonly revision: number; readonly request: number;
-  readonly direction: "older" | "newer"; readonly before: number; readonly beforeId?: string; readonly afterId?: string }
+  readonly direction: "older" | "newer" | "around"; readonly before: number; readonly beforeId?: string; readonly afterId?: string; readonly targetId?: string; readonly edgeSeq?: number }
 export interface HostRowTarget { readonly epoch: string; readonly id: string }
 export interface HostListState {
   readonly epoch: string | null;
@@ -14,11 +15,13 @@ export interface HostListState {
   readonly end: number;
   readonly older: HostTranscriptOlder;
   readonly versions: readonly number[];
+  readonly pageCuts: readonly HostPageCut[];
   readonly index: ReadonlyMap<string, number>;
   readonly focus: { first: string; last: string; following: boolean } | null;
   readonly beforeId: string | null;
   readonly afterId: string | null;
   readonly latestSeq: number | null;
+  readonly latestRevision: number;
   readonly removals: ReadonlyMap<string, number>;
   readonly buffered: readonly HostTranscriptChange[];
   readonly backfills: ReadonlyMap<number, HostBackfillToken>;
@@ -31,7 +34,7 @@ const rowValid = (row: HostTranscriptRow) => Boolean(row.id) && Number.isSafeInt
 
 export function createHostList(): HostListState {
   return { epoch: null, revision: 0, generation: 0, phase: "empty", rows: [], start: 0, end: 0, older: "complete",
-    versions: [], index: new Map(), focus: null, beforeId: null, afterId: null, latestSeq: null,
+    versions: [], pageCuts: [], index: new Map(), focus: null, beforeId: null, afterId: null, latestSeq: null, latestRevision: 0,
     removals: new Map(), buffered: [], backfills: new Map(), nextRequest: 0 };
 }
 
@@ -100,9 +103,9 @@ export function receiveHostPage(state: HostListState, generation: number, page: 
   let next: HostListState = { ...state, epoch: page.epoch, revision: page.revision, phase: "attached", rows,
     start: page.start, end: page.end, older: page.older, versions: rows.map(() => page.revision),
     index: new Map(rows.map((row, index) => [row.id, index])), beforeId: null, afterId: null,
-    latestSeq: rows[rows.length - 1]?.seq ?? null,
+    latestSeq: rows[rows.length - 1]?.seq ?? null, latestRevision: page.revision,
     focus: page.epoch === state.epoch ? state.focus : null,
-    removals: new Map(), buffered: [], backfills: new Map() };
+    removals: new Map(), pageCuts: [], buffered: [], backfills: new Map() };
   for (const change of state.buffered) {
     next = applyChange(next, change);
     if (next.phase === "resync") return resync(state);
@@ -132,7 +135,7 @@ export function beginHostBackfill(state: HostListState): { state: HostListState;
   if (state.phase !== "attached" || state.epoch == null || state.older !== "available") return { state, token: null };
   if (state.backfills.size >= MAX_BACKFILLS) return { state, token: null };
   const token: HostBackfillToken = { epoch: state.epoch, generation: state.generation, revision: state.revision, request: state.nextRequest, direction: "older",
-    before: state.start, ...(state.beforeId ? { beforeId: state.beforeId } : {}) };
+    before: state.start, edgeSeq: state.rows[0]?.seq, ...(state.beforeId ? { beforeId: state.beforeId } : {}) };
   return { state: { ...state, backfills: new Map(state.backfills).set(token.request, token), nextRequest: state.nextRequest + 1 }, token };
 }
 
@@ -143,12 +146,54 @@ export function receiveHostBackfill(state: HostListState, token: HostBackfillTok
 export function beginHostNewer(state: HostListState): { state: HostListState; token: HostBackfillToken | null } {
   if (state.phase !== "attached" || state.epoch == null || state.afterId == null || state.backfills.size >= MAX_BACKFILLS) return { state, token: null };
   const token: HostBackfillToken = { epoch: state.epoch, generation: state.generation, revision: state.revision,
-    request: state.nextRequest, direction: "newer", before: state.end, afterId: state.afterId };
+    request: state.nextRequest, direction: "newer", before: state.end, afterId: state.afterId, edgeSeq: state.rows[state.rows.length - 1]?.seq };
   return { state: { ...state, backfills: new Map(state.backfills).set(token.request, token), nextRequest: state.nextRequest + 1 }, token };
 }
 
 export function receiveHostNewer(state: HostListState, token: HostBackfillToken, page: HostTranscriptPage): HostListState {
   return token.direction === "newer" ? receiveHistoryPage(state, token, page) : state;
+}
+
+export function beginHostTarget(state: HostListState, target: HostRowTarget): { state: HostListState; token: HostBackfillToken | null } {
+  if (state.phase !== "attached" || state.epoch !== target.epoch) return { state, token: null };
+  const token: HostBackfillToken = { epoch: target.epoch, generation: state.generation + 1, revision: state.revision,
+    request: state.nextRequest, direction: "around", before: state.start, targetId: target.id };
+  return { state: { ...state, generation: token.generation, backfills: new Map([[token.request, token]]),
+    removals: new Map(), nextRequest: state.nextRequest + 1 }, token };
+}
+
+export function receiveHostTarget(state: HostListState, token: HostBackfillToken, page: HostTranscriptPage): HostListState {
+  if (state.phase !== "attached" || state.epoch !== token.epoch || state.generation !== token.generation
+    || state.backfills.get(token.request) !== token || token.direction !== "around") return state;
+  const released = cancelHostBackfill(state, token);
+  if (page.epoch !== state.epoch) return released;
+  if (!pageValid(page) || page.revision < token.revision) return resync(state);
+  const entries: { row: HostTranscriptRow; version: number }[] = [];
+  const cut = hostPageCut(page.rows, page.revision);
+  const ids = new Set(page.rows.map(row => row.id));
+  for (const row of ordered(page.rows)) {
+    if ((state.removals.get(row.id) ?? -1) > page.revision) continue;
+    const index = state.index.get(row.id);
+    if (index == null && pageCutVersion(state.pageCuts, row.seq) >= page.revision) continue;
+    if (index != null && state.rows[index].seq !== row.seq) return resync(state);
+    entries.push(index != null && state.versions[index] >= page.revision
+      ? { row: state.rows[index], version: state.versions[index] } : { row, version: page.revision });
+  }
+  if (cut) for (let index = 0; index < state.rows.length; index++) {
+    const row = state.rows[index];
+    if (!ids.has(row.id) && state.versions[index] > page.revision && cutContains(cut, row.seq)) entries.push({ row, version: state.versions[index] });
+  }
+  entries.sort((left, right) => left.row.seq - right.row.seq);
+  const rows = entries.map(value => value.row), index = new Map(rows.map((row, index) => [row.id, index]));
+  if (!coherentRows(rows)) return resync(state);
+  if (!token.targetId || !index.has(token.targetId)) return released;
+  const latestSeq = Math.max(state.latestSeq ?? -Infinity, rows[rows.length - 1]?.seq ?? -Infinity);
+  return retainHostList({ ...released, rows, versions: entries.map(value => value.version), index, start: page.start, end: page.end,
+    beforeId: null, older: page.older, latestSeq,
+    latestRevision: rows[rows.length - 1].seq >= (state.latestSeq ?? -Infinity) ? Math.max(state.latestRevision, page.revision) : state.latestRevision,
+    pageCuts: rememberHostPageCut(state.pageCuts, cut, state.revision),
+    afterId: page.revision <= state.revision && rows[rows.length - 1].seq === state.latestSeq ? null : rows[rows.length - 1].id,
+    focus: { first: token.targetId, last: token.targetId, following: false } });
 }
 
 function receiveHistoryPage(state: HostListState, token: HostBackfillToken, page: HostTranscriptPage): HostListState {
@@ -160,8 +205,14 @@ function receiveHistoryPage(state: HostListState, token: HostBackfillToken, page
   if (!pageValid(page) || page.revision < token.revision
     || (token.direction === "older" && !token.beforeId && page.end > token.before)) return resync(state);
   const next = new Map(state.rows.map((row, index) => [row.id, { row, version: state.versions[index] }]));
+  const cut = hostPageCut(page.rows, page.revision, token.direction === "older" ? "older" : "newer", token.edgeSeq);
+  const ids = new Set(page.rows.map(row => row.id));
+  if (cut) for (const [id, previous] of next) {
+    if (!ids.has(id) && previous.version <= page.revision && cutContains(cut, previous.row.seq)) next.delete(id);
+  }
   for (const row of page.rows) {
     const previous = next.get(row.id);
+    if (!previous && pageCutVersion(state.pageCuts, row.seq) >= page.revision) continue;
     if ((previous?.version ?? -1) >= page.revision || (state.removals.get(row.id) ?? -1) > page.revision) continue;
     if (previous && previous.row.seq !== row.seq) return resync(state);
     next.set(row.id, { row, version: page.revision });
@@ -169,9 +220,15 @@ function receiveHistoryPage(state: HostListState, token: HostBackfillToken, page
   const entries = [...next.values()].sort((left, right) => left.row.seq - right.row.seq);
   const rows = entries.map(value => value.row);
   if (!coherentRows(rows)) return resync(state);
-  const atTail = page.rows.length === 0 || state.latestSeq == null || (rows[rows.length - 1]?.seq ?? -Infinity) >= state.latestSeq;
+  const incomingLatest = page.rows.reduce((latest, row) => Math.max(latest, row.seq), -Infinity);
+  const latestSeq = incomingLatest === -Infinity ? state.latestSeq : Math.max(state.latestSeq ?? -Infinity, incomingLatest);
+  const latestRevision = incomingLatest >= (state.latestSeq ?? -Infinity) && incomingLatest !== -Infinity
+    ? Math.max(state.latestRevision, page.revision) : state.latestRevision;
+  const atTail = page.rows.length === 0 ? page.revision >= Math.max(state.revision, state.latestRevision)
+    : page.revision <= state.revision && state.latestSeq != null && incomingLatest <= state.latestSeq && (rows[rows.length - 1]?.seq ?? -Infinity) >= state.latestSeq;
   const replacesLowerCursor = token.direction === "older" && state.beforeId != null;
   return retainHostList({ ...released, rows, versions: entries.map(value => value.version), index: new Map(rows.map((row, index) => [row.id, index])),
+    pageCuts: rememberHostPageCut(state.pageCuts, cut, state.revision), latestSeq, latestRevision,
     beforeId: token.direction === "older" ? null : state.beforeId,
     afterId: token.direction === "newer" ? atTail ? null : rows[rows.length - 1]?.id ?? state.afterId : state.afterId,
     start: replacesLowerCursor ? page.start : Math.min(state.start, page.start), end: Math.max(state.end, page.end),
@@ -201,7 +258,9 @@ export function focusHostList(state: HostListState, first: string, last: string,
 }
 
 function retainHostList(state: HostListState): HostListState {
-  if (state.rows.length <= HOST_LOADED_ROW_LIMIT) return state;
+  const cuts = pruneHostPageCuts(state.pageCuts, state.rows, state.revision);
+  if (cuts.length > HOST_LOADED_ROW_LIMIT * 2) return resync(state);
+  if (state.rows.length <= HOST_LOADED_ROW_LIMIT) return cuts === state.pageCuts ? state : { ...state, pageCuts: cuts };
   const first = state.focus ? state.index.get(state.focus.first) : undefined;
   const last = state.focus ? state.index.get(state.focus.last) : undefined;
   const following = state.focus?.following ?? true;
@@ -210,6 +269,7 @@ function retainHostList(state: HostListState): HostListState {
     : Math.min(state.rows.length, Math.min(last + 1, (first ?? 0) + READING_ROWS) + READING_MARGIN_ROWS);
   const rows = state.rows.slice(start, end);
   return { ...state, rows, versions: state.versions.slice(start, end), index: new Map(rows.map((row, index) => [row.id, index])),
+    pageCuts: pruneHostPageCuts(cuts, rows, state.revision),
     beforeId: start > 0 ? rows[0]?.id ?? state.beforeId : state.beforeId,
     afterId: end < state.rows.length ? rows[rows.length - 1]?.id ?? state.afterId : state.afterId,
     older: start > 0 ? "available" : state.older };

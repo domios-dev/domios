@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HostTranscriptChange, HostTranscriptPage, HostTranscriptRow } from "./hostTranscript";
-import { beginHostAttach, beginHostBackfill, closeHostList, createHostList, focusHostList, HOST_LOADED_ROW_LIMIT, receiveHostBackfill, receiveHostChange,
+import { beginHostAttach, beginHostBackfill, beginHostNewer, closeHostList, createHostList, focusHostList, HOST_LOADED_ROW_LIMIT, receiveHostBackfill, receiveHostNewer, receiveHostChange,
   receiveHostPage, receiveHostCatchup, resolveHostRowTarget } from "./hostTranscriptModel";
 import { HostTranscriptReader, type HostTranscriptPort } from "./hostTranscriptReader";
 import { liveRowHash, liveRowHashHex } from "./liveRowAppend";
@@ -11,6 +11,7 @@ const page = (rows: HostTranscriptRow[], revision = 1, epoch = "epoch-A", start 
   ({ epoch, revision, rows, start, end, older: "available" });
 const change = (revision: number, upserts: HostTranscriptRow[] = [], epoch = "epoch-A"): HostTranscriptChange =>
   ({ epoch, revision, upserts, removals: [], appends: [] });
+const unavailableTarget: HostTranscriptPort["around"] = async () => ({ kind: "unavailable", reason: "not_found" });
 function attached(rows: HostTranscriptRow[], revision = 1) {
   const state = beginHostAttach(createHostList());
   return receiveHostPage(state, state.generation, page(rows, revision));
@@ -50,6 +51,7 @@ test("a quiet source replacement during the deferred first page cannot leave the
   const captured = deferred<void>(), firstPage = deferred<HostTranscriptPage>();
   let requests = 0;
   const port: HostTranscriptPort = {
+    around: unavailableTarget,
     async subscribe(changed) { subscriber = changed; return () => { if (subscriber === changed) subscriber = undefined; }; },
     async page() {
       requests++;
@@ -113,6 +115,7 @@ test("older read, adjacent forward reads and a forced tail read recover newer ev
   const all = Array.from({ length: 2000 }, (_, index) => row(`row-${index}`, index));
   const cuts: Array<{ epoch: string; revision: number } | null> = [];
   const port: HostTranscriptPort = {
+    around: unavailableTarget,
     async subscribe() { return () => {}; },
     async page(_signal, known) {
       cuts.push(known);
@@ -157,6 +160,7 @@ test("unknown epoch data never replaces the picture; signals during an attach co
   const secondRequested = deferred<void>(), second = deferred<HostTranscriptPage>(), finalPublished = deferred<void>();
   let requests = 0;
   const port: HostTranscriptPort = {
+    around: unavailableTarget,
     async subscribe(changed) { subscriber = changed; return () => { if (subscriber === changed) subscriber = undefined; }; },
     async page() {
       requests++;
@@ -209,6 +213,7 @@ test("an ID cannot move its seq or collide with another row; a stale same-epoch 
 });
 
 class FakeHost implements HostTranscriptPort {
+  around = unavailableTarget;
   readonly subscribers = new Set<(value: HostTranscriptChange) => void>();
   readonly requested = deferred<void>();
   readonly response = deferred<HostTranscriptPage>();
@@ -317,6 +322,7 @@ test("a buffered gap starts replacement pages and stops after three failed repla
   let requests = 0;
   let fail = true;
   const port: HostTranscriptPort = {
+    around: unavailableTarget,
     async subscribe(changed) { subscriber = changed; return () => { if (subscriber === changed) subscriber = undefined; }; },
     async page() {
       requests++;
@@ -347,4 +353,95 @@ test("a reader gap automatically starts a full attach and a closed reader reject
   await Promise.resolve();
   assert.equal(reader.snapshot().phase, "closed"); assert.equal(host.subscribers.size, 0);
   assert.equal(closeHostList(reader.snapshot()).rows.length, 0);
+});
+
+test("an exact-ID host jump replaces the loaded slice without undoing newer rows, removals or an ahead-of-stream cut", async () => {
+  let subscriber!: (event: HostTranscriptChange) => void;
+  let resolveTarget = deferred<HostTranscriptPage>();
+  const targets: { id: string; epoch: string }[] = [];
+  const port: HostTranscriptPort = {
+    async subscribe(changed) { subscriber = changed; return () => {}; },
+    async page() { return { kind: "page", page: page([row("updated", 49), row("tail", 100)]) }; },
+    async backfill() { return page([]); }, async newer() { return page([]); },
+    async around(id, epoch) { targets.push({ id, epoch }); return { kind: "page", page: await resolveTarget.promise }; },
+  };
+  const reader = new HostTranscriptReader(port);
+  try {
+    await reader.attach();
+    const locating = reader.locate({ epoch: "epoch-A", id: "target" });
+    subscriber(change(2, [row("updated", 49, "newer"), row("live-new", 51)]));
+    subscriber({ ...change(3), removals: ["removed"] });
+    resolveTarget.resolve(page([row("updated", 49, "old"), row("target", 50), row("removed", 52)], 1, "epoch-A", 45, 55));
+    assert.equal(await locating, "found");
+    assert.deepEqual(reader.snapshot().rows.map(value => [value.id, value.content]), [["updated", "newer"], ["target", "opaque"], ["live-new", "opaque"]]);
+    assert.equal(reader.snapshot().afterId, "live-new");
+    assert.equal(reader.snapshot().revision, 3);
+    resolveTarget = deferred<HostTranscriptPage>();
+    const ahead = reader.locate({ epoch: "epoch-A", id: "ahead" });
+    resolveTarget.resolve(page([row("ahead", 60, "cut5"), row("edge", 70)], 5, "epoch-A", 55, 75));
+    assert.equal(await ahead, "found"); assert.equal(reader.snapshot().revision, 3);
+    subscriber(change(4, [row("ahead", 60, "event4"), row("already-removed", 65)]));
+    assert.equal(reader.snapshot().index.has("already-removed"), false);
+    subscriber({ ...change(5, [row("ahead", 60, "event5")]), removals: ["already-removed"] });
+    assert.equal(reader.snapshot().rows[0].content, "cut5");
+    subscriber(change(6, [row("ahead", 60, "event6")]));
+    assert.equal(reader.snapshot().rows[0].content, "event6");
+    assert.deepEqual(targets, [{ id: "target", epoch: "epoch-A" }, { id: "ahead", epoch: "epoch-A" }]);
+  } finally { reader.close(); }
+});
+
+test("an ahead older cut protects authoritative absence up to the exact adjacent anchor's open edge", () => {
+  const begin = beginHostBackfill(attached([row("anchor", 100)], 10));
+  assert.ok(begin.token);
+  const streamed = receiveHostChange(begin.state, change(11));
+  const ahead = receiveHostBackfill(streamed, begin.token, page([row("older", 80)], 13, "epoch-A", 0, 5));
+  const delayed = receiveHostChange(ahead, change(12, [row("gone-before-cut", 90), row("anchor", 100, "event12")]));
+  assert.deepEqual(delayed.rows.map(value => [value.id, value.content]), [["older", "opaque"], ["anchor", "event12"]]);
+  assert.equal(delayed.revision, 12);
+  assert.ok(delayed.pageCuts.length > 0);
+  const caughtUp = receiveHostChange(delayed, { ...change(13), removals: ["gone-before-cut"] });
+  assert.equal(caughtUp.pageCuts.length, 0);
+  assert.equal(caughtUp.index.has("gone-before-cut"), false);
+});
+
+test("an older empty forward answer cannot hide newer rows observed while that read was pending", () => {
+  const initial = focusHostList(attached([row("anchor", 100)]), "anchor", "anchor", false);
+  const firstTail = receiveHostChange(initial, change(2, [row("tail-200", 200)]));
+  const pending = beginHostNewer(firstTail);
+  assert.ok(pending.token);
+  const newer = receiveHostChange(pending.state, change(3, [row("tail-300", 300)]));
+  const staleEmpty = receiveHostNewer(newer, pending.token, page([], 2));
+  assert.equal(staleEmpty.afterId, "anchor");
+  const fresh = beginHostNewer(staleEmpty);
+  assert.ok(fresh.token);
+  const recovered = receiveHostNewer(fresh.state, fresh.token, page([row("tail-200", 200), row("tail-300", 300)], 3));
+  assert.equal(recovered.afterId, null);
+  assert.deepEqual(recovered.rows.map(row => row.id), ["anchor", "tail-200", "tail-300"]);
+  const bounded = beginHostNewer(firstTail);
+  assert.ok(bounded.token);
+  const ahead = receiveHostNewer(bounded.state, bounded.token, page([row("later", 400)], 4));
+  assert.equal(ahead.afterId, "later", "a bounded adjacent page with a newly known maximum does not prove it is the tail");
+  assert.equal(ahead.latestRevision, 4);
+});
+
+test("a delayed jump of a previous epoch never resolves to the same ID or sequence in the replacement visit", async () => {
+  let subscriber!: (event: HostTranscriptChange) => void, starts = 0;
+  const target = deferred<HostTranscriptPage>(), replaced = deferred<void>();
+  const port: HostTranscriptPort = {
+    async subscribe(changed) { subscriber = changed; return () => {}; },
+    async page() { return { kind: "page", page: ++starts === 1 ? page([row("old-tail", 2)]) : page([row("target", 1)], 1, "epoch-B") }; },
+    async backfill() { return page([]); }, async newer() { return page([]); },
+    async around() { return { kind: "page", page: await target.promise }; },
+  };
+  const reader = new HostTranscriptReader(port);
+  reader.subscribe(() => { if (reader.snapshot().epoch === "epoch-B" && reader.snapshot().phase === "attached") replaced.resolve(); });
+  try {
+    await reader.attach();
+    const locating = reader.locate({ epoch: "epoch-A", id: "target" });
+    subscriber(change(1, [], "epoch-B")); await replaced.promise;
+    target.resolve(page([row("target", 1)]));
+    assert.equal(await locating, "epoch_changed");
+    assert.equal(await reader.locate({ epoch: "epoch-A", id: "target" }), "epoch_changed");
+    assert.equal(reader.snapshot().epoch, "epoch-B");
+  } finally { reader.close(); }
 });

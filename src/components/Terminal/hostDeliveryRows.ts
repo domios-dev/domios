@@ -11,6 +11,10 @@ export class HostDeliveryProjection {
   private epoch: string | null = null;
   private painted: HostDeliveryRows = { rows: [], tail: [] };
 
+  constructor(picture: readonly HostTranscriptRow[] = []) {
+    this.painted = { rows: picture.map(row => ({ row })), tail: [] };
+  }
+
   project(list: Pick<HostListState, "rows" | "epoch" | "phase">, receipts: readonly DeliverySend[]): HostDeliveryRows {
     if (list.phase === "closed") { this.clear(); return this.painted; }
     if (list.phase !== "attached") return this.painted;
