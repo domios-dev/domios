@@ -6,7 +6,7 @@ const MAX_CHANGES: usize = 512;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Default)]
-pub(super) struct PublicationLog {
+pub(crate) struct HostChangeLog {
     epoch: String,
     floor: u64,
     bytes: usize,
@@ -14,8 +14,8 @@ pub(super) struct PublicationLog {
     appends: RowAppendTracker,
 }
 
-impl PublicationLog {
-    pub(super) fn invalidate(&mut self, epoch: &str, revision: u64) {
+impl HostChangeLog {
+    pub(crate) fn invalidate(&mut self, epoch: &str, revision: u64) {
         self.epoch = epoch.to_owned();
         self.floor = revision;
         self.bytes = 0;
@@ -23,7 +23,7 @@ impl PublicationLog {
         self.appends = RowAppendTracker::default();
     }
 
-    pub(super) fn upsert(&mut self, epoch: &str, revision: u64, row: &mut ChatMsg) {
+    pub(crate) fn upsert(&mut self, epoch: &str, revision: u64, row: &mut ChatMsg) {
         self.synchronize(epoch, revision.saturating_sub(1));
         let append = self.appends.track(row);
         let (upserts, appends) = match append {
@@ -39,7 +39,7 @@ impl PublicationLog {
         });
     }
 
-    pub(super) fn remove(&mut self, epoch: &str, revision: u64, id: &str) {
+    pub(crate) fn remove(&mut self, epoch: &str, revision: u64, id: &str) {
         self.synchronize(epoch, revision.saturating_sub(1));
         self.appends.remove(id);
         self.push(HostTranscriptChange {
@@ -51,7 +51,7 @@ impl PublicationLog {
         });
     }
 
-    pub(super) fn since(
+    pub(crate) fn since(
         &self,
         epoch: &str,
         revision: u64,

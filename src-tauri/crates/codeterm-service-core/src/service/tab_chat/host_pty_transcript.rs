@@ -1,0 +1,462 @@
+use super::{host_changes::HostChangeLog, host_page_edge::ToolResults, tailer::SourceRange};
+use crate::{
+    agent::chat_types::{ChatMsg, RichMessage},
+    service::ServiceContext,
+};
+use codeterm_types::host_transcript::{
+    HostTranscriptChange, HostTranscriptOlder, HostTranscriptPage, HostTranscriptRead,
+};
+use parking_lot::Mutex;
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
+
+mod claims;
+mod file;
+mod structured;
+pub use claims::remap_claims;
+pub use structured::{publish_structured, seed_structured};
+
+const MAX_ROWS: usize = 8192;
+const MAX_BYTES: usize = 32 * 1024 * 1024;
+const MAX_RESULTS: usize = 1024;
+const MAX_RESULT_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Default)]
+struct Owners(Mutex<HashMap<String, SourceSlot>>);
+
+type SourceSlot = Arc<Mutex<Option<Source>>>;
+
+#[derive(Clone, Debug)]
+pub struct ReadCut {
+    pub epoch: Option<String>,
+    pub revision: u64,
+    pub first: Option<i64>,
+}
+
+pub fn cut(svc: &ServiceContext, tab: &str) -> ReadCut {
+    let slot = slot(svc, tab);
+    let owner = slot.lock();
+    let source = owner.as_ref();
+    ReadCut {
+        epoch: source.map(|source| source.epoch.clone()),
+        revision: source.map_or(0, |source| source.revision),
+        first: source.and_then(|source| source.rows.keys().next().copied()),
+    }
+}
+
+fn validate_cut(source: Option<&Source>, cut: &ReadCut, identity: &str) -> Result<(), String> {
+    match (source, cut.epoch.as_deref()) {
+        (Some(source), Some(epoch))
+            if source.epoch == epoch && source.rows.keys().next().copied() == cut.first =>
+        {
+            Ok(())
+        }
+        (Some(source), None) if source.identity == identity => Ok(()),
+        (None, None) => Ok(()),
+        _ => Err("Transcript source changed during its read; attach again".into()),
+    }
+}
+
+fn validate_binding(
+    tab: Option<&crate::multiplexer::types::Tab>,
+    session: &str,
+    nonce: Option<&str>,
+) -> Result<(), String> {
+    let target = tab.ok_or("Transcript tab has closed")?;
+    if target.session_binding_nonce.as_deref() != nonce
+        || target
+            .agent_session_id
+            .as_deref()
+            .is_some_and(|current| current != session)
+    {
+        return Err("Transcript binding changed during its read".into());
+    }
+    Ok(())
+}
+
+struct Source {
+    identity: String,
+    binding: Option<(String, Option<String>)>,
+    epoch: String,
+    revision: u64,
+    rows: BTreeMap<i64, ChatMsg>,
+    positions: HashMap<String, i64>,
+    aliases: HashMap<String, i64>,
+    sizes: HashMap<i64, usize>,
+    bytes: usize,
+    journal: HostChangeLog,
+    results: ToolResults,
+    seed_boundary: Option<u64>,
+    through: u64,
+    cursor: Option<String>,
+    older: HostTranscriptOlder,
+    file_backed: bool,
+    next_sequence: i64,
+}
+
+impl Source {
+    fn new(identity: String, older: HostTranscriptOlder, file_backed: bool) -> Self {
+        Self {
+            identity,
+            binding: None,
+            epoch: uuid::Uuid::new_v4().to_string(),
+            revision: 0,
+            rows: BTreeMap::new(),
+            positions: HashMap::new(),
+            aliases: HashMap::new(),
+            sizes: HashMap::new(),
+            bytes: 0,
+            journal: HostChangeLog::default(),
+            results: ToolResults::default(),
+            seed_boundary: None,
+            through: 0,
+            cursor: None,
+            older,
+            file_backed,
+            next_sequence: 1_i64 << 40,
+        }
+    }
+
+    fn page(&self) -> HostTranscriptPage {
+        HostTranscriptPage {
+            epoch: self.epoch.clone(),
+            revision: self.revision,
+            rows: self.rows.values().cloned().collect(),
+            start: self.rows.keys().next().copied().unwrap_or(0).max(0) as u64,
+            end: self.rows.keys().next_back().copied().unwrap_or(0).max(0) as u64,
+            older: self.older,
+        }
+    }
+
+    fn canonical_row(&self, id: &str) -> Option<&ChatMsg> {
+        self.positions
+            .get(id)
+            .or_else(|| self.aliases.get(id))
+            .and_then(|seq| self.rows.get(seq))
+    }
+
+    fn validate_backfill(&self, epoch: &str, identity: &str, end: u64) -> Result<(), String> {
+        if self.epoch != epoch || self.identity != identity {
+            return Err("Transcript source changed while reading older records".into());
+        }
+        if self.seed_boundary.is_none_or(|boundary| end > boundary) {
+            return Err("Older transcript read crossed its immutable source cut".into());
+        }
+        Ok(())
+    }
+
+    fn changes(&self, revision: u64) -> Option<Vec<HostTranscriptChange>> {
+        self.journal
+            .since(&self.epoch, revision, self.revision)
+            .map(|changes| {
+                changes
+                    .into_iter()
+                    .map(|change| (*change).clone())
+                    .collect()
+            })
+    }
+
+    fn emit_since(&mut self, svc: &ServiceContext, tab: &str, epoch: &str, revision: u64) {
+        let changes = (self.epoch == epoch)
+            .then(|| self.changes(revision))
+            .flatten();
+        let changes = changes.unwrap_or_else(|| {
+            self.revision = self.revision.saturating_add(1);
+            self.journal.invalidate(&self.epoch, self.revision);
+            vec![HostTranscriptChange {
+                epoch: self.epoch.clone(),
+                revision: self.revision,
+                upserts: Vec::new(),
+                removals: Vec::new(),
+                appends: Vec::new(),
+            }]
+        });
+        for change in changes {
+            svc.ui.emit(
+                &format!("tab-chat-msg-{tab}"),
+                serde_json::json!({"tab_id":tab,"transcript_change":change}),
+            );
+        }
+    }
+
+    fn upsert(&mut self, mut row: ChatMsg, preserve: bool) -> Result<(), String> {
+        if let Some(current) = self.rows.get(&row.seq).filter(|current| {
+            current.kind == "user"
+                && current.runtime_source_item_id.as_deref() == Some(row.id.as_str())
+                && current.source_record == row.source_record
+        }) {
+            row.runtime_source_item_id
+                .clone_from(&current.runtime_source_item_id);
+            row.id.clone_from(&current.id);
+        }
+        if let Some(seq) = self.positions.get(&row.id).copied() {
+            if preserve {
+                return Ok(());
+            }
+            row.seq = seq;
+            if self.rows.get(&seq) == Some(&row) {
+                return Ok(());
+            }
+        }
+        let bytes = super::host_page_edge::row_bytes(&row)?;
+        self.bytes = self
+            .bytes
+            .saturating_sub(self.sizes.insert(row.seq, bytes).unwrap_or(0))
+            .saturating_add(bytes);
+        self.revision += 1;
+        self.journal.upsert(&self.epoch, self.revision, &mut row);
+        self.positions.insert(row.id.clone(), row.seq);
+        self.next_sequence = self.next_sequence.max(row.seq);
+        self.rows.insert(row.seq, row);
+        if !self.file_backed && (self.rows.len() > MAX_ROWS || self.bytes > MAX_BYTES) {
+            let latest = self.rows.pop_last().map(|(_, row)| row);
+            let mut fresh = Self::new(self.identity.clone(), HostTranscriptOlder::Lost, false);
+            fresh.cursor.clone_from(&self.cursor);
+            fresh.binding.clone_from(&self.binding);
+            if let Some(row) = latest.filter(|row| {
+                self.sizes
+                    .get(&row.seq)
+                    .is_some_and(|bytes| *bytes <= MAX_BYTES)
+            }) {
+                fresh.upsert(row, false)?;
+            }
+            *self = fresh;
+            return Ok(());
+        }
+        while self.rows.len() > MAX_ROWS || self.bytes > MAX_BYTES {
+            if let Some((_, row)) = self.rows.pop_first() {
+                self.positions.remove(&row.id);
+                self.aliases.retain(|_, seq| *seq != row.seq);
+                self.bytes = self
+                    .bytes
+                    .saturating_sub(self.sizes.remove(&row.seq).unwrap_or(0));
+                self.older = if self.file_backed {
+                    HostTranscriptOlder::Available
+                } else {
+                    HostTranscriptOlder::Lost
+                };
+            }
+        }
+        Ok(())
+    }
+
+    fn ingest(&mut self, rows: Vec<ChatMsg>, preserve: bool) -> Result<(), String> {
+        self.ingest_with_page(rows, preserve, false).map(|_| ())
+    }
+
+    fn ingest_with_page(
+        &mut self,
+        mut rows: Vec<ChatMsg>,
+        preserve: bool,
+        capture: bool,
+    ) -> Result<Vec<ChatMsg>, String> {
+        let result_ids: std::collections::HashSet<_> = rows
+            .iter()
+            .filter(|row| row.kind == "tool_result")
+            .filter_map(|row| row.tool_id.as_deref())
+            .collect();
+        let existing: Vec<_> = self
+            .rows
+            .values()
+            .filter(|row| {
+                row.kind == "tool_call"
+                    && row
+                        .tool_id
+                        .as_deref()
+                        .is_some_and(|id| result_ids.contains(id))
+                    && !rows.iter().any(|incoming| incoming.id == row.id)
+            })
+            .cloned()
+            .collect();
+        let mut local = ToolResults::default();
+        local.retain_results(&rows, MAX_RESULTS, MAX_RESULT_BYTES)?;
+        rows.extend(existing);
+        let mut removals = local.reconcile(&mut rows);
+        rows.retain(|row| !removals.contains(&row.id));
+        self.results.retain(&rows, MAX_RESULTS, MAX_RESULT_BYTES)?;
+        removals.extend(self.results.reconcile(&mut rows));
+        for id in removals {
+            if let Some(seq) = self.positions.remove(&id) {
+                self.rows.remove(&seq);
+                self.aliases.retain(|_, held| *held != seq);
+                self.bytes = self
+                    .bytes
+                    .saturating_sub(self.sizes.remove(&seq).unwrap_or(0));
+                self.revision += 1;
+                self.journal.remove(&self.epoch, self.revision, &id);
+            }
+        }
+        if preserve {
+            for row in &mut rows {
+                if let Some(current) = self
+                    .positions
+                    .get(&row.id)
+                    .and_then(|seq| self.rows.get(seq))
+                    .or_else(|| {
+                        self.rows.get(&row.seq).filter(|current| {
+                            current.kind == "user"
+                                && current.runtime_source_item_id.as_deref()
+                                    == Some(row.id.as_str())
+                                && current.source_record == row.source_record
+                        })
+                    })
+                {
+                    *row = current.clone();
+                }
+            }
+        }
+        let mut page = if capture { rows.clone() } else { Vec::new() };
+        for row in rows {
+            self.upsert(row, preserve)?;
+        }
+        page.sort_by_key(|row| row.seq);
+        Ok(page)
+    }
+}
+
+fn owners(svc: &ServiceContext) -> &Owners {
+    svc.ext_or_init(Owners::default)
+}
+
+fn slot(svc: &ServiceContext, tab: &str) -> SourceSlot {
+    owners(svc).0.lock().entry(tab.into()).or_default().clone()
+}
+
+pub fn clear(svc: &ServiceContext, tab: &str) {
+    owners(svc).0.lock().remove(tab);
+}
+
+pub fn read(
+    svc: &ServiceContext,
+    tab: &str,
+    epoch: Option<&str>,
+    revision: Option<u64>,
+) -> Option<HostTranscriptRead> {
+    let slot = slot(svc, tab);
+    let owner = slot.lock();
+    let source = owner.as_ref()?;
+    if let (Some(epoch), Some(revision)) = (epoch, revision) {
+        if epoch == source.epoch {
+            if let Some(changes) = source.changes(revision) {
+                return Some(HostTranscriptRead::Changes {
+                    epoch: source.epoch.clone(),
+                    revision: source.revision,
+                    changes,
+                });
+            }
+        }
+    }
+    Some(HostTranscriptRead::Page {
+        page: source.page(),
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn seed_sourced(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &str,
+    nonce: Option<&str>,
+    messages: &[RichMessage],
+    range: &SourceRange,
+    older: HostTranscriptOlder,
+    cut: &ReadCut,
+) -> Result<HostTranscriptPage, String> {
+    let identity = file::identity(session, nonce, range)?;
+    let rows = file::rows(svc, tab, session, messages, range)?;
+    let mux = svc.mux.read();
+    validate_binding(mux.get_tab(tab), session, nonce)?;
+    let slot = slot(svc, tab);
+    let mut owner = slot.lock();
+    validate_cut(owner.as_ref(), cut, &identity)?;
+    let previous = owner
+        .as_ref()
+        .map(|source| (source.epoch.clone(), source.revision));
+    let source = owner.get_or_insert_with(|| Source::new(identity.clone(), older, true));
+    if source.identity != identity {
+        *source = Source::new(identity, older, true);
+    }
+    source.older = older;
+    source.binding = Some((session.into(), nonce.map(str::to_owned)));
+    source.ingest(rows, true)?;
+    source.seed_boundary.get_or_insert(range.start_offset);
+    source.through = source.through.max(range.offset);
+    drop(mux);
+    let (epoch, revision) = previous.unwrap_or_default();
+    source.emit_since(svc, tab, &epoch, revision);
+    Ok(source.page())
+}
+
+pub fn publish_sourced(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &str,
+    nonce: Option<&str>,
+    messages: &[RichMessage],
+    range: &SourceRange,
+) -> Result<(), String> {
+    let identity = file::identity(session, nonce, range)?;
+    let rows = file::rows(svc, tab, session, messages, range)?;
+    let mux = svc.mux.read();
+    validate_binding(mux.get_tab(tab), session, nonce)?;
+    let slot = slot(svc, tab);
+    let mut owner = slot.lock();
+    let previous = owner
+        .as_ref()
+        .map(|source| (source.epoch.clone(), source.revision));
+    let source = owner
+        .get_or_insert_with(|| Source::new(identity.clone(), HostTranscriptOlder::Available, true));
+    if source.identity != identity {
+        *source = Source::new(identity, HostTranscriptOlder::Available, true);
+    }
+    if range.start_offset > source.through && source.through != 0 {
+        return Err("Transcript source skipped a record range; attach again".into());
+    }
+    let (epoch, revision) = previous.unwrap_or_default();
+    source.binding = Some((session.into(), nonce.map(str::to_owned)));
+    source.ingest(rows, false)?;
+    source.through = source.through.max(range.offset);
+    drop(mux);
+    source.emit_since(svc, tab, &epoch, revision);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn backfill_sourced(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &str,
+    nonce: Option<&str>,
+    expected_epoch: &str,
+    messages: &[RichMessage],
+    range: &SourceRange,
+    older: HostTranscriptOlder,
+) -> Result<HostTranscriptPage, String> {
+    let rows = file::rows(svc, tab, session, messages, range)?;
+    let identity = file::identity(session, nonce, range)?;
+    let mux = svc.mux.read();
+    validate_binding(mux.get_tab(tab), session, nonce)?;
+    let slot = slot(svc, tab);
+    let mut owner = slot.lock();
+    let source = owner
+        .as_mut()
+        .ok_or("Transcript source changed while reading older records")?;
+    source.validate_backfill(expected_epoch, &identity, range.offset)?;
+    let epoch = source.epoch.clone();
+    let revision = source.revision;
+    source.older = older;
+    let rows = source.ingest_with_page(rows, true, true)?;
+    drop(mux);
+    source.emit_since(svc, tab, &epoch, revision);
+    let mut page = source.page();
+    page.start = rows.first().map_or(0, |row| row.seq.max(0) as u64);
+    page.end = rows.last().map_or(0, |row| row.seq.max(0) as u64);
+    page.rows = rows;
+    page.older = older;
+    Ok(page)
+}
+
+#[cfg(test)]
+mod tests;

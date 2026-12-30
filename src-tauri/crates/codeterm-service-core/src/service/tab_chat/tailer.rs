@@ -315,7 +315,40 @@ fn spawn_sourced_tailer_inner(
                 // I4: parse_session_delta is fault-tolerant — it advances offset past chunks the plugin couldn't handle, so we never busy-loop on broken bytes.
                 let delta = registry
                     .with_provider(&cfg.provider_id, |p| {
-                        let mut delta = p.parse_session_delta(&path, from);
+                        let parsed = if p.record_source("sessionTranscript").is_some() {
+                            super::jsonl_kernel::try_delta(
+                                p,
+                                &path,
+                                from,
+                                super::resume::RESUME_PAGE_BYTES,
+                            )
+                        } else {
+                            Ok(Some(
+                                p.parse_session_delta_bounded(
+                                    &path,
+                                    from,
+                                    super::resume::RESUME_PAGE_BYTES,
+                                )
+                                .unwrap_or_else(|| p.parse_session_delta(&path, from)),
+                            ))
+                        };
+                        let mut delta = match parsed {
+                            Ok(Some(delta)) => delta,
+                            Ok(None) => crate::agent::chat_types::SessionDelta {
+                                new_offset: from,
+                                messages: Vec::new(),
+                            },
+                            Err(error) => {
+                                log::warn!(
+                                    "[tab_chat] tab={} transcript read failed: {error}",
+                                    cfg.tab_id
+                                );
+                                return crate::agent::chat_types::SessionDelta {
+                                    new_offset: from,
+                                    messages: Vec::new(),
+                                };
+                            }
+                        };
                         for m in &mut delta.messages {
                             crate::service::tab_chat::enrich_interactive(m, p);
                         }

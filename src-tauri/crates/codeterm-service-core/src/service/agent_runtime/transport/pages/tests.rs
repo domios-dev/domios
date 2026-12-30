@@ -1,7 +1,6 @@
 use super::*;
 use crate::agent::provider::{AgentLaunchParams, AgentProvider, ReadinessStrategy, TaskDelivery};
 use crate::multiplexer::{state::MultiplexerState, types::TabBacking};
-use crate::ports::host::UiEvents;
 use crate::service::agent_runtime::{
     engine::test_support,
     model::{ItemCache, LOADED_ROWS_START, REREADABLE_CACHE_ROWS},
@@ -11,7 +10,6 @@ use crate::service::tab_chat::chatbackend_history::{
 };
 use crate::service::test_fixture::ServiceFixture;
 use codeterm_plugin::agent_runtime::AgentRuntimeCapability;
-use parking_lot::Mutex;
 use serde_json::Value;
 use std::{collections::HashSet, time::Duration};
 
@@ -235,6 +233,25 @@ fn counting_epoch_rotates_on_restart_reset_backfill_truncate_and_refuses_stale_b
 }
 
 #[test]
+fn inactive_a_b_a_visits_have_distinct_epochs_even_when_the_nonce_is_reused() {
+    let (mut mux, tab_id) = MultiplexerState::new();
+    let tab = mux.get_tab_mut(&tab_id).unwrap();
+    tab.agent_type = Some("provider".into());
+    tab.session_binding_nonce = Some("binding".into());
+    tab.agent_session_id = Some("A".into());
+    let first = kept_counting_epoch(tab);
+    tab.archive_empty_context_epoch("provider", "A");
+    tab.agent_session_id = Some("B".into());
+    let second = kept_counting_epoch(tab);
+    tab.archive_empty_context_epoch("provider", "B");
+    tab.agent_session_id = Some("A".into());
+    let third = kept_counting_epoch(tab);
+    assert_ne!(first, second);
+    assert_ne!(second, third);
+    assert_ne!(first, third);
+}
+
+#[test]
 fn provider_history_replay_negative_seqs_and_history_origin_keep_valid_monotonic_offsets() {
     let mut cache = ItemCache::default();
     // A live row arrives at seq 0 before backfill prepends older history with negative seqs.
@@ -283,58 +300,26 @@ fn provider_history_replay_negative_seqs_and_history_origin_keep_valid_monotonic
     assert_eq!(cache.rows().next().unwrap().id, "live-0");
 }
 
-#[derive(Default)]
-struct CapturedUi(Mutex<Vec<Value>>);
-
-impl UiEvents for CapturedUi {
-    fn emit(&self, _: &str, payload: Value) {
-        self.0.lock().push(payload);
-    }
-
-    fn emit_to(&self, _: &str, event: &str, payload: Value) {
-        self.emit(event, payload);
-    }
-}
-
 #[test]
 fn live_items_cursor_tracks_item_cache_seq_not_streaming_chunk_sequence() {
     let mut cache = ItemCache::default();
-    let ui = CapturedUi::default();
-    let tab = format!("live-cursor-{}", uuid::Uuid::new_v4());
-
-    // Stream 25 chunks on an old row r0: wire row.seq inflates via sequence::assign,
-    // but cursor.end stays pinned to ItemCache's seq_to_offset(0 + 1).
     let mut text = String::new();
     for chunk in 0..25 {
         text.push('a');
-        let item = cache.reconcile_live(msg("r0", &text), chunk);
-        let cursor = cache.items_cursor_for(&item);
-        crate::service::tab_chat::structured_sink::emit_live_runtime_chat_msg(
-            &ui,
-            &tab,
-            &item,
-            Some(&cursor),
-            Some("thread"),
-            Some("nonce"),
-            None,
-        );
+        cache.reconcile_live(msg("r0", &text), chunk);
     }
-    let old_events = ui.0.lock().clone();
     let last_old_cursor: Value =
-        serde_json::from_str(old_events.last().unwrap()["cursor"].as_str().unwrap()).unwrap();
+        serde_json::from_str(&cache.items_cursor_for(cache.get("r0").unwrap())).unwrap();
     assert_eq!(last_old_cursor["kind"].as_str(), Some("items"));
     assert_eq!(
         last_old_cursor["epoch"].as_str(),
         Some(cache.counting_epoch())
     );
-    assert_eq!(
-        last_old_cursor["end"].as_u64(),
-        Some(LOADED_ROWS_START + 1),
-        "streaming chunks must not inflate item end"
-    );
-
-    // Advance 10 rows and take a snapshot: r0's cursor.end <= snapshot.end even though
-    // r0's wire sequence::assign seq (24) > snapshot's last row.seq (10).
+    assert_eq!(last_old_cursor["end"].as_u64(), Some(LOADED_ROWS_START + 1));
+    let changes = cache.transcript_changes(cache.counting_epoch(), 0).unwrap();
+    assert_eq!(changes.len(), 25);
+    assert_eq!(changes[0].upserts[0].seq, 0);
+    assert!(changes[1..].iter().all(|change| change.appends[0].seq == 0));
     for n in 1..=10 {
         cache.reconcile_live(msg(&format!("r{n}"), "done"), 100 + n);
     }
@@ -345,8 +330,6 @@ fn live_items_cursor_tracks_item_cache_seq_not_streaming_chunk_sequence() {
         parse_cursor(&snap_cursor)["epoch"].as_str()
     );
     assert!(last_old_cursor["end"].as_u64().unwrap() <= snap_end);
-
-    // A racing row arriving after the snapshot read has cursor.end > snap_end.
     let newer = cache.reconcile_live(msg("r11", "after"), 200);
     let newer_cursor: Value = serde_json::from_str(&cache.items_cursor_for(&newer)).unwrap();
     assert!(newer_cursor["end"].as_u64().unwrap() > snap_end);

@@ -1,0 +1,148 @@
+use codeterm_types::agent::chat_types::ChatMsg;
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
+
+#[derive(Default)]
+struct CountBytes(usize);
+
+impl Write for CountBytes {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(bytes.len());
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(super) fn row_bytes(row: &ChatMsg) -> Result<usize, String> {
+    let mut bytes = CountBytes::default();
+    serde_json::to_writer(&mut bytes, row).map_err(|error| error.to_string())?;
+    Ok(bytes.0)
+}
+
+pub fn turn_start(rows: &[ChatMsg], desired: usize) -> Option<usize> {
+    rows.iter()
+        .take(desired.saturating_add(1))
+        .rposition(|row| row.kind == "user" && row.input_mid_turn != Some(true))
+}
+
+#[derive(Default)]
+pub struct ToolResults {
+    results: HashMap<String, ChatMsg>,
+}
+
+impl ToolResults {
+    pub fn reconcile(&mut self, rows: &mut [ChatMsg]) -> Vec<String> {
+        let mut removals = Vec::new();
+        for row in rows.iter_mut() {
+            if row.kind != "tool_call" {
+                continue;
+            }
+            let Some(result) = row.tool_id.as_ref().and_then(|id| self.results.remove(id)) else {
+                continue;
+            };
+            row.tool_result = result.tool_result;
+            row.tool_error = result.tool_error;
+            row.tool_status = result.tool_status.or_else(|| {
+                Some(
+                    if result.tool_interrupted == Some(true) {
+                        "interrupted"
+                    } else if row.tool_error == Some(true) {
+                        "error"
+                    } else {
+                        "completed"
+                    }
+                    .into(),
+                )
+            });
+            row.tool_exit_code = result.tool_exit_code;
+            row.tool_duration_ms = result.tool_duration_ms;
+            row.tool_started_at_ms = result.tool_started_at_ms.or(row.tool_started_at_ms);
+            row.tool_completed_at_ms = result.tool_completed_at_ms.or(row.tool_completed_at_ms);
+            row.tool_interrupted = result.tool_interrupted;
+            row.tool_background_task_id = result.tool_background_task_id;
+            row.file_diffs = result.file_diffs;
+            row.tool_rich_result = result.tool_rich_result;
+            row.tool_pairing = Some("paired".into());
+            removals.push(result.id);
+        }
+        removals
+    }
+
+    pub fn retain(
+        &mut self,
+        rows: &[ChatMsg],
+        limit: usize,
+        byte_limit: usize,
+    ) -> Result<(), String> {
+        self.retain_matching(rows, limit, byte_limit, true)
+    }
+
+    pub(super) fn retain_results(
+        &mut self,
+        rows: &[ChatMsg],
+        limit: usize,
+        byte_limit: usize,
+    ) -> Result<(), String> {
+        self.retain_matching(rows, limit, byte_limit, false)
+    }
+
+    fn retain_matching(
+        &mut self,
+        rows: &[ChatMsg],
+        limit: usize,
+        byte_limit: usize,
+        exclude_paired: bool,
+    ) -> Result<(), String> {
+        let calls: HashSet<_> = rows
+            .iter()
+            .filter(|row| row.kind == "tool_call")
+            .filter_map(|row| row.tool_id.as_deref())
+            .collect();
+        let mut additional = HashMap::new();
+        for row in rows.iter().filter(|row| row.kind == "tool_result") {
+            let Some(id) = row.tool_id.as_ref().filter(|id| !id.is_empty()) else {
+                continue;
+            };
+            if exclude_paired && calls.contains(id.as_str()) {
+                continue;
+            }
+            additional.insert(id.as_str(), row);
+        }
+        if self.results.len()
+            + additional
+                .keys()
+                .filter(|id| !self.results.contains_key(**id))
+                .count()
+            > limit
+        {
+            return Err("Transcript page has too many unmatched tool results".into());
+        }
+        let mut bytes = CountBytes::default();
+        for row in self
+            .results
+            .iter()
+            .filter(|(id, _)| !additional.contains_key(id.as_str()))
+            .map(|(_, row)| row)
+            .chain(additional.values().copied())
+        {
+            serde_json::to_writer(&mut bytes, row).map_err(|error| error.to_string())?;
+            if bytes.0 > byte_limit {
+                return Err(
+                    "Transcript unmatched tool results exceed the page memory limit".into(),
+                );
+            }
+        }
+        self.results.extend(
+            additional
+                .into_iter()
+                .map(|(id, row)| (id.to_owned(), row.clone())),
+        );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

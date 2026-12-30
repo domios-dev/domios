@@ -1,5 +1,34 @@
 use crate::{agent::chat_types::ChatMsg, api_contracts::ChatRowAppend};
 
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize, ts_rs::TS)]
+pub struct HostTranscriptCut {
+    pub epoch: String,
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HostTranscriptTarget {
+    Before { id: String },
+    After { id: String },
+    Around { id: String },
+}
+
+#[derive(Clone, Copy, Debug, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+pub enum HostTranscriptUnavailable {
+    EpochChanged,
+    NotFound,
+    HistoryUnavailable,
+}
+
+#[derive(Clone, Debug, serde::Serialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HostTranscriptPageResult {
+    Page { page: HostTranscriptPage },
+    Unavailable { reason: HostTranscriptUnavailable },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 pub enum HostTranscriptOlder {

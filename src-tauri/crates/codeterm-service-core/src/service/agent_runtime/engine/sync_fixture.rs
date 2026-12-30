@@ -307,6 +307,7 @@ pub fn attach_runtime_peer(
         completions: Mutex::new(Default::default()),
         state: TimedMutex::new("session.state", state),
         cache: Mutex::new(Default::default()),
+        host_publisher: Default::default(),
         login: TimedMutex::new("session.login", Default::default()),
         auth: Mutex::new(RuntimeAuthState::SignedIn),
         credential_stamp: Mutex::new(None),

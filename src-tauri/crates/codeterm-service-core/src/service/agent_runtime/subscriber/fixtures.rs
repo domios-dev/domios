@@ -335,6 +335,7 @@ pub(super) fn scene() -> Scene {
         completions: Mutex::new(Default::default()),
         state: TimedMutex::new("session.state", state),
         cache: Mutex::new(Default::default()),
+        host_publisher: Default::default(),
         login: TimedMutex::new("session.login", Default::default()),
         auth: Mutex::new(RuntimeAuthState::Unknown),
         credential_stamp: Mutex::new(None),

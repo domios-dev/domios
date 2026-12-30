@@ -295,7 +295,7 @@ fn cached_assistant_emit_has_no_live_diagnostic_provenance() {
         tool_flow_id: Some("opaque-current-turn".into()),
         ..Default::default()
     };
-    crate::service::tab_chat::structured_sink::emit_chat_msgs(
+    crate::service::tab_chat::structured_sink::emit_cached_runtime_chat_msgs(
         &ui,
         "opaque-cache-trace-tab",
         &[cached],
