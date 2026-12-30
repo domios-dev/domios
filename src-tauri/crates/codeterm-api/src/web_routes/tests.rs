@@ -236,7 +236,7 @@ fn frontend_wire_digest_is_pinned_to_api_version() {
             codeterm_service_core::frontend_bundle_api_version::API_VERSION,
             format!("{:016x}", fnv1a64(wire.as_bytes()))
         ),
-        (4, "58b59c0ab964faec".to_string()),
+        (5, "58b59c0ab964faec".to_string()),
         "frontend wire changed; bump API_VERSION and the release contract range, then repin:\n{wire}"
     );
 }
@@ -642,7 +642,7 @@ async fn chat_raw_routes_without_one_list_marker_return_426_version_unsupported(
     state.config.lock().api.token = Some("opaque-token".into());
     let app = crate::routes::create_router(state);
 
-    for (path, payload) in [
+    for (path, base_payload) in [
         (
             format!("/api/tabs/{tab}/chat-raw/start"),
             serde_json::json!({ "subscriptionId": "legacy-sub" }),
@@ -660,28 +660,32 @@ async fn chat_raw_routes_without_one_list_marker_return_426_version_unsupported(
             serde_json::json!({ "epoch": "e1", "target": { "kind": "around", "id": "m1" } }),
         ),
     ] {
-        let response = app
-            .clone()
-            .oneshot(
-                Request::post(&path)
-                    .header("authorization", "Bearer opaque-token")
-                    .header("content-type", "application/json")
-                    .body(Body::from(payload.to_string()))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let status = response.status();
-        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        let body = String::from_utf8_lossy(&bytes);
-        assert_eq!(
-            status,
-            StatusCode::UPGRADE_REQUIRED,
-            "{path} without new-contract marker must refuse old clients with 426, got {status}: {body}"
-        );
-        assert!(
-            body.contains("version_unsupported"),
-            "{path} 426 refusal must carry version_unsupported for old windows: {body}"
-        );
+        let mut false_payload = base_payload.clone();
+        false_payload["host_transcript"] = serde_json::json!(false);
+        for (variant, payload) in [("missing", base_payload), ("false", false_payload)] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::post(&path)
+                        .header("authorization", "Bearer opaque-token")
+                        .header("content-type", "application/json")
+                        .body(Body::from(payload.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            let body = String::from_utf8_lossy(&bytes);
+            assert_eq!(
+                status,
+                StatusCode::UPGRADE_REQUIRED,
+                "{path} (host_transcript={variant}) must refuse old clients with 426, got {status}: {body}"
+            );
+            assert!(
+                body.contains("version_unsupported"),
+                "{path} (host_transcript={variant}) 426 refusal must carry version_unsupported for old windows: {body}"
+            );
+        }
     }
 }

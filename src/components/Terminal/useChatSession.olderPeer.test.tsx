@@ -321,6 +321,33 @@ describe("mixed-version remote chat (Case A: new window -> old 1.25.5 host)", ()
     expect(foreignError instanceof Error ? foreignError.message : String(foreignError)).toMatch(/does not belong/);
     expect(remoteChatState("online", remoteChatFailure(foreignError))).toBe("generic");
   });
+
+  it("sends hostTranscript: true on start, page, and backfill invokes while keeping stop marker-free", async () => {
+    const calls: { command: string; args: Record<string, unknown> }[] = [];
+    const page = { epoch: "epoch-1", revision: 1, rows: [], start: 0, end: 0, older: "complete" as const };
+    __setInvokeForTest((async (command: string, args: Record<string, unknown> = {}) => {
+      calls.push({ command, args });
+      if (command === "chat_start") return { subscription_id: args.subscriptionId, transcript: { kind: "page", page } };
+      if (command === "chat_page" || command === "chat_backfill") return { transcript: { kind: "page", page } };
+      return [];
+    }) as never);
+
+    const port = createHostChatPort(TAB_ID);
+    const controller = new AbortController();
+    const unsub = await port.subscribe(() => {}, controller.signal, () => {});
+    try {
+      await port.page(controller.signal, null);
+      await port.around("row-1", "epoch-1", controller.signal);
+      await port.backfill(10, "epoch-1", controller.signal);
+    } finally {
+      unsub();
+    }
+
+    expect(calls.find((c) => c.command === "chat_start")?.args.hostTranscript).toBe(true);
+    expect(calls.find((c) => c.command === "chat_page")?.args.hostTranscript).toBe(true);
+    expect(calls.find((c) => c.command === "chat_backfill")?.args.hostTranscript).toBe(true);
+    expect(calls.find((c) => c.command === "chat_stop")?.args).not.toHaveProperty("hostTranscript");
+  });
 });
 
 describe("mixed-version contracts (Case B: old 1.25.5 bundle/window -> new 1.25.6 host)", () => {
