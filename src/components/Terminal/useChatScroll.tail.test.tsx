@@ -210,12 +210,18 @@ describe("chat tail follow", () => {
             anchor: { id: `m${keptIndex}`, key: `s${keptIndex}`, ordinal: 0, offset: 0 },
           });
         }
+        let reader: { id: string; top: number } | null = position === "kept"
+          ? { id: `m${keptIndex}`, top: 0 } : null;
         if (position === "detached") {
           await render();
           await act(async () => { scroller().dispatchEvent(new WheelEvent("wheel", { deltaY: -40, bubbles: true })); });
           await act(async () => { scroller().scrollTop -= 300; scroller().dispatchEvent(new Event("scrollend")); });
           await flushFrames();
           expect(followTail.current).toBe(false);
+          const visible = Array.from(host.querySelectorAll<HTMLElement>("[data-message-id]"))
+            .find(element => element.getBoundingClientRect().top >= 0);
+          expect(visible).toBeDefined();
+          reader = { id: visible!.dataset.messageId!, top: visible!.getBoundingClientRect().top };
         }
         boundaryExtra = extra;
         // The real hooks run synchronously, with no RAF between these layout commits.
@@ -224,12 +230,21 @@ describe("chat tail follow", () => {
         expect(host.querySelectorAll("[data-chat-window-row]").length).toBeGreaterThan(0);
         if (position === "pinned") expect(Math.abs(realGap())).toBeLessThan(1);
         else expect(followTail.current).toBe(false);
+        const expectReader = () => {
+          if (!reader) return;
+          const element = rowElement(reader.id);
+          expect(element).not.toBeNull();
+          expect(Math.abs(element!.getBoundingClientRect().top - reader.top)).toBeLessThan(1);
+        };
+        expectReader();
         // One explicit next browser frame; do not hide an endless repair loop by draining RAF forever.
         await act(async () => {
           const callbacks = Array.from(frames.values());
           frames.clear();
           callbacks.forEach(callback => callback(16));
         });
+        expectReader();
+        if (position === "pinned") expect(Math.abs(realGap())).toBeLessThan(1);
       });
     }
   }
