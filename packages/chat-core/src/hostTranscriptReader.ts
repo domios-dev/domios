@@ -35,7 +35,7 @@ export class HostTranscriptReader {
   private replacements = 0;
   private interruptedRetried = false;
   private recovery: ((loss?: boolean) => void) | null = null;
-  private pendingCut: Pick<HostTranscriptPage, "epoch" | "revision"> | null = null;
+  private pendingPage: HostTranscriptPage | null = null;
   private ownerEpoch: string | null = null;
   private retiredEpochs = new Set<string>();
 
@@ -126,7 +126,18 @@ export class HostTranscriptReader {
         if (controller.signal.aborted || this.closed || this.retiredEpochs.has(change.epoch)) return;
         const previous = this.current;
         if (previous.phase === "pending") {
-          if (this.pendingCut?.epoch === change.epoch && change.revision <= this.pendingCut.revision) return;
+          const page = this.pendingPage;
+          if (page?.epoch === change.epoch) {
+            if (change.revision <= page.revision) return;
+            const base = beginHostAttach(createHostList());
+            const next = receiveHostChange(receiveHostPage(base, base.generation, page), change);
+            if (next.phase === "attached") {
+              this.pendingPage = null; this.replacements = 0; this.interruptedRetried = false;
+              this.ownEpoch(next.epoch!);
+              this.publish({ ...next, generation: previous.generation });
+              return;
+            }
+          }
           void this.replace(); return;
         }
         if (previous.phase === "failed") { void this.replace(); return; }
@@ -161,8 +172,8 @@ export class HostTranscriptReader {
         const covered = read.kind === "page" && read.pending ? read.page : next;
         if ((next.phase === "attached" || next.phase === "pending") && (invalidated || unknownOverflow || [...unknownEpochs].some(([epoch, revision]) =>
           epoch === covered.epoch ? revision > covered.revision : epoch !== this.ownerEpoch && !this.retiredEpochs.has(epoch)))) { await this.replace(); return; }
-        if (next.phase === "attached") { this.replacements = 0; this.interruptedRetried = false; this.pendingCut = null; this.ownEpoch(next.epoch!); }
-        if (next.phase === "pending" && read.kind === "page") { this.pendingCut = read.page; this.ownEpoch(read.page.epoch); }
+        if (next.phase === "attached") { this.replacements = 0; this.interruptedRetried = false; this.pendingPage = null; this.ownEpoch(next.epoch!); }
+        if (next.phase === "pending" && read.kind === "page") { this.pendingPage = read.page; this.ownEpoch(read.page.epoch); }
         this.publish(next);
         if (next.phase === "attached" || next.phase === "pending") this.port.onReadSuccess?.();
         if (next.phase === "resync") await this.replace();
