@@ -314,12 +314,22 @@ function placeLiveRows(
   const results = new Map<string, number>();
   const heldTimed: Array<{ slot: number; at: number }> = [];
   const activeTimes = new Map<string | undefined, typeof heldTimed>();
+  const toolTimes = new Map<string | undefined, typeof heldTimed>();
   let lastStoredUserSlot = -1;
   rows.forEach((row, slot) => {
     if (!held.has(row.id)) return;
     slots.set(row.id, slot);
     if (row.type === "user") lastStoredUserSlot = slot;
     if (row.type === "tool_result" && row.toolId) results.set(row.toolId, slot);
+    if (row.archivedSourceItemId == null && row.inheritedFromSessionId == null) {
+      const times = [row.toolStartedAtMs, row.toolCompletedAtMs]
+        .filter((time): time is number => typeof time === "number" && Number.isFinite(time) && time > 0);
+      if (times.length) {
+        const session = toolTimes.get(row.sourceSessionId) ?? [];
+        session.push({ slot, at: Math.min(...times) });
+        toolTimes.set(row.sourceSessionId, session);
+      }
+    }
     const at = timestampMs(row.timestamp);
     if (at === null) return;
     const timedSlot = { slot, at };
@@ -330,6 +340,7 @@ function placeLiveRows(
     else activeTimes.set(row.sourceSessionId, [timedSlot]);
   });
   const activeTimeIndexes = new Map<string | undefined, ReturnType<typeof indexTranscriptTimeSlots>>();
+  const toolTimeIndexes = new Map<string | undefined, ReturnType<typeof indexTranscriptTimeSlots>>();
   const slotByTime = (row: NormalizedChatMessage, floor: number, routed: boolean): number => {
     const at = timestampMs(row.timestamp);
     if (at === null) return Number.POSITIVE_INFINITY;
@@ -339,7 +350,12 @@ function placeLiveRows(
         index = indexTranscriptTimeSlots(activeTimes.get(row.sourceSessionId) ?? []);
         activeTimeIndexes.set(row.sourceSessionId, index);
       }
-      return index(floor, at);
+      let tools = toolTimeIndexes.get(row.sourceSessionId);
+      if (!tools) {
+        tools = indexTranscriptTimeSlots(toolTimes.get(row.sourceSessionId) ?? [], true);
+        toolTimeIndexes.set(row.sourceSessionId, tools);
+      }
+      return Math.min(index(floor, at), tools(floor, at));
     }
     for (const entry of heldTimed) {
       if (entry.slot >= floor && entry.at > at) return entry.slot;

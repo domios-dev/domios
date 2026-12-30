@@ -42,6 +42,30 @@ for (const after of ["tool-1", undefined]) {
 const ids = (state: TranscriptState) => projectTranscript(state).rows.map(row => row.id);
 const expected = [prompt.id, ...[1, 2, 3].flatMap(n => [`send-${n}`, `tool-${n}`, `reply-${n}`])];
 
+for (const timing of ["started", "completed", "equal", "earlier", "foreign", "archived", "inherited", "unknown"] as const) {
+  for (const untimed of [false, true]) {
+    test(`newest starter stands above its own running rows: ${timing}, untimed leading text=${untimed}`, () => {
+      const input = route(3, true);
+      const at = Date.parse(input.timestamp!);
+      const running: NormalizedChatMessage = { id: "running-disk", type: "tool_call", content: "tool",
+        toolName: "exec", toolStatus: "running",
+        ...(timing === "foreign" ? { sourceSessionId: "other-session" } : {}),
+        ...(timing === "archived" ? { archivedSourceItemId: "older-visit" } : {}),
+        ...(timing === "inherited" ? { inheritedFromSessionId: "parent-session" } : {}),
+        ...(timing === "unknown" ? {} : timing === "completed" ? { toolCompletedAtMs: at + 100 }
+          : { toolStartedAtMs: timing === "earlier" ? at - 1 : timing === "equal" ? at : at + 100 }) };
+      const text: NormalizedChatMessage = { id: "untimed-text", type: "thinking", content: "text" };
+      let state = apply(createTranscriptState(), "snapshot", [prompt, ...(untimed ? [text] : []), running], 100);
+      state = apply(state, "delta", [input]);
+      const projected = ids(state);
+      const anchored = timing === "started" || timing === "completed" || timing === "equal";
+      assert.equal(projected.indexOf(input.id) < projected.indexOf(running.id), anchored);
+      assert.equal(projected.filter(id => id === input.id).length, 1);
+      if (untimed) assert.equal(projected.filter(id => id === text.id).length, 1);
+    });
+  }
+}
+
 for (const liveReplies of [true, false]) {
   for (const twins of ["absent", "known", "late"] as const) {
     test(`relay order with replies ${liveReplies ? "also live" : "stored only"} and provider twins ${twins}`, () => {

@@ -70,7 +70,13 @@ it.each(["all", "current", "none", "orphan-loaded", "orphan-unloaded"])("does no
     const shown = view!.enrichedMessages.filter(entry => entry.msg.type === "user");
     const currentUsers = shown.filter(entry => !entry.msg.id.startsWith("provider-session:"));
     expect(currentUsers).toHaveLength(live === "orphan-unloaded" ? 1 : 3);
-    if (live === "orphan-unloaded") expect(currentUsers[0].msg.id).toBe("starter-3");
+    if (live === "orphan-unloaded") {
+      expect(currentUsers[0].msg.id).toBe("starter-3");
+      const newest = view!.enrichedMessages.findIndex(entry => entry.msg.id === "starter-3");
+      const firstRunningRow = view!.enrichedMessages.findIndex(entry => entry.msg.id === "tool-3-0");
+      expect(firstRunningRow).toBeGreaterThanOrEqual(0);
+      expect(newest).toBeLessThan(firstRunningRow);
+    }
     const ids = view!.enrichedMessages.map(entry => entry.msg.sourceMessageId ?? entry.msg.id);
     expect(new Set(view!.enrichedMessages.map(entry => entry.msg.id)).size).toBe(view!.enrichedMessages.length);
     for (let n = 1; live !== "orphan-unloaded" && n <= currentUsers.length; n++) {
