@@ -630,3 +630,58 @@ async fn manifest_authenticates_only_the_bootstrap_cookie() {
         assert_eq!(manifest["start_url"], expected);
     }
 }
+
+#[tokio::test]
+async fn chat_raw_routes_without_one_list_marker_return_426_version_unsupported() {
+    use codeterm_service_core::multiplexer::state::MultiplexerState;
+    use codeterm_service_core::service::test_fixture::ServiceFixture;
+
+    let (mux, tab) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let state = crate::test_support::app_state(&fixture);
+    state.config.lock().api.token = Some("opaque-token".into());
+    let app = crate::routes::create_router(state);
+
+    for (path, payload) in [
+        (
+            format!("/api/tabs/{tab}/chat-raw/start"),
+            serde_json::json!({ "subscriptionId": "legacy-sub" }),
+        ),
+        (
+            format!("/api/tabs/{tab}/chat-raw/resume"),
+            serde_json::json!({ "cursor": "legacy-cursor" }),
+        ),
+        (
+            format!("/api/tabs/{tab}/chat-raw/backfill"),
+            serde_json::json!({ "before_offset": 100 }),
+        ),
+        (
+            format!("/api/tabs/{tab}/chat-raw/page"),
+            serde_json::json!({ "epoch": "e1", "target": { "kind": "around", "id": "m1" } }),
+        ),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(&path)
+                    .header("authorization", "Bearer opaque-token")
+                    .header("content-type", "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let body = String::from_utf8_lossy(&bytes);
+        assert_eq!(
+            status,
+            StatusCode::UPGRADE_REQUIRED,
+            "{path} without new-contract marker must refuse old clients with 426, got {status}: {body}"
+        );
+        assert!(
+            body.contains("version_unsupported"),
+            "{path} 426 refusal must carry version_unsupported for old windows: {body}"
+        );
+    }
+}
