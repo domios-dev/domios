@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { __setInvokeForTest } from "../../lib/bridge";
+import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { decideBuildDrift } from "../../lib/buildDriftReload";
 import { configureDaemonTransport } from "../../lib/daemonBootstrap";
 import { frontendApiCompatible } from "../../lib/frontendApiContract";
@@ -152,6 +152,7 @@ function RemoteChatHarness() {
 
 beforeEach(() => {
   configureDaemonTransport({ origin: window.location.origin, token: "fixture" });
+  __setListenForTest(async () => () => {});
   clearHostChatPictures();
   forgetChatSendsInMemory();
   resetRemoteChatStatus();
@@ -169,6 +170,8 @@ beforeEach(() => {
       online: true,
       is_primary: false,
       access_level: "full",
+      web_ui: null,
+      last_active_ms: null,
       relay_protocol_version: 3,
       domios_version: "1.25.5",
     }],
@@ -185,6 +188,7 @@ afterEach(async () => {
   if (root) await act(async () => root.unmount());
   host?.remove();
   __setInvokeForTest(null);
+  __setListenForTest(null);
   clearHostChatPictures();
   forgetChatSendsInMemory();
   resetRemoteChatStatus();
