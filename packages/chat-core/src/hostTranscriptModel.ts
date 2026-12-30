@@ -1,7 +1,8 @@
 import type { HostTranscriptChange, HostTranscriptOlder, HostTranscriptPage, HostTranscriptRow } from "./hostTranscript";
 import { changeHostRows } from "./hostTranscriptChanges";
 
-export interface HostBackfillToken { readonly epoch: string; readonly generation: number; readonly revision: number; readonly request: number; readonly before: number; readonly beforeId?: string }
+export interface HostBackfillToken { readonly epoch: string; readonly generation: number; readonly revision: number; readonly request: number;
+  readonly direction: "older" | "newer"; readonly before: number; readonly beforeId?: string; readonly afterId?: string }
 export interface HostRowTarget { readonly epoch: string; readonly id: string }
 export interface HostListState {
   readonly epoch: string | null;
@@ -16,6 +17,8 @@ export interface HostListState {
   readonly index: ReadonlyMap<string, number>;
   readonly focus: { first: string; last: string; following: boolean } | null;
   readonly beforeId: string | null;
+  readonly afterId: string | null;
+  readonly latestSeq: number | null;
   readonly removals: ReadonlyMap<string, number>;
   readonly buffered: readonly HostTranscriptChange[];
   readonly backfills: ReadonlyMap<number, HostBackfillToken>;
@@ -28,7 +31,8 @@ const rowValid = (row: HostTranscriptRow) => Boolean(row.id) && Number.isSafeInt
 
 export function createHostList(): HostListState {
   return { epoch: null, revision: 0, generation: 0, phase: "empty", rows: [], start: 0, end: 0, older: "complete",
-    versions: [], index: new Map(), focus: null, beforeId: null, removals: new Map(), buffered: [], backfills: new Map(), nextRequest: 0 };
+    versions: [], index: new Map(), focus: null, beforeId: null, afterId: null, latestSeq: null,
+    removals: new Map(), buffered: [], backfills: new Map(), nextRequest: 0 };
 }
 
 export function beginHostAttach(state: HostListState): HostListState {
@@ -95,7 +99,9 @@ export function receiveHostPage(state: HostListState, generation: number, page: 
   const rows = ordered(page.rows);
   let next: HostListState = { ...state, epoch: page.epoch, revision: page.revision, phase: "attached", rows,
     start: page.start, end: page.end, older: page.older, versions: rows.map(() => page.revision),
-    index: new Map(rows.map((row, index) => [row.id, index])), beforeId: null,
+    index: new Map(rows.map((row, index) => [row.id, index])), beforeId: null, afterId: null,
+    latestSeq: rows[rows.length - 1]?.seq ?? null,
+    focus: page.epoch === state.epoch ? state.focus : null,
     removals: new Map(), buffered: [], backfills: new Map() };
   for (const change of state.buffered) {
     next = applyChange(next, change);
@@ -107,7 +113,7 @@ export function receiveHostPage(state: HostListState, generation: number, page: 
 export function receiveHostCatchup(state: HostListState, generation: number, epoch: string, revision: number,
   changes: readonly HostTranscriptChange[]): HostListState {
   if (state.phase !== "attaching" || generation !== state.generation) return state;
-  if (state.epoch == null || epoch !== state.epoch || !integer(revision) || revision < state.revision) return resync(state);
+  if (state.epoch == null || state.afterId != null || epoch !== state.epoch || !integer(revision) || revision < state.revision) return resync(state);
   let next: HostListState = { ...state, phase: "attached", buffered: [] };
   for (const change of changes) {
     if (change.epoch !== epoch || change.revision > revision) return resync(state);
@@ -124,19 +130,35 @@ export function receiveHostCatchup(state: HostListState, generation: number, epo
 
 export function beginHostBackfill(state: HostListState): { state: HostListState; token: HostBackfillToken | null } {
   if (state.phase !== "attached" || state.epoch == null || state.older !== "available") return { state, token: null };
-  if (state.backfills.size >= MAX_BACKFILLS) return { state: resync(state), token: null };
-  const token = { epoch: state.epoch, generation: state.generation, revision: state.revision, request: state.nextRequest,
+  if (state.backfills.size >= MAX_BACKFILLS) return { state, token: null };
+  const token: HostBackfillToken = { epoch: state.epoch, generation: state.generation, revision: state.revision, request: state.nextRequest, direction: "older",
     before: state.start, ...(state.beforeId ? { beforeId: state.beforeId } : {}) };
   return { state: { ...state, backfills: new Map(state.backfills).set(token.request, token), nextRequest: state.nextRequest + 1 }, token };
 }
 
 export function receiveHostBackfill(state: HostListState, token: HostBackfillToken, page: HostTranscriptPage): HostListState {
+  return token.direction === "older" ? receiveHistoryPage(state, token, page) : state;
+}
+
+export function beginHostNewer(state: HostListState): { state: HostListState; token: HostBackfillToken | null } {
+  if (state.phase !== "attached" || state.epoch == null || state.afterId == null || state.backfills.size >= MAX_BACKFILLS) return { state, token: null };
+  const token: HostBackfillToken = { epoch: state.epoch, generation: state.generation, revision: state.revision,
+    request: state.nextRequest, direction: "newer", before: state.end, afterId: state.afterId };
+  return { state: { ...state, backfills: new Map(state.backfills).set(token.request, token), nextRequest: state.nextRequest + 1 }, token };
+}
+
+export function receiveHostNewer(state: HostListState, token: HostBackfillToken, page: HostTranscriptPage): HostListState {
+  return token.direction === "newer" ? receiveHistoryPage(state, token, page) : state;
+}
+
+function receiveHistoryPage(state: HostListState, token: HostBackfillToken, page: HostTranscriptPage): HostListState {
   if (state.phase !== "attached" || state.epoch !== token.epoch || state.generation !== token.generation
     || state.backfills.get(token.request) !== token) return state;
   const backfills = new Map(state.backfills); backfills.delete(token.request);
   const released = { ...state, backfills, removals: pruneRemovals(state.removals, backfills) };
   if (page.epoch !== state.epoch) return released;
-  if (!pageValid(page) || page.revision < token.revision || (!token.beforeId && page.end > token.before)) return resync(state);
+  if (!pageValid(page) || page.revision < token.revision
+    || (token.direction === "older" && !token.beforeId && page.end > token.before)) return resync(state);
   const next = new Map(state.rows.map((row, index) => [row.id, { row, version: state.versions[index] }]));
   for (const row of page.rows) {
     const previous = next.get(row.id);
@@ -147,8 +169,13 @@ export function receiveHostBackfill(state: HostListState, token: HostBackfillTok
   const entries = [...next.values()].sort((left, right) => left.row.seq - right.row.seq);
   const rows = entries.map(value => value.row);
   if (!coherentRows(rows)) return resync(state);
+  const atTail = page.rows.length === 0 || state.latestSeq == null || (rows[rows.length - 1]?.seq ?? -Infinity) >= state.latestSeq;
+  const replacesLowerCursor = token.direction === "older" && state.beforeId != null;
   return retainHostList({ ...released, rows, versions: entries.map(value => value.version), index: new Map(rows.map((row, index) => [row.id, index])),
-    beforeId: null, start: Math.min(state.start, page.start), older: page.start <= state.start ? page.older : state.older });
+    beforeId: token.direction === "older" ? null : state.beforeId,
+    afterId: token.direction === "newer" ? atTail ? null : rows[rows.length - 1]?.id ?? state.afterId : state.afterId,
+    start: replacesLowerCursor ? page.start : Math.min(state.start, page.start), end: Math.max(state.end, page.end),
+    older: replacesLowerCursor || page.start <= state.start ? page.older : state.older });
 }
 
 export function cancelHostBackfill(state: HostListState, token: HostBackfillToken): HostListState {
@@ -183,7 +210,9 @@ function retainHostList(state: HostListState): HostListState {
     : Math.min(state.rows.length, Math.min(last + 1, (first ?? 0) + READING_ROWS) + READING_MARGIN_ROWS);
   const rows = state.rows.slice(start, end);
   return { ...state, rows, versions: state.versions.slice(start, end), index: new Map(rows.map((row, index) => [row.id, index])),
-    beforeId: start > 0 ? rows[0]?.id ?? state.beforeId : state.beforeId, older: start > 0 ? "available" : state.older };
+    beforeId: start > 0 ? rows[0]?.id ?? state.beforeId : state.beforeId,
+    afterId: end < state.rows.length ? rows[rows.length - 1]?.id ?? state.afterId : state.afterId,
+    older: start > 0 ? "available" : state.older };
 }
 
 export function closeHostList(state: HostListState): HostListState {
