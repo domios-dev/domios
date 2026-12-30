@@ -207,13 +207,52 @@ fn exact_source_claims_preserve_single_input_and_digest_member_send_ids() {
         let mut input = row(original, 10 * 1024, "user");
         input.source_record = Some(record.clone());
         let mut rows = vec![input];
-        file::apply_claims("own-session", &mut rows, std::slice::from_ref(&claim)).unwrap();
+        file::apply_claims("own-session", &mut rows, std::slice::from_ref(&claim));
         assert_eq!(rows[0].id, "exact-send");
         assert_eq!(rows[0].seq, 10 * 1024);
     }
     let mut foreign = row("provider-input", 10 * 1024, "user");
     foreign.source_record = Some(record);
     let mut rows = vec![foreign];
-    file::apply_claims("another-session", &mut rows, &[claim]).unwrap();
+    file::apply_claims("another-session", &mut rows, &[claim]);
     assert_eq!(rows[0].id, "provider-input");
+}
+
+#[test]
+fn a_historical_joined_record_keeps_its_complete_text_under_the_first_exact_claim() {
+    use crate::service::chat_send_transaction::{
+        MatchedRow, SendRowClaim, SourceRecord, SourceRowRef,
+    };
+    let record = SourceRecord::Jsonl {
+        incarnation: "file".into(),
+        record_start: 10,
+        record_row: 0,
+    };
+    let claim = |id: &str, ordinal| SendRowClaim {
+        send_id: id.into(),
+        tab_id: "tab".into(),
+        client_token: None,
+        ledger_sequence: ordinal as u64,
+        matched_row: MatchedRow {
+            source: SourceRowRef {
+                source_session_id: "session".into(),
+                record: record.clone(),
+            },
+            ordinal,
+        },
+    };
+    let mut input = row("provider-record", 10 * 1024, "user");
+    input.content = "opaque full joined input\nwith every stored member".into();
+    input.source_record = Some(record.clone());
+    let full_text = input.content.clone();
+    let mut rows = vec![input];
+    file::apply_claims(
+        "session",
+        &mut rows,
+        &[claim("second-send", 2), claim("first-send", 1)],
+    );
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, "first-send");
+    assert_eq!(rows[0].content, full_text);
+    assert_eq!(rows[0].seq, 10 * 1024);
 }
