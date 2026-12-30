@@ -24,6 +24,9 @@ use std::{
 /// crash can lose without a sync for every streamed row.
 const ARCHIVE_TICK_MS: u64 = 5_000;
 
+mod archive;
+pub(super) use archive::older_session_rows;
+
 struct ArchiveWriter {
     path: PathBuf,
     log: ChatBackendHistory,
@@ -36,6 +39,7 @@ pub(super) struct TranscriptIo {
     archive_failed: AtomicBool,
     handoff_saved: AtomicBool,
     archive: Mutex<Option<ArchiveWriter>>,
+    pending_withdrawals: Mutex<std::collections::HashMap<String, archive::Withdrawal>>,
     last_archive_tick_ms: AtomicU64,
 }
 
@@ -51,15 +55,7 @@ impl TranscriptIo {
         tab: &str,
     ) {
         let mut writer = self.archive.lock();
-        let rows = cache.lock().take_archive_rows();
-        if rows.is_empty() {
-            return;
-        }
-        let bounded: Vec<ChatMsg> = rows.iter().cloned().map(|row| bounded_row(row).0).collect();
-        let result = archive_log(&mut writer, path, rotated, rotate_at)
-            .and_then(|log| log.try_upsert(&bounded).map(|_| ()));
-        if let Err(error) = result {
-            cache.lock().mark_archive_rows(&rows);
+        if let Err(error) = self.flush_archive(&mut writer, cache, path, rotated, rotate_at) {
             warn_once(&self.archive_failed, tab, "archive", error);
         }
     }
@@ -494,10 +490,16 @@ pub(super) fn older_thread_rows(
 
 /// Takes back a row shown for a message that never reached the agent, from the session log too.
 pub(super) fn withdraw(session: &Arc<Session>, id: &str) {
+    let keeps_archive = selected(session);
     let row = {
         let mut cache = session.cache.lock();
         let row = cache.get(id).cloned();
         cache.withdraw(id);
+        if keeps_archive {
+            session
+                .transcript_io
+                .record_withdrawal(&cache, id, row.clone());
+        }
         row
     };
     super::host_transcript::publish_retained(session);
@@ -505,7 +507,7 @@ pub(super) fn withdraw(session: &Arc<Session>, id: &str) {
         let context = session.context.lock();
         (context.thread_id.clone(), context.tab_id.clone())
     };
-    let Some(thread) = thread.filter(|_| selected(session)) else {
+    let Some(thread) = thread.filter(|_| keeps_archive) else {
         return;
     };
     let worker = session.clone();
