@@ -172,13 +172,15 @@ describe("chat tail follow", () => {
   for (const extra of [120, 1200, 12000]) {
     for (const position of ["pinned", "detached", "kept"] as const) {
       it(`terminates boundary-height feedback: ${position}, edge extra ${extra}`, async () => {
-        rows = Array.from({ length: 240 }, (_, index) => ({
-          msg: { id: `m${index}`, sourceMessageId: `s${index}` }, height: 97.35,
+        const dense = extra === 12000;
+        const keptIndex = dense ? 2000 : 100;
+        rows = Array.from({ length: dense ? 4096 : 240 }, (_, index) => ({
+          msg: { id: `m${index}`, sourceMessageId: `s${index}` }, height: dense ? 4 : 97.35,
         }));
         if (position === "kept") {
           setPersistedChatScrollState(SESSION, {
-            mode: "detached", scrollTop: 10000,
-            anchor: { key: "s100", ordinal: 100, offset: 0 },
+            mode: "detached", scrollTop: dense ? 8000 : 10000,
+            anchor: { key: `s${keptIndex}`, ordinal: keptIndex, offset: 0 },
           });
         }
         if (position === "detached") {
