@@ -1,0 +1,63 @@
+use super::*;
+
+fn row(id: &str, kind: &str, tool: Option<&str>) -> ChatMsg {
+    ChatMsg {
+        id: id.into(),
+        kind: kind.into(),
+        tool_id: tool.map(str::to_owned),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn page_extends_to_a_real_user_input_inside_the_bounded_window() {
+    let mut rows = vec![
+        row("first", "user", None),
+        row("tool", "tool_result", Some("exact")),
+        row("joined", "user", None),
+        row("answer", "assistant", None),
+    ];
+    rows[2].input_mid_turn = Some(true);
+    assert_eq!(turn_start(&rows, 3), Some(0));
+    assert_eq!(turn_start(&rows[1..], 2), None);
+}
+
+#[test]
+fn older_call_joins_only_the_exact_result_and_removes_its_served_identity() {
+    let mut retained = ToolResults::default();
+    let mut result = row("exact:result", "tool_result", Some("exact"));
+    result.tool_result = Some("opaque result".into());
+    result.tool_error = Some(false);
+    retained.retain(&[result], 4, 4096).unwrap();
+    let mut calls = vec![
+        row("other", "tool_call", Some("other")),
+        row("call", "tool_call", Some("exact")),
+    ];
+    calls[1].seq = 17;
+    assert_eq!(retained.reconcile(&mut calls), vec!["exact:result"]);
+    assert!(calls[0].tool_result.is_none());
+    assert_eq!(calls[1].tool_result.as_deref(), Some("opaque result"));
+    assert_eq!(calls[1].tool_status.as_deref(), Some("completed"));
+    assert_eq!((&calls[1].id, calls[1].seq), (&"call".to_owned(), 17));
+    assert!(retained.reconcile(&mut calls).is_empty());
+    assert!(ToolResults::default().reconcile(&mut calls).is_empty());
+}
+
+#[test]
+fn capacity_refusal_preserves_retained_results() {
+    let mut retained = ToolResults::default();
+    retained
+        .retain(&[row("a:result", "tool_result", Some("a"))], 1, 4096)
+        .unwrap();
+    assert!(retained
+        .retain(&[row("b:result", "tool_result", Some("b"))], 1, 4096)
+        .is_err());
+    assert!(retained
+        .retain(&[row("b:result", "tool_result", Some("b"))], 4, 0)
+        .is_err());
+    let mut calls = vec![
+        row("a", "tool_call", Some("a")),
+        row("b", "tool_call", Some("b")),
+    ];
+    assert_eq!(retained.reconcile(&mut calls), vec!["a:result"]);
+}
