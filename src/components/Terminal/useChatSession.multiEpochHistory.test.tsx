@@ -146,7 +146,7 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     ).flat();
     const epoch3Page2 = Array.from({ length: 80 }, (_, i) => turnPair("e3-p2", i, today + i * 5_000, 320)).flat();
 
-    const backfillCalls: number[] = [];
+    const backfillCalls: string[] = [];
 
     __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
       if (command === "chat_start") {
@@ -158,19 +158,19 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
           older: "available",
         })) as T;
       }
-      if (command === "chat_backfill") {
-        const before = Number(args?.beforeOffset);
-        backfillCalls.push(before);
-        if (before === 320) {
+      if (command === "chat_page") {
+        const beforeId = (args?.target as { kind?: string; id?: string } | undefined)?.id ?? "";
+        backfillCalls.push(beforeId);
+        if (beforeId === epoch3Page2[0].id) {
           return hostBackfillPage(hostPage(epoch3Page1, { epoch, revision: 1, start: 160, end: 320, older: "available" })) as T;
         }
-        if (before === 160) {
+        if (beforeId === epoch3Page1[0].id) {
           return hostBackfillPage(hostPage(codexRows, { epoch, revision: 1, start: 60, end: 160, older: "available" })) as T;
         }
-        if (before === 60) {
+        if (beforeId === codexRows[0].id) {
           return hostBackfillPage(hostPage(acpRows, { epoch, revision: 1, start: 0, end: 60, older: "complete" })) as T;
         }
-        return hostBackfillPage(hostPage([], { epoch, revision: 1, start: 0, end: before, older: "complete" })) as T;
+        return hostBackfillPage(hostPage([], { epoch, revision: 1, start: 0, end: 0, older: "complete" })) as T;
       }
       if (command === "chat_send_status" || command === "chat_send_dismissals") return [] as T;
       return {} as T;
@@ -304,13 +304,13 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     // 2. Page into epoch 3 page 1 -> codex epoch 2 -> acp epoch 1 in strict descending order.
     await act(async () => { latest.loadOlder(false); });
     await flush();
-    expect(backfillCalls).toEqual([320]);
+    expect(backfillCalls).toEqual([epoch3Page2[0].id]);
     expect(latest.backfillNotice).toBeNull();
     expect(latest.allMessages.filter((msg) => msg.id === "tx-e3-del")).toHaveLength(1);
 
     await act(async () => { latest.loadOlder(false); });
     await flush();
-    expect(backfillCalls).toEqual([320, 160]);
+    expect(backfillCalls).toEqual([epoch3Page2[0].id, epoch3Page1[0].id]);
     // Once codex-epoch-2 loads, `old-codex-failed` carries its failed delivery state and working Retry at its exact slot (W1).
     const codexIds = latest.enrichedMessages.map(({ msg }) => msg.id);
     expect(codexIds.filter((id) => id === "old-codex-failed")).toHaveLength(1);
@@ -329,7 +329,7 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
 
     await act(async () => { latest.loadOlder(false); });
     await flush();
-    expect(backfillCalls).toEqual([320, 160, 60]);
+    expect(backfillCalls).toEqual([epoch3Page2[0].id, epoch3Page1[0].id, codexRows[0].id]);
     const visibleAfterArchive = latest.enrichedMessages.map(({ msg }) => msg.id);
     expect(visibleAfterArchive[0]).toBe("provider-session:0:0000000000000000:acp-u-0");
     expect(latest.canBackfillOlder).toBe(false);
@@ -354,7 +354,7 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     );
 
     const startCalls: Array<{ knownCut: { epoch: string; revision: number } | undefined }> = [];
-    const backfillCalls: number[] = [];
+    const backfillCalls: string[] = [];
 
     __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
       if (command === "chat_start") {
@@ -371,10 +371,11 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
           older: "available",
         })) as T;
       }
-      if (command === "chat_backfill") {
-        const before = Number(args?.beforeOffset);
-        backfillCalls.push(before);
-        const pageIndex = Math.max(0, Math.floor(before / PAGE_ROWS) - 1);
+      if (command === "chat_page") {
+        const beforeId = (args?.target as { kind?: string; id?: string } | undefined)?.id ?? "";
+        backfillCalls.push(beforeId);
+        const currentIndex = allPages.findIndex((rows) => rows[0]?.id === beforeId);
+        const pageIndex = Math.max(0, currentIndex - 1);
         return hostBackfillPage(hostPage(allPages[pageIndex], {
           epoch,
           revision: 1,
@@ -442,17 +443,17 @@ describe("multi-epoch paged chat history and retained bubbles", () => {
     // 4. Scroll-up fetches the next older pages one by one in strict descending order.
     await act(async () => { latest.loadOlder(false); });
     await flush();
-    expect(backfillCalls).toEqual([2900]);
+    expect(backfillCalls).toEqual(["msg-u-1450"]);
     expect(latest.enrichedMessages[0].msg.id).toBe("msg-u-1400");
 
     await act(async () => { latest.loadOlder(false); });
     await flush();
-    expect(backfillCalls).toEqual([2900, 2800]);
+    expect(backfillCalls).toEqual(["msg-u-1450", "msg-u-1400"]);
     expect(latest.enrichedMessages[0].msg.id).toBe("msg-u-1350");
 
     await act(async () => { latest.loadOlder(false); });
     await flush();
-    expect(backfillCalls).toEqual([2900, 2800, 2700]);
+    expect(backfillCalls).toEqual(["msg-u-1450", "msg-u-1400", "msg-u-1350"]);
     expect(latest.enrichedMessages[0].msg.id).toBe("msg-u-1300");
   });
 

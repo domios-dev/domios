@@ -119,7 +119,7 @@ test("recovery snapshot keeps the detached reader's loaded row visible", async (
         hostPage(rows(200, 400), { epoch: DEFAULT_HOST_EPOCH, revision: 1, start: 200, end: 400, older: "available" }),
       );
     }
-    if (command === "chat_backfill") {
+    if (command === "chat_page") {
       return hostBackfillPage(hostPage(rows(0, 200), {
         epoch: DEFAULT_HOST_EPOCH,
         revision: 1,
@@ -174,9 +174,10 @@ test("rows from the host's session log join above the loaded ones and end with w
         hostPage(rows(300, 400), { epoch: DEFAULT_HOST_EPOCH, revision: 1, start: loaded, end: loaded + 100, older: "available" }),
       );
     }
-    if (command !== "chat_backfill") return [];
-    asked.push(args?.beforeOffset);
-    return args?.beforeOffset === loaded
+    if (command !== "chat_page") return [];
+    const beforeId = (args?.target as { kind?: string; id?: string } | undefined)?.id;
+    asked.push(beforeId);
+    return beforeId === "item-300"
       ? hostBackfillPage(hostPage(rows(100, 300), {
           epoch: DEFAULT_HOST_EPOCH,
           revision: 1,
@@ -205,7 +206,7 @@ test("rows from the host's session log join above the loaded ones and end with w
       await act(async () => { chat?.loadOlder(); });
       await flush();
     }
-    assert.deepEqual(asked, [loaded, loaded - 200]);
+    assert.deepEqual(asked, ["item-300", "item-100"]);
     assert.deepEqual(chat?.allMessages.map(row => row.id), rows(50, 400).map(row => row.id));
     assert.equal(chat?.backfillNotice, "lost");
   } finally {

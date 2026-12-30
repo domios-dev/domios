@@ -139,12 +139,12 @@ async function main(): Promise<void> {
     state.start = 5000;
     state.end = 8000;
     state.older = "available";
-    state.pages.set(5000, hostPage(
+    state.beforePages.set("s-0", hostPage(
       Array.from({ length: PAGE_SIZE }, (_, i) =>
         msg(`p1-${i}`, `page1-${i}`, i === PAGE_SIZE - 1 ? 20_000 : 10_000 + i, 3000 + i)),
       { epoch: DEFAULT_HOST_EPOCH, revision: 1, start: 3000, end: 5000, older: "available" },
     ));
-    state.pages.set(3000, hostPage(
+    state.beforePages.set("p1-0", hostPage(
       Array.from({ length: 10 }, (_, i) => msg(`p2-${i}`, `page2-${i}`, 5_000 + i, i)),
       { epoch: DEFAULT_HOST_EPOCH, revision: 1, start: 0, end: 3000, older: "complete" },
     ));
@@ -163,7 +163,7 @@ async function main(): Promise<void> {
     await act(async () => { void v().loadOlder(); });
     await flush();
     assert((state.backfillCalls.length as number) === 1, "one bounded backfill request per click");
-    assert(state.backfillCalls[0].beforeOffset === 5000, "backfill pages from the snapshot window start");
+    assert(state.backfillCalls[0].beforeId === "s-0", "backfill pages before the first loaded canonical row");
     {
       const contents = v().allMessages.map((m) => m.content);
       assert(contents[0] === "page1-0", `older page sorts first (got ${contents[0]})`);
@@ -178,7 +178,7 @@ async function main(): Promise<void> {
     await act(async () => { void v().loadOlder(); });
     await flush();
     assert((state.backfillCalls.length as number) === 2, "second click pages once more");
-    assert(state.backfillCalls[1].beforeOffset === 3000, "second page uses the advanced cursor");
+    assert(state.backfillCalls[1].beforeId === "p1-0", "second page uses the new first loaded canonical row");
     assert(!v().canBackfillOlder, "reaching complete history ends paging");
     assert(v().allMessages.some((m) => m.content === "page2-0"), "second page merged");
     assert(
@@ -207,8 +207,8 @@ async function main(): Promise<void> {
       state.start = 500;
       state.end = 501;
       state.older = "available";
-      state.pages.clear();
-      state.pages.set(500, hostPage([msg("foreign", "foreign", 1, 0)], {
+      state.beforePages.clear();
+      state.beforePages.set("own-0", hostPage([msg("foreign", "foreign", 1, 0)], {
         epoch: "epoch-foreign",
         revision: 1,
         start: 0,
