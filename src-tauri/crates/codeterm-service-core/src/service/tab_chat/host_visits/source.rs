@@ -2,6 +2,8 @@ use super::*;
 use crate::agent::chat_types::ChatTimelineMarker;
 use std::collections::HashSet;
 
+const MAX_ID_BYTES: usize = 4 * 1024 * 1024;
+
 #[derive(Clone)]
 pub(super) enum Cursor {
     Initial { archive: Option<ChatMsg> },
@@ -167,6 +169,22 @@ impl Source {
         if fetched.rows.len() > 512 {
             return Err("Archived visit read exceeds row bound".into());
         }
+        let id_bytes = self
+            .positions
+            .keys()
+            .chain(self.retired.iter())
+            .map(String::len)
+            .chain(
+                fetched
+                    .rows
+                    .iter()
+                    .filter(|row| !self.owns_id(&row.id))
+                    .map(|row| row.id.len()),
+            )
+            .fold(0usize, usize::saturating_add);
+        if id_bytes > MAX_ID_BYTES {
+            return Err("Archived visit identity metadata exceeds its retained bound".into());
+        }
         let mut ids = HashSet::new();
         let mut rows = Vec::new();
         let mut overlap = false;
@@ -196,18 +214,25 @@ impl Source {
             .filter(|seq| *seq >= MIN_SEQUENCE)
             .ok_or("Archived visit exhausted its sequence range")?;
         let mut bytes = self.bytes;
-        let mut incoming_bytes = 0usize;
+        let mut largest = self.rows.values().try_fold(0usize, |largest, row| {
+            host_page_edge::row_bytes(row).map(|size| largest.max(size))
+        })?;
         for (index, row) in rows.iter_mut().enumerate() {
             row.seq = start + index as i64;
             row.interactive.clear();
             row.fork_cursor = None;
+        }
+        host_page_edge::project_accepted_rows(&mut rows)?;
+        for row in &rows {
             let size = host_page_edge::row_bytes(row)?;
-            incoming_bytes = incoming_bytes.saturating_add(size);
+            if size > host_page_edge::MAX_ROW_BYTES {
+                return Err("Archived row exceeds the accepted record size".into());
+            }
+            largest = largest.max(size);
             bytes = bytes.saturating_add(size);
         }
         if self.rows.len() + self.retired.len() + rows.len() > MAX_ROWS
-            || bytes > MAX_BYTES
-            || incoming_bytes > PAGE_BYTES
+            || bytes > MAX_BYTES.saturating_add(largest)
         {
             return Err("Archived visit exceeds retained history bounds".into());
         }
@@ -221,21 +246,25 @@ impl Source {
             }
         }
         rows.retain(|row| !removed.contains(&row.id));
+        host_page_edge::project_accepted_rows(&mut rows)?;
         let removals = removals
             .into_iter()
             .filter(|id| self.positions.contains_key(id))
             .collect();
         // Recount the bounded retained set before any canonical publication.
         bytes = 0;
+        largest = 0;
         for row in self
             .rows
             .values()
             .filter(|row| !removed.contains(&row.id))
             .chain(rows.iter())
         {
-            bytes = bytes.saturating_add(host_page_edge::row_bytes(row)?);
+            let size = host_page_edge::row_bytes(row)?;
+            largest = largest.max(size);
+            bytes = bytes.saturating_add(size);
         }
-        if bytes > MAX_BYTES {
+        if largest > host_page_edge::MAX_ROW_BYTES || bytes > MAX_BYTES.saturating_add(largest) {
             return Err("Archived completed tools exceed retained byte bound".into());
         }
         Ok(Staged {
@@ -331,7 +360,7 @@ impl Source {
         for row in &rows[start..end] {
             bytes = bytes.saturating_add(host_page_edge::row_bytes(row)?);
         }
-        while bytes > PAGE_BYTES && start < end {
+        while bytes > PAGE_BYTES && end.saturating_sub(start) > 1 {
             let remove_start = keep_anchor.is_none_or(|anchor| start < anchor)
                 && !matches!(target, Some(HostTranscriptTarget::After { .. }));
             let removed = if remove_start {

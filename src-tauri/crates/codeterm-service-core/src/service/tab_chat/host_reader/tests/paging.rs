@@ -9,6 +9,25 @@ use std::{path::PathBuf, time::Duration};
 struct Provider {
     path: PathBuf,
     stored: bool,
+    records: Option<codeterm_plugin::jsonl_window::records::RecordSource>,
+}
+
+fn projected_fixture_rows(value: &serde_json::Value) -> Result<Vec<ChatMsg>, String> {
+    value["items"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_else(|| std::slice::from_ref(value))
+        .iter()
+        .map(|value| {
+            Ok(ChatMsg {
+                id: value["id"].as_str().ok_or("missing id")?.into(),
+                kind: "user".into(),
+                content: value["content"].as_str().unwrap_or("opaque input").into(),
+                image_data: value["imageData"].as_str().map(str::to_owned),
+                ..Default::default()
+            })
+        })
+        .collect()
 }
 
 impl AgentProvider for Provider {
@@ -58,20 +77,37 @@ impl AgentProvider for Provider {
         })
     }
     fn runtime_stored_history(&self, _: &str, records: &str) -> Result<Vec<ChatMsg>, String> {
-        records
+        let mut rows = Vec::new();
+        for line in records
             .lines()
             .filter(|line| !line.contains("\"visible\":false"))
-            .map(|line| {
-                let value: serde_json::Value =
-                    serde_json::from_str(line).map_err(|error| error.to_string())?;
-                Ok(ChatMsg {
-                    id: value["id"].as_str().ok_or("missing id")?.into(),
-                    kind: "user".into(),
-                    content: "opaque input".into(),
-                    ..Default::default()
-                })
-            })
-            .collect()
+        {
+            let value: serde_json::Value =
+                serde_json::from_str(line).map_err(|error| error.to_string())?;
+            rows.extend(projected_fixture_rows(&value)?);
+        }
+        Ok(rows)
+    }
+    fn record_source(
+        &self,
+        source: &str,
+    ) -> Option<&codeterm_plugin::jsonl_window::records::RecordSource> {
+        if source == "storedHistory" {
+            self.records.as_ref()
+        } else {
+            None
+        }
+    }
+    fn runtime_stored_records(
+        &self,
+        _: &str,
+        window: &codeterm_plugin::jsonl_window::records::RecordWindow,
+    ) -> Result<Vec<ChatMsg>, String> {
+        let mut rows = Vec::new();
+        for record in &window.records {
+            rows.extend(projected_fixture_rows(&record.value)?);
+        }
+        Ok(rows)
     }
     fn parse_session_delta_bounded(
         &self,
@@ -97,6 +133,10 @@ impl AgentProvider for Provider {
 }
 
 fn fixture(stored: bool) -> (ServiceFixture, String, PathBuf) {
+    fixture_with_records(stored, false)
+}
+
+fn fixture_with_records(stored: bool, records: bool) -> (ServiceFixture, String, PathBuf) {
     let (mut mux, tab) = crate::multiplexer::state::MultiplexerState::new();
     let current = mux.get_tab_mut(&tab).unwrap();
     current.agent_type = Some("page-fixture".into());
@@ -110,6 +150,9 @@ fn fixture(stored: bool) -> (ServiceFixture, String, PathBuf) {
         .register_provider(Box::new(Provider {
             path: path.clone(),
             stored,
+            records: records.then(|| {
+                serde_json::from_value(serde_json::json!({"format":"jsonl","filter":{}})).unwrap()
+            }),
         }));
     (fixture, tab, path)
 }
@@ -215,6 +258,207 @@ fn cold_stored_pages_recover_the_tail_after_three_windows_and_client_retention()
         "every canonical row returns once and in source order"
     );
     assert!(engine::for_tab(&tab).is_none());
+}
+
+#[test]
+fn cold_stored_images_open_and_recover_all_rows_after_client_tail_eviction() {
+    use std::io::Write;
+    let (fixture, tab, path) = fixture(true);
+    let mut file = std::fs::File::create(path).unwrap();
+    let expected = ["answer", "image-1", "image-2"];
+    writeln!(
+        file,
+        "{}",
+        serde_json::json!({"id":"answer","content":"recent reply behind two images"})
+    )
+    .unwrap();
+    for id in &expected[1..] {
+        writeln!(
+            file,
+            "{}",
+            serde_json::json!({"id":id,"imageData":"x".repeat(3*1024*1024)})
+        )
+        .unwrap();
+    }
+    drop(file);
+    let HostTranscriptRead::Page { page: tail } =
+        read(&fixture.service, &tab, "reader", false, None).unwrap()
+    else {
+        panic!("expected image tail")
+    };
+    assert_eq!(tail.rows.len(), 1);
+    assert_eq!(tail.rows[0].id, "image-2");
+    assert_eq!(
+        tail.rows[0].image_data.as_ref().unwrap().len(),
+        3 * 1024 * 1024
+    );
+    let epoch = tail.epoch;
+    let mut up = tail.rows;
+    for _ in 0..4 {
+        if up[0].id == "answer" {
+            break;
+        }
+        let HostTranscriptPageResult::Page { page: older } = page(
+            &fixture.service,
+            &tab,
+            &epoch,
+            &HostTranscriptTarget::Before {
+                id: up[0].id.clone(),
+            },
+        )
+        .unwrap() else {
+            panic!("expected older image page")
+        };
+        assert!(!older.rows.is_empty());
+        up.splice(0..0, older.rows);
+    }
+    assert_eq!(
+        up.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        expected
+    );
+    drop(up);
+    let mut down = vec!["answer".to_owned()];
+    for _ in 0..4 {
+        let HostTranscriptPageResult::Page { page: newer } = page(
+            &fixture.service,
+            &tab,
+            &epoch,
+            &HostTranscriptTarget::After {
+                id: down.last().unwrap().clone(),
+            },
+        )
+        .unwrap() else {
+            panic!("expected newer image page")
+        };
+        if newer.rows.is_empty() {
+            break;
+        }
+        down.extend(newer.rows.into_iter().map(|row| row.id));
+    }
+    assert_eq!(down, expected);
+    let HostTranscriptPageResult::Page { page: around } = page(
+        &fixture.service,
+        &tab,
+        &epoch,
+        &HostTranscriptTarget::Around {
+            id: "image-1".into(),
+        },
+    )
+    .unwrap() else {
+        panic!("expected image around page")
+    };
+    assert!(around.rows.iter().any(
+        |row| row.id == "image-1" && row.image_data.as_ref().unwrap().len() == 3 * 1024 * 1024
+    ));
+    assert!(engine::for_tab(&tab).is_none());
+}
+
+#[test]
+fn cold_stored_multi_member_after_keeps_the_first_bounded_edge_and_around_its_target() {
+    let (fixture, tab, path) = fixture(true);
+    let members = serde_json::json!({"items":[
+        {"id":"A"}, {"id":"B","content":"b".repeat(600*1024)}, {"id":"C","content":"c".repeat(600*1024)}
+    ]});
+    std::fs::write(path, format!("{members}\n")).unwrap();
+    let HostTranscriptRead::Page { page: tail } =
+        read(&fixture.service, &tab, "reader", false, None).unwrap()
+    else {
+        panic!("expected stored tail")
+    };
+    let HostTranscriptPageResult::Page { page: older } = page(
+        &fixture.service,
+        &tab,
+        &tail.epoch,
+        &HostTranscriptTarget::Before {
+            id: tail.rows[0].id.clone(),
+        },
+    )
+    .unwrap() else {
+        panic!("expected older edge")
+    };
+    assert_eq!(older.rows.last().unwrap().id, "B");
+    let HostTranscriptPageResult::Page { page: first } = page(
+        &fixture.service,
+        &tab,
+        &tail.epoch,
+        &HostTranscriptTarget::Before { id: "B".into() },
+    )
+    .unwrap() else {
+        panic!("expected first member")
+    };
+    assert_eq!(first.rows[0].id, "A");
+    let mut ids = Vec::new();
+    let mut anchor = "A".to_owned();
+    for _ in 0..3 {
+        let HostTranscriptPageResult::Page { page: newer } = page(
+            &fixture.service,
+            &tab,
+            &tail.epoch,
+            &HostTranscriptTarget::After { id: anchor.clone() },
+        )
+        .unwrap() else {
+            panic!("expected directional page")
+        };
+        if newer.rows.is_empty() {
+            break;
+        }
+        assert!(!newer.rows.iter().any(|row| ids.contains(&row.id)));
+        anchor = newer.rows.last().unwrap().id.clone();
+        ids.extend(newer.rows.into_iter().map(|row| row.id));
+    }
+    assert_eq!(ids, ["B", "C"]);
+    let HostTranscriptPageResult::Page { page: around } = page(
+        &fixture.service,
+        &tab,
+        &tail.epoch,
+        &HostTranscriptTarget::Around { id: "B".into() },
+    )
+    .unwrap() else {
+        panic!("expected exact around target")
+    };
+    assert!(around.rows.iter().any(|row| row.id == "B"));
+}
+
+#[test]
+fn a_cold_oversized_image_opens_with_its_identity_and_an_omitted_body() {
+    let (fixture, tab, path) = fixture(true);
+    let record = serde_json::json!({"id":"exact-large-image","imageData":"x".repeat(20*1024*1024)});
+    std::fs::write(path, format!("{record}\n")).unwrap();
+    let HostTranscriptRead::Page { page: tail } =
+        read(&fixture.service, &tab, "reader", false, None).unwrap()
+    else {
+        panic!("expected a projected owning row")
+    };
+    assert_eq!(tail.rows.len(), 1);
+    assert_eq!(tail.rows[0].id, "exact-large-image");
+    assert!(tail.rows[0]
+        .image_data
+        .as_deref()
+        .unwrap()
+        .starts_with("[image omitted:"));
+    assert_eq!(tail.older, HostTranscriptOlder::Complete);
+}
+
+#[test]
+fn a_cold_declared_record_source_preserves_an_accepted_inline_image() {
+    let (fixture, tab, path) = fixture_with_records(true, true);
+    let image = "x".repeat(3 * 1024 * 1024);
+    std::fs::write(
+        path,
+        format!(
+            "{}\n",
+            serde_json::json!({"id":"record-image","imageData":image})
+        ),
+    )
+    .unwrap();
+    let HostTranscriptRead::Page { page: tail } =
+        read(&fixture.service, &tab, "reader", false, None).unwrap()
+    else {
+        panic!("expected raw record image page")
+    };
+    assert_eq!(tail.rows.len(), 1);
+    assert_eq!(tail.rows[0].id, "record-image");
+    assert_eq!(tail.rows[0].image_data.as_deref(), Some(image.as_str()));
 }
 fn message(start: u64, ordinal: u32) -> RichMessage {
     RichMessage {

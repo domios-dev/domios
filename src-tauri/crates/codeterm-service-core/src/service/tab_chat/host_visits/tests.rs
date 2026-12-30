@@ -51,6 +51,113 @@ fn page(source: &Source, target: Option<&HostTranscriptTarget>) -> HostTranscrip
 }
 
 #[test]
+fn archived_images_open_and_page_in_both_directions_without_losing_the_answer() {
+    let mut source = visit_source("image-visit");
+    let mut first = row("visit:image-1", "image");
+    first.image_data = Some("a".repeat(3 * 1024 * 1024));
+    let mut last = row("visit:image-2", "image");
+    last.image_data = Some("b".repeat(3 * 1024 * 1024));
+    ingest(
+        &mut source,
+        vec![row("visit:answer", "assistant"), first, last],
+        false,
+    );
+    let tail = page(&source, None);
+    assert_eq!(
+        tail.rows
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        ["visit:image-2"]
+    );
+    assert_eq!(
+        tail.rows[0].image_data.as_ref().unwrap().len(),
+        3 * 1024 * 1024
+    );
+    let mut up = tail.rows;
+    for _ in 0..3 {
+        if up[0].id == "visit:answer" {
+            break;
+        }
+        let older = page(
+            &source,
+            Some(&HostTranscriptTarget::Before {
+                id: up[0].id.clone(),
+            }),
+        );
+        assert!(!older.rows.is_empty());
+        up.splice(0..0, older.rows);
+    }
+    let expected = ["visit:answer", "visit:image-1", "visit:image-2"];
+    assert_eq!(
+        up.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        expected
+    );
+    let mut down = vec!["visit:answer".to_owned()];
+    for _ in 0..4 {
+        let newer = page(
+            &source,
+            Some(&HostTranscriptTarget::After {
+                id: down.last().unwrap().clone(),
+            }),
+        );
+        if newer.rows.is_empty() {
+            break;
+        }
+        down.extend(newer.rows.into_iter().map(|row| row.id));
+    }
+    assert_eq!(down, expected);
+    for id in expected {
+        let around = page(
+            &source,
+            Some(&HostTranscriptTarget::Around { id: id.into() }),
+        );
+        assert!(around.rows.iter().any(|row| row.id == id));
+    }
+}
+
+#[test]
+fn an_oversized_archived_image_keeps_its_identity_and_order_with_an_omitted_body() {
+    let mut source = visit_source("oversized-image-visit");
+    let mut image = row("visit:oversized-image", "image");
+    image.image_data = Some("x".repeat(20 * 1024 * 1024));
+    ingest(
+        &mut source,
+        vec![row("visit:reply", "assistant"), image],
+        false,
+    );
+    let page = page(&source, None);
+    assert_eq!(
+        page.rows
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        ["visit:reply", "visit:oversized-image"]
+    );
+    assert!(page.rows[0].seq < page.rows[1].seq);
+    assert!(page.rows[1]
+        .image_data
+        .as_deref()
+        .unwrap()
+        .starts_with("[image omitted:"));
+}
+
+#[test]
+fn archived_identity_budget_refusal_preserves_the_prior_source() {
+    let mut source = visit_source("identity-bound");
+    ingest(&mut source, vec![row("visit:kept", "assistant")], false);
+    let before = page(&source, None);
+    assert!(source
+        .stage(Fetched {
+            rows: vec![row(&"x".repeat(4 * 1024 * 1024 + 1), "assistant")],
+            next: None,
+            lost: false,
+        })
+        .is_err());
+    assert_eq!(page(&source, None).rows, before.rows);
+}
+
+#[test]
 fn historic_sequences_and_scoped_ids_survive_older_reads_without_reordering_the_tail() {
     let mut source = visit_source("second-A-visit");
     ingest(

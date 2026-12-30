@@ -417,15 +417,7 @@ fn stored_page(
         }
         windows.insert(start, end);
         *first = (*first).min(start);
-        let mut rows = stored_rows(svc, target, file, window, locations)?;
-        rows.retain(|row| match requested {
-            HostTranscriptTarget::Before { .. } => row.seq < seq,
-            HostTranscriptTarget::After { .. } => row.seq > seq,
-            HostTranscriptTarget::Around { .. } => row.seq >= seq,
-        });
-        if !matches!(requested, HostTranscriptTarget::Before { .. }) {
-            rows.truncate(200);
-        }
+        let rows = stored_rows(svc, target, file, window, locations)?;
         let older = if start <= file.start {
             HostTranscriptOlder::Complete
         } else {
@@ -436,7 +428,7 @@ fn stored_page(
         if cached_runtime(svc, &target.tab.id) {
             return Err("Runtime replaced stopped transcript during read".into());
         }
-        let page = host::reader::seed_rows(
+        let page = host::reader::seed_rows_at(
             svc,
             &target.tab.id,
             &target.session,
@@ -445,6 +437,7 @@ fn stored_page(
             rows,
             older,
             &cut,
+            Some((requested, seq)),
         )?;
         if page.epoch != epoch {
             return Ok(HostTranscriptPageResult::Unavailable {

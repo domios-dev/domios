@@ -47,3 +47,24 @@ fn history_preflight_rejects_current_ids_and_prefix_ranges_before_any_revision()
         .is_err());
     assert_eq!(cache.revision(), revision);
 }
+
+#[test]
+fn historical_image_batches_fit_the_bounded_source_without_entering_the_live_tail() {
+    let mut cache = ItemCache::default();
+    cache.track_epoch_archive();
+    let range = -(1_i64 << 53) + 1..-(1_i64 << 40);
+    let mut rows = vec![
+        row("visit:image-1", range.end - 2),
+        row("visit:image-2", range.end - 1),
+    ];
+    for row in &mut rows {
+        row.image_data = Some("x".repeat(3 * 1024 * 1024));
+    }
+    let revision = cache.revision();
+    cache.publish_history_changes(&rows, &[], range).unwrap();
+    assert_eq!(cache.revision(), revision + 2);
+    for row in rows {
+        assert!(cache.get(&row.id).is_none());
+    }
+    assert!(cache.take_archive_rows().is_empty());
+}
