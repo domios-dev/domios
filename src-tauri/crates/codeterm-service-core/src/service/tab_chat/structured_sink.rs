@@ -12,7 +12,7 @@ use crate::multiplexer::commands::MuxState;
 use crate::service::chat_send_transaction::{LiveProvenance, TurnPosition};
 use crate::session::lifecycle::TabLifecycleJournal;
 
-mod append;
+pub(crate) mod append;
 mod sequence;
 
 /// Rows a client reads outside the live stream replace its copies, which may lag what the

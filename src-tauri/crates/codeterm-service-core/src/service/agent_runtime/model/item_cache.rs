@@ -9,6 +9,7 @@ use std::{
 };
 
 mod missed;
+mod publication;
 mod settled;
 
 pub const REREADABLE_CACHE_ROWS: usize = 400;
@@ -19,10 +20,8 @@ pub(in crate::service::agent_runtime) const LOADED_ROWS_START: u64 = 1 << 40;
 /// A backfill position past every source; matches `SOURCE_END` in `transcript.ts`.
 pub(in crate::service::agent_runtime) const SOURCE_END: u64 = (1 << 53) - 1;
 
-static BOOT_COUNTING_PREFIX: LazyLock<String> = LazyLock::new(|| {
-    let id = uuid::Uuid::new_v4().simple().to_string();
-    id[..8].to_owned()
-});
+static BOOT_COUNTING_PREFIX: LazyLock<String> =
+    LazyLock::new(|| uuid::Uuid::new_v4().simple().to_string());
 static NEXT_COUNTING_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(in crate::service::agent_runtime) fn next_counting_epoch() -> String {
@@ -91,6 +90,7 @@ pub struct ItemCache {
     evicted_any: bool,
     pub(super) counting_epoch: String,
     revision: u64,
+    publication: publication::PublicationLog,
 }
 
 impl Default for ItemCache {
@@ -113,6 +113,7 @@ impl Default for ItemCache {
             evicted_any: false,
             counting_epoch: next_counting_epoch(),
             revision: 0,
+            publication: Default::default(),
         }
     }
 }
@@ -130,6 +131,20 @@ impl ItemCache {
     }
     pub(super) fn bump_revision(&mut self) {
         self.revision = self.revision.wrapping_add(1);
+        self.publication
+            .invalidate(&self.counting_epoch, self.revision);
+    }
+    pub fn transcript_changes(
+        &self,
+        epoch: &str,
+        revision: u64,
+    ) -> Option<Vec<std::sync::Arc<codeterm_types::host_transcript::HostTranscriptChange>>> {
+        self.publication.since(epoch, revision, self.revision)
+    }
+    fn publish_row(&mut self, row: &mut ChatMsg) {
+        self.revision = self.revision.wrapping_add(1);
+        self.publication
+            .upsert(&self.counting_epoch, self.revision, row);
     }
     pub(in crate::service::agent_runtime) fn has_evicted(&self) -> bool {
         self.evicted_any
@@ -194,7 +209,6 @@ impl ItemCache {
         serde_json::to_vec(row).map_or(usize::MAX, |bytes| bytes.len())
     }
     fn evict(&mut self) {
-        let mut evicted = false;
         while self.rereadable
             && (self.items.len() > REREADABLE_CACHE_ROWS
                 || self.cached_bytes > REREADABLE_CACHE_BYTES)
@@ -202,7 +216,6 @@ impl ItemCache {
             let Some(row) = self.items.pop_front() else {
                 break;
             };
-            evicted = true;
             self.cached_bytes = self.cached_bytes.saturating_sub(Self::row_bytes(&row));
             self.evicted.remember(&row);
             self.evicted_any = true;
@@ -213,9 +226,6 @@ impl ItemCache {
             self.history_origin.remove(&row.id);
             self.live_during_backfill.remove(&row.id);
             self.head += 1;
-        }
-        if evicted {
-            self.bump_revision();
         }
     }
 
@@ -562,6 +572,10 @@ impl ItemCache {
                 item.input_after_id = previous.input_after_id.clone();
                 item.tool_flow_id = item.tool_flow_id.or_else(|| previous.tool_flow_id.clone());
             }
+            item.seq = previous.seq;
+            if item == *previous {
+                return item;
+            }
             if let Some(previous) = Self::user_source_id(&self.items[index]) {
                 if Some(previous) != Self::user_source_id(&item) {
                     self.user_source_ids.remove(previous);
@@ -587,7 +601,7 @@ impl ItemCache {
         if let Some(source) = Self::user_source_id(&item) {
             self.user_source_ids.insert(source.into());
         }
-        self.bump_revision();
+        self.publish_row(&mut item);
         item
     }
     pub fn next_ordinal(&self) -> u64 {
@@ -712,7 +726,9 @@ impl ItemCache {
         if self.rereadable {
             self.cached_bytes = self.cached_bytes.saturating_sub(Self::row_bytes(&row));
         }
-        self.bump_revision();
+        self.revision = self.revision.wrapping_add(1);
+        self.publication
+            .remove(&self.counting_epoch, self.revision, id);
     }
     pub fn last_message_id(&self) -> Option<&str> {
         self.items.back().map(|row| row.id.as_str())

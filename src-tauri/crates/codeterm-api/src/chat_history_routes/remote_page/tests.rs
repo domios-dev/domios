@@ -19,6 +19,7 @@ fn rows() -> Vec<ChatMsg> {
 
 fn start(cursor: Option<String>, end: u64) -> ChatStartResult {
     ChatStartResult {
+        transcript: None,
         kind: ChatStartKind::Snapshot,
         file_length: None,
         text: String::new(),

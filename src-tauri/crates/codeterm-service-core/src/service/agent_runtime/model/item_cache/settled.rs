@@ -106,6 +106,7 @@ impl ItemCache {
             return None;
         }
         self.evicted.remember(&row);
+        self.publish_row(&mut row);
         Some(row)
     }
 }

@@ -74,53 +74,68 @@ struct Sent {
     tool_result: Option<Field>,
 }
 
-static STREAMS: LazyLock<Mutex<HashMap<Stream, VecDeque<Sent>>>> = LazyLock::new(Default::default);
+#[derive(Default)]
+pub(crate) struct RowAppendTracker {
+    rows: VecDeque<Sent>,
+}
+
+static STREAMS: LazyLock<Mutex<HashMap<Stream, RowAppendTracker>>> =
+    LazyLock::new(Default::default);
 
 /// Records `row` (already sequenced) as this stream's latest emission and returns the
 /// append that turns the previous emission into it, or `None` when it must go out in full.
 pub(super) fn track(stream: Stream, row: &mut ChatMsg) -> Option<ChatRowAppend> {
-    let content = std::mem::take(&mut row.content);
-    let tool_result = row.tool_result.take();
-    let seq = std::mem::replace(&mut row.seq, 0);
     let mut streams = STREAMS.lock();
     if !streams.contains_key(&stream) {
         streams.retain(|known, _| known.tab != stream.tab);
     }
-    let rows = streams.entry(stream).or_default();
-    let index = rows.iter().position(|sent| sent.shape.id == row.id);
-    let append = index
-        .filter(|&index| row.kind != "user" && *row == rows[index].shape)
-        .and_then(|index| {
-            append_to(
-                &mut rows[index],
-                &row.id,
-                seq,
-                &content,
-                tool_result.as_deref(),
-            )
-        });
-    let latest = match (index, append.is_some()) {
-        (Some(index), true) => rows.remove(index),
-        (index, _) => {
-            if let Some(index) = index {
-                rows.remove(index);
+    streams.entry(stream).or_default().track(row)
+}
+
+impl RowAppendTracker {
+    pub(crate) fn track(&mut self, row: &mut ChatMsg) -> Option<ChatRowAppend> {
+        let content = std::mem::take(&mut row.content);
+        let tool_result = row.tool_result.take();
+        let seq = std::mem::replace(&mut row.seq, 0);
+        let rows = &mut self.rows;
+        let index = rows.iter().position(|sent| sent.shape.id == row.id);
+        let append = index
+            .filter(|&index| row.kind != "user" && *row == rows[index].shape)
+            .and_then(|index| {
+                append_to(
+                    &mut rows[index],
+                    &row.id,
+                    seq,
+                    &content,
+                    tool_result.as_deref(),
+                )
+            });
+        let latest = match (index, append.is_some()) {
+            (Some(index), true) => rows.remove(index),
+            (index, _) => {
+                if let Some(index) = index {
+                    rows.remove(index);
+                }
+                Some(Sent {
+                    shape: row.clone(),
+                    content: Field::new(&content),
+                    tool_result: tool_result.as_deref().map(Field::new),
+                })
             }
-            Some(Sent {
-                shape: row.clone(),
-                content: Field::new(&content),
-                tool_result: tool_result.as_deref().map(Field::new),
-            })
+        };
+        rows.extend(latest);
+        if rows.len() > ROWS_PER_STREAM {
+            rows.pop_front();
         }
-    };
-    rows.extend(latest);
-    if rows.len() > ROWS_PER_STREAM {
-        rows.pop_front();
+        row.content = content;
+        row.tool_result = tool_result;
+        row.seq = seq;
+        append
     }
-    drop(streams);
-    row.content = content;
-    row.tool_result = tool_result;
-    row.seq = seq;
-    append
+
+    pub(crate) fn remove(&mut self, id: &str) {
+        self.rows.retain(|sent| sent.shape.id != id);
+    }
 }
 
 /// Only one growable field may change; an unchanged row is an empty content append.
@@ -167,7 +182,7 @@ fn append_to(
 /// A full row sent outside `track` leaves the client's copy unknown to the tracker.
 pub(super) fn forget(stream: &Stream, mut sent_untracked: impl FnMut(&str) -> bool) {
     if let Some(sent) = STREAMS.lock().get_mut(stream) {
-        sent.retain(|sent| !sent_untracked(&sent.shape.id));
+        sent.rows.retain(|sent| !sent_untracked(&sent.shape.id));
     }
 }
 

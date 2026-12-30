@@ -685,6 +685,7 @@ fn stored_owner_digest_serialized_response_preserves_literal_quoted_frames_on_re
         read_stored_window_at_path(&provider, file.path(), "own", None, INITIAL_WINDOW_BYTES)
             .unwrap();
     let response = ChatStartResult {
+        transcript: None,
         kind: ChatStartKind::Snapshot,
         file_length: Some(window.end),
         text: String::new(),

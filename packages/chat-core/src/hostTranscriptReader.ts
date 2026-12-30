@@ -1,9 +1,6 @@
-import type { HostTranscriptChange, HostTranscriptPage } from "./hostTranscript";
+import type { HostTranscriptChange, HostTranscriptPage, HostTranscriptRead } from "./hostTranscript";
 import { beginHostAttach, beginHostBackfill, cancelHostBackfill, closeHostList, createHostList, failHostAttach, failHostList, focusHostList,
   receiveHostBackfill, receiveHostCatchup, receiveHostChange, receiveHostPage, type HostListState } from "./hostTranscriptModel";
-
-export type HostTranscriptRead = { kind: "page"; page: HostTranscriptPage }
-  | { kind: "changes"; epoch: string; revision: number; changes: HostTranscriptChange[] };
 
 export interface HostTranscriptPort {
   subscribe(changed: (change: HostTranscriptChange) => void, signal: AbortSignal): Promise<() => void>;
