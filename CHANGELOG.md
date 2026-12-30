@@ -21,6 +21,7 @@ lives in `git log` with no aggregated narrative.
 - On the phone, sending a message while the agent works no longer stops the agent.
 - Messages from other agents keep their place above the answer when a chat loads its history again.
 - A chat that keeps refreshing itself no longer takes the whole window down. If a chat cannot be shown, only its own tab says so and offers to reload it, and your unsent text stays.
+- When a part of the window cannot be shown, Domios writes to its log which tab and which part of the code failed, without message text.
 
 ## [1.25.4]
 

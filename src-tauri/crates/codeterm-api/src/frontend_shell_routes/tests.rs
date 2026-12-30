@@ -324,7 +324,10 @@ async fn client_health_render_crash_accepts_sanitized_frames_and_bounds_the_reco
         ("scope", json!("private value")),
         ("code", json!("private message")),
         ("frames", json!(vec![json!({"symbol":"Bubble"}); 129])),
-        ("frames", json!([{"symbol":"Bubble", "asset":"https://private/main.js", "line":1, "column":1}])),
+        (
+            "frames",
+            json!([{"symbol":"Bubble", "asset":"https://private/main.js", "line":1, "column":1}]),
+        ),
         ("frames", json!([{"symbol":"private value"}])),
         ("frames", json!([{"symbol":"Bubble", "line":1}])),
     ] {
@@ -339,11 +342,19 @@ async fn client_health_render_crash_accepts_sanitized_frames_and_bounds_the_reco
     oversized["crash"]["frames"][0]["asset"] = json!("x".repeat(17 * 1024));
     cases.push((oversized, StatusCode::PAYLOAD_TOO_LARGE));
     for (body, expected) in cases {
-        let response = router.clone().oneshot(Request::builder()
-            .method("POST").uri("/api/frontend/client-health")
-            .header("authorization", "Bearer preview-test-token")
-            .header("content-type", "application/json")
-            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/frontend/client-health")
+                    .header("authorization", "Bearer preview-test-token")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
         assert_eq!(response.status(), expected);
     }
 }

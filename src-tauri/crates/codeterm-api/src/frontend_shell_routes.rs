@@ -78,9 +78,13 @@ struct RenderFrame {
 }
 
 fn crash_tab_id(value: &str) -> bool {
-    if value.len() > 128 { return false; }
+    if value.len() > 128 {
+        return false;
+    }
     if let Some(remote) = value.strip_prefix("mesh:") {
-        return remote.split_once('/').is_some_and(|(peer, tab)| diagnostic_label(peer, 128) && diagnostic_label(tab, 128));
+        return remote
+            .split_once('/')
+            .is_some_and(|(peer, tab)| diagnostic_label(peer, 128) && diagnostic_label(tab, 128));
     }
     diagnostic_label(value, 128)
 }
@@ -92,19 +96,34 @@ impl RenderCrash {
             ("chat" | "root", "unknown") => tab.is_none(),
             _ => false,
         };
-        identity && diagnostic_label(&self.build, 64)
-            && (self.code == "render-error" || self.code.strip_prefix("react-").is_some_and(|code|
-                !code.is_empty() && code.len() <= 4 && code.bytes().all(|byte| byte.is_ascii_digit())))
+        identity
+            && diagnostic_label(&self.build, 64)
+            && (self.code == "render-error"
+                || self.code.strip_prefix("react-").is_some_and(|code| {
+                    !code.is_empty()
+                        && code.len() <= 4
+                        && code.bytes().all(|byte| byte.is_ascii_digit())
+                }))
             && self.frames.len() <= 128
             && self.frames.iter().all(|frame| {
                 let symbol = &frame.symbol;
-                !symbol.is_empty() && symbol.len() <= 100
-                    && symbol.bytes().enumerate().all(|(index, byte)| byte.is_ascii_alphabetic()
-                        || b"_$".contains(&byte) || index > 0 && (byte.is_ascii_digit() || b".-".contains(&byte)))
-                    && frame.asset.as_deref().is_none_or(|asset| diagnostic_label(asset, 104)
-                        && [".js", ".mjs", ".cjs", ".ts", ".tsx"].iter().any(|suffix| asset.ends_with(suffix)))
+                !symbol.is_empty()
+                    && symbol.len() <= 100
+                    && symbol.bytes().enumerate().all(|(index, byte)| {
+                        byte.is_ascii_alphabetic()
+                            || b"_$".contains(&byte)
+                            || index > 0 && (byte.is_ascii_digit() || b".-".contains(&byte))
+                    })
+                    && frame.asset.as_deref().is_none_or(|asset| {
+                        diagnostic_label(asset, 104)
+                            && [".js", ".mjs", ".cjs", ".ts", ".tsx"]
+                                .iter()
+                                .any(|suffix| asset.ends_with(suffix))
+                    })
                     && ((frame.asset.is_none() && frame.line.is_none() && frame.column.is_none())
-                        || (frame.asset.is_some() && frame.line.is_some() && frame.column.is_some()))
+                        || (frame.asset.is_some()
+                            && frame.line.is_some()
+                            && frame.column.is_some()))
                     && frame.line.is_none_or(|line| line <= 999_999_999)
                     && frame.column.is_none_or(|column| column <= 999_999_999)
             })
@@ -117,23 +136,29 @@ async fn client_health(
     Json(body): Json<ClientHealth>,
 ) -> Result<Json<Value>, ApiError> {
     owner(&state, &headers)?;
-    if body
-        .tab_id
-        .as_deref()
-        .is_some_and(|id| !crash_tab_id(id))
-    {
+    if body.tab_id.as_deref().is_some_and(|id| !crash_tab_id(id)) {
         return Err((
             StatusCode::BAD_REQUEST,
             "Invalid diagnostic tab identity".into(),
         ));
     }
     if matches!(&body.event, ClientHealthEvent::RenderCrash) != body.crash.is_some()
-        || body.crash.as_ref().is_some_and(|crash| !crash.valid(body.tab_id.as_deref()))
+        || body
+            .crash
+            .as_ref()
+            .is_some_and(|crash| !crash.valid(body.tab_id.as_deref()))
     {
-        return Err((StatusCode::BAD_REQUEST, "Invalid render crash metadata".into()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Invalid render crash metadata".into(),
+        ));
     }
     codeterm_service_core::logs::record(
-        if body.crash.is_some() { codeterm_service_core::logs::LogLevel::Error } else { codeterm_service_core::logs::LogLevel::Warn },
+        if body.crash.is_some() {
+            codeterm_service_core::logs::LogLevel::Error
+        } else {
+            codeterm_service_core::logs::LogLevel::Warn
+        },
         "frontend.client",
         format!("{:?} ({} ms)", body.event, body.elapsed_ms),
         Some(
