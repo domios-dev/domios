@@ -86,6 +86,7 @@ function sameMatchedRow(left: ChatSendStatus["matched_row"], right: ChatSendStat
 function sameSystemSend(left: ChatSendStatus["system_send"], right: ChatSendStatus["system_send"]): boolean {
   if (left == null || right == null) return left === right;
   if (left.content !== right.content || left.sent_at_ms !== right.sent_at_ms
+    || left.runtime_source_item_id !== right.runtime_source_item_id
     || (left.segments_version ?? undefined) !== (right.segments_version ?? undefined)
     || left.placement?.toolFlowId !== right.placement?.toolFlowId || left.placement?.inputAfterId !== right.placement?.inputAfterId) return false;
   if (left.segments === right.segments) return true;
@@ -107,6 +108,7 @@ function mergeSystemSend(
 ): ChatSendStatus["system_send"] {
   if (!incoming) return sameSend ? prior : undefined;
   if (!sameSend || !prior || prior.content !== incoming.content) return incoming;
+  if (prior.runtime_source_item_id && !incoming.runtime_source_item_id) incoming = { ...incoming, runtime_source_item_id: prior.runtime_source_item_id };
   if (prior.placement && !incoming.placement) incoming = { ...incoming, placement: prior.placement };
   const incomingSegments = incoming.segments?.length ? incoming.segments : undefined;
   const priorSegments = prior.segments?.length ? prior.segments : undefined;
@@ -327,6 +329,11 @@ function claimsRowRecord(send: DeliverySend, row: NormalizedChatMessage): boolea
 /** The host keys the user row it writes for a send by the ledger's send id, whatever that row's text says. */
 function hostWroteRow(send: DeliverySend, row: NormalizedChatMessage): boolean {
   const hostSendId = send.status?.send_id;
+  const twin = send.status?.system_send?.runtime_source_item_id ?? send.runtimeSourceItemId;
+  const scope = send.status?.system_send?.placement?.sourceSessionId
+    ?? send.status?.matched_row?.source.source_session_id ?? send.matchedRow?.source.source_session_id;
+  if (twin && scope && row.sourceSessionId === scope && row.inheritedFromSessionId == null
+    && (row.id === twin || row.sourceMessageId === twin || row.archivedSourceItemId === twin)) return true;
   return hostSendId != null && row.inheritedFromSessionId == null && (row.id === hostSendId
     || (send.status?.system_send != null && row.archivedSourceItemId === hostSendId
       && (send.matchedRow == null || row.sourceSessionId === send.matchedRow.source.source_session_id)));
@@ -427,6 +434,7 @@ export function deliveryProjectionSends(
         ...send,
         matchedRow: placement && matchedRow?.source.source_session_id !== placement.sourceSessionId ? undefined : matchedRow,
         hostSendId: send.status?.send_id,
+        runtimeSourceItemId: send.status?.system_send?.runtime_source_item_id ?? send.runtimeSourceItemId,
         placement,
         routed: send.status?.system_send != null,
         hostTimed: send.status?.system_send?.sent_at_ms != null,

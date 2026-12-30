@@ -27,6 +27,9 @@ impl ChatSendLedger {
         let Some(system) = status.system_send.as_mut() else {
             return;
         };
+        if row.runtime_source_item_id.is_some() {
+            system.runtime_source_item_id = row.runtime_source_item_id.clone();
+        }
         system.placement = Some(codeterm_types::agent::chat_types::InputPlacement {
             source_session_id: session.to_owned(),
             tool_flow_id: flow.clone(),

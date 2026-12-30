@@ -1,4 +1,36 @@
-import { transcriptSourceRows, type TranscriptSegment, type TranscriptState } from "./transcript";
+import { SOURCE_END, transcriptBackfillCursor, transcriptOffsetKind, transcriptSourceRows, type TranscriptSegment, type TranscriptState } from "./transcript";
+import { timestampMs } from "./time";
+import type { NormalizedChatMessage } from "./types";
+import type { UnloadedHistoryWindow } from "./sendOrder";
+
+/** Boundary of loaded own-session history while older history of it is still unloaded. */
+export function unloadedHistoryWindow(
+  state: TranscriptState, rows: readonly NormalizedChatMessage[], unplaced?: ReadonlySet<string>, providerSlots?: ReadonlyMap<string, string>,
+): UnloadedHistoryWindow | null {
+  const session = state.authority?.sourceSessionId;
+  const backfillCursor = transcriptBackfillCursor(state);
+  const hasCurrentGap = rows.some(row => row.timelineMarker?.kind === "history_gap" && row.timelineMarker.cursor !== "archived_visit");
+  if (session == null || ((backfillCursor ?? 0) <= 0 && state.evictedOlder === 0 && !hasCurrentGap)) return null;
+  const ranged = state.segments.filter(segment => segment.range != null && !segment.shed);
+  const held = ranged.length > 0 ? new Set(ranged.flatMap(segment => segment.rows.map(row => row.id))) : null;
+  let oldest: number | null = null;
+  let hasOwnRow = false;
+  for (const row of rows) {
+    if (row.sourceSessionId !== session || row.archivedSourceItemId != null || row.inheritedFromSessionId != null) continue;
+    if (unplaced?.has(providerSlots?.get(row.id) ?? row.id)) continue;
+    if (held && !held.has(row.id) && !(row.runtimeSourceItemId && held.has(row.runtimeSourceItemId))) continue;
+    hasOwnRow = true;
+    let at = timestampMs(row.timestamp);
+    for (const candidate of [row.toolStartedAtMs, row.toolCompletedAtMs]) {
+      if (typeof candidate === "number" && Number.isFinite(candidate) && candidate > 0 && (at == null || candidate < at)) at = candidate;
+    }
+    if (at != null && (oldest == null || at < oldest)) oldest = at;
+  }
+  const byteStart = transcriptOffsetKind(state) === "bytes" && backfillCursor != null && backfillCursor > 0
+    && backfillCursor !== SOURCE_END ? backfillCursor : null;
+  if (oldest == null && byteStart == null && !hasOwnRow) return null;
+  return { startMs: oldest, byteStart, untimed: hasOwnRow && oldest == null };
+}
 
 /** Raw rows kept loaded past each end of the visible rows, so the next step reveals without a read. */
 const READING_MARGIN_ROWS = 240;

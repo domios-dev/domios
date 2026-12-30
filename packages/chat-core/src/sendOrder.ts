@@ -36,6 +36,7 @@ type AfterTurnPlacement = boolean | "before_interrupt" | "between_interrupts";
 
 /** A send the host accepted; `sentAtMs` bounds matching to its source echo. */
 export interface ChatSend {
+  runtimeSourceItemId?: string;
   placement?: import("./inputFlowPlacement").InputPlacement;
   id: string;
   content: string;
@@ -572,6 +573,8 @@ export function reconcileSends(
         const archivedItemId = rowArchivedItemId(row);
         const rowSession = rowSessionId(row);
         return row.id === send.hostSendId
+          || (send.runtimeSourceItemId != null && rowSession === sendSession
+            && (row.id === send.runtimeSourceItemId || archivedItemId === send.runtimeSourceItemId))
           || ((send.routed || send.uncertain) && archivedItemId === send.hostSendId
             && rowSession != null && (sendSession == null || rowSession === sendSession));
       });
@@ -639,6 +642,10 @@ export function reconcileSends(
   // Pass 2: resolve remaining sends without ever stealing a Pass-1 reserved row or guessing from timestamps.
   for (const send of sends) {
     if (resolved.has(send.id)) continue;
+    if (send.routed && send.delivered && !send.unconfirmed && !send.held && !send.neverWritten) {
+      outside.add(send.id);
+      continue;
+    }
     const sendSession = send.matchedRow?.source.source_session_id ?? send.echoBoundary?.sourceSessionId ?? null;
     const foreignSession = sendSession != null && authority?.sourceSessionId != null && sendSession !== authority.sourceSessionId;
     const ownBoundary = send.echoBoundary?.sourceSessionId === authority?.sourceSessionId ? send.echoBoundary : undefined;

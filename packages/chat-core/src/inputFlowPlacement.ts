@@ -1,4 +1,5 @@
 import type { NormalizedChatMessage } from "./types";
+import type { ChatSend } from "./sendOrder";
 
 export interface InputPlacement {
   sourceSessionId: string;
@@ -12,7 +13,54 @@ export function storedTwinId(row: NormalizedChatMessage): string | undefined {
     ? row.runtimeSourceItemId : undefined;
 }
 
+const receiptTwinRows = new WeakMap<NormalizedChatMessage, { twin: string; row: NormalizedChatMessage }>();
+
+export function receiptInputIdentity(sends: readonly ChatSend[], session: string | null | undefined) {
+  const twins = new Map<string, string>();
+  for (const send of sends) {
+    const source = send.matchedRow?.source;
+    const scope = send.placement?.sourceSessionId ?? source?.source_session_id;
+    if (!scope || scope !== session) continue;
+    const record = source?.record;
+    const twin = send.runtimeSourceItemId ?? (record?.kind === "structured" && record.thread_id === scope ? record.item_id : undefined);
+    const id = send.hostSendId ?? send.id;
+    if (twin && twin !== id) twins.set(id, twin);
+  }
+  return (row: NormalizedChatMessage): NormalizedChatMessage => {
+    const twin = twins.get(row.id);
+    if (!twin || row.type !== "user" || row.sourceSessionId !== session || row.inheritedFromSessionId != null
+      || row.archivedSourceItemId != null || (row.runtimeSourceItemId != null && row.runtimeSourceItemId !== twin)) return row;
+    const cached = receiptTwinRows.get(row);
+    if (cached?.twin === twin) return cached.row;
+    const linked = { ...row, runtimeSourceItemId: twin };
+    receiptTwinRows.set(row, { twin, row: linked });
+    return linked;
+  };
+}
+
 const flowKey = (row: NormalizedChatMessage) => JSON.stringify([row.sourceSessionId, row.inheritedFromSessionId, row.toolFlowId]);
+
+export function supersededLiveInputs(segments: readonly (readonly NormalizedChatMessage[])[]) {
+  let superseded: Set<string> | undefined;
+  return (input: NormalizedChatMessage): boolean => {
+    if (!superseded) {
+      superseded = new Set();
+      const followingFlows = new Map<string, string>();
+      for (let segment = segments.length - 1; segment >= 0; segment--) {
+        const rows = segments[segment];
+        for (let index = rows.length - 1; index >= 0; index--) {
+          const row = rows[index];
+          if (!row.toolFlowId) continue;
+          const scope = JSON.stringify([row.sourceSessionId, row.inheritedFromSessionId]);
+          const following = followingFlows.get(scope);
+          if (row.type === "user" && row.inputMidTurn != null && following && following !== row.toolFlowId) superseded.add(row.id);
+          if (!following) followingFlows.set(scope, row.toolFlowId);
+        }
+      }
+    }
+    return superseded.has(input.id);
+  };
+}
 
 export function retainInputPlacement<T extends NormalizedChatMessage>(previous: T, incoming: T): T {
   return previous.type === "user" && incoming.type === "user" && previous.inputMidTurn != null && incoming.inputMidTurn == null
