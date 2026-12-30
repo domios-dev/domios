@@ -149,6 +149,7 @@ impl ServiceContext {
                 valid_model_ids: valid_model_ids(),
                 provider_mismatch: None,
                 ambiguous_providers: Vec::new(),
+                unavailable_reason: None,
             }));
         }
         let target_model = if available_models.is_empty() {
@@ -166,6 +167,7 @@ impl ServiceContext {
                         valid_model_ids: valid_model_ids(),
                         provider_mismatch: None,
                         ambiguous_providers: Vec::new(),
+                        unavailable_reason: None,
                     }));
                 }
             }

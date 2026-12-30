@@ -408,11 +408,23 @@ fn validate_agent_model_accepts_claude_alias() {
     let registry = crate::agent::registry::AgentRegistry::new();
     registry.register_provider(Box::new(crate::plugin::agent_claude::ClaudeProvider::new()));
 
+    let provider_id = registry.provider_ids().into_iter().next().unwrap();
     for alias in ["opus", "claude-opus-5", "claude-fable-5-1", "opus[1m]"] {
         assert!(
             validate_agent_model(&registry, "claude", Some(alias)).is_ok(),
             "{alias}"
         );
+        for resumed in [None, Some("saved-choice-session")] {
+            let result = resolve_fresh_agent_model_with_notice(
+                &crate::config::schema::AppConfig::default(),
+                &registry,
+                &provider_id,
+                Some(alias.into()),
+                resumed,
+            );
+            assert_eq!(result.model.as_deref(), Some(alias));
+            assert!(result.fallback_notice.is_none());
+        }
     }
     assert_eq!(
         resolve_fresh_agent_model_with_notice(
@@ -426,6 +438,62 @@ fn validate_agent_model_accepts_claude_alias() {
         .as_deref(),
         Some("opus[1m]")
     );
+}
+
+#[test]
+fn pinned_models_survive_selection_fresh_and_resumed_launch_with_an_alias_present() {
+    let provider_id = "exact-pins-with-alias-fixture";
+    let pins = ["model-v5-6", "model-v5-6-20261221", "model-v5-6[1m]"];
+    let registry = registry_with(
+        ModelProvider::new(provider_id, &["family-alias", pins[0], pins[1], pins[2]])
+            .with_model_catalogue(
+                crate::agent::provider::ModelCatalogueCapability::authoritative(),
+            ),
+    );
+    for requested in pins {
+        let selected = resolve_agent_model_selection(
+            &registry,
+            Some(provider_id),
+            Some(requested),
+            provider_id,
+        )
+        .unwrap();
+        assert_eq!(selected.model.as_deref(), Some(requested));
+        let args = registry
+            .with_provider(provider_id, |provider| {
+                provider.model_launch_args(requested)
+            })
+            .unwrap();
+        assert_eq!(args, vec!["--model".to_string(), requested.to_string()]);
+        for resumed in [None, Some("existing-session")] {
+            let resolution = resolve_fresh_agent_model_with_notice(
+                &crate::config::schema::AppConfig::default(),
+                &registry,
+                provider_id,
+                Some(requested.into()),
+                resumed,
+            );
+            assert_eq!(resolution.model.as_deref(), Some(requested));
+            assert_eq!(
+                resolution.provider_resolved_model.as_deref(),
+                Some(requested)
+            );
+            assert!(!crate::service::session_model::session_model_matches(
+                &registry,
+                provider_id,
+                requested,
+                "model-v5-5"
+            ));
+        }
+    }
+    assert!(validate_agent_model(&registry, provider_id, Some("model-v5-7")).is_err());
+    assert!(catalogue_models_match(
+        &registry,
+        provider_id,
+        "family-alias",
+        "family-alias"
+    ));
+    crate::agent::model_catalog::unregister(provider_id);
 }
 
 #[test]

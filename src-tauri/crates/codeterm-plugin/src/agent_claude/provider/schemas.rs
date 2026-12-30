@@ -363,9 +363,12 @@ mod tests {
     fn claude_seed_is_manifest_derived_stable_aliases_with_sonnet_default() {
         let p = super::super::ClaudeProvider::new();
         let ids: Vec<String> = p.available_models().into_iter().map(|m| m.id).collect();
+        // Exact versions carry a dash and stand before the aliases.
+        let exact = ids.iter().take_while(|id| id.contains('-')).count();
+        assert!(exact > 0);
         assert_eq!(
-            ids,
-            vec![
+            ids[exact..],
+            [
                 "opus",
                 "sonnet",
                 "haiku",

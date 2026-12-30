@@ -393,6 +393,14 @@ pub struct ChatMsg {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     #[ts(optional)]
     pub tool_flow_id: Option<String>,
+    /// Host-proven admission into an existing flow; absent on older rows.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[ts(optional)]
+    pub input_mid_turn: Option<bool>,
+    /// Last row in that flow when this input was taken, when retained.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[ts(optional)]
+    pub input_after_id: Option<String>,
     /// Set when the action re-reports a command another call in its flow represents.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     #[ts(optional)]
@@ -592,6 +600,9 @@ impl ChatMsg {
 /// server-parsed segments the UI renders instead of re-parsing that text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 pub struct SystemSend {
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[ts(optional)]
+    pub placement: Option<InputPlacement>,
     pub content: String,
     pub sent_at_ms: u64,
     #[serde(default)]
@@ -603,12 +614,24 @@ pub struct SystemSend {
 impl SystemSend {
     pub fn new(content: &str, sent_at_ms: u64) -> Self {
         Self {
+            placement: None,
             content: content.to_string(),
             sent_at_ms,
             segments: codeterm_wire::envelope::parse_envelope(content),
             segments_version: codeterm_wire::envelope::ENVELOPE_GRAMMAR_VERSION,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InputPlacement {
+    pub source_session_id: String,
+    pub tool_flow_id: String,
+    pub input_mid_turn: bool,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[ts(optional)]
+    pub input_after_id: Option<String>,
 }
 
 #[cfg(test)]

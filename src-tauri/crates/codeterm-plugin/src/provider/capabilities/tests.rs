@@ -29,6 +29,7 @@ fn fallback_config_environment_isolates_selected_home_and_preserves_additive_inp
     };
 
     let isolated_provider = ModelCatalogueCapability {
+        identity_families: None,
         authority: ModelCatalogueAuthority::Authoritative,
         live_discovery_required: true,
         harness_default: false,
@@ -103,6 +104,7 @@ fn fallback_config_environment_isolates_selected_home_and_preserves_additive_inp
     assert_eq!(account_selected, vec![credential.clone(), selected_cache]);
 
     let additive_provider = ModelCatalogueCapability {
+        identity_families: None,
         authority: ModelCatalogueAuthority::Authoritative,
         live_discovery_required: true,
         harness_default: false,

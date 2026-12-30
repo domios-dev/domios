@@ -11,6 +11,7 @@ fn request(session: &Session, send: &str, order: u64, link: Link) -> Arc<Pending
         observed: AtomicBool::new(false),
         had_predecessor: false,
         input_only: link.prompt,
+        joined: true,
         link,
         started_at: now(),
         order,

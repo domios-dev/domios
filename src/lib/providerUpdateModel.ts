@@ -1,5 +1,6 @@
 import type { ProviderCliStatus } from "./providerCli";
 import { t } from "../i18n";
+import { providerUpdateFailure } from "./providerUpdateFailure";
 
 export type ProviderUpdateModel = {
   key: string;
@@ -96,7 +97,9 @@ export function providerUpdateModel(provider: string, status: ProviderCliStatus 
       return {
         key: `${job.tab_id}:failed`,
         state: "failed",
-        message: t("Full output is in the update tab."),
+        message: !job.tab_id || job.summary.includes("did not take effect.")
+          ? providerUpdateFailure(job.summary)
+          : t("Full output is in the update tab."),
         canUpdate: !!status.updater && status.update_action_supported !== false && (newerAvailable || status.update_action_supported === true),
       };
     }
@@ -110,7 +113,7 @@ export function providerUpdateModel(provider: string, status: ProviderCliStatus 
       : t("{provider} {version} is available. {guidance}", {
         provider,
         version: status.latest_version!,
-        guidance: status.update_refusal ?? t("Update using the original installer."),
+        guidance: status.update_refusal ? providerUpdateFailure(status.update_refusal) : t("Update using the original installer."),
       }),
     canUpdate: !!status.updater,
   };

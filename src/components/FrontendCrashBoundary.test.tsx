@@ -152,6 +152,24 @@ async function main() {
   );
   assert(normalHost.textContent?.includes("workspace rendered"), "a later load mounts the app normally");
 
+  let chatBroken = true;
+  let neighborClicks = 0;
+  function ChatView() {
+    if (chatBroken) throw new Error("isolated chat failure");
+    return <p>Chat recovered</p>;
+  }
+  const chatHost = await mount(<><FrontendCrashBoundary scope="chat"><ChatView /></FrontendCrashBoundary>
+    <button onClick={() => neighborClicks++}>Neighbor tab</button></>);
+  const reloadChat = chatHost.querySelector<HTMLButtonElement>('button[aria-label="Reload chat"]');
+  assert(reloadChat, "a chat failure offers its own explicit reload");
+  const neighbor = [...chatHost.querySelectorAll("button")].find(button => button.textContent === "Neighbor tab")!;
+  await act(async () => neighbor.click());
+  assert(neighborClicks === 1, "another tab stays interactive after the chat fails");
+  chatBroken = false;
+  await act(async () => reloadChat.click());
+  assert(chatHost.textContent?.includes("Chat recovered"), "only the person's reload remounts the failed chat");
+  assert(neighbor.isConnected, "chat reload does not remount its neighbor");
+
   console.log("✓ a render crash offers a non-looping escape to a safe start");
 }
 

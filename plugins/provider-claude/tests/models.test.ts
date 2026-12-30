@@ -1,370 +1,131 @@
-import { ioTestContext } from "../../provider-shared/tests/hostIo";
-/**
- * Claude model discovery tests: the CLI-version gate and the manifest's static
- * `available` seed are two independent mechanisms, and neither may mask the
- * other. Fable shipped hidden for months because `plugin.json` carried a
- * hardcoded `"available": false` — a static flag has no business overriding a
- * dynamic, testable gate, and a regression that reintroduces one must not be
- * able to hide a model the gate would otherwise allow.
- * Run: npx tsx plugins/provider-claude/tests/models.test.ts
- *
- * No test here asserts on a real display name/version string beyond what the
- * fixture itself supplies — assertions are on the gate mechanism, never on a
- * pinned model list, so this file survives the next Anthropic release.
- */
-
-import type { ModelInfo } from "@codeterm/plugin-sdk";
+import assert from "node:assert/strict";
 import fs from "node:fs";
-import path from "node:path";
 import vm from "node:vm";
-import { fileURLToPath } from "node:url";
+import type { ModelInfo } from "@codeterm/plugin-sdk";
+import { ioTestContext } from "../../provider-shared/tests/hostIo";
 
-let passed = 0;
-let failed = 0;
+const manifest = JSON.parse(fs.readFileSync(new URL("../plugin.json", import.meta.url), "utf8"));
+const bundle = fs.readFileSync(new URL("../plugin.js", import.meta.url), "utf8");
+const pins = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2"];
+const aliases = ["opus", "sonnet", "haiku", "fable"];
 
-function assert(condition: boolean, name: string, detail?: string) {
-  if (condition) { passed++; console.log(`  ✓ ${name}`); }
-  else { failed++; console.error(`  ✗ ${name}${detail ? `: ${detail}` : ""}`); }
-}
-
-function eq(actual: unknown, expected: unknown, name: string) {
-  const a = JSON.stringify(actual);
-  const e = JSON.stringify(expected);
-  assert(a === e, name, `expected ${e}, got ${a}`);
-}
-
-function loadClaudeWithHost(host: unknown) {
-  const pluginPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "plugin.js");
-  const source = fs.readFileSync(pluginPath, "utf8");
-  const context = { host, console, module: { exports: {} as { default?: any } }, exports: {} };
-  new vm.Script(source, { filename: pluginPath }).runInNewContext(ioTestContext(context));
-  return context.module.exports.default;
-}
-
-// The bundled manifest IS the shipped alias seed — tests read it from disk so
-// a drifted copy here can never mask a stale plugin.json.
-const manifestSeed = JSON.parse(fs.readFileSync(
-  path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "plugin.json"),
-  "utf8",
-)) as { models: Array<{ id: string; displayName: string; description?: string; available?: boolean }> };
-
-const baseHost = (over: Record<string, unknown>) => ({
-  manifestJson: () => JSON.stringify(manifestSeed),
-  homeDir: () => "/tmp",
-  path: { equal: () => true },
-  platform: () => "linux",
-  unixNowMs: () => 0,
-  envGet: () => null,
-  exec: () => JSON.stringify({ error: "not configured" }),
-  providerVersionJson: () => {
-    try {
-      const exec = over.exec;
-      const result = typeof exec === "function" ? JSON.parse(exec()) as { code?: number; stdout?: string } : null;
-      const version = result?.code === 0 ? /\d+\.\d+\.\d+/.exec(result.stdout || "")?.[0] : null;
-      return JSON.stringify({ status: version ? "detected" : "failed", version });
-    } catch (_) {
-      return JSON.stringify({ status: "failed", version: null });
-    }
-  },
-  fetch: () => JSON.stringify({ error: "not configured" }),
-  shell: {
-    quoteFor: (value: unknown) => String(value),
-    quote: (value: unknown) => String(value),
-  },
-  fs: {
-    fileExists: () => false,
-    readFile: () => null,
-    readJson: () => null,
-    writeTempFile: () => "/tmp/ct-task",
-    writeJson: () => true,
-  },
-  expandHome: (value: string) => value,
-  writeFile: () => true,
-  removeFile: () => true,
-  log: () => {},
-  ...over,
-});
-
-console.log("\n--- discoverModels: shipped manifest has no static veto over the gate ---\n");
-
-{
-  // A hardcoded manifest `available` is a static veto over a dynamic gate,
-  // which is the regression this file guards: the declared CLI minimum decides.
-  assert(
-    !manifestSeed.models.some((m) => m.available === false),
-    "shipped plugin.json does not hardcode any model unavailable",
-  );
-}
-
-console.log("\n--- discoverModels: genuine discovery only ---\n");
-
-{
-  let credentialReads = 0;
-  let requests = 0;
-  const p = loadClaudeWithHost(baseHost({
-    exec: () => JSON.stringify({ code: 0, stdout: "2.1.323 (Claude Code)" }),
-    envGet: (name: string) => name === "CLAUDE_CONFIG_DIR" ? "/subscription" : null,
-    fs: {
-      readFile: () => {
-        credentialReads++;
-        throw new Error("discoverModels must not scrape local OAuth credentials");
+function discover({ version = "2.1.358", key = false, keyName = "ANTHROPIC_API_KEY", data, fetch, probe, seed = manifest }: {
+  version?: string; key?: boolean; data?: unknown[]; fetch?: () => string;
+  keyName?: string; probe?: () => string; seed?: typeof manifest;
+} = {}): ModelInfo[] {
+  const context = {
+    console, module: { exports: {} as { default?: any } }, exports: {},
+    host: {
+      manifestJson: () => JSON.stringify(seed),
+      homeDir: () => "/tmp", platform: () => "linux", unixNowMs: () => 0,
+      envGet: (name: string) => key && name === keyName ? "fixture-key" : null,
+      providerVersionJson: probe ?? (() => JSON.stringify({ status: "detected", version })),
+      fetch: (raw: string) => {
+        assert.ok(key, "a subscription never sends an OAuth token to /v1/models");
+        const request = JSON.parse(raw);
+        assert.equal(request.headers["x-api-key"], "fixture-key");
+        assert.equal(request.headers.Authorization, undefined);
+        return fetch ? fetch() : JSON.stringify({ status: 200, body: JSON.stringify({ data }) });
       },
+      fs: { readFile: () => { throw new Error("catalogue discovery must not read subscription credentials"); } },
+      log: () => {},
     },
-    fetch: () => {
-      requests++;
-      throw new Error("discoverModels must not call /v1/models without an explicit API key");
-    },
-  }));
-  const models = p.discoverModels() as ModelInfo[];
-  eq(models.find(model => model.id === "fable")?.displayName, "Fable 5.2", "without API key discovery retains manifest aliases");
-  eq(credentialReads, 0, "subscription mode does not scrape local credentials files");
-  eq(requests, 0, "subscription mode does not perform unauthorized OAuth catalogue requests");
-}
-
-for (const keyName of ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY"]) {
-  let credentialReads = 0;
-  const p = loadClaudeWithHost(baseHost({
-    envGet: (name: string) => name === keyName ? "fixture-key" : null,
-    fs: { readFile: () => { credentialReads++; throw new Error("OAuth must not be read for API-key discovery"); } },
-    fetch: (raw: string) => {
-      const request = JSON.parse(raw);
-      eq(request.headers["x-api-key"] === "fixture-key", true, `${keyName} authenticates the catalogue request`);
-      eq(request.headers.Authorization, undefined, `${keyName} does not send OAuth`);
-      return JSON.stringify({ status: 200, body: JSON.stringify({ data: [{ id: "claude-fable-5-2", display_name: "Claude Fable 5.2" }] }) });
-    },
-  }));
-  eq((p.discoverModels() as ModelInfo[]).find(model => model.id === "fable")?.displayName, "Claude Fable 5.2", `${keyName} maps the catalogue onto aliases`);
-  eq(credentialReads, 0, `${keyName} does not read subscription credentials`);
-}
-
-for (const [label, fetchImpl] of [
-  ["API key HTTP 401", () => JSON.stringify({ status: 401, body: "unauthorized" })],
-  ["API key fetch failure", () => { throw new Error("offline"); }],
-  ["API key malformed response", () => JSON.stringify({ status: 200, body: "invalid" })],
-] as Array<[string, () => string]>) {
-  const p = loadClaudeWithHost(baseHost({
-    envGet: (name: string) => name === "ANTHROPIC_API_KEY" ? "fixture-key" : null,
-    fetch: fetchImpl,
-  }));
-  const fable = (p.discoverModels() as ModelInfo[]).find(model => model.id === "fable");
-  eq(fable?.displayName, "Fable 5.2", `${label} retains the current offline label`);
-  eq(fable?.availability, "unknown", `${label} preserves unknown CLI availability`);
-}
-
-{
-  const p = loadClaudeWithHost(baseHost({
-    exec: () => JSON.stringify({ code: 0, stdout: "2.1.258 (Claude Code)" }),
-    envGet: (name: string) => name === "ANTHROPIC_API_KEY" ? "test-key" : null,
-    fetch: () => JSON.stringify({
-      status: 200,
-      body: JSON.stringify({
-        data: [
-          { id: "claude-opus-5", display_name: "Claude Opus 5" },
-          { id: "claude-sonnet-5", display_name: "Claude Sonnet 5" },
-          { id: "claude-haiku-4-5", display_name: "Claude Haiku 4.5" },
-          { id: "claude-fable-5-2", display_name: "Claude Fable 5.2" },
-        ],
-      }),
-    }),
-  }));
-  const models = p.discoverModels() as ModelInfo[];
-  eq(models.filter((model) => model.primary).map((model) => model.id),
-    ["opus", "sonnet", "haiku", "fable"], "live discovery preserves primary aliases");
-  eq(
-    models.map(({ reasoningEfforts, defaultReasoningEffort, primary, group, ...model }) => model),
-    [
-      { id: "opus", displayName: "Claude Opus 5", description: "Best for everyday, complex tasks.", available: true },
-      { id: "sonnet", displayName: "Claude Sonnet 5", description: "Efficient for routine tasks.", available: true },
-      { id: "haiku", displayName: "Claude Haiku 4.5", description: "Fastest for quick answers.", available: true },
-      { id: "fable", displayName: "Claude Fable 5.2", description: "Most capable for your hardest and longest-running tasks.", available: true, availability: "available" },
-      { id: "best", displayName: "Claude Best 5.2", description: "Claude Code's dynamic best-model alias.", available: true },
-      { id: "sonnet[1m]", displayName: "Claude Sonnet 5 (1M context)", description: "Claude Code's Sonnet long-context alias.", available: true },
-      { id: "opus[1m]", displayName: "Claude Opus 5 (1M context)", description: "Claude Code's Opus long-context alias.", available: true },
-      { id: "fable[1m]", displayName: "Claude Fable 5.2 (1M context)", description: "Claude Code's Fable long-context alias.", available: true },
-      { id: "opusplan", displayName: "Claude Opus Plan 5", description: "Claude Code's Opus planning alias.", available: true },
-    ],
-    "genuine /v1/models discovery maps concrete ids onto the same stable aliases with live availability",
-  );
-  eq(
-    models.find((model) => model.id === "opus")?.reasoningEfforts?.map((effort) => effort.id),
-    ["low", "medium", "high", "xhigh", "max"],
-    "live discovery retains declared per-model effort choices",
-  );
-  eq(
-    models.find((model) => model.id === "opus")?.defaultReasoningEffort,
-    "medium",
-    "live discovery retains the declared model effort default",
-  );
-}
-
-{
-  const p = loadClaudeWithHost(baseHost({
-    exec: () => JSON.stringify({ code: 0, stdout: "2.1.258 (Claude Code)" }),
-    envGet: (name: string) => name === "ANTHROPIC_API_KEY" ? "test-key" : null,
-    fetch: () => JSON.stringify({
-      status: 200,
-      body: JSON.stringify({ data: [{ id: "claude-fable-5-2", display_name: "Claude Fable 5.2" }] }),
-    }),
-  }));
-  const partial = p.discoverModels() as Array<{ id: string; displayName: string; available: boolean }>;
-  eq(
-    partial.map((m) => m.id),
-    ["opus", "sonnet", "haiku", "fable", "best", "sonnet[1m]", "opus[1m]", "fable[1m]", "opusplan"],
-    "partial discovery keeps every CLI alias stable",
-  );
-  eq(
-    partial.map((m) => m.available),
-    [false, false, false, true, true, false, false, true, false],
-    "partial discovery publishes family availability for aliases",
-  );
-  eq(
-    partial.map((m) => m.displayName),
-    [
-      "Opus 5.5",
-      "Sonnet 5.5",
-      "Haiku 5.5",
-      "Claude Fable 5.2",
-      "Claude Best 5.2",
-      "Claude Sonnet (1M context)",
-      "Claude Opus (1M context)",
-      "Claude Fable 5.2 (1M context)",
-      "Claude Opus Plan",
-    ],
-    "family aliases receive their concrete version without rewriting context labels",
-  );
-}
-
-{
-  const p = loadClaudeWithHost(baseHost({
-    exec: () => JSON.stringify({ code: 0, stdout: "2.1.71 (Claude Code)" }),
-    fetch: () => { throw new Error("network must not be touched without credentials"); },
-  }));
-  const models = p.discoverModels() as Array<{ id: string; available?: boolean }>;
-  eq(models.find((model) => model.id === "fable")?.available, false, "installed CLI without fable support does not advertise it");
-}
-
-{
-  const p = loadClaudeWithHost(baseHost({
-    exec: () => JSON.stringify({ code: 0, stdout: "2.1.258 (Claude Code)" }),
-    fetch: () => { throw new Error("network must not be touched without credentials"); },
-  }));
-  const models = p.discoverModels() as Array<{ id: string; available?: boolean }>;
-  eq(models.find((model) => model.id === "fable")?.available, true, "installed CLI with fable support advertises it without requiring an API-key probe");
-}
-
-// A dead network says nothing about the installed CLI, and this fixture's probe
-// cannot run either, so the honest answer is unknown, never the greying-out no.
-for (const [label, fetchImpl] of [
-  ["fetch failure", () => { throw new Error("offline"); }],
-  ["non-200 response", () => JSON.stringify({ status: 503, body: "overloaded" })],
-  ["malformed body", () => JSON.stringify({ status: 200, body: "not json" })],
-  ["empty usable list", () => JSON.stringify({ status: 200, body: JSON.stringify({ data: [{ id: "  " }] }) })],
-] as Array<[string, () => string]>) {
-  const p = loadClaudeWithHost(baseHost({
-    envGet: (name: string) => name === "CLAUDE_API_KEY" ? "test-key" : null,
-    fetch: fetchImpl,
-  }));
-  const models = p.discoverModels() as Array<{ id: string; available?: boolean; availability?: string }>;
-  const fable = models.find((model) => model.id === "fable");
-  eq(fable?.availability, "unknown", `an unreachable CLI probe reports unknown on ${label}`);
-  eq(fable?.available, undefined, `an unreachable CLI probe publishes no boolean on ${label}`);
-  eq("available" in (fable as object), false, `the unknown verdict carries no available key on ${label}`);
-}
-
-console.log("\n--- discoverModels: could-not-run is not answered-no ---\n");
-
-for (const [label, execImpl] of [
-  ["exec throws", () => { throw new Error("spawn claude: not found"); }],
-  ["exec reports a non-zero exit", () => JSON.stringify({ code: 1, stdout: "" })],
-  ["exec output carries no version", () => JSON.stringify({ code: 0, stdout: "claude" })],
-  ["exec returns junk", () => "not json"],
-] as Array<[string, () => string]>) {
-  const p = loadClaudeWithHost(baseHost({
-    exec: execImpl,
-    fetch: () => { throw new Error("network must not be touched without credentials"); },
-  }));
-  const models = p.discoverModels() as Array<{ id: string; available?: boolean; availability?: string }>;
-  const fable = models.find((model) => model.id === "fable");
-  eq(fable?.availability, "unknown", `${label} yields unknown, not unavailable`);
-  eq(fable?.available, undefined, `${label} publishes no availability boolean`);
-}
-
-{
-  // The other half of the same rule: a CLI that genuinely answered no is still
-  // a definite negative, so unknown does not swallow real unavailability.
-  const p = loadClaudeWithHost(baseHost({
-    exec: () => JSON.stringify({ code: 0, stdout: "2.1.71 (Claude Code)" }),
-    fetch: () => { throw new Error("network must not be touched without credentials"); },
-  }));
-  const models = p.discoverModels() as Array<{ id: string; available?: boolean; availability?: string }>;
-  const fable = models.find((model) => model.id === "fable");
-  eq(fable?.availability, "unavailable", "a CLI below the gate answered no");
-  eq(fable?.available, false, "a genuine negative still publishes the boolean");
-}
-
-for (const [label, exec] of [
-  ["satisfied CLI gate", () => JSON.stringify({ code: 0, stdout: "2.1.261 (Claude Code)" })],
-  ["unreachable CLI probe", () => JSON.stringify({ code: 1, stdout: "" })],
-] as Array<[string, () => string]>) {
-  const p = loadClaudeWithHost(baseHost({
-    exec,
-    envGet: (name: string) => name === "ANTHROPIC_API_KEY" ? "test-key" : null,
-    fetch: () => JSON.stringify({
-      status: 200,
-      body: JSON.stringify({ data: [{ id: "claude-opus-5", display_name: "Claude Opus 5" }] }),
-    }),
-  }));
-  const fable = (p.discoverModels() as ModelInfo[]).find((model) => model.id === "fable");
-  eq(fable?.available, false, `live family absence remains unavailable with ${label}`);
-  eq(fable?.availability, "unavailable", `live negative retains its typed verdict with ${label}`);
-}
-
-console.log("\n--- discoverModels: manifest flag and version gate are independent ---\n");
-
-{
-  // plugin.json once hardcoded fable unavailable while the CLI gate was already
-  // satisfied, so a manifest veto must not mask a satisfied version gate.
-  const staleManifest = {
-    ...manifestSeed,
-    models: [
-      { id: "fable", displayName: "Claude Fable", description: "desc", available: false },
-    ],
   };
-  const p = loadClaudeWithHost(baseHost({
-    manifestJson: () => JSON.stringify(staleManifest),
-    exec: () => JSON.stringify({ code: 0, stdout: "2.1.261 (Claude Code)" }),
-    fetch: () => { throw new Error("network must not be touched without credentials"); },
-  }));
-  const models = p.discoverModels() as Array<{ id: string; available?: boolean }>;
-  eq(
-    models.find((m) => m.id === "fable")?.available,
-    true,
-    "a manifest-hardcoded available:false cannot mask a version gate the installed CLI already satisfies",
-  );
+  new vm.Script(bundle).runInNewContext(ioTestContext(context));
+  return JSON.parse(JSON.stringify(context.module.exports.default.discoverModels()));
 }
 
-{
-  // Conversely, a manifest that never mentions `available` at all (the
-  // permissive/default shape) must not mask a failing version gate.
-  const permissiveManifest = {
-    ...manifestSeed,
-    models: [
-      { id: "fable", displayName: "Claude Fable", description: "desc" },
-    ],
-  };
-  const p = loadClaudeWithHost(baseHost({
-    manifestJson: () => JSON.stringify(permissiveManifest),
-    exec: () => JSON.stringify({ code: 0, stdout: "2.1.0 (Claude Code)" }),
-    fetch: () => { throw new Error("network must not be touched without credentials"); },
-  }));
-  const models = p.discoverModels() as Array<{ id: string; available?: boolean }>;
-  eq(
-    models.find((m) => m.id === "fable")?.available,
-    false,
-    "a permissive manifest (no available field) cannot mask a version gate the installed CLI fails",
-  );
+const offline = discover();
+assert.deepEqual(offline.filter(model => model.primary).map(model => model.id), pins);
+assert.ok(!manifest.models.some((model: ModelInfo) => model.available === false), "no static veto can hide a supported model");
+for (const alias of aliases) {
+  const row = offline.find(model => model.id === alias)!;
+  assert.ok(row, `saved ${alias} choices remain valid`);
+  assert.equal(row.primary, undefined);
+  assert.equal(row.group, "CLI aliases");
+  assert.ok(!/\d\.\d/.test(row.displayName), "an alias never promises a version");
 }
 
-console.log(`
-${passed} passed, ${failed} failed`);
-if (failed > 0) process.exit(1);
+for (const [id, minimum] of [
+  ["claude-opus-5-6", "2.1.354"], ["claude-sonnet-5-6", "2.1.354"],
+  ["claude-haiku-5-5", "2.1.293"], ["claude-fable-5-2", "2.1.321"],
+] as const) {
+  const patch = minimum.split(".").map(Number);
+  const older = `${patch[0]}.${patch[1]}.${patch[2] - 1}`;
+  const blocked = discover({ version: older }).find(model => model.id === id)!;
+  assert.equal(blocked.available, false, `${id} must not silently run an older model`);
+  assert.equal(blocked.availability, "unavailable");
+  assert.equal(blocked.badge, "Claude update required");
+  assert.ok(blocked.description?.includes(minimum));
+  assert.equal(discover({ version: minimum }).find(model => model.id === id)?.available, true);
+}
+assert.equal(discover({ version: "2.1.300" }).find(model => model.id === "claude-opus-5-6")?.available, false);
+for (const suffix of ["-20261221", "[1m]", "-20261221[1m]"]) {
+  const id = "claude-opus-5-6" + suffix;
+  const data = [{ id }];
+  const old = discover({ version: "2.1.300", key: true, data }).find(model => model.id === id)!;
+  assert.equal(old.available, false, "dated and context variants inherit the exact pin's CLI gate");
+  assert.equal(old.badge, "Claude update required");
+  const unknown = discover({ key: true, data, probe: () => JSON.stringify({ status: "failed" }) })
+    .find(model => model.id === id)!;
+  assert.equal(unknown.availability, "unknown");
+  assert.ok(!("available" in unknown));
+  assert.ok(unknown.description?.includes("2.1.354") && unknown.description.includes("update Claude Code"));
+}
+
+for (const probe of [
+  () => { throw new Error("not found"); },
+  () => JSON.stringify({ status: "failed" }),
+  () => JSON.stringify({ status: "detected", version: "unparsable" }),
+  () => "not json",
+]) {
+  const row = discover({ probe }).find(model => model.id === pins[0])!;
+  assert.equal(row.availability, "unknown", "could not ask is not answered no");
+  assert.ok(!("available" in row), "unknown must not freeze a false boolean in the cache");
+}
+
+const live = discover({ key: true, data: [
+  { id: pins[0], display_name: "Opus 5.5" },
+  { id: "claude-sonnet-6-1", display_name: "Sonnet" },
+] });
+assert.equal(discover({ key: true, keyName: "CLAUDE_API_KEY", data: [{ id: pins[0] }] })
+  .find(model => model.id === pins[0])?.available, true, "both explicit API key names use the authenticated catalogue");
+assert.equal(live.find(model => model.id === pins[0])?.displayName, "Opus 5.6", "the ID, not stale marketing text, names the version");
+assert.equal(live.find(model => model.id === pins[0])?.available, true);
+assert.equal(live.find(model => model.id === "claude-sonnet-6-1")?.displayName, "Sonnet 6.1", "a later model needs no manifest release");
+assert.equal(live.find(model => model.id === pins[1])?.available, false, "family presence is not evidence that a specific pin exists");
+assert.equal(live.find(model => model.id === "opus")?.displayName, "Opus (CLI alias)");
+assert.equal(live.find(model => model.id === "opus")?.defaultReasoningEffort, "medium");
+assert.deepEqual(live.find(model => model.id === "opus")?.reasoningEfforts?.map(effort => effort.id), ["low", "medium", "high", "xhigh", "max"]);
+assert.deepEqual(live.filter(model => model.primary).map(model => model.id), pins);
+assert.equal(discover({ version: "2.1.300", key: true, data: [{ id: pins[0] }] }).find(model => model.id === pins[0])?.available, false,
+  "an API listing cannot make an old installed CLI support a new pin");
+assert.equal(discover({ version: "2.1.300", key: true, data: [{ id: "claude-fable-5-1" }] })
+  .find(model => model.id === "best")?.available, true, "older Claude still resolves best through Fable");
+
+for (const probe of [
+  () => JSON.stringify({ status: "detected", version: "2.1.358" }),
+  () => JSON.stringify({ status: "failed" }),
+]) {
+  const absent = discover({ key: true, data: [{ id: pins[0] }], probe }).find(model => model.id === "fable")!;
+  assert.equal(absent.available, false, "a live negative survives a satisfied or unreachable CLI gate");
+  assert.equal(absent.availability, "unavailable");
+}
+
+for (const fetch of [
+  () => { throw new Error("offline"); },
+  () => JSON.stringify({ status: 401, body: "unauthorized" }),
+  () => JSON.stringify({ status: 200, body: "not json" }),
+  () => JSON.stringify({ status: 200, body: JSON.stringify({ data: [] }) }),
+]) {
+  const fallback = discover({ key: true, fetch });
+  assert.deepEqual(fallback.filter(model => model.primary).map(model => model.id), pins);
+  assert.equal(fallback.find(model => model.id === "opus")?.displayName, "Opus (CLI alias)");
+}
+
+for (const [available, version, expected] of [[false, "2.1.358", true], [undefined, "2.1.0", false]] as const) {
+  const seed = { ...manifest, models: [{ id: "fable", displayName: "Fable", available }] };
+  assert.equal(discover({ seed, version }).find(model => model.id === "fable")?.available, expected,
+    "neither a stale static veto nor a permissive seed overrides the CLI gate");
+}
+console.log("Claude model identities and CLI gates: ok");

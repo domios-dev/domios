@@ -97,6 +97,12 @@ impl AgentTransport for PtyTransport {
             ctx.model.map(str::to_string),
             None,
         );
+        crate::service::spawn::validate_agent_model(
+            &svc.agent_registry,
+            ctx.provider_id,
+            model_resolution.model.as_deref(),
+        )
+        .map_err(|error| error.to_string())?;
         if let Some(tab) = svc.mux.write().get_tab_mut(ctx.tab_id) {
             crate::service::spawn::persist_model_launch_identity(tab, None, &model_resolution);
         }
@@ -386,6 +392,12 @@ impl ServiceContext {
             params.model.clone(),
             None,
         );
+        crate::service::spawn::validate_agent_model(
+            &self.agent_registry,
+            provider,
+            launch_model.as_deref(),
+        )
+        .map_err(|error| error.to_string())?;
         crate::service::spawn::validate_agent_reasoning_effort(
             &self.agent_registry,
             provider,

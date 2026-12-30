@@ -187,6 +187,10 @@ impl ProviderRegistry {
                 codeterm_plugin::js_runtime::forget_resolved_bin(&runtime.command.binary);
             }
             codeterm_plugin::js_runtime::forget_resolved_bin(provider.binary_name());
+            self.observe_installation(id);
+            if let Some(path) = provider.resolved_cli_path() {
+                codeterm_plugin::provider_version::refresh(&path);
+            }
         }
         self.cli_status(id, platform)
     }
@@ -196,7 +200,7 @@ impl ProviderRegistry {
         id: &str,
         platform: &str,
     ) -> Result<codeterm_plugin::provider_cli::ProviderCliStatus, String> {
-        let mut status = self.cli_status(id, platform)?;
+        let mut status = self.refresh_cli_status(id, platform)?;
         let Some(provider) = self.agents.provider_arc(id) else {
             return Ok(status);
         };
@@ -310,6 +314,7 @@ impl ProviderRegistry {
     }
 
     fn cli_revision(&self, id: &str) -> CliRevision {
+        self.observe_installation(id);
         (
             crate::agent::model_catalog::current_version(id),
             codeterm_plugin::provider_version::revision(),
@@ -319,12 +324,34 @@ impl ProviderRegistry {
     }
 
     pub(super) fn catalogue_revision(&self) -> CatalogueRevision {
+        for id in self.agents.provider_ids() {
+            self.observe_installation(&id);
+        }
         (
             crate::agent::model_catalog::version_snapshot(),
             codeterm_plugin::provider_version::revision(),
             crate::service::provider_update::revision(),
             super::profile_readiness::provider_revisions(self.agents.provider_ids()),
         )
+    }
+
+    pub(crate) fn observe_installation(&self, id: &str) {
+        let Some(provider) = self.agents.provider_arc(id) else {
+            return;
+        };
+        let Some(package) = provider.cli_npm_package() else {
+            return;
+        };
+        let Some(path) = provider.resolved_cli_path() else {
+            return;
+        };
+        if let Some(metadata) = codeterm_plugin::provider_self_update::volta::package_metadata(
+            &path,
+            &package,
+            crate::agent::provider::current_platform_tag(),
+        ) {
+            codeterm_plugin::provider_version::observe_installation(&path, &metadata);
+        }
     }
 
     pub(crate) fn compute_cli_status(
@@ -391,6 +418,21 @@ impl ProviderRegistry {
                 );
                 if let Some(capability) = provider.provider_self_update_capability() {
                     status.apply_self_update(&capability, platform);
+                }
+                status.apply_install_owner(provider.cli_npm_package().as_deref(), platform);
+                if status.update_job.is_none() {
+                    if let Some(summary) = status
+                        .update_summary
+                        .as_ref()
+                        .filter(|summary| summary.starts_with("CLI update failed:"))
+                    {
+                        status.update_job =
+                            Some(codeterm_plugin::provider_cli::ProviderCliUpdateJob {
+                                tab_id: String::new(),
+                                state: "failed".into(),
+                                summary: summary.clone(),
+                            });
+                    }
                 }
                 log::debug!(
                     "[providers.cli_observe] provider={} metadata_us={} observe_us={} update_us={}",

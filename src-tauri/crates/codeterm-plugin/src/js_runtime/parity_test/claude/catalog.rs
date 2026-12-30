@@ -5,6 +5,82 @@
 
 use super::*;
 
+mod restricted_runtime_errors {
+    use crate::js_runtime::vm::{call_runtime_hook, PluginVm};
+    use serde_json::{json, Value};
+    use std::time::{Duration, Instant};
+
+    fn claude_bundle_vm() -> PluginVm {
+        PluginVm::from_source_with(
+            "claude",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../plugins/provider-claude/plugin.js"
+            ))
+            .into(),
+            Some(
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../plugins/provider-claude/plugin.json"
+                ))
+                .into(),
+            ),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn claude_bundle_refused_submit_preserves_prewrite_proof_in_restricted_host() {
+        for model in ["claude-opus-5-6", "unlisted-model"] {
+            let vm = claude_bundle_vm();
+            let step = call_runtime_hook::<Value>(&vm, "runtimeResponse", &[
+                json!({"tabId":"tab","threadId":"thread","activeTurnId":"turn","settings":{"model":model}}),
+                json!({"kind":"submitTurn","threadId":"thread","activeTurnId":"turn","sendId":"send",
+                    "input":{"text":"opaque","attachments":[]},"settings":{"model":model}}),
+                Value::Null,
+                json!({"kind":"error","error":{"code":-32096,"message":"opaque refusal"}}),
+            ], Instant::now() + Duration::from_secs(60)).unwrap();
+            assert_eq!(step["kind"], "refused");
+            assert_eq!(step["reason"]["code"], "provider_refused");
+            assert_eq!(step["beforeAcceptance"], true);
+            let message = step["reason"]["message"].as_str().unwrap();
+            if model == "unlisted-model" {
+                assert_eq!(message, "opaque refusal");
+            } else {
+                assert!(message.starts_with("opaque refusal\n"));
+                assert!(message.contains("2.1.354"));
+            }
+        }
+    }
+
+    #[test]
+    fn claude_bundle_error_frames_remain_visible_in_restricted_host() {
+        for model in ["claude-opus-5-6", "unlisted-model"] {
+            for method in ["turn/completed", "error"] {
+                let vm = claude_bundle_vm();
+                let reduction = call_runtime_hook::<Value>(
+                    &vm,
+                    "runtimeReduce",
+                    &[
+                        json!({"tabId":"tab","threadId":"thread","settings":{"model":model}}),
+                        Value::Null,
+                        json!([{"kind":"notification","method":method,"params":{
+                        "threadId":"thread","turnId":"turn","status":"failed",
+                        "error":"opaque refusal","message":"opaque refusal"}}]),
+                    ],
+                    Instant::now() + Duration::from_secs(60),
+                )
+                .unwrap();
+                let events = reduction["events"].as_array().unwrap();
+                assert!(events.iter().any(|event| event["kind"] == "chatItem"
+                    && event["item"]["content"]
+                        .as_str()
+                        .is_some_and(|text| text.starts_with("opaque refusal"))));
+            }
+        }
+    }
+}
+
 fn manifest_expectation() -> (Vec<ModelInfo>, Option<String>) {
     let manifest_path = workspace_plugins_root()
         .join("provider-claude")
@@ -16,6 +92,36 @@ fn manifest_expectation() -> (Vec<ModelInfo>, Option<String>) {
         manifest.models.iter().map(ModelInfo::from).collect(),
         manifest.default_model,
     )
+}
+
+#[test]
+fn saved_model_and_dated_release_declarations_have_native_js_parity() {
+    assert!(require_plugins().is_some(), "bundled plugin is required");
+    let (native, js) = pair();
+    let native = native.model_catalogue_capability();
+    let js = js.model_catalogue_capability();
+    assert_eq!(native, js);
+    let families = native.identity_families.as_ref().unwrap();
+    assert_eq!(families.len(), 4);
+    let family = families
+        .iter()
+        .find(|family| family.alias == "opus")
+        .unwrap();
+    assert_eq!(
+        family.request_model_id("claude-opus-5", &[]).as_deref(),
+        Some("claude-opus-5")
+    );
+    assert!(family.observed_matches("claude-opus-5-6", "claude-opus-5-6-20261221"));
+    assert!(!family.observed_matches("claude-opus-5-6-20261221", "claude-opus-5-6"));
+    for family in families {
+        for version in ["5", "5.5"] {
+            let label = format!("Claude {} {version}", family.display_name);
+            assert_eq!(
+                family.resolve_model_request(&label, &[]).unwrap().id,
+                family.alias
+            );
+        }
+    }
 }
 
 #[test]
@@ -265,6 +371,10 @@ fn claude_manifest_aliases_remain_versionless_at_execution() {
     assert_eq!(
         ids,
         [
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
+            "claude-haiku-5-5",
+            "claude-fable-5-2",
             "opus",
             "sonnet",
             "haiku",

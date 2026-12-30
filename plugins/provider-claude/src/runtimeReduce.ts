@@ -7,9 +7,11 @@ import type {
   RuntimeFrame,
   RuntimeRateLimit,
   RuntimeReduction,
+  RuntimeSettings,
   TokenUsage,
 } from "@codeterm/plugin-sdk";
 import { accountAuthEvent } from "./runtimeAuth";
+import { modelRefusalMessage } from "./models";
 import { classifyAccessError, type AccessErrorClass } from "../../provider-shared/accessError";
 import { billingRefusal } from "./signals";
 import { isImageDisplayMetadata } from "./imageMetadata";
@@ -579,9 +581,10 @@ export function runtimeReduce(
         const mode = asText(params.mode);
         const planReturnMode = asText(params.planReturnMode);
         const commands = normalizeCommands(params.commands);
+        const models = Array.isArray(params.models) && params.models.length ? params.models as RuntimeSettings["models"] : undefined;
         const chosenModel = params.chosenModel === true && Boolean(model);
         const chosenEffort = params.chosenEffort === true && Boolean(effort);
-        if (model || effort || mode || commands) {
+        if (model || effort || mode || commands || models) {
           events.push({
             kind: "controlsConfirmed",
             threadId,
@@ -591,6 +594,7 @@ export function runtimeReduce(
               ...(mode ? { mode } : {}),
               ...(planReturnMode ? { planReturnMode } : {}),
               ...(commands ? { commands } : {}),
+              ...(models ? { models } : {}),
               ...(chosenModel ? { chosenModel: true } : {}),
               ...(chosenEffort ? { chosenEffort: true } : {}),
             },
@@ -651,7 +655,8 @@ export function runtimeReduce(
           delete state.activeTurnId;
         }
         const status = asText(params.status);
-        const errorText = asText(params.error);
+        const rawErrorText = asText(params.error);
+        const errorText = rawErrorText && modelRefusalMessage(rawErrorText, ctx.settings.model, params.errorKind);
         const errorId = errorText && turnErrorId(state, turnId, errorText);
         if (errorText && errorId) {
           const row = stampSettled(state, {
@@ -1085,7 +1090,8 @@ export function runtimeReduce(
       }
       case "error": {
         delete state.lastSuccessfulTurnId;
-        const message = asText(params.message) ?? asText(asObject(params.error).message);
+        const rawMessage = asText(params.message) ?? asText(asObject(params.error).message);
+        const message = rawMessage && modelRefusalMessage(rawMessage, ctx.settings.model, params.errorKind);
         const errorId = message && (turnId ? turnErrorId(state, turnId, message) : "runtime:error");
         if (message && errorId) {
           const refusal = {error:params.errorKind, message:{content:[{type:"text", text:message}]}};

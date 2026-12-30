@@ -56,7 +56,7 @@ const reconciliationRuns = new Map<string, ReconciliationRun>();
 
 type WireChatSendStatus = import("../../../gen/ChatSendStatus").ChatSendStatus;
 type SystemSendView = Pick<NonNullable<WireChatSendStatus["system_send"]>, "content" | "sent_at_ms">
-  & Partial<NonNullable<WireChatSendStatus["system_send"]>>;
+  & Partial<NonNullable<WireChatSendStatus["system_send"]>> & { placement?: import("@codeterm/chat-core").ChatSend["placement"] };
 export type ChatSendStatus = Omit<WireChatSendStatus, "system_send"> & { system_send?: SystemSendView };
 
 /** Remote peers stamp receipts with their raw tab id; composite tabs key their ledger by `mesh:<peer>/<tab>`. */

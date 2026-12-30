@@ -520,6 +520,7 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   if (known) return result(t(known[0]), t(known[1]), ["retry"]);
   if (kind === "panel_load_failed") return result(t("This panel could not load"), t("Its code did not arrive, and the browser keeps that failure until the interface reloads. The rest of Domios is still running."), []);
   if (kind === "frontend_crash") return result(t("The interface could not render"), t("The daemon and terminals may still be running. Reload the interface, or leave this location to open safely on this machine."), []);
+  if (kind === "chat_crash") return result(t("This chat could not be shown"), t("Your other chats keep working, and your unsent text is kept."), []);
   if (kind === "plugin_load_failed") return result(t("The plugin could not load"), t("This plugin is unavailable. Review the details, then update or reinstall it before trying again."), ["retry"]);
   if (kind === "plugin_reload_failed") return result(t("The plugin could not reload"), t("The previous version is still running. Review the details and retry after fixing the plugin."), ["retry"]);
   if (kind === "plugin_removed" || kind === "chat_backend_plugin_removed") return result(t("This chat's plugin was removed"), t("Open a new session with an installed harness to continue."), []);

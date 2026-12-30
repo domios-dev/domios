@@ -113,6 +113,11 @@ macro_rules! agent_provider_catalogue_tail {
             None
         }
 
+        fn cli_npm_package(&self) -> Option<String> {
+            self.provider_self_update_capability()
+                .map(|value| value.npm_package)
+        }
+
         fn provider_self_update_capability(
             &self,
         ) -> Option<crate::provider_self_update::ProviderSelfUpdateCapability> {

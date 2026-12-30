@@ -552,6 +552,16 @@ impl ItemCache {
             self.archive_dirty.insert(item.id.clone());
         }
         if let Some(index) = self.index(&item.id) {
+            let previous = &self.items[index];
+            if item.kind == "user"
+                && previous.kind == "user"
+                && item.input_mid_turn.is_none()
+                && (item.tool_flow_id.is_none() || item.tool_flow_id == previous.tool_flow_id)
+            {
+                item.input_mid_turn = previous.input_mid_turn;
+                item.input_after_id = previous.input_after_id.clone();
+                item.tool_flow_id = item.tool_flow_id.or_else(|| previous.tool_flow_id.clone());
+            }
             if let Some(previous) = Self::user_source_id(&self.items[index]) {
                 if Some(previous) != Self::user_source_id(&item) {
                     self.user_source_ids.remove(previous);

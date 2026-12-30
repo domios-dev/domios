@@ -114,7 +114,7 @@ test("what a sub-agent streams does not count as an answer to the message", asyn
 });
 
 test("effort levels are trimmed like the other model fields", async () => {
-  assert.deepEqual(readLiveModels([{ value: "opus", supportedEffortLevels: [" low ", "", 7, "max"] }])![0].effort_levels, ["low", "max"]);
+  assert.deepEqual(readLiveModels([{ value: "opus", resolvedModel: "claude-opus-5-6", supportedEffortLevels: [" low ", "", 7, "max"] }])![0].effort_levels, ["low", "max"]);
 });
 
 test("standing notices carry timestamps and keep one stable row across restarts, while later real restarts keep their own row", async () => {

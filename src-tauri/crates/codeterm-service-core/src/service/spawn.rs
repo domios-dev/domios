@@ -318,6 +318,8 @@ impl ServiceContext {
         );
         attach_planned_model(&mut model_resolution, agent.planned_model.as_deref());
         let launch_model = model_resolution.model.clone();
+        validate_agent_model(&self.agent_registry, &agent_cmd, launch_model.as_deref())
+            .map_err(|error| error.to_string())?;
         validate_agent_reasoning_effort(
             &self.agent_registry,
             &agent_cmd,
@@ -794,6 +796,12 @@ impl ServiceContext {
         );
         attach_planned_model(&mut model_resolution, agent.planned_model.as_deref());
         let launch_model = model_resolution.model.clone();
+        validate_agent_model(
+            &self.agent_registry,
+            &agent.provider,
+            launch_model.as_deref(),
+        )
+        .map_err(|error| error.to_string())?;
         let provider_key_env = self
             .model_provider_launch_env_for_model(&agent.provider, launch_model.as_deref())
             .map_err(|e| e.to_string())?;
@@ -1139,25 +1147,6 @@ impl ServiceContext {
 
 /// A visible launch carries a minted marker so a hook-less provider still binds
 /// its own session.
-#[cfg(test)]
-fn visible_agent_launch_command(
-    tab_id: &str,
-    agent_cmd: &str,
-    params: &super::SpawnAgentParams,
-    task: Option<&str>,
-    injected_session_id: Option<&str>,
-    registry: &AgentRegistry,
-) -> String {
-    super::launch_session_detection::marked_agent_command(
-        tab_id,
-        agent_cmd,
-        params,
-        task,
-        injected_session_id,
-        registry,
-    )
-}
-
 fn visible_agent_launch_command_for_service(
     service: &ServiceContext,
     tab_id: &str,

@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createTranscriptState, pendingSendPosition, projectTranscript, reduceTranscript, type NormalizedChatMessage, type ToolEvent } from "@codeterm/chat-core";
+import { applyDeliveryStatus, deliveryProjectionSends, type DeliverySend } from "./chatDeliveryModel";
+import { decodeChatSend, encodeChatSend } from "./chatSendDurableModel";
+import { createDeliveryProjectionMemory, stableDeliveryEntries } from "./chatDeliveryProjection";
+import { conversationEntries } from "./chatPagingModel";
+
+const authority = { sourceSessionId: "receipt-session", sessionBindingNonce: "binding" };
+const rows: NormalizedChatMessage[] = [1, 2, 3].flatMap(n => [
+  { id: `tool-${n}`, type: "tool_call", content: "tool", toolName: "exec", toolStatus: "completed", toolFlowId: `flow-${n}`, toolCompletedAtMs: 2000 + n },
+  { id: `answer-${n}`, type: "assistant", content: `answer ${n}`, toolFlowId: `flow-${n}` },
+]);
+function receipt(n: number, joined = false): DeliverySend {
+  const id = joined ? "joined" : `relay-${n}`;
+  const system = { content: id, sent_at_ms: 1000 + n,
+    placement: { sourceSessionId: authority.sourceSessionId, toolFlowId: `flow-${n}`, inputMidTurn: joined,
+      ...(joined ? { inputAfterId: `tool-${n}` } : {}) } };
+  const matched = { source: { source_session_id: authority.sourceSessionId,
+    record: { kind: "structured" as const, thread_id: authority.sourceSessionId, item_id: id } }, ordinal: 1 };
+  return { id, correlationId: id, content: id, sentAtMs: system.sent_at_ms, matchedRow: matched,
+    status: { tab_id: "receipt-tab", send_id: id, correlationId: id, state: "delivered", sequence: n,
+      ledger_id: "ledger", retained_from: 1, error: null, matched_row: matched, system_send: system } };
+}
+const state = (messages: NormalizedChatMessage[]) => reduceTranscript(createTranscriptState(), {
+  kind: "snapshot", authority, range: null, rows: messages,
+}).state;
+const expected = ["relay-1", "tool-1", "joined", "answer-1", "relay-2", "tool-2", "answer-2", "relay-3", "tool-3", "answer-3"];
+
+test("receipt-only relays use host placement before untimed stored replies and keep it through durable restoration", () => {
+  const sends = [receipt(1), receipt(1, true), receipt(2), receipt(3)];
+  for (const restored of [sends, sends.map(send => decodeChatSend(encodeChatSend("receipt-tab", send))!)]) {
+    const projection = projectTranscript(state(rows), deliveryProjectionSends(restored));
+    assert.deepEqual(projection.rows.map(row => row.id), expected);
+    assert.equal(new Set(projection.rows.map(row => row.id)).size, expected.length);
+  }
+});
+
+test("a later receipt without placement keeps the known one, and one that brings it is taken at the same sequence", () => {
+  const known = receipt(1, true);
+  const { placement, ...bare } = known.status!.system_send!;
+  const without = { ...known.status!, system_send: bare };
+  const kept = applyDeliveryStatus(known, { ...without, sequence: 9 });
+  assert.deepEqual(kept.status?.system_send?.placement, placement);
+  const learned = applyDeliveryStatus({ ...known, status: without }, known.status!);
+  assert.deepEqual(learned.status?.system_send?.placement, placement);
+});
+
+test("a bubble sent again in a new session is placed by its new placement, not by the record it once matched", () => {
+  const send = receipt(2);
+  const old = { source: { source_session_id: "old-session",
+    record: { kind: "structured" as const, thread_id: "old-session", item_id: send.id } }, ordinal: 1 };
+  const [again] = deliveryProjectionSends([{ ...send, matchedRow: old, status: { ...send.status!, matched_row: undefined } }]);
+  const loaded = projectTranscript(state(rows)).rows;
+  assert.equal(pendingSendPosition(loaded, again), loaded.findIndex(row => row.id === "tool-2"));
+});
+
+test("held receipts ignore stale placement and wait after the loaded transcript", () => {
+  const send = receipt(1);
+  send.status = { ...send.status!, state: "held" };
+  const result = projectTranscript(state(rows), deliveryProjectionSends([send]));
+  assert.deepEqual(result.rows.map(row => row.id), [...rows.map(row => row.id), send.id]);
+});
+
+test("a remembered joined receipt finds its predecessor inside a folded tool row", () => {
+  const sends = deliveryProjectionSends([receipt(1, true)]);
+  const memory = createDeliveryProjectionMemory("receipt-tab");
+  const seed = projectTranscript(state([]), sends);
+  stableDeliveryEntries(conversationEntries(seed.rows), sends, seed.echoes, memory);
+  const member: ToolEvent = { id: "tool-1", phase: "call", status: "success", kind: "command", summary: "tool",
+    message: { ...rows[0], sourceSessionId: authority.sourceSessionId } };
+  const wrapper = { ...member.message, id: "folded", toolFlowId: undefined };
+  const entries = conversationEntries(projectTranscript(state(rows.slice(1))).rows);
+  const result = stableDeliveryEntries([{ msg: wrapper, origin: undefined,
+    item: { kind: "tool", event: { ...member, id: "folded", message: wrapper, commandBatch: [member] } } }, ...entries], sends, new Map(), memory);
+  assert.deepEqual(result.map(entry => entry.msg.id), ["folded", "joined", ...rows.slice(1).map(row => row.id)]);
+});
+
+test("remembered receipt bubbles keep placement through missing projection rows and their eventual real rows", () => {
+  const sends = deliveryProjectionSends([receipt(1), receipt(1, true), receipt(2), receipt(3)]);
+  const memory = createDeliveryProjectionMemory("receipt-tab");
+  const seed = projectTranscript(state([]), sends);
+  stableDeliveryEntries(conversationEntries(seed.rows), sends, seed.echoes, memory);
+  const sourceRows = projectTranscript(state(rows)).rows;
+  const remembered = stableDeliveryEntries(conversationEntries(sourceRows), sends, new Map(), memory);
+  assert.deepEqual(remembered.map(entry => entry.msg.id), expected);
+  const real = remembered.map(entry => ({ ...entry.msg, sourceMessageId: entry.msg.id }));
+  const landed = projectTranscript(state(real), sends);
+  const entries = stableDeliveryEntries(conversationEntries(landed.rows), sends, landed.echoes, memory);
+  assert.deepEqual(entries.map(entry => entry.msg.id), expected);
+  assert.equal(new Set(entries.map(entry => entry.msg.id)).size, expected.length);
+});

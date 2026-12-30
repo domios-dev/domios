@@ -141,6 +141,7 @@ fn handed_off_turn(session: &Session) -> Arc<PendingTurn> {
         observed: AtomicBool::new(false),
         had_predecessor: false,
         input_only: false,
+        joined: false,
         link: Default::default(),
         started_at: now(),
         order: 1,

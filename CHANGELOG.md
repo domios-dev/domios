@@ -7,6 +7,22 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.25.5]
+
+### Highlights
+
+- Claude Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2 are in the model list, and the model you pick is the one that runs. If Claude Code is too old for it, the list says that it needs an update.
+- Updating Claude Code or another agent works when it was installed with Volta. If an update does not take effect, Domios names the version that is still in use and does not try the same update again by itself.
+- Updates have an ordinary download icon next to the other icons at the top instead of a small dot.
+- The plan counts in the sidebar sit under the plan's title again, as coloured dots, and leave out empty stages. Point at the ring to see every stage.
+
+### Fixed
+
+- On the phone, sending a message while the agent works no longer stops the agent.
+- Messages from other agents keep their place above the answer when a chat loads its history again.
+- A chat that keeps refreshing itself no longer takes the whole window down. If a chat cannot be shown, only its own tab says so and offers to reload it, and your unsent text stays.
+- When a part of the window cannot be shown, Domios writes to its log which tab and which part of the code failed, without message text.
+
 ## [1.25.4]
 
 ### Highlights

@@ -1,4 +1,3 @@
-use super::*;
 use crate::service::SpawnAgentParams;
 
 #[test]
@@ -11,7 +10,7 @@ fn lane_provisioning_visible_launch_contains_only_agent_command() {
         agent: Some("visible-marked".into()),
         ..Default::default()
     };
-    let command = visible_agent_launch_command(
+    let command = crate::service::launch_session_detection::marked_agent_command(
         "tab-visible-marked",
         "visible-marked",
         &params,
