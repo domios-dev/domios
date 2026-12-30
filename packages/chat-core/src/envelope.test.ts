@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { envelopeRows, envelopeText, type MessageSegment } from "./envelope";
-import { matchedOptimisticEchoes } from "./dedupe";
-import { markVoice } from "./markers";
-import { formatAttachmentMarker } from "./attachmentMarker";
 import type { FrameKind } from "./gen/FrameKind";
 import { parseDsBlocks } from "./dsBlocks";
 import { rawEnvelopeExclusions } from "./envelopeSpans";
@@ -92,16 +89,7 @@ assert.equal(contextRows[0].frame?.kind, "tab");
 assert.equal(contextRows[0].content, contextFile.segments[0].body);
 assert.deepEqual(parseDsBlocks(contextRows[0].content).flatMap((segment) => segment.type === "block" && segment.block.kind === "document" ? [segment.block.src] : []), ["/live/owned.md"]);
 assert.equal(envelopeText(voice.segments), "привет <opaque> & world");
-const echo = { id: "echo", content: markVoice("/tmp/voice.webm", null, "opaque"), sentAtMs: 10_000 };
-const candidate = { id: "source", type: "user" as const, content: voice.raw, segments: voice.segments, timestamp: new Date(0).toISOString() };
-assert.deepEqual(matchedOptimisticEchoes([echo], [candidate]).matchedIds, ["echo"]);
-assert.deepEqual(matchedOptimisticEchoes([echo], [{ ...candidate, segments: [{ type: "attachment", kind: "voice", path: "/tmp/another.webm", label: "voice", body: "opaque", status: null }] }]).matchedIds, []);
 const header: MessageSegment = { type: "frame", kind: "system", from: "system", attrs: { from: "system" }, body: "", tip: null };
 assert.deepEqual(envelopeRows([header, { type: "text", text: "opaque trailing paste" }]).map((row) => row.content), ["opaque trailing paste"]);
 assert.equal(envelopeRows([header, { type: "text", text: "separate send", correlationId: "owner" }]).length, 2);
-const captioned = `caption ${formatAttachmentMarker("/tmp/image.png", "image")}`;
-assert.deepEqual(matchedOptimisticEchoes([{ id: "image", content: captioned, sentAtMs: 0 }], [{
-  id: "image-source", type: "user", content: captioned,
-  segments: [{ type: "text", text: "caption " }, { type: "attachment", kind: "image", path: "/tmp/image.png", label: null, body: null, status: null }],
-}]).matchedIds, ["image"]);
-console.log(`envelope parity: ${fixtures.length} shared fixtures and context/projection/echo checks passed`);
+console.log(`envelope parity: ${fixtures.length} shared fixtures and context/projection checks passed`);

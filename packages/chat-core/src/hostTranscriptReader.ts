@@ -127,9 +127,9 @@ export class HostTranscriptReader {
   private async startAttach(full: boolean, retainedCut?: { epoch: string; revision: number } | null): Promise<void> {
     if (this.closed) return;
     const known = retainedCut !== undefined ? retainedCut : !full && this.current.epoch != null
-      && (this.current.phase === "attached" && this.current.afterId == null
+      && (this.current.phase === "attached"
         || this.current.phase === "failed" && this.current.failure?.reason == null
-        || this.current.phase === "empty" && this.trustedResume && this.current.rows.length > 0 && this.current.afterId == null)
+        || this.current.phase === "empty" && this.trustedResume && this.current.rows.length > 0)
       ? { epoch: this.current.epoch, revision: this.current.revision } : null;
     this.controller?.abort();
     this.unsubscribe?.(); this.unsubscribe = null;
@@ -166,6 +166,7 @@ export class HostTranscriptReader {
               : receiveHostPage(base, base.generation, page);
             const next = receiveHostChange(source, change);
             if (next.phase === "attached") {
+              this.replacing = null;
               this.pendingPage = null; this.replacements = 0; this.interruptedRetried = false;
               this.ownEpoch(next.epoch!);
               this.publish({ ...next, generation: previous.generation });
@@ -207,6 +208,7 @@ export class HostTranscriptReader {
         if ((next.phase === "attached" || next.phase === "pending") && (invalidated || unknownOverflow || [...unknownEpochs].some(([epoch, revision]) =>
           epoch === covered.epoch ? revision > covered.revision : epoch !== this.ownerEpoch && !this.retiredEpochs.has(epoch)))) { await this.replace(); return; }
         if (next.phase === "attached") {
+          this.replacing = null;
           this.replacements = 0; this.interruptedRetried = false; this.liveRecoveryUsed = false;
           this.parkedCut = null; this.interruptedCut = null; this.pendingPage = null; this.ownEpoch(next.epoch!);
         }

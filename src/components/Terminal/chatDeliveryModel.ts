@@ -1,5 +1,4 @@
-import type { ChatSend, FrameKind, SendEcho, NormalizedChatMessage } from "@codeterm/chat-core";
-import { matchesMatchedRow, normalizeChatText, outsideClaimedRecordSpace, parseDomiosMessage, timestampMs } from "@codeterm/chat-core";
+import type { ChatSend, NormalizedChatMessage } from "@codeterm/chat-core";
 import type { ChatSendStatus } from "./chatSendStatus";
 import type { TabActivity } from "../../lib/tabActivity";
 import type { CapsuleRegistry } from "./composerCapsules";
@@ -133,12 +132,6 @@ function hostSaysUnread(send: DeliverySend): boolean {
 /** The host drew this row at the write, so until the ledger confirms the send the row is no echo. */
 function awaitsAgentRead(send: DeliverySend): boolean {
   return send.status?.state === "written" && send.status.pending_reason === AWAITING_AGENT_READ;
-}
-
-/** Also a turn that ended without an answer, which says nothing about whether the agent read the message. */
-function hostDoubtsDelivery(send: DeliverySend): boolean {
-  return hostSaysUnread(send)
-    || (send.status?.state === "submit_unconfirmed" && Boolean(send.status.error?.startsWith("agent_turn_unanswered:")));
 }
 
 export function deliveryState(send: DeliverySend): DeliveryState {
@@ -317,74 +310,6 @@ export function reconcileDeliverySnapshot(send: DeliverySend, statuses: readonly
   return send.status.state === "failed" ? { ...send, status: undefined } : send;
 }
 
-function ownsRowToken(send: DeliverySend, row: NormalizedChatMessage): boolean {
-  return row.correlationId != null && send.correlationId === row.correlationId
-    && (!send.matchedRow || matchesMatchedRow(row, send.matchedRow));
-}
-
-function claimsRowRecord(send: DeliverySend, row: NormalizedChatMessage): boolean {
-  return send.matchedRow != null && matchesMatchedRow(row, send.matchedRow);
-}
-
-/** The host keys the user row it writes for a send by the ledger's send id, whatever that row's text says. */
-function hostWroteRow(send: DeliverySend, row: NormalizedChatMessage): boolean {
-  const hostSendId = send.status?.send_id;
-  const twin = send.status?.system_send?.runtime_source_item_id ?? send.runtimeSourceItemId;
-  const scope = send.status?.system_send?.placement?.sourceSessionId
-    ?? send.status?.matched_row?.source.source_session_id ?? send.matchedRow?.source.source_session_id;
-  if (twin && scope && row.sourceSessionId === scope && row.inheritedFromSessionId == null
-    && (row.id === twin || row.sourceMessageId === twin || row.archivedSourceItemId === twin)) return true;
-  return hostSendId != null && row.inheritedFromSessionId == null && (row.id === hostSendId || row.sourceMessageId === hostSendId
-    || (send.status?.system_send != null && row.archivedSourceItemId === hostSendId
-      && (send.matchedRow == null || row.sourceSessionId === send.matchedRow.source.source_session_id)));
-}
-
-function ownsBubble(send: DeliverySend, row: NormalizedChatMessage): boolean {
-  return row.id === send.id || (row.sourceMessageId === send.id && row.correlationId != null
-    && row.correlationId === send.correlationId && row.inheritedFromSessionId == null);
-}
-
-/** A claim links by echo only to its session's rows whose record identity cannot contradict it. */
-function echoesRow(send: DeliverySend, row: NormalizedChatMessage): boolean {
-  if (send.echo?.rowId && send.echo.sourceSessionId === row.sourceSessionId && row.inheritedFromSessionId == null) {
-    return row.id === send.echo.rowId || row.sourceMessageId === send.echo.rowId;
-  }
-  return row.archivedSourceItemId == null && (!send.matchedRow || outsideClaimedRecordSpace(row, send.matchedRow)) && deliveryState(send) !== "failed"
-    && send.echo?.timestampMs === timestampMs(row.timestamp) && send.echo.content === normalizeChatText(row.content).toLowerCase();
-}
-
-/** A row the host wrote for one of `sends` belongs to it, so no other send's text echo may claim it. */
-export function hostRowOfOtherSend(sends: readonly DeliverySend[], send: DeliverySend, row: NormalizedChatMessage): boolean {
-  return sends.some(other => other !== send && other.id !== send.id && hostWroteRow(other, row));
-}
-
-/** Single-send predicate matching `sendsForRow(sends, row).includes(send)`; pass `sends` so host rows stay exclusive. */
-export function sendMatchesRow(send: DeliverySend, row: NormalizedChatMessage, sends: readonly DeliverySend[] = []): boolean {
-  if (row.type !== "user" && row.type !== "local_command") return false;
-  return ownsBubble(send, row) || hostWroteRow(send, row) || ownsRowToken(send, row) || claimsRowRecord(send, row)
-    || (echoesRow(send, row) && !hostRowOfOtherSend(sends, send, row));
-}
-
-/** Every send a row settles: one merged record can carry several, while a local bubble belongs to its send alone. */
-export function sendsForRow(sends: readonly DeliverySend[], row: NormalizedChatMessage): DeliverySend[] {
-  if (row.type !== "user" && row.type !== "local_command") return [];
-  const own = sends.find(send => ownsBubble(send, row));
-  if (own) return [own];
-  const hostOwned = sends.some(send => hostWroteRow(send, row));
-  return sends.filter(send => hostWroteRow(send, row) || ownsRowToken(send, row) || claimsRowRecord(send, row)
-    || (!hostOwned && echoesRow(send, row)));
-}
-
-/** The send whose identity a row carries; a merged record prefers a send the owner kept. */
-export function sendForRow(sends: readonly DeliverySend[], row: NormalizedChatMessage): DeliverySend | undefined {
-  if (row.type !== "user" && row.type !== "local_command") return;
-  const own = sends.find(send => ownsBubble(send, row));
-  if (own) return own;
-  const owners = [...sends.filter(send => hostWroteRow(send, row)), ...sends.filter(send => ownsRowToken(send, row)),
-    ...sends.filter(send => claimsRowRecord(send, row))];
-  return owners.find(send => !send.dismissed) ?? owners[0] ?? sends.find(send => echoesRow(send, row));
-}
-
 export function deliverySendForRow(sends: readonly DeliverySend[], row: NormalizedChatMessage): DeliverySend | undefined {
   if (row.type !== "user" && row.type !== "local_command") return;
   const owner = (id: string) => sends.find(send => !send.dismissed && (send.status?.send_id ?? send.id) === id);
@@ -419,55 +344,6 @@ export function isStaleSystemHold(send: DeliverySend, statuses: readonly ChatSen
       || (status.correlationId != null && status.correlationId === send.correlationId));
 }
 
-export function deliveryProjectionSends(
-  sends: readonly DeliverySend[], resetCutoffMs: number | null = null, queuedIds: ReadonlySet<string> = new Set(),
-  deliveredAt: ReadonlyMap<string, number> = new Map(), ledger?: HostSendLedger,
-  currentTurn?: { sourceSessionId: string; toolFlowId: string } | null,
-): readonly (DeliverySend & { echoEligible: boolean })[] {
-  return sends.filter((send) => send.dismissed || resetCutoffMs == null || deliveryState(send) !== "delivered" || send.sentAtMs >= resetCutoffMs)
-    .map((send) => {
-      const frame = send.status?.system_send ? parseDomiosMessage(send.content) : null;
-      const state = deliveryState(send);
-      const placement = send.status?.system_send?.placement ?? send.placement;
-      const matchedRow = send.status?.matched_row ?? send.matchedRow;
-      return {
-        ...send,
-        matchedRow: placement && matchedRow?.source.source_session_id !== placement.sourceSessionId ? undefined : matchedRow,
-        hostSendId: send.status?.send_id,
-        runtimeSourceItemId: send.status?.system_send?.runtime_source_item_id ?? send.runtimeSourceItemId,
-        placement,
-        routed: send.status?.system_send != null,
-        routedContent: send.status?.system_send?.content,
-        hostTimed: send.status?.system_send?.sent_at_ms != null,
-        segments: send.status?.system_send?.segments?.length ? send.status.system_send.segments
-          : frame ? [{ type: "frame" as const, kind: (frame.attrs.from === "cli" ? "system" : frame.attrs.from) as FrameKind, from: frame.attrs.from, attrs: frame.attrs, body: frame.body,
-            tip: frame.content.slice(frame.body.length).match(/<tip>([\s\S]*?)<\/tip>/)?.[1] ?? null }] : send.segments,
-        delivered: state === "delivered",
-        currentTurn: state === "delivered" && currentTurn != null && send.status?.system_send?.placement?.toolFlowId === currentTurn.toolFlowId
-          && send.status?.system_send?.placement?.sourceSessionId === currentTurn.sourceSessionId,
-        unconfirmed: hostDoubtsDelivery(send),
-        uncertain: state === "uncertain" && !hostSaysUnread(send),
-        // Beside this verdict an echo is only the host's own row, so it must not stand for a delivered message.
-        echo: hostSaysUnread(send) || awaitsAgentRead(send) ? undefined : send.echo,
-        echoEligible: state !== "failed",
-        neverWritten: state === "queued",
-        // Routed receipts need the same fallback time in every window.
-        flowAtMs: send.status?.system_send?.sent_at_ms
-          ?? Math.max(send.sentAtMs, send.retriedAtMs ?? 0, deliveredAt.get(send.id) ?? 0),
-        // A voice note waits at the tail only while this window is still preparing it.
-        held: Boolean(send.draft?.recordedVoiceAttachments.length && !send.restored && state === "sending" && !send.echo)
-          || queuedIds.has(send.id)
-          || waitsOnHost(send, ledger),
-        afterTurn: state === "failed" && send.status?.error === "withdrawn_unread"
-          ? (send.startedTurn ? (send.startedAfterStop ? "between_interrupts" as const : "before_interrupt" as const) : true)
-          : false,
-        retiredSendIds: state === "failed" && send.status?.send_id && send.status.send_id !== send.id && send.status.error === "withdrawn_unread"
-          ? [...new Set([...(send.retiredSendIds ?? []), send.status.send_id])]
-          : send.retiredSendIds,
-      };
-    });
-}
-
 export function canDeleteChatSend(send: DeliverySend): boolean {
   if (send.dismissed || deliveryState(send) === "delivered") return false;
   if (!send.correlationId || send.status?.system_send) return canDismissSettledChatSend(send);
@@ -482,42 +358,6 @@ export function canDismissSettledChatSend(send: DeliverySend): boolean {
 export function canEditChatSend(send: DeliverySend): boolean {
   return !send.dismissed && !send.status?.system_send && deliveryState(send) === "uncertain";
 }
-
-export function visibleDeliveryRows(
-  rows: readonly NormalizedChatMessage[], sends: readonly DeliverySend[], echoes?: ReadonlyMap<string, SendEcho>,
-): NormalizedChatMessage[] {
-  const retired = new Set(sends.flatMap((send) => send.retiredSendIds ?? []));
-  // The host withdraws the row of a send that failed, so the send's own bubble stands alone.
-  for (const send of sends) {
-    const written = send.status?.send_id;
-    if (written && written !== send.id && deliveryState(send) === "failed" && rows.some((row) => row.id === send.id)) retired.add(written);
-  }
-  if (retired.size > 0) rows = rows.filter((row) => !retired.has(row.id));
-  if (sends.length === 0 || !sends.some((send) => send.dismissed)) return rows as NormalizedChatMessage[];
-  const reconciled = echoes ? sends.map((send) => ({ ...send, echo: send.echo ?? echoes.get(send.id) })) : sends;
-  return rows.flatMap((row) => {
-    const settled = sendsForRow(reconciled, row);
-    if (!settled.some(send => send.dismissed)) return [row];
-    return settled.every(send => send.dismissed) ? [] : [withoutDismissedSegments(row, settled)];
-  });
-}
-
-/** A merged record keeps its live sends' text; it drops only segments that carry a dismissed send's token. */
-function withoutDismissedSegments(row: NormalizedChatMessage, settled: readonly DeliverySend[]): NormalizedChatMessage {
-  const dismissed = new Set(settled.flatMap(send => send.dismissed && send.correlationId ? [send.correlationId] : []));
-  const segments = row.segments?.filter(segment => !(segment.correlationId != null && dismissed.has(segment.correlationId)));
-  if (!segments || segments.length === row.segments!.length || !segments.some(segment => segment.correlationId != null)) return row;
-  const key = [...dismissed].sort().join("\n");
-  const cached = strippedRows.get(row);
-  if (cached?.key === key) return cached.row;
-  const content = segments.every(segment => segment.type === "text")
-    ? segments.map(segment => segment.type === "text" ? segment.text : "").join("").trim() : row.content;
-  const stripped = { ...row, content, segments };
-  strippedRows.set(row, { key, row: stripped });
-  return stripped;
-}
-
-const strippedRows = new WeakMap<NormalizedChatMessage, { key: string; row: NormalizedChatMessage }>();
 
 /** A routed send carries its sender's frame, which the composer cannot reissue, so the owner resends it with the CLI. */
 export function resendsWithCli(send: DeliverySend): boolean {

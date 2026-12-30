@@ -8,7 +8,6 @@ import {
   type TimelineItem,
 } from "@codeterm/chat-core";
 import { createEnrichmentCache } from "./chatEnrichment";
-import { createDeliveryProjectionMemory, stableDeliveryEntries } from "./chatDeliveryProjection";
 import {
   CHAT_HISTORY_ENRICH_BATCH,
   CHAT_VIEWPORT_ENRICH_WINDOW,
@@ -280,11 +279,10 @@ for (let i = 0; i < 200; i += 1) {
 }
 
 // 6. Full streaming pipeline (projectContextEpochs -> reduceToolEvents -> stabilizeTimelineItems
-//    -> enrichTimelineViewportFirst -> stableDeliveryEntries): append-only streamed assistant
-//    updates keep IDENTICAL entry references for EVERY pre-existing row (including inbound/report rows).
+//    -> enrichTimelineViewportFirst): append-only streamed assistant updates keep IDENTICAL entry
+//    references for EVERY pre-existing row (including inbound/report rows).
 {
   const cache = createEnrichmentCache();
-  const deliveryMemory = createDeliveryProjectionMemory("tab:session");
   let priorTimeline: TimelineItem[] | undefined;
 
   const baseMessages: NormalizedChatMessage[] = [];
@@ -309,12 +307,6 @@ for (let i = 0; i < 200; i += 1) {
     });
     baseMessages.push({ id: `a-${i}`, type: "assistant", content: `reply ${i}` });
   }
-  const trackedSend = {
-    id: "send-tracked-0",
-    content: baseMessages[0].content,
-    sentAtMs: 1,
-    correlationId: "corr-0",
-  };
   baseMessages[0] = { ...baseMessages[0], correlationId: "corr-0" };
 
   const projectPass = (messages: NormalizedChatMessage[]) => {
@@ -323,10 +315,7 @@ for (let i = 0; i < 200; i += 1) {
     priorTimeline = reduced;
     const range = priorityViewportRange(reduced, { windowSize: 100 });
     const enriched = enrichTimelineViewportFirst(reduced, cache, range);
-    return {
-      enriched,
-      entries: stableDeliveryEntries(enriched.entries, [trackedSend], new Map(), deliveryMemory),
-    };
+    return { enriched, entries: enriched.entries };
   };
 
   // Warm all history once (as idle batches do after initial open).
