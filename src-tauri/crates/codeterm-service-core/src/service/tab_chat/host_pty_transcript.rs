@@ -47,6 +47,7 @@ pub struct ReadCut {
     pub epoch: Option<String>,
     pub revision: u64,
     pub first: Option<i64>,
+    pub through: u64,
 }
 
 pub fn cut(svc: &ServiceContext, tab: &str) -> ReadCut {
@@ -57,6 +58,7 @@ pub fn cut(svc: &ServiceContext, tab: &str) -> ReadCut {
         epoch: source.map(|source| source.epoch.clone()),
         revision: source.map_or(0, |source| source.revision),
         first: source.and_then(|source| source.rows.keys().next().copied()),
+        through: source.map_or(0, |source| source.through),
     }
 }
 
@@ -107,7 +109,6 @@ struct Source {
     results: ToolResults,
     retired_results: std::collections::HashSet<String>,
     retired_result_bytes: usize,
-    seed_boundary: Option<u64>,
     through: u64,
     cursor: Option<String>,
     older: HostTranscriptOlder,
@@ -164,7 +165,6 @@ impl Source {
             results: ToolResults::default(),
             retired_results: Default::default(),
             retired_result_bytes: 0,
-            seed_boundary: None,
             through: 0,
             cursor: None,
             older,
@@ -217,12 +217,47 @@ impl Source {
             .collect()
     }
 
-    fn validate_backfill(&self, epoch: &str, identity: &str, end: u64) -> Result<(), String> {
-        if self.epoch != epoch || self.identity != identity {
+    fn validate_backfill(
+        &self,
+        epoch: &str,
+        identity: &str,
+        end: u64,
+        cut: &ReadCut,
+    ) -> Result<(), String> {
+        if self.epoch != epoch || self.identity != identity || cut.epoch.as_deref() != Some(epoch) {
             return Err("Transcript source changed while reading older records".into());
         }
-        if self.seed_boundary.is_none_or(|boundary| end > boundary) {
+        if end > cut.through || cut.through > self.through {
             return Err("Older transcript read crossed its immutable source cut".into());
+        }
+        Ok(())
+    }
+
+    fn validate_page_cut(
+        &self,
+        cut: &ReadCut,
+        range: &SourceRange,
+        rows: &[ChatMsg],
+    ) -> Result<(), String> {
+        let changes = self
+            .changes(cut.revision)
+            .ok_or("Transcript page cut left its retained change log")?;
+        let lower = i128::from(range.start_offset) * 1024;
+        let upper = i128::from(range.offset) * 1024;
+        let ids: std::collections::HashSet<_> = rows.iter().map(|row| row.id.as_str()).collect();
+        let inside = |seq: i64| (lower..upper).contains(&i128::from(seq));
+        if changes.iter().any(|change| {
+            !change.removals.is_empty()
+                || change
+                    .upserts
+                    .iter()
+                    .any(|row| ids.contains(row.id.as_str()) || inside(row.seq))
+                || change
+                    .appends
+                    .iter()
+                    .any(|row| ids.contains(row.id.as_str()) || inside(row.seq))
+        }) {
+            return Err("Transcript page changed during its source read".into());
         }
         Ok(())
     }
@@ -624,7 +659,6 @@ pub fn seed_sourced(
         }
         return Err(error);
     }
-    source.seed_boundary.get_or_insert(range.start_offset);
     source.through = source.through.max(range.offset);
     drop(mux);
     let (epoch, revision) = previous.unwrap_or_default();
@@ -689,6 +723,35 @@ pub fn backfill_sourced(
     range: &SourceRange,
     older: HostTranscriptOlder,
 ) -> Result<HostTranscriptPage, String> {
+    let cut = cut(svc, tab);
+    backfill_sourced_at_cut(
+        svc,
+        tab,
+        session,
+        nonce,
+        expected_epoch,
+        messages,
+        range,
+        older,
+        &cut,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn backfill_sourced_at_cut(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &str,
+    nonce: Option<&str>,
+    expected_epoch: &str,
+    messages: &[RichMessage],
+    range: &SourceRange,
+    older: HostTranscriptOlder,
+    cut: &ReadCut,
+) -> Result<HostTranscriptPage, String> {
+    if range.start_offset > range.offset {
+        return Err("Transcript page has an invalid source range".into());
+    }
     let rows = file::rows(svc, tab, session, messages, range)?;
     let identity = file::identity(session, nonce, range)?;
     let mux = svc.mux.read();
@@ -698,7 +761,8 @@ pub fn backfill_sourced(
     let source = owner
         .as_mut()
         .ok_or("Transcript source changed while reading older records")?;
-    source.validate_backfill(expected_epoch, &identity, range.offset)?;
+    source.validate_backfill(expected_epoch, &identity, range.offset, cut)?;
+    source.validate_page_cut(cut, range, &rows)?;
     let epoch = source.epoch.clone();
     let revision = source.revision;
     source.older = older;
