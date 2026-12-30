@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { act, createElement, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
-import type { NormalizedChatMessage } from "@codeterm/chat-core";
+import { timelineItemAliases, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { useChatSession } from "./useChatSession";
 import { chatBodyView, chatRowVisible } from "./chatBodyVisibility";
@@ -92,7 +92,7 @@ for (const mode of ["unchanged", "delta", "snapshot"] as const) test(
     }
     return [];
   }) as Parameters<typeof __setInvokeForTest>[0]);
-  type Commit = { pageReleased: boolean; attached: boolean; ids: string[]; painted: string[]; running: string[] };
+  type Commit = { pageReleased: boolean; attached: boolean; ids: string[]; painted: string[]; members: string[][]; running: string[] };
   const commits: Commit[] = [];
   let latest: ReturnType<typeof useChatSession> | undefined;
   function Harness() {
@@ -107,7 +107,10 @@ for (const mode of ["unchanged", "delta", "snapshot"] as const) test(
       hasHeldWindow, snapshotReady: chat.snapshotReady, attachmentState: chat.attachmentState, preSnapshotSends: [] }));
     useLayoutEffect(() => {
       commits.push({ pageReleased, attached: chat.attachmentState === "attached", ids: chat.allMessages.map(row => row.id),
-        painted: painted.map(entry => entry.msg.id), running: chat.allMessages.filter(row => row.toolStatus === "running").map(row => row.id) });
+        painted: painted.map(entry => entry.msg.id), members: painted.map(({ msg, item }) => [...new Set([
+          msg.id, msg.sourceMessageId ?? msg.id, ...timelineItemAliases(item),
+          ...(item.kind === "tool" ? item.event.stream?.entries.flatMap(entry => entry.kind === "thought" ? [entry.id] : []) ?? [] : []),
+        ])]), running: chat.allMessages.filter(row => row.toolStatus === "running").map(row => row.id) });
     });
     return createElement("section", null, ...painted.map(({ msg }) => createElement("div", {
       key: msg.id, "data-chat-window-row": msg.id, "data-message-role": msg.type,
@@ -143,9 +146,12 @@ for (const mode of ["unchanged", "delta", "snapshot"] as const) test(
     }
     const expected = hostRows.map(row => row.id);
     const last = commits[commits.length - 1];
-    process.stdout.write(`${JSON.stringify({ mode, commits, prePageReceipts, hostIds: expected })}\n`);
-    assert.deepEqual({ prePageReceipts, duplicateCommits, orderChanges, finalIds: last.ids, finalRunning: last.running },
-      { prePageReceipts: [], duplicateCommits: [], orderChanges: [], finalIds: expected, finalRunning: [] },
+    const coverage = hostRows.map(row => ({ id: row.id, kind: row.type, count: last.members.filter(members =>
+      members.includes(row.id) || Boolean(row.runtimeSourceItemId && members.includes(row.runtimeSourceItemId))).length }));
+    const finalCoverageFailures = coverage.filter(row => row.count !== 1);
+    process.stdout.write(`${JSON.stringify({ mode, commits, prePageReceipts, hostIds: expected, finalCoverage: coverage })}\n`);
+    assert.deepEqual({ prePageReceipts, duplicateCommits, orderChanges, finalIds: last.ids, finalRunning: last.running, finalCoverageFailures },
+      { prePageReceipts: [], duplicateCommits: [], orderChanges: [], finalIds: expected, finalRunning: [], finalCoverageFailures: [] },
       "opening keeps only the retained picture, then the host's current rows replace it atomically, in order, with the old tool completed");
   } finally {
     response.resolve({ ...wireAuthority, text: "", pending: false, messages: [], start_offset: 100, offset: 100, kind: "unchanged" });

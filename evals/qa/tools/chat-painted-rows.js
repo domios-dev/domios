@@ -22,6 +22,11 @@
     if (run.faults.length === 1000) { run.overflow = true; return; }
     run.faults.push({ rule, frame, ...detail });
   };
+  function cleanup(run) {
+    cancelAnimationFrame(run.raf);
+    document.removeEventListener("visibilitychange", run.onVisibility);
+    window.removeEventListener("pagehide", run.onPageHide);
+  }
   function sample(run, timestamp) {
     if (run !== active || run.stopped) return;
     if (document.visibilityState !== "visible") run.hiddenFrames++;
@@ -64,6 +69,7 @@
     try { sample(run, timestamp); }
     catch { run.samplingError = true; run.stopped = true; }
     if (!run.stopped) run.raf = requestAnimationFrame(tick);
+    else cleanup(run);
   }
   function host(input) {
     if (!active || active.stopped) throw new Error("Start a recording first");
@@ -78,13 +84,19 @@
   }
   function start(input) {
     if (active && !active.stopped) throw new Error("Stop the current recording first");
+    if (active) cleanup(active);
     if (typeof input.rootSelector !== "string" || !input.rootSelector.length) throw new Error("Provide a unique chat root selector");
     document.querySelectorAll(input.rootSelector);
     active = { selector: input.rootSelector, started: performance.now(), phase: "opening", frames: [], hosts: [],
       hostIds: new Set(), pending: new Set(), order: new Map(), faults: [], stopped: false, overflow: false,
-      hiddenFrames: 0, ambiguousRoot: false, samplingError: false, pairs: 0, limit: 18000, raf: 0 };
-    host(input);
-    sample(active, performance.now());
+      hiddenFrames: 0, interrupted: false, ambiguousRoot: false, samplingError: false, pairs: 0, limit: 18000, raf: 0 };
+    const run = active;
+    run.onVisibility = () => { if (document.visibilityState !== "visible") run.interrupted = true; };
+    run.onPageHide = () => { run.interrupted = true; };
+    document.addEventListener("visibilitychange", run.onVisibility);
+    window.addEventListener("pagehide", run.onPageHide);
+    try { host(input); sample(run, performance.now()); }
+    catch (error) { run.stopped = true; cleanup(run); throw error; }
     active.raf = requestAnimationFrame(tick);
     return { recording: true };
   }
@@ -95,7 +107,7 @@
   function stop() {
     if (!active) throw new Error("No recording");
     active.stopped = true;
-    cancelAnimationFrame(active.raf);
+    cleanup(active);
     return result();
   }
   function result() {
@@ -106,7 +118,7 @@
     const finalIds = last?.mounted.map(row => row.id) ?? [];
     const expected = [...oracle.loaded, ...oracle.undelivered.filter(value => !oracle.loaded.includes(value))];
     const observed = run.frames.some(frame => frame.rootPresent);
-    const bounded = !run.overflow && !run.ambiguousRoot && !run.samplingError && run.hiddenFrames === 0;
+    const bounded = !run.overflow && !run.ambiguousRoot && !run.samplingError && !run.interrupted && run.hiddenFrames === 0;
     const previous = run.frames[run.frames.length - 2];
     const stable = Boolean(previous && previous.hostVersion === last.hostVersion
       && same(previous.mounted.map(row => `${row.kind}:${row.id}`), last.mounted.map(row => `${row.kind}:${row.id}`)));
@@ -117,7 +129,7 @@
     const rule4 = !complete ? "UNPROVEN" : equality ? "PASS"
       : extra.length ? "FAIL" : "UNPROVEN";
     return { schema: "chat-painted-rows/1", observation: "requestAnimationFrame DOM samples, not compositor screenshots",
-      stopped: run.stopped, coverage: { observed, bounded, stable, samplingError: run.samplingError, hiddenFrames: run.hiddenFrames, ambiguousRoot: run.ambiguousRoot,
+      stopped: run.stopped, coverage: { observed, bounded, stable, interrupted: run.interrupted, samplingError: run.samplingError, hiddenFrames: run.hiddenFrames, ambiguousRoot: run.ambiguousRoot,
         overflow: run.overflow, finalLoadedCoverage: equality, missingFinalIds: missing, extraFinalIds: extra },
       rules: { unique: run.faults.some(value => value.rule === 1) ? "FAIL" : complete ? "PASS" : "UNPROVEN",
         order: run.faults.some(value => value.rule === 2) ? "FAIL" : complete ? "PASS" : "UNPROVEN",
@@ -130,7 +142,8 @@
     const run = active;
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     if (active !== run) throw new Error("Recording changed during finish");
-    sample(run, performance.now());
+    try { sample(run, performance.now()); }
+    catch { run.samplingError = true; }
     return stop();
   }
   window.__chatPaintProof = Object.freeze({ start, host, mark, finish, stop, result });
