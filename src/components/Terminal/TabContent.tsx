@@ -1,6 +1,5 @@
 import { isReadOnlyTab } from "../../lib/tabInputPolicy";
 import {isRemoteTaskTab} from "../../lib/remoteExecution";
-import { hostChatScope } from "./hostChatPictures";
 import { useHostChatPictureReady } from "./useHostChatReader";
 import { RecoveryDock, RecoveryScope } from "./recovery/RecoveryScope";
 import { SessionResumeRecovery } from "./recovery/SessionResumeRecovery";
@@ -112,10 +111,8 @@ export function TabContent({
   const providerId = tab?.agent_type ?? (tab?.backing?.kind === "chat_backend" ? tab.backing.plugin_id : null);
   const descriptor = useAgentDescriptor(providerId);
   const { providers, loading, error: providersError } = useAgentProviders();
-  const sessionId = tab?.agent_session_id || (tab?.backing?.kind === "chat_backend" ? tab.backing.session_id : null);
-  const bindingNonce = tab?.session_binding_nonce ?? null;
   // A boolean selection: streamed rows must not re-render the whole tab chrome.
-  const hasCachedTranscript = useHostChatPictureReady(hostChatScope(tab?.id ?? "", sessionId ?? null, bindingNonce));
+  const hasCachedTranscript = useHostChatPictureReady(tab?.id ?? "");
   const restore = restoreStageView(tab ?? {}, wake);
   const bodyRef = useRef<HTMLDivElement>(null);
   const bodyPainted = useBodyPainted(bodyRef, tab?.id ?? "");
