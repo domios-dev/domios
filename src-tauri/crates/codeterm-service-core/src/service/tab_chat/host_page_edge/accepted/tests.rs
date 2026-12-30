@@ -94,3 +94,45 @@ fn one_physical_record_is_bounded_without_removing_any_projected_member() {
             .starts_with("[image omitted:"));
     }
 }
+
+#[test]
+fn completion_projection_does_not_rewrite_unchanged_record_members() {
+    let record = SourceRecord::Jsonl {
+        incarnation: "own-file".into(),
+        record_start: 1,
+        record_row: 0,
+    };
+    let mut rows = vec![
+        ChatMsg {
+            id: "neighbour".into(),
+            kind: "image".into(),
+            seq: 1,
+            image_data: Some("x".repeat(3 * 1024 * 1024)),
+            source_record: Some(record.clone()),
+            ..Default::default()
+        },
+        ChatMsg {
+            id: "call".into(),
+            kind: "tool_call".into(),
+            seq: 2,
+            content: "x".repeat(8 * 1024 * 1024),
+            tool_result: Some("x".repeat(6 * 1024 * 1024)),
+            source_record: Some(record),
+            ..Default::default()
+        },
+    ];
+    project_reconciled_rows(&mut rows, &HashSet::from(["call".into()])).unwrap();
+    assert_eq!(rows[0].image_data.as_ref().unwrap().len(), 3 * 1024 * 1024);
+    assert!(rows[1]
+        .tool_result
+        .as_ref()
+        .unwrap()
+        .contains("[content truncated:"));
+    assert_eq!(rows[1].content.len(), 8 * 1024 * 1024);
+    assert!(
+        rows.iter()
+            .map(|row| row_bytes(row).unwrap())
+            .sum::<usize>()
+            <= MAX_ROW_BYTES
+    );
+}

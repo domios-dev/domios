@@ -7,6 +7,8 @@ use codeterm_types::api_contracts::{ChatRowAppend, ChatRowAppendField};
 use std::collections::VecDeque;
 
 pub(super) const ROWS_PER_STREAM: usize = 8;
+const MAX_TRACKED_TEXT_BYTES: usize = 1024 * 1024;
+const MAX_TRACKED_BYTES: usize = 4 * 1024 * 1024;
 
 /// The shared live-row hash: two 32-bit lanes over UTF-16 code units, so a client can
 /// verify and extend it incrementally without re-encoding the text.
@@ -69,48 +71,78 @@ struct Sent {
     shape: ChatMsg,
     content: Field,
     tool_result: Option<Field>,
+    bytes: usize,
 }
 
 #[derive(Default)]
 pub(crate) struct RowAppendTracker {
     rows: VecDeque<Sent>,
+    bytes: usize,
 }
 
 impl RowAppendTracker {
     pub(crate) fn track(&mut self, row: &mut ChatMsg) -> Option<ChatRowAppend> {
+        let text_bytes = row
+            .content
+            .len()
+            .saturating_add(row.tool_result.as_ref().map_or(0, String::len));
+        if text_bytes > MAX_TRACKED_TEXT_BYTES {
+            self.remove(&row.id);
+            return None;
+        }
         let content = std::mem::take(&mut row.content);
         let tool_result = row.tool_result.take();
         let seq = std::mem::replace(&mut row.seq, 0);
-        let rows = &mut self.rows;
-        let index = rows.iter().position(|sent| sent.shape.id == row.id);
-        let append = index
-            .filter(|&index| row.kind != "user" && *row == rows[index].shape)
-            .and_then(|index| {
-                append_to(
-                    &mut rows[index],
-                    &row.id,
-                    seq,
-                    &content,
-                    tool_result.as_deref(),
-                )
+        // Charge JSON shape allocations conservatively and allow doubled string capacity.
+        let bytes = super::super::host_page_edge::row_bytes(row)
+            .ok()
+            .map(|shape| {
+                shape
+                    .saturating_mul(32)
+                    .saturating_add(text_bytes.saturating_mul(2))
+                    .saturating_add(std::mem::size_of::<Sent>())
             });
-        let latest = match (index, append.is_some()) {
-            (Some(index), true) => rows.remove(index),
-            (index, _) => {
-                if let Some(index) = index {
-                    rows.remove(index);
-                }
-                Some(Sent {
-                    shape: row.clone(),
-                    content: Field::new(&content),
-                    tool_result: tool_result.as_deref().map(Field::new),
-                })
+        let Some(bytes) = bytes.filter(|bytes| *bytes <= MAX_TRACKED_BYTES) else {
+            row.content = content;
+            row.tool_result = tool_result;
+            row.seq = seq;
+            self.remove(&row.id);
+            return None;
+        };
+        let mut previous = self
+            .rows
+            .iter()
+            .position(|sent| sent.shape.id == row.id)
+            .and_then(|index| self.rows.remove(index));
+        self.bytes = self
+            .bytes
+            .saturating_sub(previous.as_ref().map_or(0, |sent| sent.bytes));
+        while self.rows.len() >= ROWS_PER_STREAM
+            || self.bytes.saturating_add(bytes) > MAX_TRACKED_BYTES
+        {
+            let Some(oldest) = self.rows.pop_front() else {
+                break;
+            };
+            self.bytes = self.bytes.saturating_sub(oldest.bytes);
+        }
+        let append = previous
+            .as_mut()
+            .filter(|sent| row.kind != "user" && *row == sent.shape)
+            .and_then(|sent| append_to(sent, &row.id, seq, &content, tool_result.as_deref()));
+        let mut latest = if append.is_some() {
+            previous.expect("an append has a retained base")
+        } else {
+            drop(previous);
+            Sent {
+                shape: row.clone(),
+                content: Field::new(&content),
+                tool_result: tool_result.as_deref().map(Field::new),
+                bytes,
             }
         };
-        rows.extend(latest);
-        if rows.len() > ROWS_PER_STREAM {
-            rows.pop_front();
-        }
+        latest.bytes = bytes;
+        self.rows.push_back(latest);
+        self.bytes += bytes;
         row.content = content;
         row.tool_result = tool_result;
         row.seq = seq;
@@ -118,7 +150,14 @@ impl RowAppendTracker {
     }
 
     pub(crate) fn remove(&mut self, id: &str) {
-        self.rows.retain(|sent| sent.shape.id != id);
+        if let Some(sent) = self
+            .rows
+            .iter()
+            .position(|sent| sent.shape.id == id)
+            .and_then(|index| self.rows.remove(index))
+        {
+            self.bytes = self.bytes.saturating_sub(sent.bytes);
+        }
     }
 }
 

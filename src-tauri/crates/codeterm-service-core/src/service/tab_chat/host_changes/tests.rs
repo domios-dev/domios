@@ -65,3 +65,23 @@ fn the_newest_oversized_row_is_replayable_without_an_attach_gap() {
     assert_eq!(log.since("epoch", 1, 2).unwrap()[0].removals, ["unrelated"]);
     assert!(log.bytes <= MAX_BYTES);
 }
+
+#[test]
+fn a_body_above_the_accepted_limit_replays_its_placeholder_at_the_same_position() {
+    let mut log = HostChangeLog::default();
+    let mut large = row("");
+    large.kind = "image".into();
+    large.image_data = Some("A".repeat(20 * 1024 * 1024));
+    super::super::host_page_edge::project_accepted_row(&mut large).unwrap();
+    log.upsert("epoch", 1, &mut large);
+    let changes = log.since("epoch", 0, 1).unwrap();
+    assert_eq!(changes[0].upserts[0].id, "answer");
+    assert_eq!(changes[0].upserts[0].seq, 7);
+    assert!(changes[0].upserts[0]
+        .image_data
+        .as_ref()
+        .unwrap()
+        .starts_with("[image omitted:"));
+    assert_eq!(changes[0].upserts[0], large);
+    assert!(log.bytes <= MAX_BYTES);
+}

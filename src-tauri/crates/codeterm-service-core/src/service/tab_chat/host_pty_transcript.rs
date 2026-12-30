@@ -27,7 +27,7 @@ pub use structured::{publish_structured, seed_structured};
 
 const MAX_ROWS: usize = 8192;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
-const MAX_RECORD_BYTES: usize = codeterm_plugin::jsonl_window::MAX_RECORD_BYTES as usize;
+const MAX_RECORD_BYTES: usize = super::host_page_edge::MAX_ROW_BYTES;
 const MAX_RESULTS: usize = 1024;
 const MAX_RESULT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_RETIRED_RESULTS: usize = 8192;
@@ -330,7 +330,8 @@ impl Source {
         }
     }
 
-    fn upsert(&mut self, row: ChatMsg, preserve: bool) -> Result<(), String> {
+    fn upsert(&mut self, mut row: ChatMsg, preserve: bool) -> Result<(), String> {
+        super::host_page_edge::project_accepted_row(&mut row)?;
         self.upsert_row(row, preserve, true, true)
     }
 
@@ -446,6 +447,7 @@ impl Source {
         publish: bool,
         selection: served::Selection,
     ) -> Result<(Vec<ChatMsg>, bool, bool), String> {
+        super::host_page_edge::project_accepted_rows(&mut rows)?;
         let unavailable = self
             .file_backed
             .then(|| {
@@ -498,6 +500,9 @@ impl Source {
         } else {
             None
         };
+        if let Some(pairing) = reconciliation.as_ref() {
+            super::host_page_edge::project_reconciled_rows(&mut rows, &pairing.calls)?;
+        }
         self.validate_record_rows(&rows)?;
         let (mut page, clipped) = if !publish {
             served::bounded_page(&rows, selection)?
@@ -538,6 +543,9 @@ impl Source {
             }
         }
         page.sort_by_key(|row| row.seq);
+        if unavailable.is_some() && self.older == HostTranscriptOlder::Complete {
+            self.older = HostTranscriptOlder::Lost;
+        }
         Ok((page, clipped, unavailable.is_some()))
     }
 
