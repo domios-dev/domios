@@ -16,6 +16,57 @@ const segments = (body: string): MessageSegment[] => [{ type: "frame", kind: "ta
   attrs: { from: "tab", label: "Sender", tab: "sender" }, body, tip: null }];
 const wire = (body: string) => `<domios from="tab" label="Sender" tab="sender">${body}</domios>`;
 
+it.each(["all", "current", "none"])("does not replay delivered receipts below disk history with live turns=%s", async live => {
+  __setChatSendRepositoryForTest(new MemoryChatSendRepository());
+  await ensureChatSendTabHydrated(tab);
+  const host = document.createElement("main"); document.body.append(host);
+  const root = createRoot(host);
+  let view: ReturnType<typeof useChatWindowView> | undefined;
+  function Harness() {
+    const followTailRef = useRef(true);
+    const { anchorKey } = useTranscriptWindow(key);
+    view = useChatWindowView({ tabId: tab, windowKey: key, transcript: readTranscriptWindow(key).transcript,
+      transcriptOrder: "source", anchorKey, followTailRef, loadOlderPage: async () => null });
+    return <ol>{view.enrichedMessages.map(entry => <li key={entry.msg.id}>{entry.msg.id}</li>)}</ol>;
+  }
+  try {
+    const disk: NormalizedChatMessage[] = [];
+    for (let n = 1; n <= 3; n++) {
+      const at = Date.parse(`2026-12-30T13:3${n}:00Z`);
+      disk.push({ id: `disk-${n}`, type: "user", content: wire(`relay ${n}`), segments: segments(`relay ${n}`),
+        timestamp: new Date(at).toISOString() },
+      { id: `answer-${n}`, type: "assistant", content: `answer ${n}`, timestamp: new Date(at + 1000).toISOString() });
+      addChatSend(tab, { id: `starter-${n}`, correlationId: `starter-${n}`, content: wire(`relay ${n}`), sentAtMs: at,
+        status: { tab_id: tab, send_id: `starter-${n}`, correlationId: `starter-${n}`, state: "delivered", sequence: n,
+          ledger_id: "ledger", retained_from: 1, error: null,
+          matched_row: { ordinal: 1, source: { source_session_id: authority.sourceSessionId,
+            record: { kind: "structured", thread_id: authority.sourceSessionId, item_id: `starter-${n}` } } },
+          system_send: { content: wire(`relay ${n}`), sent_at_ms: at, segments: segments(`relay ${n}`), segments_version: 6,
+            placement: { sourceSessionId: authority.sourceSessionId, toolFlowId: `flow-${n}`, inputMidTurn: false } } } });
+    }
+    reconcileTranscriptWindow(key, { kind: "snapshot", authority,
+      range: { unit: "bytes", start: 0, end: 1000 }, rows: disk });
+    const rows: NormalizedChatMessage[] = [];
+    for (let n = 1; n <= 3; n++) if (live === "all" || (live === "current" && n === 3)) {
+      rows.push({ id: `starter-${n}`, type: "user", content: wire(`relay ${n}`), segments: segments(`relay ${n}`),
+        runtimeSourceItemId: `disk-${n}`, toolFlowId: `flow-${n}`, inputMidTurn: false });
+    }
+    rows.push({ id: "running", type: "tool_call", content: "tool", toolName: "exec", toolStatus: "running", toolFlowId: "flow-3" });
+    commitTranscriptReplay(key, [{ authority, range: null, messages: rows }]);
+    await act(async () => root.render(<Harness />));
+    const shown = view!.enrichedMessages.filter(entry => entry.msg.type === "user");
+    expect(shown).toHaveLength(3);
+    const ids = view!.enrichedMessages.map(entry => entry.msg.sourceMessageId ?? entry.msg.id);
+    for (let n = 1; n <= 3; n++) {
+      const position = view!.enrichedMessages.findIndex(entry => entry === shown[n - 1]);
+      expect(position).toBeLessThan(ids.indexOf(`answer-${n}`));
+    }
+  } finally {
+    await act(async () => root.unmount()); host.remove(); clearTranscriptWindows(); __resetWebEventsForTest();
+    forgetChatSendsInMemory(); __setChatSendRepositoryForTest(null);
+  }
+});
+
 it.each([false, true])("keeps relays interleaved through the real hook when wire session ids are present=%s", async stamped => {
   __setChatSendRepositoryForTest(new MemoryChatSendRepository());
   const host = document.createElement("main"); document.body.append(host);
