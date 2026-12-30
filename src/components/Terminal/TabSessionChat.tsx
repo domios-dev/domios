@@ -472,7 +472,7 @@ function TabSessionChatBody({
     messageCount: enrichedMessages.length,
     contentVersion: mountedContentVersion,
     prependVersion,
-    followTailRef: chatFollowTailRef,
+    followTailRef: chatFollowTailRef, capturePositionRef: scrollRestore.capturePositionRef,
     onModeChange: (mode) => { scrollRestore.onModeChange(mode); setHistoryReading(mode === "detached"); },
     newerCount: hasNewerMessages ? Math.max(1, newerMessageCount) : 0, onNewerEdge: revealNewer, journalTabId: tabId,
   });

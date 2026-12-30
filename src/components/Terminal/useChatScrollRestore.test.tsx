@@ -57,7 +57,7 @@ function Harness() {
   scroll = useChatScroll({ scrollRef: ref, contentRef: mounted.contentRef, sessionKey: restore.sessionKey,
     scrollMemoryKey: restore.memoryKey, active: restore.ready, loading: (session.loading && restore.rows.length === 0) || !restore.ready,
     messageCount: restore.rows.length, contentVersion: version, prependVersion: restore.rows[0]?.msg.id,
-    followTailRef: follow, onViewportChange: mounted.syncViewport, readMountedAnchor: mounted.readContentAnchor,
+    followTailRef: follow, capturePositionRef: restore.capturePositionRef, onViewportChange: mounted.syncViewport, readMountedAnchor: mounted.readContentAnchor,
     reconcileDetachedLayout: mounted.reconcileDetachedLayout, applyViewportIntent: mounted.applyViewportIntent,
     finishLayoutGesture: mounted.finishLayoutGesture, onModeChange: mode => { restore.onModeChange(mode); session.setHistoryReading(mode === "detached"); } });
   useLayoutEffect(() => {
@@ -258,17 +258,18 @@ it("uses only one additional Around when scrolling moves beyond the first answer
   await act(async () => setEventStreamId("after-carrier"));
   await act(async () => { viewport().scrollTop += 900; viewport().dispatchEvent(new Event("scroll", { bubbles: true })); });
   await frame();
-  const saved = getPersistedChatScrollState(MEMORY)!;
-  expect(saved.anchor?.id).not.toBe("row-31");
+  const live = Array.from(host.querySelectorAll<HTMLElement>("[data-message-id]")).find(element => offset(element) >= viewport().scrollTop)!;
+  const expectedId = live.dataset.messageId!, expectedOffset = offset(live) - viewport().scrollTop;
+  expect(expectedId).not.toBe("row-31");
   await act(async () => answer!({ transcript: { kind: "page", page: makePage("after-restart", 20, 35) } }));
   expect(requests).toHaveLength(2);
-  expect(requests[1]).toEqual({ epoch: "after-restart", target: { kind: "around", id: saved.anchor!.id } });
+  expect(requests[1]).toEqual({ epoch: "after-restart", target: { kind: "around", id: expectedId } });
   await act(async () => answer!({ transcript: { kind: "page", page: makePage("after-restart", 35, 55) } }));
   await frame();
-  expect(offset(row(saved.anchor!.id!)!) - viewport().scrollTop).toBe(saved.anchor!.offset);
+  expect(offset(row(expectedId)!) - viewport().scrollTop).toBe(expectedOffset);
   expect(requests).toHaveLength(2);
   await act(async () => changed!({ payload: { tab_id: TAB, transcript_change: {
-    epoch: "after-restart", revision: 2, upserts: [hostRow(saved.anchor!.id!, Number(saved.anchor!.id!.slice(4)), "live amendment")], removals: ["row-45"], appends: [],
+    epoch: "after-restart", revision: 2, upserts: [hostRow(expectedId, Number(expectedId.slice(4)), "live amendment")], removals: ["row-45"], appends: [],
   } } }));
   expect(host.textContent).toContain("live amendment");
   expect(row("row-45")).toBeNull();
@@ -311,4 +312,18 @@ it("does not mistake a relay or historical user on another slice for an own send
   await frame();
   expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
   expect(requests).toHaveLength(1);
+});
+
+it("does not serialize or persist each scroll in a native gesture", async () => {
+  await open(); await readMiddle();
+  const write = vi.spyOn(window.sessionStorage, "setItem");
+  const before = write.mock.calls.length;
+  await act(async () => {
+    viewport().dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true }));
+    for (let i = 0; i < 120; i++) {
+      viewport().scrollTop += 1;
+      viewport().dispatchEvent(new Event("scroll", { bubbles: true }));
+    }
+  });
+  expect(write.mock.calls.length - before).toBeLessThanOrEqual(1);
 });

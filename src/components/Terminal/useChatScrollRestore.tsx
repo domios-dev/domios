@@ -16,6 +16,7 @@ export function useChatScrollRestore<Row extends ScrollRow>({ tabId, sessionId, 
     reads: 0, failed: false, requested: "", controller: null as AbortController | null }), [memoryKey, epoch, active]);
   const picture = useRef<{ scope: string; epoch: string | null; sessionKey: string; rows: readonly Row[] } | null>(null);
   if (picture.current?.scope !== memoryKey) picture.current = null;
+  const capturePositionRef = useRef<(() => void) | null>(null);
   const [, update] = useReducer((value: number) => value + 1, 0);
   const latest = useRef(prepareMessage); latest.current = prepareMessage;
   const saved = getPersistedChatScrollState(memoryKey);
@@ -33,20 +34,26 @@ export function useChatScrollRestore<Row extends ScrollRow>({ tabId, sessionId, 
       attempt.stage = "done"; attempt.controller?.abort(); update(); return;
     }
     if (!ready || !epoch || attempt.stage === "reading") return;
+    // Capture once with the kept rows still in the DOM; gesture events themselves remain cheap.
+    if (attempt.stage === "assess") capturePositionRef.current?.();
+    const currentSaved = getPersistedChatScrollState(memoryKey);
+    const currentAnchor = currentSaved?.mode === "detached" ? currentSaved.anchor : null;
+    const currentId = currentAnchor?.id ?? currentAnchor?.key;
+    const currentLoaded = currentId != null && rows.some(row => row.msg.id === currentId);
     const finish = () => {
-      const target = anchorId == null ? undefined : rows.find(row => row.msg.id === anchorId);
-      if (target && anchor && saved) setPersistedChatScrollState(memoryKey, { ...saved,
-        anchor: { ...anchor, id: target.msg.id, key: target.msg.presentationKey ?? target.msg.sourceMessageId ?? target.msg.id, ordinal: 0 } });
+      const target = currentId == null ? undefined : rows.find(row => row.msg.id === currentId);
+      if (target && currentAnchor && currentSaved) setPersistedChatScrollState(memoryKey, { ...currentSaved,
+        anchor: { ...currentAnchor, id: target.msg.id, key: target.msg.presentationKey ?? target.msg.sourceMessageId ?? target.msg.id, ordinal: 0 } });
       else setPersistedChatScrollState(memoryKey, { mode: "pinned", scrollTop: 0 });
       attempt.stage = "done"; update();
     };
-    if (attempt.stage === "idle" && loaded) { finish(); return; }
-    if (!anchorId || attempt.failed || attempt.stage === "assess" && (loaded || attempt.reads >= 2 || anchorId === attempt.requested)) {
+    if (attempt.stage === "idle" && currentLoaded) { finish(); return; }
+    if (!currentId || attempt.failed || attempt.stage === "assess" && (currentLoaded || attempt.reads >= 2 || currentId === attempt.requested)) {
       finish(); return;
     }
     const controller = new AbortController(); attempt.controller = controller;
-    attempt.stage = "reading"; attempt.reads++; attempt.requested = anchorId;
-    void latest.current(anchorId, epoch, controller.signal).then(() => {
+    attempt.stage = "reading"; attempt.reads++; attempt.requested = currentId;
+    void latest.current(currentId, epoch, controller.signal).then(() => {
       if (controller.signal.aborted) return;
       attempt.stage = "assess"; attempt.controller = null; update();
     }).catch(() => {
@@ -66,7 +73,7 @@ export function useChatScrollRestore<Row extends ScrollRow>({ tabId, sessionId, 
 
   const loader = !visible ? <DeferredLoader state="present" className="absolute inset-0 pointer-events-none"
     aria-label={t("Loading earlier messages")} /> : null;
-  return { memoryKey, ready: visible, holding: held != null, rows: held?.rows ?? rows,
+  return { memoryKey, capturePositionRef, ready: visible, holding: held != null, rows: held?.rows ?? rows,
     sessionKey: held?.sessionKey ?? sessionKey, epoch: held?.epoch ?? epoch, loader,
     onModeChange: (mode: "pinned" | "detached") => { if (mode === "pinned" && waiting) update(); } };
 }
