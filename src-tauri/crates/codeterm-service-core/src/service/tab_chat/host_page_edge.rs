@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 mod accepted;
 pub(crate) use accepted::{
-    project_accepted_row, project_accepted_rows, project_reconciled_rows, MAX_ROW_BYTES,
+    project_accepted_row, project_accepted_rows, project_reconciled_rows,
+    project_reconciled_rows_with_charge, MAX_ROW_BYTES,
 };
 
 #[derive(Default)]
