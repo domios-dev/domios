@@ -51,7 +51,6 @@ pub fn spawn_structured_poller(
                 cfg.start_cursor
             );
             let mut cursor = cfg.start_cursor.clone();
-            let mut last_emit_cursor: Option<String> = None;
             let signal = registry
                 .with_provider(&cfg.provider_id, |p| {
                     p.session_store_signal(&cfg.session_id)
@@ -64,28 +63,31 @@ pub fn spawn_structured_poller(
                         .as_ref()
                         .and_then(|signal| store_signal::subscribe(signal, thread_wake.clone()));
                 }
+                let from = cursor.clone();
                 let delta = registry
                     .with_provider(&cfg.provider_id, |p| {
-                        p.read_structured_chat(&cfg.cwd, &cfg.session_id, cursor.as_deref())
+                        p.read_structured_chat(&cfg.cwd, &cfg.session_id, from.as_deref())
                     })
                     .unwrap_or_default();
                 sink.observe(&cfg.tab_id, &delta.observations);
-                // boundary message every tick.
-                if !delta.messages.is_empty() && delta.cursor != last_emit_cursor {
+                let publish =
+                    !delta.messages.is_empty() || (delta.cursor.is_some() && delta.cursor != from);
+                if publish {
                     log::debug!(
                         "[structured-poller] tab={} emit {} msg(s) cursor={:?}",
                         cfg.tab_id,
                         delta.messages.len(),
                         delta.cursor
                     );
-                    last_emit_cursor = delta.cursor.clone();
-                    sink.emit(&cfg.tab_id, delta.messages, delta.cursor.clone());
+                    sink.emit_from(&cfg.tab_id, delta.messages, from, delta.cursor.clone());
                 }
                 if let Some(c) = delta.cursor {
                     if let Ok(n) = c.parse::<u64>() {
                         off.store(n, Ordering::Release);
                     }
                     cursor = Some(c);
+                } else if publish {
+                    cursor = None;
                 }
                 if subscription.is_none() {
                     let _ = events.recv_timeout(cfg.poll_interval);
