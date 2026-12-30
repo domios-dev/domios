@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { liveRowHash, liveRowHashHex, type NormalizedChatMessage, type TranscriptState, type MessageSegment } from "@codeterm/chat-core";
 import { useChatWindowView } from "./useChatWindowView";
 import { clearTranscriptWindows, commitTranscriptReplay, readTranscriptWindow, reconcileTranscriptWindow, useTranscriptWindow } from "./transcriptStore";
-import { addChatSend, ensureChatSendTabHydrated, forgetChatSendsInMemory, __setChatSendRepositoryForTest } from "./chatSendStore";
+import { addChatSend, observeDeliveryStatus, ensureChatSendTabHydrated, forgetChatSendsInMemory, __setChatSendRepositoryForTest } from "./chatSendStore";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 import { __resetWebEventsForTest } from "../../lib/webEvents";
 
@@ -69,13 +69,62 @@ it.each(["all", "current", "none", "orphan-loaded", "orphan-unloaded"])("does no
     await act(async () => root.render(<Harness />));
     const shown = view!.enrichedMessages.filter(entry => entry.msg.type === "user");
     const currentUsers = shown.filter(entry => !entry.msg.id.startsWith("provider-session:"));
-    expect(currentUsers).toHaveLength(live === "orphan-unloaded" ? 0 : 3);
+    expect(currentUsers).toHaveLength(live === "orphan-unloaded" ? 1 : 3);
+    if (live === "orphan-unloaded") expect(currentUsers[0].msg.id).toBe("starter-3");
     const ids = view!.enrichedMessages.map(entry => entry.msg.sourceMessageId ?? entry.msg.id);
     expect(new Set(view!.enrichedMessages.map(entry => entry.msg.id)).size).toBe(view!.enrichedMessages.length);
-    for (let n = 1; n <= currentUsers.length; n++) {
+    for (let n = 1; live !== "orphan-unloaded" && n <= currentUsers.length; n++) {
       const position = view!.enrichedMessages.findIndex(entry => entry === currentUsers[n - 1]);
       expect(position).toBeLessThan(ids.indexOf(`answer-${n}`));
     }
+  } finally {
+    await act(async () => root.unmount()); host.remove(); clearTranscriptWindows(); __resetWebEventsForTest();
+    forgetChatSendsInMemory(); __setChatSendRepositoryForTest(null);
+  }
+});
+
+it.each([false, true])("keeps the current input before its first response, status first and row second, relay=%s", async relay => {
+  __setChatSendRepositoryForTest(new MemoryChatSendRepository());
+  await ensureChatSendTabHydrated(tab);
+  const host = document.createElement("main"); document.body.append(host);
+  let root = createRoot(host);
+  let view: ReturnType<typeof useChatWindowView> | undefined;
+  function Harness() {
+    const followTailRef = useRef(true);
+    const { anchorKey } = useTranscriptWindow(key);
+    view = useChatWindowView({ tabId: tab, windowKey: key, transcript: readTranscriptWindow(key).transcript,
+      transcriptOrder: "source", anchorKey, followTailRef, queueSendsBehindTurn: true, loadOlderPage: async () => null });
+    return <ol>{view.enrichedMessages.map(entry => <li key={entry.msg.id}>{entry.msg.id}</li>)}</ol>;
+  }
+  const content = relay ? wire("current") : "current";
+  const system = relay ? { content, sent_at_ms: 1000, runtime_source_item_id: "disk-current",
+    placement: { sourceSessionId: authority.sourceSessionId, toolFlowId: "current-flow", inputMidTurn: false } } : undefined;
+  const status = { tab_id: tab, send_id: "current", correlationId: "current", state: "written" as const,
+    sequence: 1, ledger_id: "ledger", retained_from: 1, error: null, system_send: system };
+  const ids = () => view!.enrichedMessages.map(entry => entry.msg.id);
+  try {
+    reconcileTranscriptWindow(key, { kind: "snapshot", authority, range: { unit: "bytes", start: 100, end: 200 },
+      rows: [{ id: "earlier", type: "assistant", content: "earlier" }] });
+    await act(async () => { addChatSend(tab, { id: "current", correlationId: "current", content, sentAtMs: 1000, status }); root.render(<Harness />); });
+    const visible = ids();
+    expect(visible.filter(id => id === "current")).toHaveLength(1);
+    await act(async () => { await observeDeliveryStatus({ ...status, sequence: 2, state: "delivered" }); root.render(<Harness />); });
+    expect(ids()).toEqual(visible);
+    await act(async () => {
+      commitTranscriptReplay(key, [{ authority, range: null, messages: [{ id: "current", type: "user", content,
+        ...(relay ? { segments: segments("current") } : {}), runtimeSourceItemId: "disk-current",
+        toolFlowId: "current-flow", inputMidTurn: false }] }]); root.render(<Harness />);
+    });
+    expect(ids().filter(id => id === "current")).toHaveLength(1);
+    await act(async () => {
+      commitTranscriptReplay(key, [{ authority, range: null, messages: [{ id: "joined-current", type: "user", content: wire("joined"),
+        segments: segments("joined"), toolFlowId: "current-flow", inputMidTurn: true, inputAfterId: "current" }] }]); root.render(<Harness />);
+    });
+    expect(view!.enrichedMessages.filter(entry => entry.msg.sourceMessageId === "joined-current" || entry.msg.id === "joined-current")).toHaveLength(1);
+    await act(async () => root.unmount()); root = createRoot(host);
+    await act(async () => root.render(<Harness />));
+    expect(ids().filter(id => id === "current")).toHaveLength(1);
+    expect(view!.enrichedMessages.filter(entry => entry.msg.sourceMessageId === "joined-current" || entry.msg.id === "joined-current")).toHaveLength(1);
   } finally {
     await act(async () => root.unmount()); host.remove(); clearTranscriptWindows(); __resetWebEventsForTest();
     forgetChatSendsInMemory(); __setChatSendRepositoryForTest(null);

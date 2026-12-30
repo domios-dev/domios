@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createTranscriptState, pendingSendPosition, projectTranscript, reduceTranscript, type NormalizedChatMessage, type ToolEvent } from "@codeterm/chat-core";
 import { applyDeliveryStatus, deliveryProjectionSends, type DeliverySend } from "./chatDeliveryModel";
 import { decodeChatSend, encodeChatSend } from "./chatSendDurableModel";
-import { createDeliveryProjectionMemory, stableDeliveryEntries } from "./chatDeliveryProjection";
+import { createDeliveryProjectionMemory, queuedDeliveryIds, stableDeliveryEntries } from "./chatDeliveryProjection";
 import { conversationEntries } from "./chatPagingModel";
 
 const authority = { sourceSessionId: "receipt-session", sessionBindingNonce: "binding" };
@@ -26,6 +26,51 @@ const state = (messages: NormalizedChatMessage[]) => reduceTranscript(createTran
   kind: "snapshot", authority, range: null, rows: messages,
 }).state;
 const expected = ["relay-1", "tool-1", "joined", "answer-1", "relay-2", "tool-2", "answer-2", "relay-3", "tool-3", "answer-3"];
+
+test("an older joined receipt's exact disk claim removes the second representation before its live twin is known", () => {
+  for (const known of [false, true]) for (const person of [false, true]) {
+    const send = receipt(1, true);
+    const matched = { source: { source_session_id: authority.sourceSessionId,
+      record: { kind: "structured" as const, thread_id: authority.sourceSessionId, item_id: "disk-joined" } }, ordinal: 1 };
+    send.matchedRow = matched;
+    send.status = { ...send.status!, matched_row: matched, ...(person ? { system_send: undefined } : {}) };
+    const disk: NormalizedChatMessage = { id: "disk-joined", type: "user", content: send.content };
+    const live: NormalizedChatMessage = { id: send.id, type: "user", content: send.content,
+      ...(person ? {} : { inboundKind: "tab" as const }), ...(known ? { runtimeSourceItemId: disk.id } : {}) };
+    const sends = deliveryProjectionSends([send]);
+    const projection = projectTranscript(state([rows[0], disk, rows[1], live]), sends, "source");
+    assert.deepEqual(projection.rows.map(row => row.id), ["tool-1", send.id, "answer-1"]);
+    assert.equal(new Set(projection.rows.map(row => row.id)).size, projection.rows.length);
+    const restored = projectTranscript(state([rows[0], disk, rows[1]]), deliveryProjectionSends([decodeChatSend(encodeChatSend("receipt-tab", send))!]));
+    assert.equal(restored.pending.length, 0);
+    assert.deepEqual(restored.rows.map(row => row.id), ["tool-1", disk.id, "answer-1"]);
+  }
+});
+
+test("delivered status before its row keeps the already drawn bubble until the row or turn end, but never across remount", () => {
+  for (const outcome of ["row", "turn-end"] as const) {
+    const memory = createDeliveryProjectionMemory("receipt-tab");
+    const delivered = receipt(1);
+    delivered.status!.system_send!.runtime_source_item_id = "disk-1";
+    const writing = { ...delivered, status: { ...delivered.status!, state: "written" as const } };
+    const render = (messages: NormalizedChatMessage[], send: DeliverySend, running: boolean, active = memory) => {
+      const queued = queuedDeliveryIds([send], running, active);
+      const sends = deliveryProjectionSends([send], null, queued);
+      const projection = projectTranscript(state(messages), sends);
+      return stableDeliveryEntries(conversationEntries(projection.rows), sends, projection.echoes, active, projection.outside)
+        .map(entry => entry.msg.id);
+    };
+    const before = render(rows, writing, true);
+    assert.equal(before.filter(id => id === delivered.id).length, 1);
+    assert.deepEqual(render(rows, delivered, true), before);
+    const remounted = createDeliveryProjectionMemory("receipt-tab");
+    assert.deepEqual(render(rows, delivered, true, remounted), rows.map(row => row.id));
+    if (outcome === "row") {
+      const actual: NormalizedChatMessage = { id: "disk-1", type: "user", content: delivered.content };
+      assert.deepEqual(render([actual, ...rows], delivered, true), before);
+    } else assert.deepEqual(render(rows, delivered, false), rows.map(row => row.id));
+  }
+});
 
 test("delivered receipts do not create rows beside stored replies, before or after durable restoration", () => {
   const sends = [receipt(1), receipt(1, true), receipt(2), receipt(3)];
