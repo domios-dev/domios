@@ -58,6 +58,46 @@ impl TranscriptIo {
         rotate_at: u64,
         expected_epoch: Option<&str>,
     ) -> std::io::Result<()> {
+        self.flush_archive_with_log(
+            writer,
+            cache,
+            path,
+            rotated,
+            rotate_at,
+            expected_epoch,
+            None,
+        )
+    }
+
+    pub(super) fn flush_epoch_archive(
+        &self,
+        writer: &mut Option<ArchiveWriter>,
+        cache: &Mutex<ItemCache>,
+        log: &epoch_log::EpochLog,
+    ) -> std::io::Result<()> {
+        let paths = log.paths();
+        self.flush_archive_with_log(
+            writer,
+            cache,
+            &paths[2],
+            &paths[0],
+            u64::MAX,
+            Some(&log.epoch),
+            Some(log),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn flush_archive_with_log(
+        &self,
+        writer: &mut Option<ArchiveWriter>,
+        cache: &Mutex<ItemCache>,
+        path: &Path,
+        rotated: &Path,
+        rotate_at: u64,
+        expected_epoch: Option<&str>,
+        epoch_log: Option<&epoch_log::EpochLog>,
+    ) -> std::io::Result<()> {
         let (epoch, rows, pending) = {
             let mut cache = cache.lock();
             if expected_epoch.is_some_and(|epoch| cache.counting_epoch() != epoch) {
@@ -90,20 +130,49 @@ impl TranscriptIo {
             return Ok(());
         }
         let result = (|| {
-            let log = archive_log(writer, path, rotated, rotate_at)?;
             let bounded: Vec<_> = rows.iter().cloned().map(|row| bounded_row(row).0).collect();
-            if !bounded.is_empty() {
-                log.try_upsert(&bounded)?;
-            }
+            let mut additional = bounded.iter().try_fold(0u64, |total, row| {
+                crate::service::tab_chat::host_page_edge::row_bytes(row)
+                    .map(|bytes| total.saturating_add(bytes as u64 + 1))
+                    .map_err(std::io::Error::other)
+            })?;
             for (id, entry) in &pending {
+                let id_bytes = serde_json::to_string(id)
+                    .map_err(std::io::Error::other)?
+                    .len() as u64;
+                additional = additional.saturating_add(id_bytes.saturating_mul(3) + 512);
                 if let Some(row) = entry.row.as_ref() {
-                    log.try_upsert(&[bounded_row(row.clone()).0])?;
+                    additional = additional.saturating_add(
+                        crate::service::tab_chat::host_page_edge::row_bytes(row)
+                            .map_err(std::io::Error::other)? as u64
+                            + 1,
+                    );
                 }
-                log.fence_remove(id)?;
             }
-            Ok(())
+            let mut write = || {
+                let log = archive_log(writer, path, rotated, rotate_at)?;
+                if !bounded.is_empty() {
+                    log.try_upsert(&bounded)?;
+                }
+                for (id, entry) in &pending {
+                    if let Some(row) = entry.row.as_ref() {
+                        log.try_upsert(&[bounded_row(row.clone()).0])?;
+                    }
+                    log.fence_remove(id)?;
+                }
+                Ok(())
+            };
+            match epoch_log {
+                Some(log) => epoch_log::with_disk_budget(log, additional, write),
+                None => write(),
+            }
         })();
-        if result.is_err() {
+        if let Err(error) = &result {
+            if let Some(log) = epoch_log {
+                if epoch_log::permanent_disk_limit(error) {
+                    log.mark_lost();
+                }
+            }
             let mut cache = cache.lock();
             if cache.counting_epoch() == epoch {
                 cache.mark_archive_rows(&rows);
@@ -148,20 +217,26 @@ pub(in crate::service::agent_runtime) fn older_session_rows(
         || retained_paths(&session.provider, thread),
         |log| log.paths(),
     );
-    let flushed = io.flush_archive(
-        &mut writer,
-        &session.cache,
-        &paths[2],
-        &paths[0],
-        chatbackend_history::ARCHIVE_ROTATE_BYTES,
-        Some(&epoch),
-    );
+    let flushed = if let Some(log) = epoch_log.as_ref() {
+        io.flush_epoch_archive(&mut writer, &session.cache, log)
+    } else {
+        io.flush_archive(
+            &mut writer,
+            &session.cache,
+            &paths[2],
+            &paths[0],
+            chatbackend_history::ARCHIVE_ROTATE_BYTES,
+            Some(&epoch),
+        )
+    };
     if let Err(error) = flushed {
         if let Some(log) = epoch_log.as_ref() {
-            log.mark_lost();
-            return epoch_log::older_rows(log, loaded, skip);
+            log.mark_write_failed(io, &session.cache);
         }
         return Err(error);
+    }
+    if let Some(log) = epoch_log.as_ref() {
+        log.mark_recovered();
     }
     if !same_binding(&session.context.lock(), &context) {
         return Err(std::io::Error::other(
@@ -208,18 +283,26 @@ pub(in crate::service::agent_runtime) fn session_page_at_id(
         || retained_paths(&session.provider, thread),
         |log| log.paths(),
     );
-    if let Err(error) = io.flush_archive(
-        &mut writer,
-        &session.cache,
-        &paths[2],
-        &paths[0],
-        chatbackend_history::ARCHIVE_ROTATE_BYTES,
-        Some(&cut.epoch),
-    ) {
+    let flushed = if let Some(log) = log.as_ref() {
+        io.flush_epoch_archive(&mut writer, &session.cache, log)
+    } else {
+        io.flush_archive(
+            &mut writer,
+            &session.cache,
+            &paths[2],
+            &paths[0],
+            chatbackend_history::ARCHIVE_ROTATE_BYTES,
+            Some(&cut.epoch),
+        )
+    };
+    if let Err(error) = flushed {
         if let Some(log) = log.as_ref() {
-            log.mark_lost();
+            log.mark_write_failed(io, &session.cache);
         }
         return Err(error);
+    }
+    if let Some(log) = log.as_ref() {
+        log.mark_recovered();
     }
     if log.as_ref().is_some_and(|log| log.is_lost()) {
         return Err(std::io::Error::other(

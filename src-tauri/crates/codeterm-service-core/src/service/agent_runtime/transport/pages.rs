@@ -27,6 +27,23 @@ use std::sync::Arc;
 const PAGE_ROWS: usize = 200;
 const INITIAL_PAGE_ROWS: usize = 80;
 
+fn resident_history_state(
+    session: &Session,
+    cache: &super::super::model::ItemCache,
+    skipped: usize,
+    external: bool,
+) -> HostTranscriptOlder {
+    if skipped > 0 {
+        HostTranscriptOlder::Available
+    } else if cache.has_evicted() && transcript::history_lost_at(session, cache) {
+        HostTranscriptOlder::Lost
+    } else if cache.has_evicted() || external {
+        HostTranscriptOlder::Available
+    } else {
+        HostTranscriptOlder::Complete
+    }
+}
+
 pub(super) fn host_session(svc: &ServiceContext, tab: &str) -> Result<Arc<Session>, String> {
     svc.require_public_transcript_tab(tab)?;
     let session = engine::for_tab(tab).ok_or("Transcript has no retained runtime owner")?;
@@ -85,11 +102,7 @@ pub fn host_read(
                 .last()
                 .map_or(0, |row| seq_to_offset(row.seq.saturating_add(1))),
             rows,
-            older: if skipped > 0 || cache.has_evicted() || prefix_older || visit_older {
-                HostTranscriptOlder::Available
-            } else {
-                HostTranscriptOlder::Complete
-            },
+            older: resident_history_state(&session, &cache, skipped, prefix_older || visit_older),
         },
     })
 }
@@ -143,11 +156,7 @@ pub fn host_page_at(
                     return super::visits::host_visit_tail(svc, tab, &cut);
                 }
                 let resident_older =
-                    if start > 0 || cache.has_evicted() || prefix_older || visit_older {
-                        HostTranscriptOlder::Available
-                    } else {
-                        HostTranscriptOlder::Complete
-                    };
+                    resident_history_state(&session, &cache, start, prefix_older || visit_older);
                 let page = HostTranscriptPage {
                     epoch: epoch.into(),
                     revision: cache.revision(),

@@ -543,7 +543,7 @@ for (const touch of [false, true]) it(`selects, copies and quotes an expanded un
   await act(async () => host!.querySelector<HTMLElement>('[data-testid="chat-unresolved-sends"] summary[aria-expanded]')!.click());
   if (touch) {
     vi.useFakeTimers();
-    const text = row("native-0").querySelector("p")!;
+    const text = row("native-0").querySelector("p, pre")!;
     const pointer = (type: string) => text.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true,
       pointerType: "touch", pointerId: 1, isPrimary: true, clientX: 20, clientY: 20 }));
     await act(async () => { pointer("pointerdown"); });

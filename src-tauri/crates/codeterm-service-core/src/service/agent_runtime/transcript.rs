@@ -27,8 +27,10 @@ const ARCHIVE_TICK_MS: u64 = 5_000;
 mod archive;
 pub(super) use archive::{older_session_rows, session_page_at_id};
 mod epoch_log;
+mod pressure;
 pub(crate) use epoch_log::cleanup_epoch_logs;
 pub(crate) use epoch_log::{has_epoch_log, start_epoch_log};
+pub(super) use pressure::pressure_checkpoint;
 
 struct ArchiveWriter {
     path: PathBuf,
@@ -45,6 +47,8 @@ pub(super) struct TranscriptIo {
     epoch_log: Mutex<Option<epoch_log::EpochLog>>,
     pending_withdrawals: Mutex<archive::Withdrawals>,
     last_archive_tick_ms: AtomicU64,
+    archive_running: AtomicBool,
+    archive_progress: tokio::sync::Notify,
 }
 
 impl TranscriptIo {
@@ -184,6 +188,25 @@ fn selected(session: &Session) -> bool {
         .as_ref()
         .and_then(|adapter| adapter.agent_runtime())
         .is_some_and(|capability| enabled(&capability))
+}
+
+pub(super) fn history_lost_at(session: &Session, cache: &ItemCache) -> bool {
+    if cache.archive_rows_lost() {
+        return true;
+    }
+    let epoch = cache.counting_epoch();
+    {
+        let pending = session.transcript_io.pending_withdrawals.lock();
+        if pending.epoch == epoch && pending.lost {
+            return true;
+        }
+    }
+    session
+        .transcript_io
+        .epoch_log
+        .lock()
+        .as_ref()
+        .is_some_and(|log| log.epoch == epoch && log.permanently_lost())
 }
 
 fn now_ms() -> u64 {
@@ -508,6 +531,10 @@ pub(super) fn withdraw(session: &Arc<Session>, id: &str) {
         row
     };
     super::host_transcript::publish_retained(session);
+    if epoch_log.is_some() {
+        pressure::start_archive_worker(session);
+        return;
+    }
     let (thread, tab) = {
         let context = session.context.lock();
         (context.thread_id.clone(), context.tab_id.clone())
@@ -519,15 +546,9 @@ pub(super) fn withdraw(session: &Arc<Session>, id: &str) {
     let id = id.to_owned();
     drop(tokio::task::spawn_blocking(move || {
         let io = &worker.transcript_io;
-        let paths = epoch_log.as_ref().map_or_else(
-            || retained_paths(&worker.provider, &thread),
-            |log| log.paths(),
-        );
+        let paths = retained_paths(&worker.provider, &thread);
         if let Err(error) = io.withdraw(&paths, row, &id) {
             warn_once(&io.archive_failed, &tab, "withdrawal", error);
-        }
-        if epoch_log.is_some() {
-            return;
         }
         // A restart before the next settled turn reads the snapshot first.
         let shared = ChatBackendHistory::runtime_shared(&worker.provider, &thread);
@@ -546,19 +567,13 @@ fn archive_now(worker: &Session) {
         return;
     };
     if let Some(log) = epoch_log::current(worker) {
-        let paths = log.paths();
         let io = &worker.transcript_io;
         let mut writer = io.archive.lock();
-        if let Err(error) = io.flush_archive(
-            &mut writer,
-            &worker.cache,
-            &paths[2],
-            &paths[0],
-            chatbackend_history::ARCHIVE_ROTATE_BYTES,
-            Some(&log.epoch),
-        ) {
-            log.mark_lost();
+        if let Err(error) = io.flush_epoch_archive(&mut writer, &worker.cache, &log) {
+            log.mark_write_failed(io, &worker.cache);
             warn_once(&io.archive_failed, &context.tab_id, "epoch archive", error);
+        } else {
+            log.mark_recovered();
         }
         return;
     }
@@ -605,13 +620,13 @@ fn archive_tick_due(last: &AtomicU64, now_ms: u64) -> bool {
 
 /// Mid-turn append, off the event loop and rate-limited before any other work.
 pub(crate) fn archive_tick(session: &Arc<Session>) {
-    if !archive_tick_due(&session.transcript_io.last_archive_tick_ms, now_ms())
+    let pressure = session.cache.lock().archive_pressure();
+    if (!pressure && !archive_tick_due(&session.transcript_io.last_archive_tick_ms, now_ms()))
         || (!selected(session) && !has_epoch_log(session))
     {
         return;
     }
-    let worker = session.clone();
-    drop(tokio::task::spawn_blocking(move || archive_now(&worker)));
+    pressure::start_archive_worker(session);
 }
 
 pub(crate) async fn restore(session: &Arc<Session>) -> Result<(), RuntimeFailure> {

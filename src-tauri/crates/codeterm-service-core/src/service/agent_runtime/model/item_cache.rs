@@ -193,7 +193,7 @@ impl ItemCache {
             .upsert(&self.counting_epoch, self.revision, row);
         if self.archive_tracking && !self.archive_pending.lost() {
             self.archive_dirty.insert(row.id.clone());
-            if self.index(&row.id).is_none() {
+            if self.index(&row.id).is_none() && self.evicted.contains(&row.id) {
                 self.archive_pending.retain_ref(row);
             }
         }

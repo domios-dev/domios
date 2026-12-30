@@ -156,6 +156,35 @@ for (const changedBinding of [false, true]) test(`a remounted session keeps its 
   } finally { first.close(); next.close(); }
 });
 
+test("a cancelled Around read never retires a named handoff; only a later attach answer moves it into outcome history", async () => {
+  __setListenForTest(async () => () => {});
+  const requested = deferred<void>(), reply = deferred<unknown>();
+  callsWith(async (command, args) => {
+    if (command === "chat_start") return { subscription_id: args.subscriptionId, transcript: { kind: "page", page } };
+    if (command === "chat_page") { requested.resolve(); return await reply.promise; }
+  });
+  const reader = new HostTranscriptReader(createHostChatPort("named-around"));
+  const projection = new HostDeliveryProjection();
+  const written: DeliverySend = { id: "local", correlationId: "local", content: "opaque", sentAtMs: 1,
+    status: { tab_id: "named-around", send_id: "native", state: "written", error: null, ledger_id: "ledger", sequence: 1, retained_from: 1 } };
+  const delivered: DeliverySend = { ...written, status: { ...written.status!, state: "delivered", sequence: 2,
+    matched_row: { source: { source_session_id: "own", record: { kind: "structured", thread_id: "own", item_id: "provider" } }, ordinal: 1 } } };
+  try {
+    await reader.attach();
+    projection.project(reader.snapshot(), [written], undefined, true);
+    assert.deepEqual(projection.project(reader.snapshot(), [delivered], undefined, true).tail, [delivered]);
+    const controller = new AbortController();
+    const locating = reader.locate({ epoch: page.epoch, id: "older" }, controller.signal);
+    await requested.promise;
+    assert.deepEqual(projection.project(reader.snapshot(), [delivered], undefined, true).tail, [delivered]);
+    controller.abort(); reply.resolve({ transcript: { kind: "unavailable", reason: "history_unavailable" } }); await locating;
+    assert.deepEqual(projection.project(reader.snapshot(), [delivered], undefined, true).tail, [delivered]);
+    await reader.attach();
+    const after = projection.project(reader.snapshot(), [delivered], undefined, true);
+    assert.deepEqual(after.tail, []); assert.deepEqual(after.history, [delivered]);
+  } finally { reader.close(); }
+});
+
 test("effect close and reopen owns a fresh reader, and a late page from the previous mount cannot replace it", async () => {
   __setListenForTest(async () => () => {});
   const requested = deferred<void>(), oldReply = deferred<HostTranscriptPage>(), attached = deferred<void>();

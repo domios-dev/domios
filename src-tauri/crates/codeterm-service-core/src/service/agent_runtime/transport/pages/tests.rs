@@ -672,15 +672,23 @@ fn host_before_serves_the_partial_resident_boundary_when_the_log_cannot_read_it(
     let (mut mux, tab_id) = MultiplexerState::new();
     {
         let tab = mux.get_tab_mut(&tab_id).unwrap();
-        tab.agent_type = Some(provider);
+        tab.agent_type = Some(provider.clone());
         tab.agent_session_id = Some("own-thread".into());
         tab.session_binding_nonce = Some("own-nonce".into());
         tab.reported_session_binding_nonce = Some("own-nonce".into());
     }
     let fixture = ServiceFixture::new(mux);
     let tab = fixture.service.mux.read().get_tab(&tab_id).unwrap().clone();
-    let _live = test_support::loaded_runtime(&tab, None);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(LoggedFixtureProvider {
+            id: provider.clone(),
+        }));
+    let adapter = fixture.service.agent_registry.provider_arc(&provider);
+    let _live = test_support::loaded_runtime(&tab, adapter);
     let session = engine::for_tab(&tab_id).unwrap();
+    assert!(engine::validate_binding(&fixture.service, &session).is_ok());
     {
         let mut cache = session.cache.lock();
         cache.bound_rereadable();

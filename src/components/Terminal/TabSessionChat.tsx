@@ -136,7 +136,7 @@ import { useTabChoiceHost } from "./useTabChoiceHost";
 import { useTabAppEmbedHost } from "./useTabAppEmbedHost";
 import { ChatMessageRow } from "./ChatMessageRow";
 import { awaitsTranscriptEcho, isWaitingSend, undeliveredSends } from "./chatDeliveryModel";
-import { useChatSendSnapshot } from "./chatSendStore";
+import { persistLocalChatSendDismissal, useChatSendSnapshot } from "./chatSendStore";
 import { useChatSendRetry } from "./useChatSendRetry";
 import { composerSendFeedback } from "./composerQueueModel";
 import { ComposerQueueTray, useQueuePresentation } from "./ComposerQueueTray";
@@ -851,7 +851,9 @@ function TabSessionChatBody({
 
   const deleteSend = useLatestCallback((sendId: string) => {
     if (closedChatReadOnly) return;
-    void deleteTrackedChatMessage(tabId, sendId).catch((error: unknown) => showComposerError(error instanceof Error ? error.message : String(error)));
+    const history = unresolvedHistory?.find(send => send.id === sendId && send.status?.state === "delivered");
+    void (history ? persistLocalChatSendDismissal(tabId, history, { deliveredHistory: true }) : deleteTrackedChatMessage(tabId, sendId))
+      .catch((error: unknown) => showComposerError(error instanceof Error ? error.message : String(error)));
   }, [tabId]);
   const forkFrom = useLatestCallback((turnId: string) => { void runThreadHistory("fork", turnId); }, [tabId]);
   const revertTo = useLatestCallback((turnId: string) => setPendingThreadRevertTurn(turnId), []);

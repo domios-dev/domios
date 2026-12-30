@@ -207,7 +207,7 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
   activeRef.current = active;
   const transcript = useMemo(() => {
     const touch = typeof window !== "undefined" && ((scrollRef.current?.clientWidth || window.innerWidth) <= 480 || Boolean(window.matchMedia?.("(pointer: coarse)").matches));
-    const next = indexChatTranscript(rows.map(row => ({ id: row.msg.id, sourceMessageId: row.msg.sourceMessageId, aliases: row.item ? timelineItemAliases(row.item) : undefined, estimatedHeight: quietChatRowEstimate(row, touch) })), heights.current, transcriptRef.current);
+    const next = indexChatTranscript(rows.map(row => ({ id: row.msg.id, sourceMessageId: row.msg.sourceMessageId, presentationKey: row.msg.presentationKey, aliases: row.item ? timelineItemAliases(row.item) : undefined, estimatedHeight: quietChatRowEstimate(row, touch) })), heights.current, transcriptRef.current);
     transcriptRef.current = next;
     if (heights.current.size > MAX_MEASURED_HEIGHTS) {
       for (const id of heights.current.keys()) {

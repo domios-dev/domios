@@ -2,7 +2,7 @@ import { chatAnchorIdentities, type ChatAnchorIdentity, type ChatContentAnchor }
 import { IndexedChatRowGeometry } from "./chatRowGeometry";
 import { CHAT_ROW_ESTIMATE } from "./chatMountedWindow";
 
-type Message = { id: string; sourceMessageId?: string; aliases?: readonly string[]; estimatedHeight?: number };
+type Message = { id: string; sourceMessageId?: string; presentationKey?: string; aliases?: readonly string[]; estimatedHeight?: number };
 
 export interface ChatTranscriptIndex {
   messages: readonly Message[];

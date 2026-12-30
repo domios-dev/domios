@@ -316,14 +316,18 @@ export function deliverySendForRow(sends: readonly DeliverySend[], row: Normaliz
   return hostReceiptForRow(sends, row);
 }
 
+const receiptSegments = new WeakMap<DeliverySend, NormalizedChatMessage["segments"]>();
 export function hostReceiptSegments(send: DeliverySend): NormalizedChatMessage["segments"] {
+  if (receiptSegments.has(send)) return receiptSegments.get(send);
   const system = send.status?.system_send;
   if (!system) return send.segments;
   if (system.segments?.length) return system.segments;
   const frame = parseDomiosMessage(system.content);
-  return frame ? [{ type: "frame", kind: (frame.attrs.from === "cli" ? "system" : frame.attrs.from) as FrameKind,
+  const segments: NormalizedChatMessage["segments"] = frame ? [{ type: "frame", kind: (frame.attrs.from === "cli" ? "system" : frame.attrs.from) as FrameKind,
     from: frame.attrs.from, attrs: frame.attrs, body: frame.body,
     tip: frame.content.slice(frame.body.length).match(/<tip>([\s\S]*?)<\/tip>/)?.[1] ?? null }] : send.segments;
+  receiptSegments.set(send, segments);
+  return segments;
 }
 
 export function reconcileDeliveryStatusesModel(
