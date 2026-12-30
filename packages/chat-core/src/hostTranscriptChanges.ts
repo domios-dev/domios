@@ -26,6 +26,12 @@ function appendRow(row: HostTranscriptRow, append: LiveRowAppend): HostTranscrip
 }
 
 export function changeHostRows(state: HostListState, change: HostTranscriptChange): HostListState | null {
+  let latestSeq = state.latestSeq;
+  for (const row of change.upserts) latestSeq = Math.max(latestSeq ?? -Infinity, row.seq);
+  for (const append of change.appends) latestSeq = Math.max(latestSeq ?? -Infinity, append.seq);
+  const newer = Boolean(state.focus && !state.focus.following && state.rows.length > 0 && latestSeq != null
+    && latestSeq > state.rows[state.rows.length - 1].seq);
+  const afterId = newer ? state.rows[state.rows.length - 1].id : state.afterId;
   const structural = change.removals.some(id => state.index.has(id) && version(state, id) < change.revision)
     || change.upserts.some(row => !state.index.has(row.id) && !outside(state, row.seq));
   let removals = state.removals;
@@ -55,7 +61,7 @@ export function changeHostRows(state: HostListState, change: HostTranscriptChang
       if (!next) return null;
       update(index, next);
     }
-    return { ...state, revision: change.revision, rows: rows ?? state.rows, versions: versions ?? state.versions, removals };
+    return { ...state, revision: change.revision, rows: rows ?? state.rows, versions: versions ?? state.versions, removals, latestSeq, afterId };
   }
   const next = new Map(state.rows.map((row, index) => [row.id, { row, version: state.versions[index] }]));
   for (const id of change.removals) {
@@ -79,5 +85,6 @@ export function changeHostRows(state: HostListState, change: HostTranscriptChang
   const entries = [...next.values()].sort((left, right) => left.row.seq - right.row.seq);
   if (entries.some((value, index) => index > 0 && entries[index - 1].row.seq === value.row.seq)) return null;
   return { ...state, revision: change.revision, rows: entries.map(value => value.row), versions: entries.map(value => value.version),
-    index: new Map(entries.map((value, index) => [value.row.id, index])), removals };
+    index: new Map(entries.map((value, index) => [value.row.id, index])), removals, latestSeq,
+    afterId: afterId != null && entries.length ? entries[entries.length - 1].row.id : afterId };
 }

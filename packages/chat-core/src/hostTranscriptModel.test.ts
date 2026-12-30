@@ -72,6 +72,85 @@ test("concurrent older pages use their own cut, and a lost oldest page never bec
   const next = receiveHostBackfill(oldest, first.token, page([row("middle", 6)], 1, "epoch-A", 5, 10));
   assert.deepEqual(next.rows.map(value => value.id), ["oldest", "middle", "tail"]);
   assert.equal(next.older, "lost"); assert.equal(next.start, 0); assert.equal(next.phase, "attached");
+  let saturated = attached([row("tail", 15)]);
+  for (let index = 0; index < 64; index++) saturated = beginHostBackfill(saturated).state;
+  const extra = beginHostBackfill(saturated);
+  assert.equal(extra.state, saturated); assert.equal(extra.token, null); assert.equal(saturated.phase, "attached");
+  const pending = saturated.backfills.values().next().value!;
+  assert.equal(receiveHostBackfill(saturated, pending, page([row("history", 0)], 1, "epoch-A", 0, 10)).phase, "attached");
+});
+
+test("older read, adjacent forward reads and a forced tail read recover newer eviction without a host mutation", async () => {
+  const all = Array.from({ length: 2000 }, (_, index) => row(`row-${index}`, index));
+  const cuts: Array<{ epoch: string; revision: number } | null> = [];
+  const port: HostTranscriptPort = {
+    async subscribe() { return () => {}; },
+    async page(_signal, known) {
+      cuts.push(known);
+      return known ? { kind: "changes", epoch: "epoch-A", revision: 1, changes: [] }
+        : { kind: "page", page: page(all, 1, "epoch-A", 0, 2000) };
+    },
+    async backfill(_before, epoch, _signal, beforeId) {
+      assert.equal(epoch, "epoch-A"); assert.ok(beforeId);
+      const end = all.findIndex(value => value.id === beforeId), start = Math.max(0, end - 200);
+      return page(all.slice(start, end), 1, epoch, start, end);
+    },
+    async newer(afterId, epoch) {
+      const start = all.findIndex(value => value.id === afterId) + 1, end = Math.min(all.length, start + 200);
+      return page(all.slice(start, end), 1, epoch, start, end);
+    },
+  };
+  const reader = new HostTranscriptReader(port);
+  await reader.attach();
+  await reader.focus("row-1220", "row-1240", false);
+  await reader.older();
+  assert.ok(reader.snapshot().afterId);
+  for (let step = 0; step < 3; step++) {
+    const shown = reader.snapshot().rows;
+    await reader.focus(shown[Math.max(0, shown.length - 20)].id, shown[shown.length - 1].id, false);
+    await reader.newer();
+  }
+  assert.equal(reader.snapshot().rows[reader.snapshot().rows.length - 1].id, "row-1999");
+  assert.equal(reader.snapshot().afterId, null);
+  await reader.tail();
+  await reader.focus("row-1220", "row-1240", false); await reader.older();
+  assert.ok(reader.snapshot().afterId);
+  await reader.attach();
+  assert.equal(cuts[cuts.length - 1], null, "evicted newer rows prohibit an unchanged catchup");
+  const shown = reader.snapshot().rows;
+  await reader.focus(shown[Math.max(0, shown.length - 20)].id, shown[shown.length - 1].id, true);
+  assert.equal(reader.snapshot().rows[reader.snapshot().rows.length - 1].id, "row-1999");
+  reader.close();
+});
+
+test("unknown epoch data never replaces the picture; signals during an attach coalesce into an authoritative cut", async () => {
+  let subscriber: ((event: HostTranscriptChange) => void) | undefined;
+  const secondRequested = deferred<void>(), second = deferred<HostTranscriptPage>(), finalPublished = deferred<void>();
+  let requests = 0;
+  const port: HostTranscriptPort = {
+    async subscribe(changed) { subscriber = changed; return () => { if (subscriber === changed) subscriber = undefined; }; },
+    async page() {
+      requests++;
+      if (requests === 1) return { kind: "page", page: page([row("old", 1)]) };
+      if (requests === 2) { secondRequested.resolve(); return { kind: "page", page: await second.promise }; }
+      return { kind: "page", page: page([row("new", 1, "authoritative")], 2, "epoch-B") };
+    },
+    async backfill() { return page([]); }, async newer() { return page([]); },
+  };
+  const reader = new HostTranscriptReader(port);
+  reader.subscribe(() => { if (reader.snapshot().epoch === "epoch-B" && reader.snapshot().phase === "attached") finalPublished.resolve(); });
+  await reader.attach();
+  const picture = reader.snapshot().rows;
+  subscriber?.(change(1, [row("event-must-not-be-adopted", 1)], "epoch-B"));
+  await secondRequested.promise;
+  assert.equal(reader.snapshot().rows, picture);
+  subscriber?.(change(2, [row("event-must-not-be-adopted", 1)], "epoch-B"));
+  subscriber?.(change(2, [row("event-must-not-be-adopted", 1)], "epoch-B"));
+  second.resolve(page([row("incomplete-cut", 1)], 1, "epoch-B"));
+  await finalPublished.promise;
+  assert.equal(requests, 3);
+  assert.deepEqual(reader.snapshot().rows.map(value => [value.id, value.content]), [["new", "authoritative"]]);
+  reader.close();
 });
 
 test("appends validate exact UTF16 base/hash, retain immutable order seq, and replay only by enclosing revision", () => {
@@ -118,6 +197,7 @@ class FakeHost implements HostTranscriptPort {
     return { kind: "page" as const, page: this.pages === 1 ? await this.response.promise : page([...this.rows.values()], this.revision) };
   }
   async backfill() { return page([row("history", 0)], this.revision, "epoch-A", 0, 10); }
+  async newer() { return page([], this.revision); }
   emit(event: HostTranscriptChange) {
     this.revision = event.revision;
     for (const value of event.upserts) this.rows.set(value.id, value);
@@ -215,6 +295,7 @@ test("a buffered gap starts replacement pages and stops after three failed repla
       return { kind: "page", page: page([row("input", 1)], 2) };
     },
     async backfill() { return page([], 2); },
+    async newer() { return page([], 2); },
   };
   const reader = new HostTranscriptReader(port);
   await reader.attach();
