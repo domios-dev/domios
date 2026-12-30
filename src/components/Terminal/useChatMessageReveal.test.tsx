@@ -26,6 +26,26 @@ it("waits for the requested loaded turn's window before settling its reveal", as
   } finally { await act(async () => root.unmount()); host.remove(); clearChatReveal(); }
 });
 
+it("keeps a new inactive-target notification jump pending until deferred selection gives this view ownership", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host), seen: string[] = [];
+  let select!: () => void;
+  const selection = new Promise<void>(ready => { select = ready; });
+  function Harness({ active }: { active: boolean }) {
+    useChatMessageReveal({ tabId: "target", epoch: "visit", active, ready: active, contentVersion: active,
+      revealMessage: (id, _alignment, observer) => { seen.push(id); observer?.onSettled?.(true); return true; } });
+    return null;
+  }
+  try {
+    await act(async () => root.render(<Harness active={false} />));
+    await act(async () => { requestChatMessageReveal("target", "notification-row"); });
+    const selecting = selection.then(() => root.render(<Harness active />));
+    expect(currentChatReveal()?.outcome).toBe("pending"); expect(seen).toEqual([]);
+    await act(async () => { select(); await selecting; });
+    expect(seen).toEqual(["notification-row"]); expect(currentChatReveal()?.outcome).toBe("revealed");
+  } finally { select(); await act(async () => root.unmount()); host.remove(); clearChatReveal(); }
+});
+
 it("cleans up a replaced request and ignores its late acknowledgement", async () => {
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);

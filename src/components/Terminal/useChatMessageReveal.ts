@@ -26,7 +26,10 @@ export function useChatMessageReveal({ tabId, epoch, active = true, gestureOwned
   }, [request?.id, request?.outcome, request?.tabId, tabId, epoch, active]);
   useLayoutEffect(() => {
     if (!request || request.outcome !== "pending" || request.tabId !== tabId) return;
-    if (!active) { settleChatMessageReveal(request.id, "cancelled"); return; }
+    if (!active) {
+      if (target.current?.id === request.id) settleChatMessageReveal(request.id, "cancelled");
+      return;
+    }
     if (target.current?.id !== request.id) target.current = { id: request.id, epoch, gestureOwned };
     else {
       const cancelled = gestureOwned && !target.current.gestureOwned;
