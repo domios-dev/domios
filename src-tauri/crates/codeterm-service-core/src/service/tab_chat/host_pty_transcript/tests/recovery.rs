@@ -58,20 +58,21 @@ fn an_evicted_completed_call_cannot_be_restored_from_its_running_record() {
     };
     assert_eq!(page.rows[0].id, call_id);
     assert_eq!(page.rows[0].tool_status.as_deref(), Some("completed"));
-    publish_sourced_rows(
+    let later: Vec<_> = (0..MAX_ROWS)
+        .map(|index| {
+            message(
+                100 + index as u64,
+                "text",
+                serde_json::json!({"text":"resident later row"}),
+            )
+        })
+        .collect();
+    publish_sourced(
         &fixture.service,
         &tab,
         session,
         None,
-        (0..MAX_ROWS)
-            .map(|index| {
-                row(
-                    &format!("later-{index}"),
-                    (100 + index as i64) * 1024,
-                    "assistant",
-                )
-            })
-            .collect(),
+        &later,
         &range("file", 40, 100 + MAX_ROWS as u64),
     )
     .unwrap();
@@ -160,6 +161,43 @@ fn an_evicted_completed_call_cannot_be_restored_from_its_running_record() {
         };
         assert_eq!(page.older, HostTranscriptOlder::Available);
     }
+    let mut mixed_seed = vec![call.clone()];
+    mixed_seed.extend(later);
+    seed_sourced(
+        &fixture.service,
+        &tab,
+        session,
+        None,
+        &mixed_seed,
+        &range("file", 0, 100 + MAX_ROWS as u64),
+        HostTranscriptOlder::Complete,
+        &cut(&fixture.service, &tab),
+    )
+    .unwrap();
+    let first = slot(&fixture.service, &tab)
+        .lock()
+        .as_ref()
+        .unwrap()
+        .rows
+        .first_key_value()
+        .unwrap()
+        .1
+        .id
+        .clone();
+    let HostTranscriptPageResult::Page { page: boundary } = reader::page(
+        &fixture.service,
+        &tab,
+        session,
+        None,
+        &initial.epoch,
+        &HostTranscriptTarget::Before { id: first },
+    )
+    .unwrap() else {
+        panic!("retained boundary must remain readable")
+    };
+    assert!(boundary.rows.is_empty());
+    assert_eq!(boundary.older, HostTranscriptOlder::Lost);
+    assert_eq!(cut(&fixture.service, &tab).revision, captured.revision);
     let newer = message(50, "text", serde_json::json!({"text":"readable newer row"}));
     let older = message(
         5,

@@ -75,6 +75,15 @@ fn one_accepted_large_result_record_keeps_its_payload_and_other_exact_carry() {
     let mut large = row("large:result", "tool_result", Some("large"));
     large.tool_result = Some("A".repeat(5 * 1024 * 1024));
     retained.retain(&[large], 1024, 4 * 1024 * 1024).unwrap();
+    let staged = retained.clone();
+    assert!(
+        Arc::ptr_eq(
+            retained.results.get("large").unwrap(),
+            staged.results.get("large").unwrap()
+        ),
+        "transaction staging shares accepted result bodies"
+    );
+    drop(staged);
     let mut calls = vec![
         row("large", "tool_call", Some("large")),
         row("small", "tool_call", Some("small")),

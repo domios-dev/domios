@@ -51,7 +51,7 @@ fn eviction_removes_a_physical_record_including_remapped_members() {
 }
 
 #[test]
-fn one_record_can_exceed_the_row_limit_and_a_byte_refusal_is_atomic() {
+fn one_record_can_exceed_the_row_limit_and_body_projection_preserves_its_rows() {
     let mut source = Source::new("own-file".into(), HostTranscriptOlder::Complete, true);
     source
         .ingest(
@@ -71,10 +71,22 @@ fn one_record_can_exceed_the_row_limit_and_a_byte_refusal_is_atomic() {
     let mut empty = Source::new("other-file".into(), HostTranscriptOlder::Complete, true);
     let mut huge = row("huge", 1, 0);
     huge.content = "x".repeat(MAX_RECORD_BYTES);
-    assert!(empty.ingest(vec![row("small", 0, 0), huge], false).is_err());
-    assert!(empty.rows.is_empty());
-    assert_eq!(empty.revision, 0);
-    assert!(empty.records.rows.is_empty());
+    empty.ingest(vec![row("small", 0, 0), huge], false).unwrap();
+    assert_eq!(empty.rows.len(), 2);
+    assert!(empty.rows[&1].content.contains("[content truncated:"));
+    assert!(empty.bytes <= MAX_RECORD_BYTES);
+    let mut refused = Source::new(
+        "invalid-metadata".into(),
+        HostTranscriptOlder::Complete,
+        true,
+    );
+    let identity = row(&"x".repeat(MAX_RECORD_BYTES + 1), 1, 0);
+    assert!(refused
+        .ingest(vec![row("small", 0, 0), identity], false)
+        .is_err());
+    assert!(refused.rows.is_empty());
+    assert_eq!(refused.revision, 0);
+    assert!(refused.records.rows.is_empty());
 }
 
 #[test]

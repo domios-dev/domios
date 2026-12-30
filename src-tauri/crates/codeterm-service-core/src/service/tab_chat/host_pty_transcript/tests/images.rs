@@ -14,6 +14,88 @@ fn image(record: u64, mib: usize) -> RichMessage {
 }
 
 #[test]
+fn oversized_terminal_images_open_as_placeholders_with_their_exact_identity() {
+    let (mut mux, tab) = crate::multiplexer::state::MultiplexerState::new();
+    mux.get_tab_mut(&tab).unwrap().session_binding_nonce = None;
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    let initial = seed_sourced(
+        &fixture.service,
+        &tab,
+        "own-session",
+        None,
+        &[image(0, 20)],
+        &range("file", 0, 10),
+        HostTranscriptOlder::Complete,
+        &cut(&fixture.service, &tab),
+    )
+    .unwrap();
+    assert_eq!(initial.rows.len(), 1);
+    assert_eq!(initial.rows[0].seq, 0);
+    assert!(initial.rows[0]
+        .image_data
+        .as_ref()
+        .unwrap()
+        .starts_with("[image omitted:"));
+    let HostTranscriptRead::Page { page } = read(&fixture.service, &tab, None, None).unwrap()
+    else {
+        panic!("authoritative image page expected")
+    };
+    assert_eq!(page.rows[0], initial.rows[0]);
+    assert_eq!(page.epoch, initial.epoch);
+    assert_eq!(page.revision, initial.revision);
+    assert!(
+        super::super::super::host_page_edge::row_bytes(&page.rows[0]).unwrap() <= MAX_RECORD_BYTES
+    );
+    let result = RichMessage {
+        role: "assistant".into(),
+        record_start: Some(20),
+        blocks: vec![crate::agent::chat_types::MessageBlock {
+            kind: "tool_result".into(),
+            data: serde_json::json!({"tool_use_id":"exact-large-tool","content":"x".repeat(20 * 1024 * 1024)}),
+        }],
+        ..Default::default()
+    };
+    publish_sourced(
+        &fixture.service,
+        &tab,
+        "own-session",
+        None,
+        &[result],
+        &range("file", 10, 30),
+    )
+    .unwrap();
+    let call = RichMessage {
+        role: "assistant".into(),
+        record_start: Some(10),
+        blocks: vec![crate::agent::chat_types::MessageBlock {
+            kind: "tool_use".into(),
+            data: serde_json::json!({"id":"exact-large-tool","name":"opaque-tool","input":{}}),
+        }],
+        ..Default::default()
+    };
+    let completed = backfill_sourced_at_cut(
+        &fixture.service,
+        &tab,
+        "own-session",
+        None,
+        &initial.epoch,
+        &[call],
+        &range("file", 10, 20),
+        HostTranscriptOlder::Complete,
+        &cut(&fixture.service, &tab),
+        None,
+    )
+    .unwrap();
+    assert_eq!(completed.rows.len(), 1);
+    assert_eq!(completed.rows[0].tool_status.as_deref(), Some("completed"));
+    assert!(completed.rows[0]
+        .tool_result
+        .as_ref()
+        .unwrap()
+        .contains("[content truncated:"));
+}
+
+#[test]
 fn images_remain_readable_at_the_tail_before_after_around_and_in_live_changes() {
     let (mut mux, tab) = crate::multiplexer::state::MultiplexerState::new();
     mux.get_tab_mut(&tab).unwrap().session_binding_nonce = None;
