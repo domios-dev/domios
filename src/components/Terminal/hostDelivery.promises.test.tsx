@@ -530,11 +530,13 @@ test("restored sends after restart keep historical delivered rows hidden, preser
       const newLocal: DeliverySend = {
         id: "new-ep-local", correlationId: "new-ep-local", content: "new", sentAtMs: NOW + 1, ownedLocally: true,
       };
-      proj.project({ rows: [], phase: "attached", epoch: "epoch-A" }, [oldTail]);
-      const duringAttach = proj.project({ rows: [], phase: "attaching", epoch: "epoch-A" }, [oldTail, newLocal]);
+      const firstAttach = {};
+      proj.project({ rows: [], phase: "attached", epoch: "epoch-A", attachIdentity: firstAttach }, [oldTail]);
+      const duringAttach = proj.project({ rows: [], phase: "attaching", epoch: "epoch-A", attachIdentity: firstAttach }, [oldTail, newLocal]);
       assert.deepEqual(duringAttach.tail.map((send) => send.id), ["old-ep-local", "new-ep-local"]);
-      const afterEpochSwitch = proj.project({ rows: [hostRow("epoch-b-row", 0)], phase: "attached", epoch: "epoch-B" }, [oldTail, newLocal]);
+      const afterEpochSwitch = proj.project({ rows: [hostRow("epoch-b-row", 0)], phase: "attached", epoch: "epoch-B", attachIdentity: {} }, [oldTail, newLocal]);
       assert.deepEqual(afterEpochSwitch.tail.map((send) => send.id), ["new-ep-local"]);
+      assert.deepEqual(afterEpochSwitch.history, [oldTail], "a delivery seen here without a published row remains inspectable after the next attach");
 
       // Trigger epoch-B in the live hook too.
       await act(async () => { emit?.(hostChange(1, { epoch: "epoch-B", upserts: [hostRow("epoch-b-row", 0, "fresh session")] })); });

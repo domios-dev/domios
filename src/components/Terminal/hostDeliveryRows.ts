@@ -117,6 +117,7 @@ export class HostDeliveryProjection {
     const retained = new Set<string>();
     const historyIds = new Set(this.painted.history?.map(receipt => receipt.id));
     const unnamed = [...byId.values()].filter(send => !send.dismissed && send.status?.state === "delivered"
+      && !represented.has(send.status.send_id) && !this.seenRows.has(send.status.send_id) && !this.priorRows.has(send.status.send_id)
       && originalScope(send, scope) !== "foreign" && hostReceiptIdentity(send).length === 1 && this.deliveredOrder.has(send.status.send_id));
     const latestUnnamed = unnamed.reduce<DeliverySend | undefined>((latest, send) => {
       if (!latest) return send;
@@ -142,7 +143,8 @@ export class HostDeliveryProjection {
         }
         if (cut && hostReceiptIdentity(receipt).length > 1) cut.named = true;
         const pageAnswered = cut && answered && cut.attachIdentity !== list.attachIdentity;
-        if (cut && (pageAnswered || (!cut.named && (lastUserSeq > cut.lastUserSeq || working === false || receipt !== latestUnnamed)))) this.expiredDelivered.add(membership);
+        const freshBeforePage = !attached && local.has(id) && this.fresh.has(id);
+        if (cut && (pageAnswered || (!cut.named && (lastUserSeq > cut.lastUserSeq || (!freshBeforePage && (working === false || receipt !== latestUnnamed)))))) this.expiredDelivered.add(membership);
         if (this.expiredDelivered.has(membership)) {
           this.deliveredCuts.delete(membership);
           history.push(receipt); forceGroup = true;
