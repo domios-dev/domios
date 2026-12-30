@@ -211,7 +211,7 @@ async function main(): Promise<void> {
       server.revision += 1;
       server.snapshot = [msg("m1", 1, "first", "1"), msg("m2", 2, "live-1", "2"), msg("m3", 3, "while-hidden", "3")];
       await app.render(server.sessionId, true);
-      assert(server.log.starts.length === 2, `return reattaches exactly once (starts=${server.log.starts.length})`);
+      assert(Number(server.log.starts.length) === 2, `return reattaches exactly once (starts=${server.log.starts.length})`);
       assert(
         app.messages().some((m) => m.content === "while-hidden"),
         "accumulated rows render immediately from the reattach page",

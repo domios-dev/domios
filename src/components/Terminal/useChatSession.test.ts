@@ -519,7 +519,7 @@ async function runChatSessionHookTests(): Promise<void> {
     assert(startArgs.length === 3, "T3 resyncs each explicit pending session rotation");
     assert(stops === 2 && activeListens === 1, "T3 rotation keeps listener ownership singular");
     await act(async () => session.root.unmount());
-    assert(activeListens === 0, "T3 unmount releases listener");
+    assert(Number(activeListens) === 0, "T3 unmount releases listener");
     restoreTimers();
     console.log("PASS T3 pending rotations replace subscriptions with singular listener ownership");
   }

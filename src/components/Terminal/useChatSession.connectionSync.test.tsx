@@ -684,7 +684,11 @@ describe("useChatSession connection sync & recovery", () => {
         secondSubId = args.subscriptionId;
         return new Promise(resolve => { resolveSecondStart = resolve; });
       }
-      return pageReply(args.subscriptionId, [completedBashRow(), assistantRow("a-e2", "Fresh epoch-2", 2)], { epoch: "epoch-2", revision: 1 });
+      return pageReply(
+        args.subscriptionId,
+        [completedBashRow(), assistantRow("a-e2", "Fresh epoch-2", 2), assistantRow("a-fresh-e2", "Fresh epoch-2 live", 3)],
+        { epoch: "epoch-2", revision: 2 },
+      );
     }) as never);
 
     const view = mountSession(tabId);
