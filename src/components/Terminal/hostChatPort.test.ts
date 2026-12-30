@@ -90,6 +90,8 @@ for (const changedBinding of [false, true]) test(`a remounted session keeps its 
   callsWith(async (command, args) => {
     if (command !== "chat_start") return;
     const snapshot = ++starts === 1 ? page : (secondRequested.resolve(), await secondPage.promise);
+    assert.deepEqual(args.knownCut, starts === 1 || changedBinding ? undefined : { epoch: page.epoch, revision: page.revision },
+      "only an exact-scope validated picture may advertise a replay cut");
     return { transcript: { kind: "page", page: snapshot }, subscription_id: args.subscriptionId,
       source_session_id: "newly-created-session", session_binding_nonce: "current-native-binding" };
   });

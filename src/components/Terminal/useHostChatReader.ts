@@ -8,12 +8,14 @@ export class HostChatSessionReader {
   private release: (() => void) | null = null;
   private readonly listeners = new Set<() => void>();
   private state: HostListState;
+  private trustedResume: boolean;
 
   constructor(readonly scope: string, private readonly tabId: string, readonly port: HostChatPort, kept?: HostListState) {
     const cached = readHostChatPicture(scope);
     const latest = kept?.epoch != null ? kept : readLatestHostChatPicture(tabId);
     this.state = { ...(latest.epoch != null ? latest : cached), phase: "empty", failure: null,
       buffered: [], backfills: new Map(), removals: new Map() };
+    this.trustedResume = cached.phase === "attached" && this.state.epoch === cached.epoch && this.state.revision === cached.revision;
   }
 
   snapshot = (): HostListState => this.state;
@@ -23,11 +25,12 @@ export class HostChatSessionReader {
   open(): void {
     if (this.reader) return;
     const releasePicture = retainHostChatPicture(this.scope, this.tabId);
-    const reader = new HostTranscriptReader(this.port, this.state);
+    const reader = new HostTranscriptReader(this.port, this.state, { trustedResume: this.trustedResume });
     this.reader = reader;
     const unsubscribe = reader.subscribe(() => {
       if (this.reader !== reader) return;
       this.state = reader.snapshot();
+      if (this.state.phase === "attached") this.trustedResume = true;
       rememberHostChatPicture(this.scope, this.state);
       for (const listener of this.listeners) listener();
     });
