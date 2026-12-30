@@ -1,5 +1,7 @@
 use super::*;
 
+mod paging;
+
 #[test]
 fn a_bootstrap_attach_and_resume_use_one_owner_without_creating_a_runtime() {
     let (mut mux, tab) = crate::multiplexer::state::MultiplexerState::new();
