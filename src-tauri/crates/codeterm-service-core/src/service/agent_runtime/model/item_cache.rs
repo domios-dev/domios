@@ -8,7 +8,10 @@ use std::{
     },
 };
 
+mod archive;
+mod history;
 mod missed;
+mod prefix;
 mod settled;
 
 pub const REREADABLE_CACHE_ROWS: usize = 400;
@@ -108,11 +111,13 @@ pub struct ItemCache {
     pub(super) history_origin: HashSet<String>,
     archive_tracking: bool,
     archive_dirty: HashSet<String>,
+    archive_pending: archive::PendingRows,
     evicted: settled::EvictedRows,
     evicted_any: bool,
     pub(super) counting_epoch: String,
     revision: u64,
     publication: crate::service::tab_chat::host_changes::HostChangeLog,
+    prefix_changes: prefix::Changes,
 }
 
 impl Default for ItemCache {
@@ -131,11 +136,13 @@ impl Default for ItemCache {
             history_origin: HashSet::new(),
             archive_tracking: false,
             archive_dirty: HashSet::new(),
+            archive_pending: Default::default(),
             evicted: settled::EvictedRows::default(),
             evicted_any: false,
             counting_epoch: next_counting_epoch(),
             revision: 0,
             publication: Default::default(),
+            prefix_changes: Default::default(),
         }
     }
 }
@@ -152,6 +159,7 @@ impl ItemCache {
         self.revision
     }
     pub(super) fn bump_revision(&mut self) {
+        self.sync_archive_epoch(true);
         self.revision = self.revision.wrapping_add(1);
         self.publication
             .invalidate(&self.counting_epoch, self.revision);
@@ -176,9 +184,19 @@ impl ItemCache {
         }
     }
     fn publish_row(&mut self, row: &mut ChatMsg) {
+        if row.seq < 0 {
+            self.prefix_changes.mark(&row.id, false);
+        }
+        self.sync_archive_epoch(true);
         self.revision = self.revision.wrapping_add(1);
         self.publication
             .upsert(&self.counting_epoch, self.revision, row);
+        if self.archive_tracking && !self.archive_pending.lost() {
+            self.archive_dirty.insert(row.id.clone());
+            if self.index(&row.id).is_none() {
+                self.archive_pending.retain_ref(row);
+            }
+        }
     }
     pub(in crate::service::agent_runtime) fn has_evicted(&self) -> bool {
         self.evicted_any
@@ -195,22 +213,38 @@ impl ItemCache {
     /// Start noting changed rows for the host's append-only session log.
     pub fn track_archive(&mut self) {
         self.archive_tracking = true;
+        self.sync_archive_epoch(false);
     }
     /// The rows changed since the last call, oldest first.
     pub fn take_archive_rows(&mut self) -> Vec<ChatMsg> {
+        self.sync_archive_epoch(true);
         let dirty = std::mem::take(&mut self.archive_dirty);
-        let mut rows: Vec<ChatMsg> = dirty
-            .iter()
-            .filter_map(|id| self.get(id).cloned())
-            .collect();
+        let mut pending = self.archive_pending.take();
+        for id in dirty {
+            if self.archive_pending.retired(&id) {
+                continue;
+            }
+            if let Some(row) = self.get(&id) {
+                pending.insert(id, row.clone());
+            }
+        }
+        let mut rows: Vec<_> = pending.into_values().collect();
         rows.sort_by_key(|row| row.seq);
         rows
     }
     /// Put rows back after a failed append, so the next one retries them.
     pub fn mark_archive_rows(&mut self, rows: &[ChatMsg]) {
-        if self.archive_tracking {
-            self.archive_dirty
-                .extend(rows.iter().map(|row| row.id.clone()));
+        self.sync_archive_epoch(true);
+        if self.archive_tracking && !self.archive_pending.lost() {
+            for row in rows {
+                if self.archive_pending.retired(&row.id) {
+                    continue;
+                }
+                self.archive_dirty.insert(row.id.clone());
+                if self.get(&row.id).is_none() && !self.archive_pending.contains(&row.id) {
+                    self.archive_pending.retain_ref(row);
+                }
+            }
         }
     }
     pub fn bound_rereadable(&mut self) {
@@ -251,7 +285,8 @@ impl ItemCache {
                 break;
             };
             self.cached_bytes = self.cached_bytes.saturating_sub(Self::row_bytes(&row));
-            self.evicted.remember(&row);
+            self.evicted
+                .remember(&row, !self.history_origin.contains(&row.id));
             self.evicted_any = true;
             self.positions.remove(&row.id);
             if let Some(source) = Self::user_source_id(&row) {
@@ -260,6 +295,12 @@ impl ItemCache {
             self.history_origin.remove(&row.id);
             self.live_during_backfill.remove(&row.id);
             self.head += 1;
+            if self.archive_tracking && self.archive_dirty.contains(&row.id) {
+                self.archive_pending.retain(row);
+                if self.archive_pending.lost() {
+                    self.archive_dirty.clear();
+                }
+            }
         }
     }
 
@@ -592,7 +633,7 @@ impl ItemCache {
     }
     fn reconcile_inner(&mut self, item: ChatMsg) -> ChatMsg {
         let mut item = Self::normalized(item);
-        if self.archive_tracking {
+        if self.archive_tracking && !self.archive_pending.lost() {
             self.archive_dirty.insert(item.id.clone());
         }
         if let Some(index) = self.index(&item.id) {
@@ -624,7 +665,10 @@ impl ItemCache {
             }
             self.items[index] = item.clone();
         } else {
-            item.seq = self.items.back().map_or(0, |row| row.seq + 1);
+            item.seq = self
+                .items
+                .back()
+                .map_or(0, |row| row.seq.saturating_add(1).max(0));
             self.positions
                 .insert(item.id.clone(), self.head + self.items.len() as i64);
             if self.rereadable {
@@ -635,6 +679,7 @@ impl ItemCache {
         if let Some(source) = Self::user_source_id(&item) {
             self.user_source_ids.insert(source.into());
         }
+        self.history_origin.remove(&item.id);
         self.publish_row(&mut item);
         item
     }
@@ -653,6 +698,7 @@ impl ItemCache {
             self.reconcile(row);
             // A restored row came from disk, so it has nothing new to append.
             self.archive_dirty.remove(&id);
+            self.archive_pending.remove(&id);
             if let Some(index) = self.index(&id) {
                 self.items[index].seq = seq;
             }
@@ -740,7 +786,20 @@ impl ItemCache {
     }
     /// Drops a row shown for a message that turned out never to have reached the agent.
     pub fn withdraw(&mut self, id: &str) {
+        if self.get(id).is_some_and(|row| row.seq < 0) || self.evicted.contains(id) {
+            self.prefix_changes.mark(id, true);
+        }
+        self.sync_archive_epoch(true);
+        self.archive_dirty.remove(id);
+        if self.archive_tracking {
+            self.archive_pending.withdraw(id);
+        }
         let Some(index) = self.index(id) else {
+            if self.evicted.contains(id) {
+                self.revision = self.revision.wrapping_add(1);
+                self.publication
+                    .remove(&self.counting_epoch, self.revision, id);
+            }
             return;
         };
         let Some(row) = self.items.remove(index) else {

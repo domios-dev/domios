@@ -17,7 +17,7 @@ export class MountedHostSource {
     return messages.map((message, index) => {
       const seq = this.sequences.get(message.id) ?? message.seq ?? first + index;
       this.sequences.set(message.id, seq);
-      return { ...message, seq };
+      return { ...message, inheritedFromSessionId: message.inheritedFromSessionId ?? undefined, seq };
     });
   }
 

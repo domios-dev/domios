@@ -1,15 +1,17 @@
-import type { HostTranscriptChange, HostTranscriptOlder, HostTranscriptPage, HostTranscriptRow } from "./hostTranscript";
+import type { HostTranscriptChange, HostTranscriptOlder, HostTranscriptPage, HostTranscriptRow, HostTranscriptSourceUnavailable } from "./hostTranscript";
 import { changeHostRows } from "./hostTranscriptChanges";
 import { cutContains, hostPageCut, pageCutVersion, pruneHostPageCuts, rememberHostPageCut, type HostPageCut } from "./hostTranscriptCoverage";
 
 export interface HostBackfillToken { readonly epoch: string; readonly generation: number; readonly revision: number; readonly request: number;
   readonly direction: "older" | "newer" | "around"; readonly before: number; readonly beforeId?: string; readonly afterId?: string; readonly targetId?: string; readonly edgeSeq?: number }
 export interface HostRowTarget { readonly epoch: string; readonly id: string }
+export interface HostListFailure { readonly reason: HostTranscriptSourceUnavailable | null; readonly detail: string | null }
 export interface HostListState {
   readonly epoch: string | null;
   readonly revision: number;
   readonly generation: number;
-  readonly phase: "empty" | "attaching" | "attached" | "resync" | "failed" | "closed";
+  readonly phase: "empty" | "attaching" | "pending" | "attached" | "resync" | "failed" | "closed";
+  readonly failure: HostListFailure | null;
   readonly rows: readonly HostTranscriptRow[];
   readonly start: number;
   readonly end: number;
@@ -33,21 +35,27 @@ const integer = (value: number) => Number.isSafeInteger(value) && value >= 0;
 const rowValid = (row: HostTranscriptRow) => Boolean(row.id) && Number.isSafeInteger(row.seq);
 
 export function createHostList(): HostListState {
-  return { epoch: null, revision: 0, generation: 0, phase: "empty", rows: [], start: 0, end: 0, older: "complete",
+  return { epoch: null, revision: 0, generation: 0, phase: "empty", failure: null, rows: [], start: 0, end: 0, older: "complete",
     versions: [], pageCuts: [], index: new Map(), focus: null, beforeId: null, afterId: null, latestSeq: null, latestRevision: 0,
     removals: new Map(), buffered: [], backfills: new Map(), nextRequest: 0 };
 }
 
 export function beginHostAttach(state: HostListState): HostListState {
-  return { ...state, generation: state.generation + 1, phase: "attaching", buffered: [], backfills: new Map(), removals: new Map() };
+  return { ...state, generation: state.generation + 1, phase: "attaching", failure: null, buffered: [], backfills: new Map(), removals: new Map() };
 }
 
-export function failHostAttach(state: HostListState, generation: number): HostListState {
-  return state.phase === "attaching" && state.generation === generation ? failHostList(state) : state;
+export function failHostAttach(state: HostListState, generation: number, failure: HostListFailure | null = null): HostListState {
+  return state.phase === "attaching" && state.generation === generation ? failHostList(state, failure) : state;
 }
 
-export function failHostList(state: HostListState): HostListState {
-  return { ...resync(state), phase: "failed" };
+export function failHostList(state: HostListState, failure: HostListFailure | null = null): HostListState {
+  return { ...resync(state), phase: "failed", failure };
+}
+
+export function receiveHostPending(state: HostListState, generation: number, page: HostTranscriptPage): HostListState {
+  if (state.phase !== "attaching" || state.generation !== generation) return state;
+  if (!pageValid(page) || page.rows.length !== 0 || page.older !== "complete") return resync(state);
+  return { ...state, phase: "pending", failure: null, buffered: [], backfills: new Map(), removals: new Map() };
 }
 
 function resync(state: HostListState): HostListState {

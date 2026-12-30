@@ -38,6 +38,10 @@ export { chatSetupView } from "./chatSetupModel";
 const UNAVAILABLE_COPY: Record<ChatUnavailableReason, string> = {
   no_transcript_source: msg("This agent has no readable chat transcript for the current session."),
   authority_mismatch: msg("The chat transcript does not belong to this tab's current session."),
+  no_source: msg("This agent has no readable chat transcript for the current session."),
+  missing: msg("This conversation is no longer available"),
+  unreadable: msg("Earlier messages in this tab aren't available."),
+  provider_removed: msg("Plugin removed"),
 };
 
 interface ChatSetupStateProps {
@@ -282,7 +286,7 @@ export const ChatSetupState = memo(function ChatSetupState({
       primary={primary} secondary={secondary} />;
   }
   if (view.kind === "failed") {
-    return <RecoveryNotice needsAttention cause="transcript" severity="red" testId="chat-transcript-unavailable" title={t("Chat transcript unavailable")} detail={t(UNAVAILABLE_COPY[view.reason])} primary={onRetry ? { label: t("Try again"), testId: "chat-retry", run: onRetry } : undefined} />;
+    return <RecoveryNotice needsAttention cause="transcript" severity="red" testId="chat-transcript-unavailable" title={t("Chat transcript unavailable")} detail={t(UNAVAILABLE_COPY[view.reason])} details={view.detail} primary={onRetry ? { label: t("Try again"), testId: "chat-retry", run: onRetry } : undefined} />;
   }
 
   return (

@@ -11,6 +11,9 @@ import type { ExtendedState } from "../../store/multiplexer/tree";
 import type { Tab, TabStatus } from "../../lib/types";
 import { restoredBoundAgent } from "../../lib/tabActivity.restore.fixture";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { clearHostChatPictures } from "./hostChatPictures";
+import { hostPage, hostStartPage } from "./hostTranscript.testSupport";
 
 nativeBridge.fileDrop = undefined;
 delete (harnessWindow as unknown as { __TAURI_INTERNALS__?: object }).__TAURI_INTERNALS__;
@@ -22,12 +25,10 @@ let state: ExtendedState = {
 };
 const store = createMuxStateStore(() => ({ ...state, tabs: { grok: { ...state.tabs.grok } } }));
 let stopped = 0;
-__setInvokeForTest(async (command) => {
+setEventStreamId("fixture-stream");
+__setInvokeForTest(async (command, args) => {
   if (command === "interrupt_agent") stopped++;
-  if (command === "chat_start") return {
-    source_session_id: state.tabs.grok.agent_session_id, session_binding_nonce: state.tabs.grok.session_binding_nonce,
-    subscription_id: "activity-subscription", messages: [], offset: 0, text: "",
-  } as never;
+  if (command === "chat_start") return hostStartPage(args?.subscriptionId, hostPage([], { epoch: "epoch-parity" })) as never;
   if (command === "delayed_send_list" || command === "system_heartbeat_list" || command === "chat_send_status") return [] as never;
   return {} as never;
 });
@@ -109,6 +110,8 @@ async function main() {
     host.remove();
     __setInvokeForTest(null);
     __setListenForTest(null);
+    clearHostChatPictures();
+    setEventStreamId(null);
     await harnessWindow.happyDOM.abort();
     harnessWindow.close();
   }
