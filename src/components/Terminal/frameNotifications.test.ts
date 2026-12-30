@@ -378,7 +378,7 @@ assert.equal(events.length, 4);
   paced.enqueueNextFrame("user-hidden");
   assert.equal(f.size, 0);
   assert.equal(timers.size, 0);
-  assert.deepEqual(fired, []);
+  assert.equal(fired.length, 0);
   hidden = false;
   paced.flushAll();
   assert.ok(fired.includes("user-hidden"));
