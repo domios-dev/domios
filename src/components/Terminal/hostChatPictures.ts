@@ -7,6 +7,9 @@ const empty = createHostList();
 const rowSizes = new WeakMap<HostTranscriptRow, number>();
 const MAX_IDLE_PICTURES = 8;
 const MAX_IDLE_CHARS = 3_000_000;
+const array = (value: unknown): readonly unknown[] => Array.isArray(value) ? value : [];
+const field = (value: unknown, key: string): unknown => value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined;
+const stringSize = (value: unknown): number => typeof value === "string" ? value.length : 0;
 
 export function hostChatScope(tabId: string, sessionId: string | null, nonce: string | null | undefined): string {
   return JSON.stringify([tabId, sessionId, nonce ?? null]);
@@ -19,8 +22,8 @@ function estimateRow(row: HostTranscriptRow): number {
   if (row.toolInput && typeof row.toolInput === "object") {
     for (const value of Object.values(row.toolInput)) if (typeof value === "string") size += value.length;
   }
-  for (const edit of row.toolEdits ?? []) size += edit.old.length + edit.new.length;
-  for (const diff of row.fileDiffs ?? []) for (const hunk of diff.hunks) for (const line of hunk.lines) size += line.length;
+  for (const edit of array(row.toolEdits)) size += stringSize(field(edit, "old")) + stringSize(field(edit, "new"));
+  for (const diff of array(row.fileDiffs)) for (const hunk of array(field(diff, "hunks"))) for (const line of array(field(hunk, "lines"))) size += stringSize(line);
   rowSizes.set(row, size);
   return size;
 }
