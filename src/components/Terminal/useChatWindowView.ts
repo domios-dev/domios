@@ -149,7 +149,8 @@ export function useChatWindowView({
   const [pendingReveal, setPendingReveal] = useHeldState<AbortSignal | null>(null);
   const [readingSize, setReadingSize] = useState({ key: windowKey, size: CHAT_PAGE_SIZE });
   const windowSize = readingSize.key === windowKey ? readingSize.size : CHAT_PAGE_SIZE;
-  const setWindowSize = (size: number) => setReadingSize({ key: windowKey, size });
+  const setWindowSize = (size: number) => setReadingSize(previous =>
+    previous.key === windowKey && previous.size === size ? previous : { key: windowKey, size });
   const initialFillRef = useRef({ started: false, pages: 0, bytes: 0 });
   // Attach steps rerun the reset below; a repeated reset must not render the chat again.
   const [backfillNotice, setBackfillNotice] = useHeldState<"exhausted" | "lost" | "limit" | "resting" | "interrupted" | "stalled_cursor" | null>(null);
@@ -342,6 +343,8 @@ export function useChatWindowView({
   // Far from the tail, the newer pages in between are back on disk: the window shows only the rows on the reader's side.
   const hole = transcriptHole(transcript);
   const followTailNow = followTailRef.current;
+  const renderedFollowTailRef = useRef(followTailNow);
+  renderedFollowTailRef.current = followTailNow;
   const readableMessages = useMemo(() => hole ? rowsBesideHole(allMessages, hole, followTailNow) : allMessages,
     [allMessages, followTailNow, hole]);
   const visibleMessages = useVisibleChatTools(readableMessages, liveToolsScope);
@@ -868,9 +871,11 @@ export function useChatWindowView({
   }, [allTimelineItems, pendingNewer, revealNewer]);
 
   const showLatest = useLatestCallback(() => {
+    const returningToTail = !renderedFollowTailRef.current;
     followTailRef.current = true;
     committedStartRef.current = null;
-    setWindowSize(CHAT_PAGE_SIZE);
+    if (returningToTail) setReadingSize({ key: windowKey, size: CHAT_PAGE_SIZE });
+    else setWindowSize(CHAT_PAGE_SIZE);
     updateWindowAnchor(null);
     setNewerInterrupted(false);
     // Pages whose place is no longer known would keep the next read from starting above the newest rows.
