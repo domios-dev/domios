@@ -30,6 +30,15 @@ pub(super) fn clear_tab(tab: &str) {
 pub trait StructuredSink: Send + Sync {
     fn observe(&self, _tab: &str, _records: &[crate::agent::chat_types::RichMessage]) {}
     fn emit(&self, tab_id: &str, messages: Vec<ChatMsg>, cursor: Option<String>);
+    fn emit_from(
+        &self,
+        tab_id: &str,
+        messages: Vec<ChatMsg>,
+        _from: Option<String>,
+        cursor: Option<String>,
+    ) {
+        self.emit(tab_id, messages, cursor);
+    }
 }
 
 pub(crate) use codeterm_types::api_contracts::LiveRuntimeOrigin;
