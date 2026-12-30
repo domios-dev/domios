@@ -1,4 +1,4 @@
-import type { HostTranscriptChange, HostTranscriptPage, HostTranscriptRead } from "./hostTranscript";
+import type { HostTranscriptChange, HostTranscriptPage, HostTranscriptRead, HostTranscriptPageResult } from "./hostTranscript";
 import { beginHostAttach, beginHostBackfill, beginHostNewer, cancelHostBackfill, closeHostList, createHostList, failHostAttach, failHostList, focusHostList,
   receiveHostBackfill, receiveHostNewer, receiveHostCatchup, receiveHostChange, receiveHostPage, type HostListState } from "./hostTranscriptModel";
 
@@ -7,6 +7,12 @@ export interface HostTranscriptPort {
   page(signal: AbortSignal, known: { epoch: string; revision: number } | null): Promise<HostTranscriptRead>;
   backfill(before: number, epoch: string, signal: AbortSignal, beforeId?: string): Promise<HostTranscriptPage>;
   newer(afterId: string, epoch: string, signal: AbortSignal): Promise<HostTranscriptPage>;
+}
+
+export class HostTranscriptUnavailableError extends Error {
+  constructor(readonly reason: Extract<HostTranscriptPageResult, { kind: "unavailable" }>["reason"]) {
+    super("Chat history is unavailable");
+  }
 }
 
 export class HostTranscriptReader {
@@ -94,7 +100,10 @@ export class HostTranscriptReader {
         if (next.phase === "resync") await this.replace();
       }
     } catch {
-      if (!controller.signal.aborted && !this.closed) this.publish(failHostAttach(this.current, generation));
+      if (!controller.signal.aborted && !this.closed) {
+        controller.abort(); this.unsubscribe?.(); this.unsubscribe = null;
+        this.publish(failHostAttach(this.current, generation));
+      }
     }
   }
 
@@ -115,8 +124,14 @@ export class HostTranscriptReader {
         this.publish(next);
         if (next.phase === "resync") await this.replace();
       }
-    } catch {
-      if (!this.closed) this.publish(cancelHostBackfill(this.current, token));
+    } catch (error) {
+      if (!controller.signal.aborted && !this.closed) {
+        this.publish(cancelHostBackfill(this.current, token));
+        if (error instanceof HostTranscriptUnavailableError) {
+          if (error.reason === "epoch_changed" || error.reason === "not_found") await this.replace();
+          else if (direction === "older") this.publish({ ...this.current, older: "lost" });
+        }
+      }
     } finally { this.reads.delete(controller); }
   }
 

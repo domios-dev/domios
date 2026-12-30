@@ -21,3 +21,6 @@ export interface HostTranscriptChange {
 export type HostTranscriptRead =
   | { kind: "page"; page: HostTranscriptPage }
   | { kind: "changes"; epoch: string; revision: number; changes: HostTranscriptChange[] };
+export type HostTranscriptPageResult =
+  | { kind: "page"; page: HostTranscriptPage }
+  | { kind: "unavailable"; reason: "epoch_changed" | "not_found" | "history_unavailable" };
