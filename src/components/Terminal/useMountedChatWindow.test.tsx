@@ -144,6 +144,18 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); clearPersistedChatScrollState(SESSION); clearTranscriptWindows(); });
 
 describe("mounted chat wiring", () => {
+  it("converges when two mounted wrappers accidentally share a key and have different heights", async () => {
+    rows = Array.from({ length: 10 }, (_, index) => ({ msg: { id: `m${index}`, sourceMessageId: `s${index}` }, height: 100 }));
+    rows.push({ msg: { id: "collision", sourceMessageId: "disk" }, height: 120 },
+      { msg: { id: "collision", sourceMessageId: "live" }, height: 60 });
+    await render();
+    expect(scroller().querySelectorAll('[data-chat-window-row="collision"]')).toHaveLength(2);
+    const committed = renders;
+    await render();
+    expect(renders - committed).toBe(1);
+    expect(scroller().querySelectorAll('[data-chat-window-row="collision"]')).toHaveLength(2);
+  });
+
   it("prepares and reveals a non-head folded member by its source id outside the mounted window", async () => {
     const members: ToolEvent[] = ["m40", "member-b", "member-c"].map(id => ({ id, phase: "call", status: "success", kind: "command", summary: id,
       message: { id, sourceMessageId: `source-${id}`, type: "tool_call", content: id } }));
