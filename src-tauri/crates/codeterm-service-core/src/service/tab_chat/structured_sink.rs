@@ -20,12 +20,10 @@ mod sequence;
 /// tracker last sent, so this stream's next live rows go out in full.
 pub fn seed_snapshot(tab: &str, session: Option<&str>, nonce: Option<&str>, rows: &[ChatMsg]) {
     sequence::seed_snapshot(tab, session, nonce, rows);
-    append::reset(&sequence::Stream::new(tab, session, nonce));
 }
 
 pub(super) fn clear_tab(tab: &str) {
     sequence::clear_tab(tab);
-    append::clear_tab(tab);
 }
 
 pub trait StructuredSink: Send + Sync {
@@ -43,7 +41,7 @@ pub trait StructuredSink: Send + Sync {
 }
 
 pub(crate) use codeterm_types::api_contracts::LiveRuntimeOrigin;
-use codeterm_types::api_contracts::{ChatMsgEvent, ChatRowAppend};
+use codeterm_types::api_contracts::ChatMsgEvent;
 
 pub(crate) fn live_runtime_origin(
     live: bool,
@@ -103,18 +101,10 @@ pub fn emit_chat_msgs(
         session_binding_nonce,
         &mut messages,
     );
-    append::forget(
-        &sequence::Stream::new(tab_id, source_session_id, session_binding_nonce),
-        |id| messages.iter().any(|row| row.id == id),
-    );
     publish_chat_msgs(
         ui,
         tab_id,
-        ChatEmission {
-            traced: &messages,
-            messages: &messages,
-            appends: None,
-        },
+        &messages,
         cursor,
         source_session_id,
         session_binding_nonce,
@@ -134,59 +124,6 @@ pub(crate) fn emit_cached_runtime_chat_msgs(
     if let Some(session) = runtime_owner(tab_id, source_session_id, session_binding_nonce) {
         crate::service::agent_runtime::host_transcript::publish_to(ui, &session, None);
     }
-}
-
-/// For sources that re-send every revised row (chat backends, structured pollers): a row
-/// that only grew since this stream last sent it goes out as an append, like a live row.
-#[cfg(test)]
-fn emit_tracked_chat_msgs(
-    ui: &dyn UiEvents,
-    tab_id: &str,
-    mut rows: Vec<ChatMsg>,
-    cursor: Option<&str>,
-    source_session_id: Option<&str>,
-    session_binding_nonce: Option<&str>,
-) {
-    sequence::assign(tab_id, source_session_id, session_binding_nonce, &mut rows);
-    let stream = sequence::Stream::new(tab_id, source_session_id, session_binding_nonce);
-    // An append resolves against rows committed before its event, so a row repeated within
-    // one batch, or older than the tracker keeps, goes out in full.
-    let first_tracked = rows.len().saturating_sub(append::ROWS_PER_STREAM);
-    let repeated: std::collections::HashSet<String> = {
-        let mut seen = std::collections::HashSet::new();
-        rows.iter()
-            .filter(|row| !seen.insert(row.id.as_str()))
-            .map(|row| row.id.clone())
-            .collect()
-    };
-    append::forget(&stream, |id| {
-        repeated.contains(id) || rows[..first_tracked].iter().any(|row| row.id == id)
-    });
-    let mut full = Vec::new();
-    let mut appends = Vec::new();
-    for (index, row) in rows.iter_mut().enumerate() {
-        let tracked = index >= first_tracked && !repeated.contains(&row.id);
-        match tracked
-            .then(|| append::track(stream.clone(), &mut *row))
-            .flatten()
-        {
-            Some(append) => appends.push(append),
-            None => full.push(row.clone()),
-        }
-    }
-    publish_chat_msgs(
-        ui,
-        tab_id,
-        ChatEmission {
-            traced: &rows,
-            messages: &full,
-            appends: (!appends.is_empty()).then_some(appends.as_slice()),
-        },
-        cursor,
-        source_session_id,
-        session_binding_nonce,
-        None,
-    );
 }
 
 /// A live runtime row goes out in full the first time and after any change other than
@@ -216,17 +153,10 @@ fn runtime_owner(
     })
 }
 
-struct ChatEmission<'a> {
-    /// The complete rows the event describes, for host diagnostics.
-    traced: &'a [ChatMsg],
-    messages: &'a [ChatMsg],
-    appends: Option<&'a [ChatRowAppend]>,
-}
-
 fn publish_chat_msgs(
     ui: &dyn UiEvents,
     tab_id: &str,
-    emission: ChatEmission<'_>,
+    messages: &[ChatMsg],
     cursor: Option<&str>,
     source_session_id: Option<&str>,
     session_binding_nonce: Option<&str>,
@@ -242,16 +172,16 @@ fn publish_chat_msgs(
         diagnostic_epoch: trace.and_then(|trace| trace.epoch()),
         diagnostic_live: trace.and(origin),
         tab_id,
-        messages: emission.messages,
+        messages,
         cursor,
         start_offset: None,
         offset: None,
         source_session_id,
         session_binding_nonce,
-        appends: emission.appends,
+        appends: None,
     };
     if let Some(trace) = trace {
-        for row in emission.traced {
+        for row in messages {
             trace.row("host_emit_begin", row);
         }
     }
@@ -260,7 +190,7 @@ fn publish_chat_msgs(
         serde_json::to_value(&payload).unwrap_or(serde_json::Value::Null),
     );
     if let Some(trace) = trace {
-        for row in emission.traced {
+        for row in messages {
             trace.row("host_emit_end", row);
         }
     }

@@ -190,13 +190,12 @@ export async function installedPluginChat(dc, bundle) {
   return true;
 }
 
-function fixtureRowsMatch(session, shape, messages, start, end, firstSeq) {
+function fixtureRowsMatch(session, shape, messages, start, end) {
   const rows = fixtureRows(session, shape, start, end);
   if (messages.length !== rows.length) return false;
   return rows.every((expected, index) => {
     const actual = messages[index];
-    return actual.seq === firstSeq + index
-      && ['id', 'type', 'content', 'toolFlowId', 'toolResult', 'imageData'].every(key => actual[key] === expected[key])
+    return ['id', 'type', 'content', 'toolFlowId', 'toolResult', 'imageData'].every(key => actual[key] === expected[key])
       && JSON.stringify(actual.toolInput) === JSON.stringify(expected.toolInput)
       && (actual.attachments?.length ?? 0) === (expected.attachments?.length ?? 0)
       && (expected.attachments ?? []).every((image, i) => {
@@ -206,38 +205,52 @@ function fixtureRowsMatch(session, shape, messages, start, end, firstSeq) {
   });
 }
 
-function checkFixturePage(reply, session, shape, start, end, expectedCursor, firstSeq = start + 1) {
-  if (!Array.isArray(reply.messages)) throw new Error('Offline chat returned no history rows');
-  const rows = reply.messages;
-  if (expectedCursor !== undefined) {
-    const marker = rows[0]?.timelineMarker;
-    if (marker?.kind !== 'history_gap' || marker.source !== 'backend_log' || marker.session_id !== session
-      || marker.before_offset !== 0 || (marker.cursor ?? null) !== expectedCursor) {
+export async function verifyPluginChatHistory(binding, shape, startReply, beforePage) {
+  const session = binding.activated_session;
+  if (!startReply || startReply.pending || startReply.transcript?.kind !== 'page') {
+    throw new Error('Offline chat snapshot is not settled');
+  }
+  const startPage = startReply.transcript.page;
+  const epoch = startPage?.epoch;
+  if (typeof epoch !== 'string' || !epoch || !Array.isArray(startPage.rows)) {
+    throw new Error('Offline chat returned no host transcript page');
+  }
+  const pages = [startPage];
+  let current = startPage;
+  while (current.older !== 'complete') {
+    if (current.older !== 'available') {
+      throw new Error(`Offline chat history ended with older=${String(current.older)}`);
+    }
+    const firstId = current.rows[0]?.id;
+    if (typeof firstId !== 'string' || !firstId) {
+      throw new Error('Offline chat history continuation is missing a leading row id');
+    }
+    if (pages.length > shape.length + 1) {
+      throw new Error('Offline chat history pagination did not terminate');
+    }
+    const reply = await beforePage(epoch, firstId);
+    if (reply?.transcript?.kind !== 'page') {
       throw new Error('Offline chat history continuation is missing or belongs to another page');
     }
+    const page = reply.transcript.page;
+    if (page?.epoch !== epoch || !Array.isArray(page.rows) || page.rows.length === 0 || page.rows[0]?.id === firstId) {
+      throw new Error('Offline chat history continuation is missing or belongs to another page');
+    }
+    pages.push(page);
+    current = page;
   }
-  if (!fixtureRowsMatch(session, shape, expectedCursor === undefined ? rows : rows.slice(1), start, end, firstSeq)) {
+  const rows = pages.reverse().flatMap(page => page.rows);
+  const seen = new Set();
+  let previousSeq = -Infinity;
+  for (const row of rows) {
+    if (typeof row?.id !== 'string' || seen.has(row.id) || typeof row.seq !== 'number' || row.seq <= previousSeq) {
+      throw new Error('Offline chat returned a different ordered own-session page');
+    }
+    seen.add(row.id);
+    previousSeq = row.seq;
+  }
+  if (!fixtureRowsMatch(session, shape, rows, 0, shape.length)) {
     throw new Error('Offline chat returned a different ordered own-session page');
   }
-}
-
-export async function verifyPluginChatHistory(binding, shape, chat, olderPage) {
-  const session = binding.activated_session;
-  const tail = pageStart(shape, shape.length, 16, POLL_BYTES, false);
-  if (chat.pending || chat.count !== chat.messages?.length) throw new Error('Offline chat snapshot is not settled');
-  // The host renumbers the visible timeline from zero, including the leading gap.
-  // Backend pages retain the original plugin sequences and global message IDs.
-  checkFixturePage(chat, session, shape, tail, shape.length, tail < shape.length ? null : undefined, 1);
-  let end = tail;
-  let cursor = null;
-  let pages = 0;
-  do {
-    const start = pageStart(shape, end, PAGE_ROWS, PAGE_BYTES, true);
-    const next = start ? cursorFor(session, start) : null;
-    checkFixturePage(await olderPage(session, cursor), session, shape, start, end, next ?? undefined);
-    end = start;
-    cursor = next;
-    pages++;
-  } while (cursor !== null);
-  return {history_items: shape.length, snapshot_items: shape.length - tail, backend_pages: pages};
+  return {history_items: shape.length, snapshot_items: startPage.rows.length, backend_pages: pages.length - 1};
 }
