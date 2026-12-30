@@ -16,8 +16,11 @@ const MAX_ROWS: usize = 8192;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_LOCATORS: usize = 32768;
 
+mod state;
+
 pub(super) struct Prefix {
     epoch: String,
+    launch_epoch: u64,
     nonce: String,
     account: String,
     thread: Option<String>,
@@ -58,6 +61,7 @@ pub(super) fn current(session: &Session) -> Option<Arc<Prefix>> {
         .as_ref()
         .filter(|prefix| {
             prefix.epoch == epoch
+                && prefix.launch_epoch == context.epoch
                 && prefix.nonce == context.binding_nonce
                 && prefix.account == account
                 && prefix
@@ -117,6 +121,7 @@ pub(super) fn prepare(svc: &ServiceContext, session: &Arc<Session>) -> Result<bo
     };
     let prefix = Arc::new(Prefix {
         epoch,
+        launch_epoch: context.epoch,
         nonce: context.binding_nonce.clone(),
         account: account.clone(),
         thread: context.thread_id.clone(),
@@ -144,6 +149,25 @@ pub(super) fn prepare(svc: &ServiceContext, session: &Arc<Session>) -> Result<bo
 }
 
 impl Prefix {
+    pub(super) fn owns(&self, id: &str) -> bool {
+        self.state.lock().locations.contains_key(id)
+    }
+
+    pub(super) fn has_rows(&self) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(|source| source.end > source.start)
+    }
+
+    pub(super) fn has_older(&self) -> bool {
+        self.source.as_ref().is_some_and(|source| {
+            self.state
+                .lock()
+                .first_window
+                .is_some_and(|(start, _)| start > source.start)
+        })
+    }
+
     fn ingest(
         &self,
         svc: &ServiceContext,
@@ -164,7 +188,7 @@ impl Prefix {
         let rows = crate::service::tab_chat::session_segments::current_visit_prefix(
             svc, &self.tab, page.rows, page.start,
         )?;
-        let mut rows: Vec<_> = rows
+        let rows: Vec<_> = rows
             .into_iter()
             .enumerate()
             .map(|(index, mut row)| {
@@ -173,58 +197,20 @@ impl Prefix {
             })
             .collect();
         let mut state = self.state.lock();
-        if state.locations.len().saturating_add(
-            rows.iter()
-                .filter(|row| !state.locations.contains_key(&row.id))
-                .count(),
-        ) > MAX_LOCATORS
-        {
-            return Err("Provider prefix page locator budget is exhausted".into());
-        }
-        for row in &mut rows {
-            if let Some((known, _)) = state.rows.get(&row.id) {
-                *row = known.clone();
+        let mut published = false;
+        let rows = state.ingest(rows, page.start, page.end, |upserts, removals| {
+            let mut cache = session.cache.lock();
+            if cache.counting_epoch() != self.epoch {
+                return Err("Provider prefix epoch changed during its page read".into());
             }
-        }
-        let removals = state.results.reconcile(&mut rows);
-        state.results.retain(&rows, 1024, 4 * 1024 * 1024)?;
-        state.removed.extend(removals.iter().cloned());
-        rows.retain(|row| !state.removed.contains(&row.id));
-        state.first_window.get_or_insert((page.start, page.end));
-        for row in &rows {
-            let bytes = row_size(row)?;
-            if bytes > MAX_BYTES {
-                return Err("Provider prefix row exceeds its memory budget".into());
+            if !removals.is_empty() {
+                cache.publish_prefix_changes(upserts, removals)?;
+                published = true;
             }
-            state.locations.entry(row.id.clone()).or_insert(Location {
-                start: page.start,
-                end: page.end,
-                seq: row.seq,
-            });
-            if let Some((_, prior)) = state.rows.insert(row.id.clone(), (row.clone(), bytes)) {
-                state.bytes = state.bytes.saturating_sub(prior);
-            }
-            state.bytes += bytes;
-            state.recent.retain(|id| id != &row.id);
-            state.recent.push_back(row.id.clone());
-        }
-        while state.rows.len() > MAX_ROWS || state.bytes > MAX_BYTES {
-            let Some(id) = state.recent.pop_front() else {
-                break;
-            };
-            if let Some((_, bytes)) = state.rows.remove(&id) {
-                state.bytes = state.bytes.saturating_sub(bytes);
-            }
-        }
+            Ok(())
+        })?;
         drop(state);
-        if session.cache.lock().counting_epoch() != self.epoch {
-            return Err("Provider prefix epoch changed during its page read".into());
-        }
-        if !removals.is_empty() {
-            session
-                .cache
-                .lock()
-                .publish_prefix_changes(&rows, &removals)?;
+        if published {
             super::host_transcript::publish_retained(session);
         }
         Ok(rows)
@@ -273,15 +259,22 @@ impl Prefix {
             start = page.start;
             rows = self.ingest(svc, session, page)?;
         }
-        let desired = rows.len().saturating_sub(200);
-        let first =
-            crate::service::tab_chat::host_page_edge::turn_start(&rows, desired).unwrap_or(desired);
-        let rows = rows.into_iter().skip(first).collect::<Vec<_>>();
         super::engine::validate_binding(svc, session).map_err(|error| error.to_string())?;
         let cache = session.cache.lock();
         if cache.counting_epoch() != self.epoch {
             return Err("Provider prefix epoch changed".into());
         }
+        if id.is_some_and(|id| cache.prefix_target_removed(id)) {
+            return Err("Provider prefix target was withdrawn".into());
+        }
+        let rows = cache.canonical_prefix_page(rows)?;
+        if rows.is_empty() && start > source.start {
+            return Err("Provider prefix page has no canonical progress".into());
+        }
+        let desired = rows.len().saturating_sub(200);
+        let first =
+            crate::service::tab_chat::host_page_edge::turn_start(&rows, desired).unwrap_or(desired);
+        let rows = rows.into_iter().skip(first).collect::<Vec<_>>();
         Ok(HostTranscriptPage {
             epoch: self.epoch.clone(),
             revision: cache.revision(),
@@ -316,3 +309,6 @@ fn row_size(row: &ChatMsg) -> Result<usize, String> {
     serde_json::to_writer(&mut count, row).map_err(|error| error.to_string())?;
     Ok(count.0)
 }
+
+#[cfg(test)]
+mod tests;

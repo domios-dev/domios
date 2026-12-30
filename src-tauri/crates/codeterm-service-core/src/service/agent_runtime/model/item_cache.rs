@@ -11,6 +11,7 @@ use std::{
 mod archive;
 mod history;
 mod missed;
+mod prefix;
 mod settled;
 
 pub const REREADABLE_CACHE_ROWS: usize = 400;
@@ -116,6 +117,7 @@ pub struct ItemCache {
     pub(super) counting_epoch: String,
     revision: u64,
     publication: crate::service::tab_chat::host_changes::HostChangeLog,
+    prefix_changes: prefix::Changes,
 }
 
 impl Default for ItemCache {
@@ -140,6 +142,7 @@ impl Default for ItemCache {
             counting_epoch: next_counting_epoch(),
             revision: 0,
             publication: Default::default(),
+            prefix_changes: Default::default(),
         }
     }
 }
@@ -181,6 +184,9 @@ impl ItemCache {
         }
     }
     fn publish_row(&mut self, row: &mut ChatMsg) {
+        if row.seq < 0 {
+            self.prefix_changes.mark(&row.id, false);
+        }
         self.sync_archive_epoch(true);
         self.revision = self.revision.wrapping_add(1);
         self.publication
@@ -780,6 +786,9 @@ impl ItemCache {
     }
     /// Drops a row shown for a message that turned out never to have reached the agent.
     pub fn withdraw(&mut self, id: &str) {
+        if self.get(id).is_some_and(|row| row.seq < 0) || self.evicted.contains(id) {
+            self.prefix_changes.mark(id, true);
+        }
         self.sync_archive_epoch(true);
         self.archive_dirty.remove(id);
         if self.archive_tracking {

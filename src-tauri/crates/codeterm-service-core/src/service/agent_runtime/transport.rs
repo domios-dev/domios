@@ -891,10 +891,12 @@ pub fn snapshot(
 }
 
 mod pages;
+mod visits;
 pub use pages::{
     host_page_at, host_read, host_transcript_read, transcript_page, transcript_start_page,
     TranscriptPage, TranscriptStartPage,
 };
+pub use visits::{host_current_cut, host_visit_page, host_visit_tail};
 
 #[cfg(test)]
 mod tests;

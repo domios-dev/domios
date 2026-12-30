@@ -78,6 +78,7 @@ pub fn page_at_id(
     let (rows, withdrawn) = canonical(&index);
     let mut ordered: Vec<_> = rows
         .into_iter()
+        .filter(|(_, (seq, ..))| *seq >= first_sequence)
         .map(|(id, (seq, file, at))| (seq, id, file, at))
         .collect();
     ordered.sort_unstable();
