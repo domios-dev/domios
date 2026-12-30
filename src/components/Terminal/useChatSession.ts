@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
-import type { NormalizedChatMessage, TranscriptOrder } from "@codeterm/chat-core";
+import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { t } from "../../i18n";
 import type { RuntimeHistoryState } from "../../lib/agentRuntimeState";
@@ -42,7 +42,7 @@ interface ChatSessionOptions {
   queueSendsBehindTurn?: boolean;
   activeTurnFlowId?: string | null;
   hostRows?: readonly NormalizedChatMessage[];
-  transcriptOrder?: TranscriptOrder;
+  transcriptOrder?: "timestamp" | "source";
   showLiveTools?: boolean;
   activityKind?: TabActivity["kind"];
   switchHandoff?: SwitchHandoffState | null;

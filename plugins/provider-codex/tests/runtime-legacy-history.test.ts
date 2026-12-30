@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import type { ChatMsg, JsonValue, RuntimeContext } from "@codeterm/plugin-sdk";
 import { loadRecordPlugin, plain, recordInput } from "../../provider-shared/tests/recordHookFixture";
-import { createTranscriptState, reduceTranscript, transcriptRows } from "../../../packages/chat-core/src/transcript";
+import { beginHostAttach, beginHostBackfill, createHostList, receiveHostBackfill, receiveHostChange, receiveHostPage } from "../../../packages/chat-core/src/hostTranscriptModel";
+import type { HostTranscriptRow } from "../../../packages/chat-core/src/hostTranscript";
 import { reduceToolEvents } from "../../../packages/chat-core/src/toolEvents";
 import type { NormalizedChatMessage } from "../../../packages/chat-core/src/types";
 import { runtimePlan, runtimeResponse } from "../src/runtime";
@@ -41,13 +42,23 @@ assert.equal(rows.find(row => row.type === "tool_result")?.toolError,true);
 assert.deepEqual(project(chat),rows,"a page read again keeps its row ids");
 
 // The same messages arrive live under these ids, and an older page may end between a call and its output.
-const authority = {sourceSessionId:"own",sessionBindingNonce:"n"};
 const cut = chat.findIndex(entry => (entry.payload as {type?:string}).type === "function_call_output");
-let state = reduceTranscript(createTranscriptState(),{kind:"snapshot",authority,range:{start:100,end:200,unit:"bytes"},rows:project(chat.slice(cut)) as NormalizedChatMessage[]}).state;
-state = reduceTranscript(state,{kind:"backfill",authority,range:{start:0,end:100,unit:"bytes"},rows:project(chat.slice(0,cut)) as NormalizedChatMessage[]}).state;
-const live: ChatMsg[] = [{id:"send-1",seq:90,type:"user",content:"First question",runtimeSourceItemId:"live-uuid"},{id:"m1",seq:91,type:"assistant",content:"First answer"}];
-state = reduceTranscript(state,{kind:"delta",authority,range:null,rows:live as NormalizedChatMessage[]}).state;
-const shown = reduceToolEvents(transcriptRows(state));
+const olderRows = (project(chat.slice(0, cut)) as NormalizedChatMessage[]).map((row, seq) => ({ ...row, seq })) as HostTranscriptRow[];
+const newerRows = (project(chat.slice(cut)) as NormalizedChatMessage[]).map((row, index) => ({ ...row, seq: olderRows.length + index })) as HostTranscriptRow[];
+const attaching = beginHostAttach(createHostList());
+let state = receiveHostPage(attaching, attaching.generation, {
+  epoch: "own", revision: 1, rows: newerRows, start: olderRows.length, end: olderRows.length + newerRows.length, older: "available",
+});
+const begun = beginHostBackfill(state);
+state = receiveHostBackfill(begun.state, begun.token!, {
+  epoch: "own", revision: 1, rows: olderRows, start: 0, end: olderRows.length, older: "complete",
+});
+const live: HostTranscriptRow[] = [
+  { id: "send-1", seq: olderRows[0].seq, type: "user", content: "First question", runtimeSourceItemId: "live-uuid" },
+  { id: "m1", seq: newerRows.find(row => row.id === "m1")!.seq, type: "assistant", content: "First answer" },
+];
+state = receiveHostChange(state, { epoch: "own", revision: 2, upserts: live, removals: [], appends: [] });
+const shown = reduceToolEvents([...state.rows]);
 assert.equal(shown.filter(item => item.kind === "message").length,4);
 const command = shown.flatMap(item => item.kind === "message" ? [] : [item.event]).find(event => event.message.id === "c1");
 assert.match(JSON.stringify(command),/Process exited with code 3/);

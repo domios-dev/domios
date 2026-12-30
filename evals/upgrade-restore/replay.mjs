@@ -42,18 +42,17 @@ const connection = await exec(bashInterpreter(), ['-c', CONNECT_SCRIPT, 'upgrade
   {timeout: Math.max(1, Math.ceil(deadline - performance.now())), maxBuffer: 1024 * 1024});
 const dev = isolatedConnection(JSON.parse(connection.stdout.trim().split('\n').at(-1)));
 const daemon = devApi(dev, deadline);
-async function fixtureChatRead(tabId, older) {
+async function fixtureChatPost(tabId, action, body) {
   const remaining = Math.ceil(deadline - performance.now());
   if (remaining <= 0) throw new Error('bounded replay deadline elapsed');
-  const path = `/api/tabs/${encodeURIComponent(tabId)}/${older ? 'chat-raw/history' : 'chat?since=0'}`;
-  const headers = {Authorization: `Bearer ${dev.token}`};
-  if (older) headers['Content-Type'] = 'application/json';
+  const path = `/api/tabs/${encodeURIComponent(tabId)}/chat-raw/${action}`;
+  const headers = {Authorization: `Bearer ${dev.token}`, 'Content-Type': 'application/json'};
   const response = await fetch(new URL(path, dev.url), {headers, redirect: 'error',
-    method: older ? 'POST' : 'GET', body: older ? JSON.stringify(older) : undefined,
+    method: 'POST', body: JSON.stringify(body),
     signal: AbortSignal.timeout(remaining)});
   if (!response.ok || !response.body) {
     await response.body?.cancel();
-    throw new Error(`Fixture chat read failed with HTTP ${response.status}`);
+    throw new Error(`Fixture chat ${action} failed with HTTP ${response.status}`);
   }
   const chunks = [];
   let length = 0;
@@ -187,8 +186,16 @@ const results = await Promise.all(active.map(async tab => {
     const history = document.histories.find(history => history.tab_id === tab.tab_id);
     let pluginHistory;
     if (binding) {
-      pluginHistory = await verifyPluginChatHistory(binding, history.shape, await fixtureChatRead(tab.tab_id),
-        (session, cursor) => fixtureChatRead(tab.tab_id, {source: 'backend_log', session_id: session, cursor}));
+      const subscriptionId = `upgrade-restore-${tab.tab_id}`;
+      try {
+        const start = await fixtureChatPost(tab.tab_id, 'start', {host_transcript: true, subscriptionId});
+        pluginHistory = await verifyPluginChatHistory(binding, history.shape, start,
+          (epoch, beforeId) => fixtureChatPost(tab.tab_id, 'page', {
+            host_transcript: true, epoch, target: {kind: 'before', id: beforeId},
+          }));
+      } finally {
+        await fixtureChatPost(tab.tab_id, 'stop', {subscriptionId}).catch(() => {});
+      }
     } else if (tab.agent_type) {
       const chat = await daemon.chat(tab.tab_id);
       const messages = chat.messages ?? [];

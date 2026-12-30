@@ -303,7 +303,6 @@ pub fn request_scope<'a>(method: &Method, uri: &'a str) -> Option<PeerScope<'a>>
                         "chat-raw/start"
                         | "chat-raw/page"
                         | "chat-raw/stop"
-                        | "chat-raw/history"
                         | "chat-raw/backfill"
                         | "chat-raw/resume"
                         | "chat-send/admissions"

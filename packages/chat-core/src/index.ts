@@ -139,9 +139,7 @@ export {
   type ClipNames,
   type ClipRole,
 } from "./messageClipboard";
-export { ECHO_SKEW_MS, matchedOptimisticEchoes, collapseDuplicateUserMessages, type OptimisticEcho } from "./dedupe";
 export { presentedAttachmentSegments } from "./attachmentPresentation";
-export { mergeById } from "./merge";
 export {
   liveRowHash,
   liveRowHashHex,
@@ -152,48 +150,13 @@ export {
 } from "./liveRowAppend";
 export { timestampMs } from "./time";
 export { orderTimelineItems, type TimelineOrderItem } from "./timelineOrder";
-export {
-  assignArchivedPendingSends,
-  captureSendEchoBoundary,
-  matchesMatchedRow,
-  outsideClaimedRecordSpace,
-  reconcileArchivedSends,
-  type ArchivedPendingPlacement,
-  type ArchivedPendingSlice,
-  type ChatSend,
-  type MatchedRow,
-  type MatchedRowRecord,
-  type SendEcho,
-  type SendEchoBoundary,
-  sendRow,
+export type {
+  ChatSend,
+  MatchedRow,
+  MatchedRowRecord,
+  SendEcho,
+  SendEchoBoundary,
 } from "./sendOrder";
-export {
-  TRANSCRIPT_RETENTION_LIMIT,
-  createTranscriptState,
-  parseItemCountingCursor,
-  projectTranscript,
-  reduceTranscript,
-  expandTranscriptGap,
-  SOURCE_END,
-  transcriptBackfillCursor,
-  transcriptCommittedEnd,
-  transcriptOffsetKind,
-  transcriptRowCount,
-  transcriptRows,
-  transcriptSourceRows,
-  type ItemCountingCursor,
-  type TranscriptAuthority,
-  type TranscriptBatch,
-  type TranscriptBatchKind,
-  type TranscriptOrder,
-  type TranscriptOutcome,
-  type TranscriptProjection,
-  type TranscriptRange,
-  type TranscriptResult,
-  type TranscriptSegment,
-  type TranscriptState,
-} from "./transcript";
-export { releaseReadHistory, transcriptHole, trimReadingHistory, type TranscriptHole } from "./transcriptReading";
 export { attachToolResults, isRenderableChatMessage } from "./toolResults";
 export { countAddedLines, countRemovedLines, countAdded, countRemoved, type EditPair } from "./toolNormalize";
 export { parseCodexPatch, patchTextFromToolInput, type ParsedPatchFile } from "./toolPatches";
@@ -284,9 +247,6 @@ export type { LocalArtifactDirective, LocalArtifactKind } from "./localArtifactD
 
 export { inlineArtifactParts, inlineArtifactBlockBoundary, type InlineArtifactPart } from "./inlineArtifactParts";
 
-export { splitExactSendTexts, projectMessageParts, projectTranscriptParts, type ExactSendText } from "./messageParts";
-export { transcriptProseTailChange } from "./transcriptTailCache";
-
 export { emptyQuestionSelection, questionOptionValue, selectQuestionOption, selectQuestionFreeText, questionAnswerSelection, questionAnswerText } from "./questionSelection";
 
 export { placedAttachmentSegments, type PlacedAttachmentSegment } from "./userAttachments";
@@ -323,7 +283,6 @@ export {
   type ParsedEmbedActionMeta,
   type ParsedEmbedActionSegments,
 } from "./embedActionFormat";
-export { pendingSendPosition } from "./sendPlacement";
 export {
   hasRetryableProviderErrorRemediation,
   parseProviderErrorRemediation,

@@ -3,14 +3,14 @@ use parking_lot::Mutex;
 use std::{collections::HashMap, sync::LazyLock};
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
-pub(super) struct Stream {
-    pub(super) tab: String,
+struct Stream {
+    tab: String,
     session: Option<String>,
     nonce: Option<String>,
 }
 
 impl Stream {
-    pub(super) fn new(tab: &str, session: Option<&str>, nonce: Option<&str>) -> Self {
+    fn new(tab: &str, session: Option<&str>, nonce: Option<&str>) -> Self {
         Self {
             tab: tab.into(),
             session: session.map(str::to_owned),
