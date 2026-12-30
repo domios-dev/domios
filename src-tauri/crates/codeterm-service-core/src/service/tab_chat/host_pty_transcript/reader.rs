@@ -214,6 +214,26 @@ pub fn seed_rows(
     older: HostTranscriptOlder,
     cut: &ReadCut,
 ) -> Result<HostTranscriptPage, String> {
+    seed_rows_at(svc, tab, session, nonce, identity, rows, older, cut, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn seed_rows_at(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &str,
+    nonce: Option<&str>,
+    identity: &str,
+    rows: Vec<ChatMsg>,
+    older: HostTranscriptOlder,
+    cut: &ReadCut,
+    target: Option<(&HostTranscriptTarget, i64)>,
+) -> Result<HostTranscriptPage, String> {
+    if let Some((HostTranscriptTarget::Around { id }, seq)) = target {
+        if !rows.iter().any(|row| row.id == *id && row.seq == seq) {
+            return Err("Transcript exact page target is unavailable".into());
+        }
+    }
     let mux = svc.mux.read();
     validate_binding(mux.get_tab(tab), session, nonce)?;
     let slot = slot(svc, tab);
@@ -244,9 +264,14 @@ pub fn seed_rows(
             return Err("Transcript read changed canonical row placement".into());
         }
     }
-    source.binding = Some((session.into(), nonce.map(str::to_owned)));
-    source.older = older;
-    let (rows, clipped) = match source.ingest_rows(rows, true, true, false, None) {
+    let selection = target.map_or(served::Selection::Tail, |(target, seq)| match target {
+        HostTranscriptTarget::Before { .. } => served::Selection::Before(seq),
+        HostTranscriptTarget::After { .. } => served::Selection::After(seq),
+        HostTranscriptTarget::Around { .. } => served::Selection::Around(seq),
+    });
+    let (rows, clipped, older_lost) = match source.with_coverage(older, |source| {
+        source.ingest_rows(rows, true, true, false, selection)
+    }) {
         Ok(rows) => rows,
         Err(error) => {
             if !replace && is_retirement_budget_error(&error) {
@@ -259,18 +284,44 @@ pub fn seed_rows(
             return Err(error);
         }
     };
+    source.binding = Some((session.into(), nonce.map(str::to_owned)));
     if let Some(fresh) = fresh {
         *owner = Some(fresh);
     }
     let source = owner.as_mut().ok_or("Transcript owner was removed")?;
     drop(mux);
     source.emit_since(svc, tab, &previous.0, previous.1);
-    let mut page = select_from(source, rows.iter().collect(), None)?;
+    let negative = rows
+        .first()
+        .map_or_else(|| target.is_some_and(|(_, seq)| seq < 0), |row| row.seq < 0);
+    let edge = target.map_or(0, |(_, seq)| page_offset(seq, negative));
+    let mut page = HostTranscriptPage {
+        epoch: source.epoch.clone(),
+        revision: source.revision,
+        start: rows
+            .first()
+            .map_or(edge, |row| page_offset(row.seq, negative)),
+        end: rows
+            .last()
+            .map_or(edge, |row| page_offset(row.seq.saturating_add(1), negative)),
+        rows,
+        older,
+    };
     if clipped {
         page.older = HostTranscriptOlder::Available;
-    } else if page.rows.first().map(|row| &row.id) == rows.first().map(|row| &row.id) {
-        page.older = older;
+    } else {
+        page.older = if older_lost {
+            HostTranscriptOlder::Lost
+        } else {
+            older
+        };
     }
+    source.remember_page(&page.rows);
+    Ok(page)
+}
+
+pub(super) fn tail_page(source: &mut Source) -> Result<HostTranscriptPage, String> {
+    let page = select(source, None)?;
     source.remember_page(&page.rows);
     Ok(page)
 }
@@ -280,6 +331,15 @@ fn select(
     target: Option<&HostTranscriptTarget>,
 ) -> Result<HostTranscriptPage, String> {
     select_from(source, source.rows.values().collect(), target)
+}
+
+fn page_offset(seq: i64, negative: bool) -> u64 {
+    u64::try_from(if negative {
+        seq.saturating_add(1_i64 << 40)
+    } else {
+        seq
+    })
+    .unwrap_or(0)
 }
 
 fn select_from(
@@ -332,7 +392,7 @@ fn select_from(
     let mut bytes = rows[start..end].iter().try_fold(0usize, |bytes, row| {
         super::super::host_page_edge::row_bytes(row).map(|size| bytes.saturating_add(size))
     })?;
-    while bytes > 1024 * 1024 && start < end {
+    while bytes > 1024 * 1024 && end.saturating_sub(start) > 1 {
         let trim_start = !matches!(target, Some(HostTranscriptTarget::After { .. }))
             && anchor.is_none_or(|anchor| {
                 !matches!(target, Some(HostTranscriptTarget::Around { .. })) || start < anchor
@@ -360,14 +420,7 @@ fn select_from(
         .and_then(|index| rows.get(index))
         .map_or(0, |row| row.seq);
     let negative = rows.first().is_some_and(|row| row.seq < 0);
-    let offset = |seq: i64| {
-        u64::try_from(if negative {
-            seq.saturating_add(1_i64 << 40)
-        } else {
-            seq
-        })
-        .unwrap_or(0)
-    };
+    let offset = |seq: i64| page_offset(seq, negative);
     Ok(HostTranscriptPage {
         epoch: source.epoch.clone(),
         revision: source.revision,

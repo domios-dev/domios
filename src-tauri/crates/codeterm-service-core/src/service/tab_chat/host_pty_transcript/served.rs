@@ -5,30 +5,69 @@ const PAGE_BYTES: usize = 1024 * 1024;
 const LOCATOR_ROWS: usize = 32768;
 const LOCATOR_BYTES: usize = 4 * 1024 * 1024;
 
-pub(super) fn bounded_suffix(
+#[derive(Clone, Copy)]
+pub(super) enum Selection {
+    Tail,
+    Before(i64),
+    After(i64),
+    Around(i64),
+}
+
+pub(super) fn bounded_page(
     rows: &[ChatMsg],
-    before: Option<i64>,
+    selection: Selection,
 ) -> Result<(Vec<ChatMsg>, bool), String> {
     let mut ordered: Vec<_> = rows
         .iter()
-        .filter(|row| before.is_none_or(|before| row.seq < before))
+        .filter(|row| match selection {
+            Selection::Before(before) => row.seq < before,
+            Selection::After(after) => row.seq > after,
+            _ => true,
+        })
         .collect();
     ordered.sort_by_key(|row| row.seq);
-    let mut bytes = 0usize;
-    let mut start = ordered.len();
-    for row in ordered.iter().rev().take(PAGE_ROWS) {
-        let size = super::super::host_page_edge::row_bytes(row)?;
-        if bytes.saturating_add(size) > PAGE_BYTES {
-            if start == ordered.len() {
-                return Err("Transcript row exceeds its page byte bound".into());
-            }
-            break;
+    let anchor = match selection {
+        Selection::Around(seq) => Some(
+            ordered
+                .iter()
+                .position(|row| row.seq == seq)
+                .ok_or("Transcript exact page target is unavailable")?,
+        ),
+        _ => None,
+    };
+    let (mut start, mut end) = match selection {
+        Selection::After(_) => (0, ordered.len().min(PAGE_ROWS)),
+        Selection::Around(_) => {
+            let start = anchor.unwrap_or(0).saturating_sub(PAGE_ROWS / 2);
+            (start, ordered.len().min(start + PAGE_ROWS))
         }
-        bytes += size;
-        start -= 1;
+        _ => (ordered.len().saturating_sub(PAGE_ROWS), ordered.len()),
+    };
+    let mut bytes = ordered[start..end].iter().try_fold(0usize, |total, row| {
+        let size = super::super::host_page_edge::row_bytes(row)?;
+        if size > MAX_RECORD_BYTES {
+            return Err("Transcript row exceeds the accepted source record size".to_owned());
+        }
+        Ok(total.saturating_add(size))
+    })?;
+    while bytes > PAGE_BYTES && end.saturating_sub(start) > 1 {
+        let trim_start =
+            !matches!(selection, Selection::After(_)) && anchor.is_none_or(|anchor| start < anchor);
+        let row = if trim_start {
+            let row = ordered[start];
+            start += 1;
+            row
+        } else {
+            end -= 1;
+            ordered[end]
+        };
+        bytes = bytes.saturating_sub(super::super::host_page_edge::row_bytes(row)?);
     }
     Ok((
-        ordered[start..].iter().map(|row| (*row).clone()).collect(),
+        ordered[start..end]
+            .iter()
+            .map(|row| (*row).clone())
+            .collect(),
         start > 0,
     ))
 }
@@ -49,6 +88,12 @@ impl Source {
             self.served_bytes = 0;
         }
         for row in rows {
+            if !self.served.contains_key(&row.id)
+                && (self.served.len() >= LOCATOR_ROWS
+                    || self.served_bytes.saturating_add(row.id.len()) > LOCATOR_BYTES)
+            {
+                continue;
+            }
             if self.served.insert(row.id.clone(), row.seq).is_none() {
                 self.served_bytes += row.id.len();
             }

@@ -113,16 +113,15 @@ pub fn seed_structured(
         *source = Source::new(identity, older, false);
     }
     let rows = seed_ordered(source, rows)?;
+    source.with_coverage(older, |source| source.ingest(rows, true))?;
     source.binding = Some((session.into(), nonce.map(str::to_owned)));
-    source.older = older;
-    source.ingest(rows, true)?;
     if source.cursor.is_none() {
         source.cursor = cursor.map(str::to_owned);
     }
     drop(mux);
     let (epoch, revision) = previous.unwrap_or_default();
     source.emit_since(svc, tab, &epoch, revision);
-    Ok(source.page())
+    reader::tail_page(source)
 }
 
 pub fn publish_structured(

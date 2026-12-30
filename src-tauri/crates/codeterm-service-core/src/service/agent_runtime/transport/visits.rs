@@ -48,14 +48,12 @@ fn commit_history(
         return Err("History owner epoch changed".into());
     }
     cache.publish_history_changes(rows, removals, host_visits::MIN_SEQUENCE..CURRENT_FLOOR)?;
-    let cut = HostTranscriptCut {
-        epoch: cache.counting_epoch().into(),
-        revision: cache.revision(),
-    };
     drop(cache);
     drop(mux);
     host_transcript::publish_retained(&session);
-    Ok(cut)
+    host_current_cut(svc, tab)
+        .filter(|cut| cut.epoch == expected_epoch)
+        .ok_or_else(|| "History owner changed during publication".into())
 }
 
 pub fn host_visit_page(

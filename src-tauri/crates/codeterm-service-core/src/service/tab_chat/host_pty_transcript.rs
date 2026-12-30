@@ -27,6 +27,7 @@ pub use structured::{publish_structured, seed_structured};
 
 const MAX_ROWS: usize = 8192;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
+const MAX_RECORD_BYTES: usize = codeterm_plugin::jsonl_window::MAX_RECORD_BYTES as usize;
 const MAX_RESULTS: usize = 1024;
 const MAX_RESULT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_RETIRED_RESULTS: usize = 8192;
@@ -152,6 +153,20 @@ fn paired_calls(results: &ToolResults, rows: &[ChatMsg]) -> std::collections::Ha
 }
 
 impl Source {
+    fn with_coverage<T>(
+        &mut self,
+        older: HostTranscriptOlder,
+        ingest: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let previous = self.older;
+        self.older = older;
+        let result = ingest(self);
+        if result.is_err() {
+            self.older = previous;
+        }
+        result
+    }
+
     fn clear_notices(&mut self) {
         for id in std::mem::take(&mut self.notices) {
             self.forget_served(&id);
@@ -345,6 +360,9 @@ impl Source {
             }
         }
         let bytes = super::host_page_edge::row_bytes(&row)?;
+        if bytes > MAX_RECORD_BYTES {
+            return Err("Transcript row exceeds the accepted source record size".into());
+        }
         if self.file_backed {
             self.records.validate_one(&row, bytes)?;
         }
@@ -376,7 +394,10 @@ impl Source {
         self.positions.insert(row.id.clone(), row.seq);
         self.next_sequence = self.next_sequence.max(row.seq);
         self.rows.insert(row.seq, row);
-        if !self.file_backed && (self.rows.len() > MAX_ROWS || self.bytes > MAX_BYTES) {
+        if !self.file_backed
+            && self.rows.len() > 1
+            && (self.rows.len() > MAX_ROWS || self.bytes > MAX_BYTES)
+        {
             let latest = self.rows.pop_last().map(|(_, row)| row);
             let mut fresh = Self::new(self.identity.clone(), HostTranscriptOlder::Lost, false);
             fresh.cursor.clone_from(&self.cursor);
@@ -384,7 +405,7 @@ impl Source {
             if let Some(row) = latest.filter(|row| {
                 self.sizes
                     .get(&row.seq)
-                    .is_some_and(|bytes| *bytes <= MAX_BYTES)
+                    .is_some_and(|bytes| *bytes <= MAX_RECORD_BYTES)
             }) {
                 fresh.upsert(row, false)?;
             }
@@ -413,8 +434,8 @@ impl Source {
         preserve: bool,
         capture: bool,
     ) -> Result<Vec<ChatMsg>, String> {
-        self.ingest_rows(rows, preserve, capture, true, None)
-            .map(|(page, _)| page)
+        self.ingest_rows(rows, preserve, capture, true, served::Selection::Tail)
+            .map(|(page, _, _)| page)
     }
 
     fn ingest_rows(
@@ -423,16 +444,29 @@ impl Source {
         preserve: bool,
         capture: bool,
         publish: bool,
-        before: Option<i64>,
-    ) -> Result<(Vec<ChatMsg>, bool), String> {
-        if self.file_backed
-            && rows.iter().any(|row| {
-                self.changed_calls.contains(&row.id) && !self.positions.contains_key(&row.id)
+        selection: served::Selection,
+    ) -> Result<(Vec<ChatMsg>, bool, bool), String> {
+        let unavailable = self
+            .file_backed
+            .then(|| {
+                rows.iter()
+                    .filter(|row| {
+                        self.changed_calls.contains(&row.id)
+                            && !self.positions.contains_key(&row.id)
+                    })
+                    .map(|row| row.seq)
+                    .max()
             })
-        {
+            .flatten();
+        rows.retain(|row| {
+            !self.retired_results.contains(&row.id)
+                && unavailable.is_none_or(|boundary| row.seq > boundary)
+        });
+        if unavailable.is_some_and(
+            |boundary| matches!(selection, served::Selection::Around(seq) if seq <= boundary),
+        ) {
             return Err(CANONICAL_CALL_UNAVAILABLE.into());
         }
-        rows.retain(|row| !self.retired_results.contains(&row.id));
         if preserve {
             for row in &mut rows {
                 if let Some(current) = self
@@ -466,12 +500,21 @@ impl Source {
         };
         self.validate_record_rows(&rows)?;
         let (mut page, clipped) = if !publish {
-            served::bounded_suffix(&rows, before)?
+            served::bounded_page(&rows, selection)?
         } else if capture {
             (rows.clone(), false)
         } else {
             (Vec::new(), false)
         };
+        if unavailable.is_some()
+            && if capture {
+                page.is_empty()
+            } else {
+                rows.is_empty()
+            }
+        {
+            return Err(CANONICAL_CALL_UNAVAILABLE.into());
+        }
         self.adopt_record_rows(
             rows,
             preserve,
@@ -495,7 +538,7 @@ impl Source {
             }
         }
         page.sort_by_key(|row| row.seq);
-        Ok((page, clipped))
+        Ok((page, clipped, unavailable.is_some()))
     }
 
     fn stage_tool_results(&self, rows: &mut Vec<ChatMsg>) -> Result<ToolReconciliation, String> {
@@ -715,10 +758,7 @@ pub fn seed_sourced(
     if source.identity != identity {
         *source = Source::new(identity, older, true);
     }
-    source.older = older;
-    source.binding = Some((session.into(), nonce.map(str::to_owned)));
-    source.clear_notices();
-    if let Err(error) = source.ingest(rows, true) {
+    if let Err(error) = source.with_coverage(older, |source| source.ingest(rows, true)) {
         if is_retirement_budget_error(&error) {
             let retired = owner.take();
             drop(owner);
@@ -728,11 +768,13 @@ pub fn seed_sourced(
         }
         return Err(error);
     }
+    source.binding = Some((session.into(), nonce.map(str::to_owned)));
+    source.clear_notices();
     source.through = source.through.max(range.offset);
     drop(mux);
     let (epoch, revision) = previous.unwrap_or_default();
     source.emit_since(svc, tab, &epoch, revision);
-    Ok(source.page())
+    reader::tail_page(source)
 }
 
 pub fn publish_sourced(
@@ -836,8 +878,16 @@ pub fn backfill_sourced_at_cut(
     source.validate_page_cut(cut, range, &rows)?;
     let epoch = source.epoch.clone();
     let revision = source.revision;
-    source.older = older;
-    let (rows, clipped) = match source.ingest_rows(rows, true, true, false, before) {
+    let retained_older = source.older;
+    let (rows, clipped, older_lost) = match source.with_coverage(retained_older, |source| {
+        source.ingest_rows(
+            rows,
+            true,
+            true,
+            false,
+            before.map_or(served::Selection::Tail, served::Selection::Before),
+        )
+    }) {
         Ok(rows) => rows,
         Err(error) => {
             if is_retirement_budget_error(&error) {
@@ -862,6 +912,8 @@ pub fn backfill_sourced_at_cut(
         rows,
         older: if clipped {
             HostTranscriptOlder::Available
+        } else if older_lost {
+            HostTranscriptOlder::Lost
         } else {
             older
         },

@@ -46,3 +46,22 @@ fn missing_or_evicted_revisions_require_a_new_page() {
     assert!(log.since("epoch", MAX_CHANGES as u64 + 3, 1).is_none());
     assert_eq!(log.since("new-epoch", 0, 1).unwrap().len(), 1);
 }
+
+#[test]
+fn the_newest_oversized_row_is_replayable_without_an_attach_gap() {
+    let mut log = HostChangeLog::default();
+    let mut large = row("");
+    large.kind = "image".into();
+    large.image_data = Some("A".repeat(5 * 1024 * 1024));
+    log.upsert("epoch", 1, &mut large);
+    let changes = log.since("epoch", 0, 1).unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].upserts[0], large);
+    assert!(changes[0].appends.is_empty());
+    assert_eq!(log.changes.len(), 1);
+    assert!(log.bytes > MAX_BYTES);
+    log.remove("epoch", 2, "unrelated");
+    assert!(log.since("epoch", 0, 2).is_none());
+    assert_eq!(log.since("epoch", 1, 2).unwrap()[0].removals, ["unrelated"]);
+    assert!(log.bytes <= MAX_BYTES);
+}

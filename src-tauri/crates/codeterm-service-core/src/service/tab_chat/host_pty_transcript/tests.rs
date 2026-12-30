@@ -1,6 +1,7 @@
 use super::*;
 
 mod history_admission;
+mod images;
 mod read_cut;
 mod recovery;
 
