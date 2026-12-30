@@ -1,9 +1,9 @@
-import { act, useMemo, useRef } from "react";
+import { act, useLayoutEffect, useMemo, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useMountedChatWindow } from "./useMountedChatWindow";
 import { useChatScroll, type UseChatScrollResult } from "./useChatScroll";
-import { clearPersistedChatScrollState } from "./chatViewport";
+import { clearPersistedChatScrollState, setPersistedChatScrollState } from "./chatViewport";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const SESSION = "tail-wiring";
@@ -28,9 +28,14 @@ let scrollApi: UseChatScrollResult;
 let frames: Map<number, FrameRequestCallback>;
 let moves: number;
 let viewportPhysical: number;
+let boundaryExtra = 0;
 
 function extent(element: HTMLElement): number {
-  if (element.dataset.height) return Number(element.dataset.height);
+  if (element.dataset.height) {
+    const row = element.parentElement;
+    const first = row?.hasAttribute("data-chat-window-row") && row.previousElementSibling == null;
+    return Number(element.dataset.height) + (first ? boundaryExtra : 0);
+  }
   if (element.style.height) return Number.parseFloat(element.style.height) || 0;
   const padding = Number.parseFloat(element.style.paddingBottom) || 0;
   return Math.max(Number.parseFloat(element.style.minHeight) || 0,
@@ -69,6 +74,11 @@ function attachGeometry(element: HTMLDivElement): void {
   });
 }
 
+function BoundaryLayout() {
+  useLayoutEffect(() => { scrollApi.handleContentLayout(); });
+  return null;
+}
+
 function Harness({ inset = 0 }: { inset?: number }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const mountApi = useMountedChatWindow({ rows, scrollRef, active: true, followTailRef: followTail, sessionKey: SESSION });
@@ -86,6 +96,7 @@ function Harness({ inset = 0 }: { inset?: number }) {
       </div>)}
       </div>
       <div ref={mountApi.bottomSpacerRef} />
+      {boundaryExtra > 0 && <BoundaryLayout />}
     </div></div>
   </div>;
 }
@@ -131,6 +142,7 @@ beforeEach(() => {
   viewportPhysical = 628;
   frames = new Map();
   moves = 0;
+  boundaryExtra = 0;
   let nextFrame = 0;
   vi.stubGlobal("ResizeObserver", RecordingResizeObserver);
   vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { frames.set(++nextFrame, callback); return nextFrame; });
@@ -157,6 +169,41 @@ afterEach(async () => {
 });
 
 describe("chat tail follow", () => {
+  for (const extra of [120, 1200, 12000]) {
+    for (const position of ["pinned", "detached", "kept"] as const) {
+      it(`terminates boundary-height feedback: ${position}, edge extra ${extra}`, async () => {
+        rows = Array.from({ length: 240 }, (_, index) => ({
+          msg: { id: `m${index}`, sourceMessageId: `s${index}` }, height: 97.35,
+        }));
+        if (position === "kept") {
+          setPersistedChatScrollState(SESSION, {
+            mode: "detached", scrollTop: 10000,
+            anchor: { key: "s100", ordinal: 100, offset: 0 },
+          });
+        }
+        if (position === "detached") {
+          await render();
+          await act(async () => { scroller().dispatchEvent(new WheelEvent("wheel", { deltaY: -40, bubbles: true })); });
+          await act(async () => { scroller().scrollTop -= 300; scroller().dispatchEvent(new Event("scrollend")); });
+          await flushFrames();
+          expect(followTail.current).toBe(false);
+        }
+        boundaryExtra = extra;
+        // The real hooks run synchronously, with no RAF between these layout commits.
+        // On the released baseline, only a maximum-update-depth failure is causal RED evidence.
+        await render();
+        expect(host.querySelectorAll("[data-chat-window-row]").length).toBeGreaterThan(0);
+        if (position === "pinned") expect(Math.abs(realGap())).toBeLessThan(1);
+        else expect(followTail.current).toBe(false);
+        // One explicit next browser frame; do not hide an endless repair loop by draining RAF forever.
+        await act(async () => {
+          const callbacks = Array.from(frames.values());
+          frames.clear();
+          callbacks.forEach(callback => callback(16));
+        });
+      });
+    }
+  }
   it("renders an appended row whose height grows after mount and keeps it on screen", async () => {
     await render();
     rows = [...rows, { msg: { id: "late", sourceMessageId: "late" }, height: 40.4 }];
