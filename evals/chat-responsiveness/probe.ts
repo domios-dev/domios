@@ -3,7 +3,7 @@ import os from "node:os";
 import { execFileSync } from "node:child_process";
 
 const window = new Window({ url: "http://localhost/isolated-responsiveness" });
-for (const name of ["window", "document", "navigator", "HTMLElement", "HTMLButtonElement", "HTMLTextAreaElement", "Node", "MouseEvent", "Event", "MutationObserver", "getComputedStyle", "localStorage"] as const) {
+for (const name of ["window", "document", "navigator", "HTMLElement", "HTMLButtonElement", "HTMLTextAreaElement", "Node", "MouseEvent", "Event", "CustomEvent", "MutationObserver", "getComputedStyle", "localStorage"] as const) {
   Object.defineProperty(globalThis, name, { configurable: true, value: name === "window" ? window : window[name] });
 }
 Object.defineProperty(globalThis, "BroadcastChannel", { configurable: true, value: undefined });
