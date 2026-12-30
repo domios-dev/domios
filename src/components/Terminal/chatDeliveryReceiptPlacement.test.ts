@@ -69,6 +69,18 @@ test("legacy text reconciliation cannot take an identity-reserved, foreign or in
   assert.equal(projection.rows.length, 4);
 });
 
+test("an unmatched legacy digest echo cannot permanently remove a delivered receipt from complete history", () => {
+  const send = { ...receipt(1), echo: { content: "previous digest text", timestampMs: 900 } };
+  const disk: NormalizedChatMessage[] = [{ id: "digest", type: "user", content: "different digest text", timestamp: "1200" }];
+  const sends = deliveryProjectionSends([send]);
+  const full = projectTranscript(state(disk), sends);
+  assert.deepEqual(full.rows.map(row => row.id), [send.id, "digest"]);
+  assert.equal(full.pending.length, 1);
+  const partial = projectTranscript(state(disk, 100), sends);
+  assert.deepEqual(partial.rows.map(row => row.id), ["digest"]);
+  assert(partial.outside.has(send.id));
+});
+
 test("an older joined receipt's exact disk claim removes the second representation before its live twin is known", () => {
   for (const known of [false, true]) for (const person of [false, true]) {
     const send = receipt(1, true);
