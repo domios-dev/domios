@@ -160,14 +160,19 @@ fn an_oversized_closed_image_keeps_the_row_readable_with_its_exact_identity() {
     let fixture = ServiceFixture::new(mux);
     let (provider, session) = (unique("closed-oversized"), unique("session"));
     let mut image = row("exact-image", 7, "");
+    image.image_data = Some("opaque-small-image".into());
+    let mut history =
+        ChatBackendHistory::open_at(chatbackend_history::archive_path(&provider, &session));
+    history.try_upsert(&[image.clone()]).unwrap();
+    let before = snapshot(&fixture.service, &record(&provider, &session), 0).unwrap();
+    assert_eq!(before.messages.len(), 1);
+    assert_eq!(before.messages[0].id, "exact-image");
     image.image_data = Some("x".repeat(20 * 1024 * 1024));
-    ChatBackendHistory::open_at(chatbackend_history::archive_path(&provider, &session))
-        .try_upsert(&[image])
-        .unwrap();
+    history.try_upsert(&[image]).unwrap();
     let closed = snapshot(&fixture.service, &record(&provider, &session), 0).unwrap();
     assert_eq!(closed.messages.len(), 1);
     assert_eq!(closed.messages[0].id, "exact-image");
-    assert_eq!(closed.messages[0].seq, 7);
+    assert_eq!(closed.messages[0].seq, before.messages[0].seq);
     assert!(closed.messages[0]
         .image_data
         .as_deref()
