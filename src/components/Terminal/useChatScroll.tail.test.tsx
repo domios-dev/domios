@@ -17,6 +17,11 @@ class RecordingResizeObserver {
   unobserve(target: Element): void { this.targets.delete(target); }
   disconnect(): void { this.targets.clear(); RecordingResizeObserver.instances.delete(this); }
   deliver(target: Element): void { if (this.targets.has(target)) this.callback([], this as unknown as ResizeObserver); }
+  deliverSizes(): void {
+    this.callback(Array.from(this.targets, target => ({ target,
+      borderBoxSize: [{ blockSize: target.getBoundingClientRect().height, inlineSize: target.getBoundingClientRect().width }],
+    } as ResizeObserverEntry)), this as unknown as ResizeObserver);
+  }
 }
 
 type Row = { msg: { id: string; sourceMessageId: string }; height: number };
@@ -169,6 +174,26 @@ afterEach(async () => {
 });
 
 describe("chat tail follow", () => {
+  it("does not rearm settlement from repair-generated row observer deliveries", async () => {
+    boundaryExtra = 1200;
+    await render();
+    for (let frame = 0; frame < 3 && frames.size > 0; frame++) {
+      await act(async () => {
+        const callbacks = Array.from(frames.values());
+        frames.clear();
+        callbacks.forEach(callback => callback(frame * 16));
+      });
+    }
+    expect(frames.size).toBe(0);
+    for (let delivery = 0; delivery < 3; delivery++) {
+      boundaryExtra += 10;
+      await act(async () => {
+        for (const observer of Array.from(RecordingResizeObserver.instances)) observer.deliverSizes();
+      });
+      expect(frames.size).toBe(0);
+      expect(Math.abs(realGap())).toBeLessThan(1);
+    }
+  });
   for (const extra of [120, 1200, 12000]) {
     for (const position of ["pinned", "detached", "kept"] as const) {
       it(`terminates boundary-height feedback: ${position}, edge extra ${extra}`, async () => {

@@ -53,7 +53,7 @@ function mountedRowTops(el: HTMLElement, elements: readonly HTMLElement[] = moun
   return { rows, heights };
 }
 
-interface ChatWindowRow { msg: { id: string; sourceMessageId?: string; inboundKind?: string; content?: string }; item?: TimelineItem }
+interface ChatWindowRow { msg: { id: string; sourceMessageId?: string; inboundKind?: string }; item?: TimelineItem }
 
 export function quietChatRowEstimate(row: ChatWindowRow, touch: boolean): number | undefined {
   const event = row.item?.kind === "tool" ? row.item.event : undefined;
@@ -93,8 +93,9 @@ function placedRows(measured: MountedRowTops, delta: number): MountedRowTops {
     contentTop: row.contentTop == null ? undefined : row.contentTop + delta })) };
 }
 
-export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, sessionKey, prependVersion, userScrollingRef, mountedRangeKeysRef }: {
+export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, active, followTailRef, sessionKey, prependVersion, userScrollingRef, mountedRangeKeysRef }: {
   rows: readonly ChatWindowRow[];
+  sourceRevision?: unknown;
   scrollRef: RefObject<HTMLDivElement | null>;
   active: boolean;
   followTailRef: MutableRefObject<boolean>;
@@ -133,7 +134,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     measured: MountedRowTops;
   } | null>(null);
   const layoutChain = useRef(new MountedLayoutChain());
-  const chainRows = useRef(rows);
+  const chainSource = useRef(sourceRevision);
   const settleFrame = useRef<number | null>(null);
   const settled = useRef(false);
   const settleLayout = useRef<() => void>(() => {});
@@ -141,15 +142,9 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     layoutChain.current.reset();
     settled.current = false;
   }, []);
-  if (chainRows.current !== rows) {
-    if (chainRows.current.length !== rows.length || rows.some((row, index) => {
-      const previous = chainRows.current[index];
-      return row.msg.id !== previous.msg.id || row.msg.sourceMessageId !== previous.msg.sourceMessageId
-        || row.msg.content !== previous.msg.content || row.item?.kind !== previous.item?.kind
-        || (row.item?.kind === "tool" && previous.item?.kind === "tool"
-          && (row.item.event.status !== previous.item.event.status || row.item.event.result !== previous.item.event.result));
-    })) resetLayoutChain();
-    chainRows.current = rows;
+  if (chainSource.current !== sourceRevision) {
+    resetLayoutChain();
+    chainSource.current = sourceRevision;
   }
   const scheduleSettlement = useCallback(() => {
     if (settled.current || settleFrame.current != null) return;
@@ -666,7 +661,6 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   }, [applyHeightEntries]);
 
   const readViewport = useCallback((captureAnchor = true, flush = false, intent?: ChatViewportIntent, nativeFrame = false) => {
-    if (nativeFrame) resetLayoutChain();
     if (intent?.kind === "disclosure") layoutEpochRef.current += 1;
     const captured = reconcileLayout(intent, false, nativeFrame);
     if (captured) {
@@ -674,7 +668,7 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
       updateMountedRange(captured, captureAnchor, flush || intent?.kind === "disclosure");
     }
     return captured;
-  }, [reconcileLayout, resetLayoutChain, syncMeasuredHeights, updateMountedRange]);
+  }, [reconcileLayout, syncMeasuredHeights, updateMountedRange]);
 
   settleLayout.current = () => {
     layoutEpochRef.current += 1;
@@ -825,8 +819,13 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
       }) != null;
     });
     if (typeof ResizeObserver === "undefined") return unregisterDisclosure;
+    let observedBounds = el.getBoundingClientRect();
     const observer = new ResizeObserver((entries) => {
-      resetLayoutChain();
+      const bounds = el.getBoundingClientRect();
+      if (bounds.width !== observedBounds.width || bounds.height !== observedBounds.height) {
+        observedBounds = bounds;
+        resetLayoutChain();
+      }
       if (reconcilePendingChatDisclosure(el)) return;
       const snapshot = anchorFrameRef.current;
       const pinnedIdle = followTailRef.current && !userScrollingRef?.current;
