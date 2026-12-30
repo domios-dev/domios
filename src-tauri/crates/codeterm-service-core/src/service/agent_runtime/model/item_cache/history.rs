@@ -20,12 +20,15 @@ impl ItemCache {
         let mut ids = HashSet::new();
         let mut sequences = HashSet::new();
         let mut bytes = 0usize;
+        let mut largest = 0usize;
         for row in upserts {
-            bytes = bytes.saturating_add(crate::service::tab_chat::host_page_edge::row_bytes(row)?);
+            let size = crate::service::tab_chat::host_page_edge::row_bytes(row)?;
+            largest = largest.max(size);
+            bytes = bytes.saturating_add(size);
             if !allowed.contains(&row.seq)
                 || !ids.insert(&row.id)
                 || !sequences.insert(row.seq)
-                || bytes > 1024 * 1024
+                || size > crate::service::tab_chat::host_page_edge::MAX_ROW_BYTES
                 || self.positions.contains_key(&row.id)
                 || self.archive_pending.contains(&row.id)
                 || self.archive_pending.retired(&row.id)
@@ -36,6 +39,9 @@ impl ItemCache {
                     "Archived visit intersects a current canonical row or exceeds bounds".into(),
                 );
             }
+        }
+        if bytes > (32 * 1024 * 1024usize).saturating_add(largest) {
+            return Err("Archived visit exceeds retained history byte bounds".into());
         }
         for id in removals {
             if !ids.insert(id)

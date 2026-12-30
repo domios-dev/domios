@@ -48,6 +48,23 @@ fn owning_pages_replays_and_changes_are_forwarded_without_projection_or_local_id
 }
 
 #[test]
+fn direct_mesh_keeps_large_image_pages_and_changes_byte_for_byte_in_the_envelope() {
+    let row = json!({"id":"own-image","seq":4,"imageData":"x".repeat(5*1024*1024)});
+    for body in [
+        json!({"transcript":{"kind":"page","page":{"epoch":"owner","revision":7,"rows":[row.clone()],"start":1,"end":2,"older":"complete"}}}),
+        json!({"transcript_change":{"epoch":"owner","revision":7,"upserts":[row],"removals":[],"appends":[]}}),
+    ] {
+        let expected = serde_json::to_vec(&body).unwrap();
+        let mut response = ok_response(body);
+        hydrate_relayed_chat_segments(&mut response);
+        assert_eq!(
+            serde_json::to_vec(response.data.as_ref().unwrap()).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn hydrates_missing_and_stale_user_segments_without_clobbering_clean_frames() {
     let fence_frame = "<domios from=\"tab\" label=\"Opaque@PEER\" tab=\"a1b2c3d4\" mesh=\"PEER\">Body\n```txt\ncode\n``` <tip>opaque-tip</tip></domios>";
     let mut resp = ok_response(json!({

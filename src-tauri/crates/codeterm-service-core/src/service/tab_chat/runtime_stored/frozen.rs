@@ -2,6 +2,72 @@ use super::*;
 use crate::service::tab_chat::registry::{JsonlSource, SourceIncarnation, SourceObservation};
 use std::{path::PathBuf, sync::Arc};
 
+const RECORD_BYTES: u64 = codeterm_plugin::jsonl_window::MAX_RECORD_BYTES;
+
+fn read_page(
+    provider: &dyn AgentProvider,
+    path: &Path,
+    session: &str,
+    before: Option<u64>,
+    budget: u64,
+) -> Result<StoredWindow, String> {
+    let end = before.unwrap_or(
+        std::fs::metadata(path)
+            .map_err(|error| error.to_string())?
+            .len(),
+    );
+    let page = codeterm_plugin::jsonl_window::page_before(path, end, budget)
+        .map_err(|error| error.to_string())?;
+    if page.end > 0 && page.start >= page.end {
+        return Err("Frozen provider record exceeds the complete-record limit".into());
+    }
+    project_range(provider, path, session, page.start, page.end)
+}
+
+fn project_range(
+    provider: &dyn AgentProvider,
+    path: &Path,
+    session: &str,
+    start: u64,
+    end: u64,
+) -> Result<StoredWindow, String> {
+    if end.saturating_sub(start) > RECORD_BYTES {
+        return Err("Frozen provider page exceeds the complete-record limit".into());
+    }
+    let started = std::time::Instant::now();
+    let input = if let Some(source) = provider.record_source("storedHistory") {
+        let (bytes, from) = codeterm_plugin::jsonl_window::read_range(path, start, end)
+            .map_err(|error| error.to_string())?;
+        let mut window = codeterm_plugin::jsonl_window::records::parse_records_with_limit(
+            &bytes,
+            from,
+            source,
+            Some(session),
+            RECORD_BYTES,
+        );
+        window.meta.source_key = Some(path.to_string_lossy().into_owned());
+        if let Some(error) = &window.projection_error {
+            return Err(error.clone());
+        }
+        StoredInput::Records(window)
+    } else {
+        let (records, from, until) = read_range_text(path, start, end)?;
+        StoredInput::Text(records, from, until)
+    };
+    let mut stored = project_stored_input(
+        provider,
+        session,
+        input,
+        started,
+        started.elapsed().as_micros(),
+    )?;
+    super::super::host_page_edge::project_accepted_rows(&mut stored.messages)?;
+    if stored.start != start || stored.end != end {
+        return Err("Frozen provider page no longer covers its complete records".into());
+    }
+    Ok(stored)
+}
+
 pub(crate) struct Source {
     pub path: PathBuf,
     pub start: u64,
@@ -47,7 +113,7 @@ pub(crate) fn open(
     else {
         return Err("Provider prefix source incarnation is unavailable".into());
     };
-    let stored = read_stored_window_at_path(provider, &path, session, None, INITIAL_WINDOW_BYTES)?;
+    let stored = read_page(provider, &path, session, None, INITIAL_WINDOW_BYTES)?;
     let lower = super::super::session_segments::current_visit_boundary(svc, &tab)?;
     let start = lower.map_or(0, |cut| match cut.after {
         Some(codeterm_types::agent::delivery::SourceRecord::Jsonl { record_start, .. }) => {
@@ -102,7 +168,7 @@ impl Source {
 
     pub fn before(&self, provider: &dyn AgentProvider, before: u64) -> Result<Page, String> {
         self.validate()?;
-        let stored = read_stored_window_at_path(
+        let stored = read_page(
             provider,
             &self.path,
             &self.session,
@@ -129,32 +195,12 @@ impl Source {
         if start < self.start
             || start > end
             || end > self.end
-            || end.saturating_sub(start) > WINDOW_BYTES
+            || end.saturating_sub(start) > RECORD_BYTES
         {
             return Err("Frozen provider page is outside its source cut".into());
         }
         self.validate()?;
-        let started = std::time::Instant::now();
-        let input = if provider.record_source("storedHistory").is_some() {
-            StoredInput::Records(super::super::jsonl_kernel::stored_range(
-                provider,
-                &self.session,
-                &self.path,
-                start,
-                end,
-                WINDOW_BYTES,
-            )?)
-        } else {
-            let (records, from, until) = read_range_text(&self.path, start, end)?;
-            StoredInput::Text(records, from, until)
-        };
-        let stored = project_stored_input(
-            provider,
-            &self.session,
-            input,
-            started,
-            started.elapsed().as_micros(),
-        )?;
+        let stored = project_range(provider, &self.path, &self.session, start, end)?;
         self.validate()?;
         if stored.start != start || stored.end != end {
             return Err("Frozen provider page no longer covers its complete records".into());

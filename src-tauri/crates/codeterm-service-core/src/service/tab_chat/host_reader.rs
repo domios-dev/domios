@@ -492,6 +492,8 @@ fn finish_owned(
         page = current;
         if historical.rows.is_empty() {
             page.older = historical.older;
+        } else if page.rows.is_empty() {
+            page = historical;
         } else if page.rows.len().saturating_add(historical.rows.len()) <= 200 {
             let bytes =
                 page.rows

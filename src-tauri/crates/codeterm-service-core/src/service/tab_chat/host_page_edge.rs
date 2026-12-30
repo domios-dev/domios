@@ -2,6 +2,9 @@ use codeterm_types::agent::{chat_types::ChatMsg, delivery::SourceRecord};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 
+mod accepted;
+pub(crate) use accepted::{project_accepted_row, project_accepted_rows, MAX_ROW_BYTES};
+
 #[derive(Default)]
 struct CountBytes(usize);
 
