@@ -381,9 +381,14 @@ export function useChatWindowView({
     for (const send of liveSends) {
       ids.add(send.id);
       if (send.correlationId) ids.add(send.correlationId);
+      if (send.runtimeSourceItemId) ids.add(send.runtimeSourceItemId);
+      const observed = allEchoes.get(send.id);
+      if (observed?.rowId) ids.add(observed.rowId);
+      const record = send.matchedRow?.source.record;
+      if (record?.kind === "structured") ids.add(record.item_id);
     }
     return ids;
-  }, [liveSends]);
+  }, [liveSends, allEchoes]);
   const mountedRange = mountedRangeKeysRef?.current?.key === windowKey ? mountedRangeKeysRef.current : null;
   const persistedAnchor = mountedRange == null && !followTailRef.current
     ? initialChatScrollAnchor(getPersistedChatScrollState(windowKey)).anchor

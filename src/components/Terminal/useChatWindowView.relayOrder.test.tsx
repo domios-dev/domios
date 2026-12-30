@@ -94,15 +94,19 @@ it.each(["all", "current", "none", "orphan-loaded", "orphan-unloaded", "orphan-r
         { id: `answer-${n}`, type: "assistant", content: `answer ${n}` },
       ]);
       await act(async () => {
-        reconcileTranscriptWindow(key, { kind: "backfill", authority, range: { unit: "bytes", start: 0, end: 100 }, rows: older });
+        const outcome = reconcileTranscriptWindow(key, { kind: "backfill", authority, range: { unit: "bytes", start: 0, end: 100 }, rows: older });
+        expect(outcome).toBe("adopted");
         root.render(<Harness />);
       });
+      expect(view!.committedRows.filter(row => row.id === "disk-1" || row.id === "disk-2").map(row => row.id)).toEqual(["disk-1", "disk-2"]);
+      expect(view!.allMessages.filter(row => row.id === "disk-1" || row.id === "disk-2").map(row => row.id)).toEqual(["disk-1", "disk-2"]);
       const restored = view!.enrichedMessages.filter(entry => entry.msg.type === "user" && !entry.msg.id.startsWith("provider-session:"));
       expect(restored.map(entry => entry.msg.id)).toEqual(["starter-1", "starter-2", "starter-3"]);
       expect(new Set(view!.enrichedMessages.map(entry => entry.msg.id)).size).toBe(view!.enrichedMessages.length);
     }
     if (legacy) {
       await act(async () => root.render(<Harness key="history-remount" />));
+      expect(view!.allMessages.filter(row => row.id === "disk-1" || row.id === "disk-2").map(row => row.id)).toEqual(["disk-1", "disk-2"]);
       const restored = view!.enrichedMessages.filter(entry => entry.msg.type === "user" && !entry.msg.id.startsWith("provider-session:"));
       expect(restored.map(entry => entry.msg.id)).toEqual(["starter-1", "starter-2", "starter-3"]);
       expect(new Set(view!.enrichedMessages.map(entry => entry.msg.id)).size).toBe(view!.enrichedMessages.length);
