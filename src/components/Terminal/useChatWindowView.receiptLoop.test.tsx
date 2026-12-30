@@ -75,6 +75,7 @@ function Harness() {
     start: mounted.range.start, end: mounted.range.end }),
   [view.enrichedMessages, mounted.revision, mounted.range.start, mounted.range.end]);
   const scroll = useChatScroll({ scrollRef, contentRef: mounted.contentRef, sessionKey: KEY, active: true,
+    prependVersion: view.enrichedMessages[0]?.msg.id,
     loading: false, messageCount: view.enrichedMessages.length, contentVersion, followTailRef, userScrollingRef,
     onViewportChange: mounted.syncViewport, reconcileDetachedLayout: mounted.reconcileDetachedLayout,
     applyViewportIntent: mounted.applyViewportIntent, readMountedAnchor: mounted.readContentAnchor,
