@@ -94,16 +94,23 @@ pub fn seed_structured(
     let slot = slot(svc, tab);
     let mut owner = slot.lock();
     validate_cut(owner.as_ref(), cut, &identity)?;
+    let previous = owner
+        .as_ref()
+        .map(|source| (source.epoch.clone(), source.revision));
     let source = owner.get_or_insert_with(|| Source::new(identity.clone(), older, false));
     if source.identity != identity {
         *source = Source::new(identity, older, false);
     }
     let rows = seed_ordered(source, rows)?;
+    source.binding = Some((session.into(), nonce.map(str::to_owned)));
     source.older = older;
     source.ingest(rows, true)?;
     if source.cursor.is_none() {
         source.cursor = cursor.map(str::to_owned);
     }
+    drop(mux);
+    let (epoch, revision) = previous.unwrap_or_default();
+    source.emit_since(svc, tab, &epoch, revision);
     Ok(source.page())
 }
 
@@ -130,6 +137,7 @@ pub fn publish_structured(
         *source = Source::new(identity, HostTranscriptOlder::Lost, false);
     }
     let (epoch, revision) = previous.unwrap_or_default();
+    source.binding = Some((session.into(), nonce.map(str::to_owned)));
     let rows = ordered(source, rows)?;
     source.ingest(rows, false)?;
     source.cursor = through.map(str::to_owned);

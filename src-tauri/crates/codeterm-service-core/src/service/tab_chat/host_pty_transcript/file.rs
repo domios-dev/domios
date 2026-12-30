@@ -21,6 +21,7 @@ pub(super) fn rows(
     tab: &str,
     session: &str,
     messages: &[RichMessage],
+    range: &SourceRange,
 ) -> Result<Vec<ChatMsg>, String> {
     let provider = svc
         .mux
@@ -33,11 +34,12 @@ pub(super) fn rows(
         let Some(start) = message.record_start else {
             continue;
         };
+        if start < range.start_offset || start >= range.offset {
+            return Err("Transcript row lies outside its complete-record source range".into());
+        }
         let ordinal = ordinals.entry(start).or_default();
         let projected =
             super::super::rich_to_chat_msgs_at(message, super::super::RowOrigin::at(start, 0));
-        let original: std::collections::HashSet<_> =
-            projected.iter().map(|row| row.id.clone()).collect();
         let projected =
             crate::service::agent_runtime::inbound::expand_owner_digest_rows_for_session(
                 provider.as_deref(),
@@ -53,13 +55,64 @@ pub(super) fn rows(
                 .and_then(|base| base.checked_add(*ordinal))
                 .filter(|seq| *seq <= MAX_EXACT_JS_INTEGER)
                 .ok_or("Transcript file position exceeds the exact row sequence limit")?;
-            if original.contains(&row.id) {
-                row.id = format!("record:{start}:{}", *ordinal);
-            }
             row.seq = seq as i64;
+            row.source_record = Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
+                incarnation: String::new(),
+                record_start: start,
+                record_row: message.record_row,
+            });
             *ordinal += 1;
             rows.push(row);
         }
     }
+    let incarnation = range
+        .incarnation
+        .as_ref()
+        .ok_or("Transcript source incarnation is unavailable")?;
+    super::super::stamp_record_incarnation(&mut rows, &incarnation.durable_id);
+    if rows.iter().any(|row| row.kind == "user") {
+        let claims = svc
+            .pending_delivery_payloads
+            .user_sends
+            .source_claims(tab)?;
+        apply_claims(session, &mut rows, &claims)?;
+    }
     Ok(rows)
+}
+
+pub(super) fn apply_claims(
+    session: &str,
+    rows: &mut [ChatMsg],
+    claims: &[crate::service::chat_send_transaction::SendRowClaim],
+) -> Result<(), String> {
+    for row in rows.iter_mut().filter(|row| row.kind == "user") {
+        let Some(record) = row.source_record.as_ref() else {
+            continue;
+        };
+        let matching: Vec<_> = claims
+            .iter()
+            .filter(|claim| {
+                claim.matched_row.source.source_session_id == session
+                    && claim.matched_row.source.record == *record
+            })
+            .collect();
+        if matching.iter().any(|claim| claim.send_id == row.id) {
+            continue;
+        }
+        match matching.as_slice() {
+            [] => {}
+            [claim] if claim.matched_row.ordinal == 1 => {
+                row.runtime_source_item_id
+                    .get_or_insert_with(|| row.id.clone());
+                row.id.clone_from(&claim.send_id);
+            }
+            _ => {
+                return Err(
+                    "Transcript input has multiple exact send claims without projected members"
+                        .into(),
+                )
+            }
+        }
+    }
+    Ok(())
 }
