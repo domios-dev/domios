@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { HostTranscriptRow } from "@codeterm/chat-core";
+import type { HostTranscriptRow, NormalizedChatMessage } from "@codeterm/chat-core";
 import { HostDeliveryProjection } from "./hostDeliveryRows";
-import type { DeliverySend } from "./chatDeliveryModel";
+import { deliverySendForRow, type DeliverySend } from "./chatDeliveryModel";
 
-const row = (id: string, seq = 1): HostTranscriptRow => ({ id, seq, type: "user", content: "opaque" });
+const row = (id: string, seq = 1): HostTranscriptRow & NormalizedChatMessage => ({ id, seq, type: "user", content: "opaque" });
 const list = (rows: HostTranscriptRow[]) => ({ rows, phase: "attached" as const, epoch: "epoch" });
 const receipt = (id: string, state: "failed" | "submit_unconfirmed" | "written" | "delivered"): DeliverySend => ({
   id, correlationId: id, content: "opaque", sentAtMs: 1,
@@ -18,6 +18,7 @@ test("W1: a host row carries its exact receipt and actions in place before deliv
     const result = projection.project(list([row("before", 0), own, row("after", 2)]), [send]);
     assert.deepEqual(result.rows.map(value => value.row.id), ["before", "own", "after"]);
     assert.equal(result.rows[1].row, own); assert.equal(result.rows[1].receipt, send);
+    assert.equal(deliverySendForRow([send], own), send, "the rendered row keeps the same receipt and actions");
     assert.deepEqual(result.tail, []);
   }
 });
@@ -27,6 +28,7 @@ test("only absent undelivered receipts form the tail; identical text and clocks 
   const send = receipt("own", "failed");
   const result = projection.project(list([row("somebody-else")]), [send, receipt("old-delivered", "delivered")]);
   assert.equal(result.rows[0].receipt, undefined); assert.deepEqual(result.tail, [send]);
+  assert.equal(deliverySendForRow([send], { ...row("somebody-else"), correlationId: send.correlationId }), undefined);
 });
 
 test("a previously painted input survives delivered-before-row, hands off once, and never resurrects on row removal or remount", () => {
@@ -45,6 +47,9 @@ test("dismissal removes a tail bubble and a host send ID, not content/correlatio
   send.status = { ...send.status!, send_id: "host-owned" };
   const represented = projection.project(list([row("host-owned")]), [send]);
   assert.equal(represented.rows[0].receipt, send); assert.equal(represented.tail.length, 0);
+  assert.equal(deliverySendForRow([send], { ...row("segment"), sourceMessageId: "host-owned" }), send);
+  const other = receipt("segment", "failed");
+  assert.equal(deliverySendForRow([send, other], { ...row("segment"), sourceMessageId: "host-owned" }), other);
   projection.project(list([]), [send]);
   assert.equal(projection.project(list([]), [{ ...send, dismissed: true }]).tail.length, 0);
 });

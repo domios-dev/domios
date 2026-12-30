@@ -188,7 +188,8 @@ export function receiveHostTarget(state: HostListState, token: HostBackfillToken
   if (!coherentRows(rows)) return resync(state);
   if (!token.targetId || !index.has(token.targetId)) return released;
   const latestSeq = Math.max(state.latestSeq ?? -Infinity, rows[rows.length - 1]?.seq ?? -Infinity);
-  return retainHostList({ ...released, rows, versions: entries.map(value => value.version), index, start: page.start, end: page.end,
+  return retainHostList({ ...released, generation: state.generation + 1, backfills: new Map(), removals: new Map(),
+    rows, versions: entries.map(value => value.version), index, start: page.start, end: page.end,
     beforeId: null, older: page.older, latestSeq,
     latestRevision: rows[rows.length - 1].seq >= (state.latestSeq ?? -Infinity) ? Math.max(state.latestRevision, page.revision) : state.latestRevision,
     pageCuts: rememberHostPageCut(state.pageCuts, cut, state.revision),

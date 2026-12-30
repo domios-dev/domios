@@ -79,6 +79,7 @@ export class HostTranscriptReader {
     if (cut) unknownEpochs.set(cut.epoch, cut.revision);
     let unknownOverflow = false;
     let invalidated = false;
+    let pageRequested = false;
     try {
       const unsubscribe = await this.port.subscribe(change => {
         if (controller.signal.aborted || this.closed) return;
@@ -96,13 +97,15 @@ export class HostTranscriptReader {
         if (next !== previous && next.phase === "resync") void this.replace(change);
       }, controller.signal, () => {
         if (controller.signal.aborted || this.closed) return;
-        if (this.current.phase === "attaching") invalidated = true;
+        if (this.current.phase === "attaching" && pageRequested) invalidated = true;
         else if (this.current.phase === "attached") void this.replace();
       });
       if (controller.signal.aborted || this.closed) { unsubscribe(); return; }
       this.unsubscribe = unsubscribe;
+      pageRequested = true;
       const read = await this.port.page(controller.signal, known);
       if (!controller.signal.aborted && !this.closed) {
+        if (read.kind === "changes" && known == null) { await this.replace(); return; }
         const next = read.kind === "page" ? receiveHostPage(this.current, generation, read.page)
           : receiveHostCatchup(this.current, generation, read.epoch, read.revision, read.changes);
         if (next.phase === "attached" && (invalidated || unknownOverflow || [...unknownEpochs].some(([epoch, revision]) =>
@@ -170,13 +173,13 @@ export class HostTranscriptReader {
         if (error instanceof HostTranscriptUnavailableError) {
           if (error.reason === "epoch_changed" || error.reason === "not_found") await this.replace();
           else if (direction === "older") this.publish({ ...this.current, older: "lost" });
-        }
+        } else throw error;
       }
     } finally { this.reads.delete(controller); }
   }
 
   async focus(first: string, last: string, following: boolean): Promise<void> {
-    if (this.closed) return;
+    if (this.closed || this.current.phase !== "attached") return;
     this.publish(focusHostList(this.current, first, last, following));
     if (following && this.current.afterId != null) await this.tail();
   }

@@ -3,12 +3,12 @@ import { test } from "node:test";
 import { act, createElement, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
-import { timelineItemAliases, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { beginHostAttach, createHostList, receiveHostPage, timelineItemAliases, type HostTranscriptChange, type HostTranscriptPage, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { useChatSession } from "./useChatSession";
 import { chatBodyView, chatRowVisible } from "./chatBodyVisibility";
-import { clearTranscriptWindows, commitTranscriptReplay, markTranscriptSnapshotReady, readTranscriptWindow,
-  reconcileTranscriptWindow, transcriptWindowKey } from "./transcriptStore";
+import { clearHostChatPictures, hostChatScope, rememberHostChatPicture, retainHostChatPicture } from "./hostChatPictures";
+import { setEventStreamId } from "../../lib/eventStreamReady";
 import { __setChatSendClockForTest, __setChatSendRepositoryForTest, forgetChatSendsInMemory, readChatSends } from "./chatSendStore";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 import { encodeChatSend } from "./chatSendDurableModel";
@@ -17,9 +17,7 @@ import type { ChatSendStatus } from "./chatSendStatus";
 const TAB = "one-list-return";
 const SESSION = "one-list-session";
 const NONCE = "one-list-binding";
-const KEY = transcriptWindowKey(TAB, SESSION);
-const authority = { sourceSessionId: SESSION, sessionBindingNonce: NONCE };
-const wireAuthority = { source_session_id: SESSION, session_binding_nonce: NONCE };
+const KEY = hostChatScope(TAB, SESSION, NONCE);
 const NOW = 1_798_655_400_000;
 const content = "opaque";
 function deferred<T>() {
@@ -51,12 +49,10 @@ const hostRows: NormalizedChatMessage[] = [
       toolFlowId: `flow-${index}`, timestamp: new Date(status.system_send!.sent_at_ms + 500).toISOString() },
   ]),
 ];
-const diskPage: NormalizedChatMessage[] = hostRows.map(row => {
-  const { toolFlowId, runtimeSourceItemId, ...stored } = row;
-  return { ...stored, id: runtimeSourceItemId ?? `disk-${row.id}` };
-});
+const page = (rows: NormalizedChatMessage[], revision: number): HostTranscriptPage => ({ epoch: "owning-host-visit", revision,
+  rows: rows.map(row => ({ ...row, seq: row.seq! })), start: 0, end: rows.length, older: "complete" });
 
-for (const mode of ["unchanged", "delta", "snapshot"] as const) test(
+for (const mode of ["page", "buffered-change", "buffered-gap"] as const) test(
   `one host list on return after sixteen answered relays, attach=${mode}, records every opening commit`, async () => {
   const browser = new Window({ url: "http://localhost/" });
   Object.defineProperties(globalThis, {
@@ -65,7 +61,7 @@ for (const mode of ["unchanged", "delta", "snapshot"] as const) test(
     Event: { configurable: true, value: browser.Event }, CustomEvent: { configurable: true, value: browser.CustomEvent },
     IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
   });
-  clearTranscriptWindows(); forgetChatSendsInMemory();
+  clearHostChatPictures(); forgetChatSendsInMemory(); setEventStreamId("fixture-stream");
   __setChatSendClockForTest(() => NOW);
   const hydration = deferred<void>();
   const response = deferred<Record<string, unknown>>();
@@ -76,19 +72,24 @@ for (const mode of ["unchanged", "delta", "snapshot"] as const) test(
     status, restored: true, ownedLocally: false,
   }, 1, index));
   __setChatSendRepositoryForTest(repository);
-  reconcileTranscriptWindow(KEY, { kind: "snapshot", authority, range: { unit: "bytes", start: 0, end: 100 },
-    rows: [{ id: "previous-answer", seq: 0, type: "assistant", content, timestamp: new Date(NOW - 8_000_000).toISOString() }] });
-  commitTranscriptReplay(KEY, [{ authority, range: null, messages: earlier }]);
-  markTranscriptSnapshotReady(KEY, NONCE);
+  const kept: NormalizedChatMessage[] = [{ id: "previous-answer", seq: 0, type: "assistant", content }, ...earlier];
+  const initial = beginHostAttach(createHostList());
+  const releasePicture = retainHostChatPicture(KEY, TAB);
+  rememberHostChatPicture(KEY, receiveHostPage(initial, initial.generation, page(kept, 1)));
+  releasePicture();
   const keptIds = ["previous-answer", ...earlier.map(row => row.id)];
   let pageReleased = false;
   let starts = 0;
-  __setListenForTest(async () => () => {});
+  let publish: (change: HostTranscriptChange) => void = () => {};
+  __setListenForTest((async (event: string, handler: (event: { payload: unknown }) => void) => {
+    if (event === `tab-chat-msg-${TAB}`) publish = change => handler({ payload: { tab_id: TAB, transcript_change: change } });
+    return () => {};
+  }) as Parameters<typeof __setListenForTest>[0]);
   __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
     if (command === "chat_send_status") { await hydration.promise; return receipts; }
     if (command === "chat_start") {
       starts++;
-      return { ...await response.promise, subscription_id: args?.subscriptionId };
+      return { ...(starts === 1 ? await response.promise : { transcript: { kind: "page", page: page(hostRows, 3) } }), subscription_id: args?.subscriptionId };
     }
     return [];
   }) as Parameters<typeof __setInvokeForTest>[0]);
@@ -99,8 +100,7 @@ for (const mode of ["unchanged", "delta", "snapshot"] as const) test(
     const chat = useChatSession({ tabId: TAB, agentSessionId: SESSION, sessionBindingNonce: NONCE,
       active: true, activityKind: "idle", transcriptOrder: "source" });
     latest = chat;
-    const held = readTranscriptWindow(KEY).transcript.authority;
-    const hasHeldWindow = held?.sourceSessionId === SESSION && held.sessionBindingNonce === NONCE;
+    const hasHeldWindow = chat.hasHeldWindow;
     const setupView = chatBodyView({ hasTranscript: chat.enrichedMessages.length > 0, hasHeldWindow,
       snapshotReady: chat.snapshotReady, chatLoading: chat.loading, unavailable: chat.transcriptUnavailable, bootView: { kind: "none" } });
     const painted = chat.enrichedMessages.filter(({ msg }) => chatRowVisible(msg, { setupView,
@@ -126,9 +126,9 @@ for (const mode of ["unchanged", "delta", "snapshot"] as const) test(
     assert.equal(commits.some(commit => !commit.pageReleased), true, "opening commits were observed before page release");
     pageReleased = true;
     await act(async () => {
-      response.resolve({ ...wireAuthority, text: "", pending: false, kind: mode,
-        start_offset: mode === "snapshot" ? 0 : 100, offset: mode === "unchanged" ? 100 : 200,
-        messages: mode === "snapshot" ? diskPage : mode === "delta" ? diskPage.slice(-1) : [], file_length: mode === "unchanged" ? 100 : 200 });
+      if (mode !== "page") publish({ epoch: "owning-host-visit", revision: mode === "buffered-gap" ? 3 : 2,
+        upserts: page(hostRows, 2).rows, removals: ["previous-answer"], appends: [] });
+      response.resolve({ transcript: { kind: "page", page: mode === "page" ? page(hostRows, 2) : page(kept, 1) } });
       await response.promise;
     });
     assert.equal(latest?.attachmentState, "attached", "the requested attach response was applied");
@@ -154,9 +154,9 @@ for (const mode of ["unchanged", "delta", "snapshot"] as const) test(
       { prePageReceipts: [], duplicateCommits: [], orderChanges: [], finalIds: expected, finalRunning: [], finalCoverageFailures: [] },
       "opening keeps only the retained picture, then the host's current rows replace it atomically, in order, with the old tool completed");
   } finally {
-    response.resolve({ ...wireAuthority, text: "", pending: false, messages: [], start_offset: 100, offset: 100, kind: "unchanged" });
+    response.resolve({ transcript: { kind: "page", page: page(hostRows, 3) } });
     hydration.resolve();
-    await act(async () => root.unmount()); host.remove(); clearTranscriptWindows(); forgetChatSendsInMemory();
+    await act(async () => root.unmount()); host.remove(); clearHostChatPictures(); forgetChatSendsInMemory(); setEventStreamId(null);
     __setChatSendRepositoryForTest(null); __setChatSendClockForTest(null); __setInvokeForTest(null); __setListenForTest(null);
     await browser.happyDOM.abort();
   }

@@ -420,7 +420,7 @@ test("a claim changes only a held receipt to sending", () => {
   }
 });
 
-test("a folded structured row uses its exact delivery receipt without losing its bubble identity", () => {
+test("each canonical send row keeps its own delivery state even when two receipts name the same provider record", () => {
   const first = applyDeliveryStatus(send(), status("held", 1));
   const match = { source: { source_session_id: "own", record: {
     kind: "structured" as const, thread_id: "own", item_id: "folded",
@@ -430,7 +430,8 @@ test("a folded structured row uses its exact delivery receipt without losing its
   });
   const row = { id: first.id, type: "user" as const, content: "first and later", runtimeSourceItemId: "folded", sourceSessionId: "own" };
   assert.equal(sendForRow([first, second], row), first);
-  assert.equal(deliveryPresentation(deliverySendForRow([first, second], row)!), "delivered");
+  assert.equal(deliveryPresentation(deliverySendForRow([first, second], row)!), "queued");
+  assert.equal(deliveryPresentation(deliverySendForRow([first, second], { ...row, id: "later-tx" })!), "delivered");
   assert.equal(deliveryPresentation(deliverySendForRow([first, second], { ...row, sourceSessionId: "other" })!), "queued");
 });
 

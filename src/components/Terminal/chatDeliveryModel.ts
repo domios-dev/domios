@@ -142,17 +142,17 @@ function hostDoubtsDelivery(send: DeliverySend): boolean {
 }
 
 export function deliveryState(send: DeliverySend): DeliveryState {
-  if (!send.correlationId && !send.status && !send.echo) return "uncertain";
+  if (!send.correlationId && !send.status) return "uncertain";
   if (send.status?.state === "failed" || (!send.status && (send.requestFailed || isRemoteMessageAttachmentRefusal(send.remoteFailure)))) return "failed";
   if (hostSaysUnread(send)) return "uncertain";
   if (awaitsAgentRead(send)) return "sending";
-  if (send.echo || send.status?.state === "delivered") return "delivered";
+  if (send.status?.state === "delivered") return "delivered";
   if (!send.status && send.requestUncertain) return "uncertain";
   if (send.status?.state === "submit_unconfirmed") return "uncertain";
   return send.status?.state === "held" ? "queued" : "sending";
 }
 
-/** Echoes are recorded from the rendered projection once a send has been written; held/queued sends flush via host status events without keeping hidden tabs live. */
+/** Keep unsettled written sends subscribed until the host publishes its delivery verdict. */
 export function awaitsTranscriptEcho(sends: readonly DeliverySend[]): boolean {
   return sends.some((send) => {
     const state = deliveryState(send);
@@ -386,13 +386,9 @@ export function sendForRow(sends: readonly DeliverySend[], row: NormalizedChatMe
 }
 
 export function deliverySendForRow(sends: readonly DeliverySend[], row: NormalizedChatMessage): DeliverySend | undefined {
-  const owner = sendForRow(sends, row);
-  if (!owner || deliveryState(owner) === "delivered") return owner;
-  return sends.find(send => {
-    const match = send.matchedRow ?? send.status?.matched_row;
-    return !send.dismissed && deliveryState(send) === "delivered"
-      && match?.source.record.kind === "structured" && matchesMatchedRow(row, match);
-  }) ?? owner;
+  if (row.type !== "user" && row.type !== "local_command") return;
+  const owner = (id: string) => sends.find(send => !send.dismissed && (send.status?.send_id ?? send.id) === id);
+  return owner(row.id) ?? (row.sourceMessageId ? owner(row.sourceMessageId) : undefined);
 }
 
 export function reconcileDeliveryStatusesModel(

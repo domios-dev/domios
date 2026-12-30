@@ -5,6 +5,7 @@ import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 import { onRemoteTabEventSignal } from "../../lib/remoteTabEvents";
 import { onResync } from "../../lib/resync";
 import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "../../lib/terminalViewerEvents";
+import { waitHostChatCarrier } from "./hostChatCarrier";
 
 interface Reader {
   changed: (change: HostTranscriptChange) => void;
@@ -66,6 +67,6 @@ export async function subscribeHostChatEvents(tabId: string, changed: Reader["ch
       throw error;
     });
   }
-  try { await owned.ready; signal.throwIfAborted(); return release; }
+  try { await owned.ready; await waitHostChatCarrier(tabId, signal); signal.throwIfAborted(); return release; }
   catch (error) { release(); throw error; }
 }

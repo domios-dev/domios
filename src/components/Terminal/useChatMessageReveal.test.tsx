@@ -55,3 +55,30 @@ it("cleans up a replaced request and ignores its late acknowledgement", async ()
     expect(pending.size).toBe(2);
   } finally { await act(async () => root.unmount()); host.remove(); clearChatReveal(); }
 });
+
+it("keeps an asynchronous host jump in its original epoch and ignores its late answer after replacement", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  let resolve!: (available: boolean) => void;
+  const response = new Promise<boolean>(ready => { resolve = ready; });
+  const requested: (string | null | undefined)[] = [], painted: string[] = [];
+  const prepareMessage = (_id: string, epoch?: string | null) => { requested.push(epoch); return response; };
+  function Harness({ epoch }: { epoch: string }) {
+    useChatMessageReveal({ tabId: "tab", epoch, ready: true, contentVersion: epoch, prepareMessage,
+      revealMessage: (id, _alignment, observer) => {
+        if (epoch !== "new-visit") return false;
+        painted.push(id); observer?.onSettled?.(true); return true;
+      } });
+    return null;
+  }
+  try {
+    await act(async () => root.render(<Harness epoch="old-visit" />));
+    await act(async () => { requestChatMessageReveal("tab", "same-id"); });
+    expect(currentChatReveal()?.outcome).toBe("pending");
+    expect(requested).toEqual(["old-visit"]);
+    await act(async () => root.render(<Harness epoch="new-visit" />));
+    await act(async () => { resolve(true); await response; });
+    expect(currentChatReveal()?.outcome).toBe("missing");
+    expect(painted).toEqual([]);
+  } finally { resolve(false); await act(async () => root.unmount()); host.remove(); clearChatReveal(); }
+});
