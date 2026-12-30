@@ -137,7 +137,7 @@ export function outsideSliceSendIds(
   const pendingSends: DeliverySend[] = [];
   for (const send of sends) {
     if (!baseOutside.has(send.id) && memory.pending.has(send.id)) {
-      pendingSends.push({ ...send, echo: send.echo ?? echoes.get(send.id) });
+      pendingSends.push({ ...send, echo: echoes.get(send.id) ?? send.echo });
     }
   }
   if (pendingSends.length === 0) return baseOutside;
@@ -176,7 +176,7 @@ export function stableDeliveryEntries(
   if (sends.length === 0 && memory.pending.size === 0 && memory.stabilized.size === 0) {
     return entries as EnrichedChatEntry[];
   }
-  const reconciled = sends.map(send => ({ ...send, echo: send.echo ?? echoes.get(send.id) }));
+  const reconciled = sends.map(send => ({ ...send, echo: echoes.get(send.id) ?? send.echo }));
   const existingIds = new Set(entries.map(entry => entry.msg.id));
   const present = new Set<string>();
   const rows = entries.map(entry => {
@@ -222,10 +222,6 @@ export function stableDeliveryEntries(
     const send = byId.get(id);
     if (!send || send.dismissed || outside.has(id)) { memory.pending.delete(id); continue; }
     if (present.has(id)) continue;
-    if (send.status?.system_send && deliveryState(send) === "delivered" && !send.currentTurn) {
-      memory.pending.delete(id);
-      continue;
-    }
     if (echoes.has(id) && entries.some(entry => sendMatchesRow(send, entry.msg, reconciled))) {
       memory.pending.delete(id);
       continue;

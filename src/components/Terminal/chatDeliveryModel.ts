@@ -334,7 +334,7 @@ function hostWroteRow(send: DeliverySend, row: NormalizedChatMessage): boolean {
     ?? send.status?.matched_row?.source.source_session_id ?? send.matchedRow?.source.source_session_id;
   if (twin && scope && row.sourceSessionId === scope && row.inheritedFromSessionId == null
     && (row.id === twin || row.sourceMessageId === twin || row.archivedSourceItemId === twin)) return true;
-  return hostSendId != null && row.inheritedFromSessionId == null && (row.id === hostSendId
+  return hostSendId != null && row.inheritedFromSessionId == null && (row.id === hostSendId || row.sourceMessageId === hostSendId
     || (send.status?.system_send != null && row.archivedSourceItemId === hostSendId
       && (send.matchedRow == null || row.sourceSessionId === send.matchedRow.source.source_session_id)));
 }
@@ -346,6 +346,9 @@ function ownsBubble(send: DeliverySend, row: NormalizedChatMessage): boolean {
 
 /** A claim links by echo only to its session's rows whose record identity cannot contradict it. */
 function echoesRow(send: DeliverySend, row: NormalizedChatMessage): boolean {
+  if (send.echo?.rowId && send.echo.sourceSessionId === row.sourceSessionId && row.inheritedFromSessionId == null) {
+    return row.id === send.echo.rowId || row.sourceMessageId === send.echo.rowId;
+  }
   return row.archivedSourceItemId == null && (!send.matchedRow || outsideClaimedRecordSpace(row, send.matchedRow)) && deliveryState(send) !== "failed"
     && send.echo?.timestampMs === timestampMs(row.timestamp) && send.echo.content === normalizeChatText(row.content).toLowerCase();
 }
@@ -438,6 +441,7 @@ export function deliveryProjectionSends(
         runtimeSourceItemId: send.status?.system_send?.runtime_source_item_id ?? send.runtimeSourceItemId,
         placement,
         routed: send.status?.system_send != null,
+        routedContent: send.status?.system_send?.content,
         hostTimed: send.status?.system_send?.sent_at_ms != null,
         segments: send.status?.system_send?.segments?.length ? send.status.system_send.segments
           : frame ? [{ type: "frame" as const, kind: (frame.attrs.from === "cli" ? "system" : frame.attrs.from) as FrameKind, from: frame.attrs.from, attrs: frame.attrs, body: frame.body,
