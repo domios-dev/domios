@@ -4,7 +4,7 @@ import { clipMessage, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { t, tp } from "../../i18n";
 import { ChatColumn } from "./ChatColumn";
 import { ChatTranscriptRow, type ChatTranscriptRowContext } from "./ChatTranscriptRow";
-import { deliveryPresentation, type DeliverySend } from "./chatDeliveryModel";
+import { deliveryPresentation, deliveryState, type DeliverySend } from "./chatDeliveryModel";
 import { enrichSingleUserItem } from "./chatEnrichment";
 
 export function UndeliveredHistory({ sends, context }: { sends: readonly DeliverySend[]; context: ChatTranscriptRowContext }) {
@@ -20,8 +20,10 @@ export function UndeliveredHistory({ sends, context }: { sends: readonly Deliver
     return { ...context, handlers: { ...context.handlers, clipFor: (id: string) => clips.get(id) ?? context.handlers.clipFor(id) } };
   }, [entries, context]);
   const count = tp("{count} message", "{count} messages", sends.length);
+  const title = sends.every(send => deliveryState(send) === "failed")
+    ? t("Not delivered") : t("Delivery unconfirmed; may have reached the agent");
   return <ChatColumn data-testid="chat-unresolved-sends">
-    <CommunicationRow name={t("Messages")} label={count} preview={count} expanded={expanded}
+    <CommunicationRow name={title} label={`${title} · ${count}`} preview={count} expanded={expanded}
       onToggle={() => setExpanded(value => !value)}>
       {entries.map(({ entry, send }) => <ChatTranscriptRow key={JSON.stringify([send.id, entry.msg.id])}
         entry={entry} reports={[]} asks={[]} deliverySend={send} deliveryView={deliveryPresentation(send)}
