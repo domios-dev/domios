@@ -23,13 +23,13 @@ export function createHostChatPort(tabId: string): HostChatPort {
   const remote = parseCompositeTabId(tabId);
   const leases = new WeakMap<AbortSignal, Lease>();
   const stop = (subscriptionId: string) => { void invoke("chat_stop", { tabId, subscriptionId }).catch(() => {}); };
-  const targetPage = async (id: string, epoch: string, kind: "before" | "after" | "around", signal: AbortSignal) => {
+  const targetPage = async (id: string, epoch: string, kind: "before" | "after" | "around", signal: AbortSignal): Promise<HostTranscriptPageResult> => {
     const reply = await readChatHistoryPage(signal, signal => invoke<{ transcript?: HostTranscriptPageResult }>("chat_page", {
       tabId, epoch, target: { kind, id }, hostTranscript: true, signal,
     }));
     signal.throwIfAborted();
     if (!reply.transcript) throw new Error("Chat history reply has no host transcript");
-    if (reply.transcript.kind === "page" && reply.transcript.page.epoch !== epoch) return { kind: "unavailable", reason: "epoch_changed" } as const;
+    if (reply.transcript.kind === "page" && reply.transcript.page.epoch !== epoch) return { kind: "unavailable", reason: "epoch_changed" };
     return reply.transcript;
   };
   const adjacentPage = async (id: string, epoch: string, kind: "before" | "after", signal: AbortSignal) => {
