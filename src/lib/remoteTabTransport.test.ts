@@ -19,7 +19,7 @@ describe("remote tab transport adapter", () => {
     const target = { kind: "before", id: "row-10" };
     expect(remoteTransportCall("chat_page", { tabId, epoch: "B/epoch", target })).toEqual({
       ordinaryTabId: tabId, peerId: "peer-b", remoteTabId: "shared", method: "POST",
-      suffix: "/chat-raw/page", body: { epoch: "B/epoch", target }, select: undefined,
+      suffix: "/chat-raw/page", body: { host_transcript: true, epoch: "B/epoch", target }, select: undefined,
     });
     expect(remoteTransportCall("chat_send_admissions", { tabId, clientTokens: ["local/one", "local/two"] })).toEqual({
       ordinaryTabId: tabId, peerId: "peer-b", remoteTabId: "shared", method: "POST",
@@ -116,11 +116,15 @@ describe("remote tab transport adapter", () => {
   it("maps chat lifecycle and real resize ownership to exact remote REST bodies", () => {
     const start = remoteTransportCall("chat_start", { tabId: "mesh:peer/shared", subscriptionId: "sub-1" });
     const stop = remoteTransportCall("chat_stop", { tabId: "mesh:peer/shared", subscriptionId: "sub-1" });
-    expect(start?.body).toEqual({ subscriptionId: "sub-1" });
+    expect(start?.body).toEqual({ host_transcript: true, subscriptionId: "sub-1" });
     expect(stop?.body).toEqual({ subscriptionId: "sub-1" });
     const knownCut = { epoch: "owner/visit", revision: 10 };
     expect(remoteTransportCall("chat_start", { tabId: "mesh:peer/shared", subscriptionId: "sub-1", knownCut })?.body)
-      .toEqual({ subscriptionId: "sub-1", known_cut: knownCut });
+      .toEqual({ host_transcript: true, subscriptionId: "sub-1", known_cut: knownCut });
+    expect(remoteTransportCall("chat_backfill", { tabId: "mesh:peer/shared", beforeOffset: 3, offsetKind: "items" })?.body)
+      .toEqual({ host_transcript: true, before_offset: 3, max_bytes: undefined, offset_kind: "items" });
+    expect(remoteTransportCall("chat_page", { tabId: "mesh:peer/shared", epoch: knownCut.epoch, target: { kind: "before", id: "own-row" } })?.body)
+      .toEqual({ host_transcript: true, epoch: knownCut.epoch, target: { kind: "before", id: "own-row" } });
     const claim = remoteTransportCall("claim_resize_owner", {
       tabId: "mesh:peer/shared", ptyId: "mesh:peer/pty-1", clientId: "client-1", cols: 91, rows: 33, force: true,
     });

@@ -182,6 +182,7 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
             const tabId = s(a, "tabId");
             const interest = claimChatStartInterest(tabId);
             return clientFor(a).json<ChatStartResult>("POST", `/api/tabs/${enc(tabId)}/chat-raw/start`, {
+                host_transcript: true,
                 subscriptionId: s(a, "subscriptionId"),
                 ...(a.knownCut != null ? { known_cut: a.knownCut } : {}),
                 ...(interest ?? {}),
@@ -191,10 +192,12 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
             subscriptionId: s(a, "subscriptionId"),
         }),
         chat_backfill: (a: Args) => clientFor(a).json<ChatBackfillResult>("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-raw/backfill`, {
+            host_transcript: true,
             before_offset: a.beforeOffset,
             offset_kind: a.offsetKind,
         }, { signal: a.signal as AbortSignal | undefined, timeoutMs: REST_READ_TIMEOUT_MS }),
         chat_page: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-raw/page`, {
+            host_transcript: true,
             epoch: a.epoch,
             target: a.target,
         }, { signal: a.signal as AbortSignal | undefined, timeoutMs: REST_READ_TIMEOUT_MS }),

@@ -83,7 +83,8 @@ export function useChatSession(options: ChatSessionOptions) {
   const view = useHostChatWindowView({ tabId, scope, state, session, cwd: options.cwd, followTailRef,
     mountedRangeKeysRef: options.mountedRangeKeysRef, localAttempt: options.localAttempt, visible: options.visible ?? active, onError: reportError });
   const attachmentState: ChatAttachmentState = state.phase === "attached" ? "attached" : state.phase === "failed" ? "failed"
-    : state.phase === "pending" ? "awaiting_session" : state.phase === "attaching" || state.phase === "resync" ? "attaching" : "idle";
+    : state.phase === "pending" ? (agentSessionId != null ? "awaiting_store" : "awaiting_session")
+      : state.phase === "attaching" || state.phase === "resync" ? "attaching" : "idle";
   useLayoutEffect(() => {
     options.diagnosticSink?.({ edge: "state_commit", tabId, sourceSessionId: agentSessionId,
       sessionBindingNonce: sessionBindingNonce ?? null, messageIds: view.allMessages.map(message => message.id), tailSignature: tailSignatureOf(view.allMessages) });
@@ -91,7 +92,8 @@ export function useChatSession(options: ChatSessionOptions) {
   return {
     ...view, attachmentState, epoch: state.epoch, snapshotReady: state.phase === "attached",
     hasHeldWindow: view.allMessages.length > 0,
-    loading: state.phase !== "attached" && state.phase !== "failed", recovering: state.phase === "attaching" && state.rows.length > 0,
+    loading: state.phase !== "attached" && state.phase !== "failed",
+    recovering: (state.phase === "attaching" && state.rows.length > 0) || (state.phase === "pending" && agentSessionId != null),
     holdingSwitchWindow: Boolean(options.switchHandoff?.active) && state.phase !== "attached" && view.allMessages.length > 0,
     transcriptUnavailable: (state.phase === "failed" ? state.failure?.reason ?? null : null) as ChatUnavailableReason | null,
     error: notice.scope === scope ? notice.message : null, retry, observeChatSendStatus,

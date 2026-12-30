@@ -124,7 +124,7 @@ export function receiveHostPage(state: HostListState, generation: number, page: 
 export function receiveHostCatchup(state: HostListState, generation: number, epoch: string, revision: number,
   changes: readonly HostTranscriptChange[]): HostListState {
   if (state.phase !== "attaching" || generation !== state.generation) return state;
-  if (state.epoch == null || state.afterId != null || epoch !== state.epoch || !integer(revision) || revision < state.revision) return resync(state);
+  if (state.epoch == null || epoch !== state.epoch || !integer(revision) || revision < state.revision) return resync(state);
   let next: HostListState = { ...state, phase: "attached", buffered: [] };
   for (const change of changes) {
     if (change.epoch !== epoch || change.revision > revision) return resync(state);
@@ -140,10 +140,10 @@ export function receiveHostCatchup(state: HostListState, generation: number, epo
 }
 
 export function beginHostBackfill(state: HostListState): { state: HostListState; token: HostBackfillToken | null } {
-  if (state.phase !== "attached" || state.epoch == null || state.older !== "available") return { state, token: null };
+  if (state.phase !== "attached" || state.epoch == null || state.older !== "available" || !state.rows.length) return { state, token: null };
   if (state.backfills.size >= MAX_BACKFILLS) return { state, token: null };
   const token: HostBackfillToken = { epoch: state.epoch, generation: state.generation, revision: state.revision, request: state.nextRequest, direction: "older",
-    before: state.start, edgeSeq: state.rows[0]?.seq, ...(state.beforeId ? { beforeId: state.beforeId } : {}) };
+    before: state.start, edgeSeq: state.rows[0].seq, beforeId: state.rows[0].id };
   return { state: { ...state, backfills: new Map(state.backfills).set(token.request, token), nextRequest: state.nextRequest + 1 }, token };
 }
 

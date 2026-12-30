@@ -95,7 +95,7 @@ it("carries the client's exact host cut to chat attach", async () => {
   const { transport, calls } = fixture();
   const knownCut = { epoch: "own/visit", revision: 123 };
   await transport.chat_start({ tabId: "tab", subscriptionId: "sub", knownCut });
-  expect(calls[0].body).toEqual({ subscriptionId: "sub", known_cut: knownCut });
+  expect(calls[0].body).toEqual({ host_transcript: true, subscriptionId: "sub", known_cut: knownCut });
 });
 
 it.each(["before", "after", "around"])("keeps exact-ID %s page results and failures through local and remote reads", async kind => {
@@ -113,8 +113,8 @@ it.each(["before", "after", "around"])("keeps exact-ID %s page results and failu
   expect(await transport.mesh_remote_tab_action(remote)).toBe(page);
   expect(await transport.mesh_remote_tab_action(remote)).toBe(unavailable);
   await expect(transport.mesh_remote_tab_action(remote)).rejects.toBe(failure);
-  expect(calls[0]).toMatchObject({ method: "POST", path: "/api/tabs/tab%2Fid/chat-raw/page", body: { epoch, target }, opts: { signal, timeoutMs: REST_READ_TIMEOUT_MS } });
-  expect(calls[3]).toMatchObject({ body: { target_instance_id: "peer", method: "POST", path: "/api/tabs/tab/chat-raw/page", body: { epoch, target } }, opts: { signal, timeoutMs: REST_READ_TIMEOUT_MS } });
+  expect(calls[0]).toMatchObject({ method: "POST", path: "/api/tabs/tab%2Fid/chat-raw/page", body: { host_transcript: true, epoch, target }, opts: { signal, timeoutMs: REST_READ_TIMEOUT_MS } });
+  expect(calls[3]).toMatchObject({ body: { target_instance_id: "peer", method: "POST", path: "/api/tabs/tab/chat-raw/page", body: { host_transcript: true, epoch, target } }, opts: { signal, timeoutMs: REST_READ_TIMEOUT_MS } });
 });
 
 it("relays General creation to the exact peer with a peer-default request", async () => {
@@ -457,11 +457,11 @@ describe("tab command HTTP contract", () => {
     await transport.chat_backfill({ tabId:"tab", beforeOffset:4096, offsetKind:"bytes", signal });
     await transport.chat_backfill({ tabId:"tab", beforeOffset:200, offsetKind:"items" });
     expect(calls.map(call => call.body)).toEqual([
-      {before_offset:4096, offset_kind:"bytes"},
-      {before_offset:200, offset_kind:"items"},
+      {host_transcript:true, before_offset:4096, offset_kind:"bytes"},
+      {host_transcript:true, before_offset:200, offset_kind:"items"},
     ]);
     expect(calls[0].opts).toMatchObject({ signal, timeoutMs: REST_READ_TIMEOUT_MS });
-    await transport.chat_page({ tabId: "tab", epoch: "epoch-1", target: { kind: "before", id: "row-10" }, signal });
+    await transport.chat_page({ tabId: "tab", epoch: "thread/visit", target: { kind: "before", id: "own-row" }, signal });
     expect(calls[2].opts).toMatchObject({ signal, timeoutMs: REST_READ_TIMEOUT_MS });
   });
 
@@ -536,6 +536,7 @@ describe("tab command HTTP contract", () => {
       { ok: true, status: 200, data: { transcript: { kind: "page", page: { epoch: "ep-1", revision: 1, rows: [], start: 0, end: 0, older: "complete" } } } },
     ]);
     await liveTransport.chat_page({ tabId: "tab", epoch: "ep-1", target: { kind: "before", id: "r1" }, signal: liveController.signal });
+    expect(liveCalls[0].body).toMatchObject({ host_transcript: true, epoch: "ep-1", target: { kind: "before", id: "r1" } });
     expect(liveCalls[0].opts).toMatchObject({ signal: liveController.signal, timeoutMs: REST_READ_TIMEOUT_MS });
 
     await liveTransport.mesh_remote_tab_action({
@@ -585,7 +586,7 @@ describe("tab command HTTP contract", () => {
       status: 503, code: "admission_proof_unavailable", message: "proof unavailable",
     });
     expect(calls.map(call => call.body)).toEqual([
-      { target_instance_id: "peer", method: "POST", path: "/api/tabs/tab/chat-raw/page", body: { epoch: "B-epoch", target: { kind: "before", id: "r1" } } },
+      { target_instance_id: "peer", method: "POST", path: "/api/tabs/tab/chat-raw/page", body: { host_transcript: true, epoch: "B-epoch", target: { kind: "before", id: "r1" } } },
       { target_instance_id: "peer", method: "POST", path: "/api/tabs/tab/chat-send/admissions", body: { clientTokens: ["original-token"] } },
       { target_instance_id: "peer", method: "GET", path: "/api/tabs/tab/chat-send", body: null },
       { target_instance_id: "peer", method: "POST", path: "/api/tabs/tab/chat-send/admissions", body: { clientTokens: ["original-token"] } },

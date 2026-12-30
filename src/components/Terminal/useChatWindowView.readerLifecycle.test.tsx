@@ -74,7 +74,7 @@ it.each(["older", "newer"] as const)("releases an abandoned %s guard across clos
     await act(async () => {
       const old = pending[0]; pages[0].resolve(page(old.start, old.end, old.revision, "obsolete")); await pages[0].promise;
     });
-    expect(view.backfillLoading).toBe(true, "the abandoned token cannot release the current read");
+    expect(view.backfillLoading, "the abandoned token cannot release the current read").toBe(true);
     await act(async () => {
       const current = pending[1]; pages[1].resolve(page(current.start, current.end, current.revision, "fresh")); await pages[1].promise;
     });

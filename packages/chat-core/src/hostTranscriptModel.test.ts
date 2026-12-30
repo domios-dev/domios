@@ -73,6 +73,38 @@ test("a quiet source replacement during the deferred first page cannot leave the
   reader.close();
 });
 
+test("a contiguous same-epoch row completes the private pending page without another start or a blank publication", async () => {
+  let subscriber!: (event: HostTranscriptChange) => void;
+  let starts = 0;
+  const pending = { ...page([], 4, "unbound-owner", 0, 0), older: "complete" as const };
+  const port: HostTranscriptPort = {
+    around: unavailableTarget,
+    async subscribe(changed) { subscriber = changed; return () => {}; },
+    async page() { starts++; return { kind: "page", page: pending, pending: true }; },
+    async backfill() { return page([]); }, async newer() { return page([]); },
+  };
+  const reader = new HostTranscriptReader(port, attached([row("kept", 1)]));
+  const publications: { phase: string; ids: string[] }[] = [];
+  reader.subscribe(() => publications.push({ phase: reader.snapshot().phase, ids: reader.snapshot().rows.map(value => value.id) }));
+  try {
+    await reader.attach();
+    assert.equal(reader.snapshot().phase, "pending");
+    subscriber(change(4, [row("stale", 0)], pending.epoch));
+    assert.equal(reader.snapshot().phase, "pending");
+    subscriber(change(5, [row("first-input", 0)], pending.epoch));
+    assert.equal(starts, 1);
+    assert.equal(reader.snapshot().phase, "attached");
+    assert.equal(reader.snapshot().epoch, pending.epoch);
+    assert.equal(reader.snapshot().revision, 5);
+    assert.deepEqual(publications, [
+      { phase: "attaching", ids: ["kept"] }, { phase: "pending", ids: ["kept"] },
+      { phase: "attached", ids: ["first-input"] },
+    ]);
+    subscriber(change(6, [row("answer", 1)], pending.epoch));
+    assert.deepEqual(reader.snapshot().rows.map(value => value.id), ["first-input", "answer"]);
+  } finally { reader.close(); }
+});
+
 test("an epoch replacement accepts a restarted revision but refuses old answers and old jump targets", () => {
   const old = attached([row("same-id", 1)]);
   const target = { epoch: "epoch-A", id: "same-id" };
@@ -153,6 +185,28 @@ test("older read, adjacent forward reads and a forced tail read recover newer ev
   await reader.focus(shown[Math.max(0, shown.length - 20)].id, shown[shown.length - 1].id, true);
   assert.equal(reader.snapshot().rows[reader.snapshot().rows.length - 1].id, "row-1999");
   reader.close();
+});
+
+test("a valid catchup preserves a detached older window and its exact forward recovery anchor", () => {
+  const all = Array.from({ length: 1000 }, (_, index) => row(`row-${index}`, index));
+  let state = focusHostList(attached(all), "row-220", "row-240", false);
+  const older = beginHostBackfill(state);
+  assert.ok(older.token);
+  state = receiveHostBackfill(older.state, older.token, page(all.slice(0, 220), 1, "epoch-A", 0, 220));
+  assert.ok(state.afterId);
+  const waiting = beginHostAttach(state);
+  const unchanged = receiveHostCatchup(waiting, waiting.generation, state.epoch!, state.revision, []);
+  assert.equal(unchanged.phase, "attached");
+  assert.equal(unchanged.rows, state.rows); assert.equal(unchanged.afterId, state.afterId);
+  assert.deepEqual(unchanged.focus, state.focus);
+  const resumed = beginHostAttach(unchanged);
+  const updated = receiveHostCatchup(resumed, resumed.generation, state.epoch!, 2,
+    [change(2, [row("row-300", 300, "updated while reconnecting"), row("row-1000", 1000)])]);
+  assert.equal(updated.phase, "attached"); assert.equal(updated.revision, 2);
+  assert.deepEqual(updated.rows.map(value => value.id), state.rows.map(value => value.id));
+  assert.equal(updated.rows[updated.index.get("row-300")!].content, "updated while reconnecting");
+  assert.equal(updated.afterId, state.afterId);
+  assert.equal(beginHostNewer(updated).token?.afterId, state.afterId);
 });
 
 test("unknown epoch data never replaces the picture; signals during an attach coalesce into an authoritative cut", async () => {
