@@ -1,8 +1,42 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { HostTranscriptReader, type HostListState } from "@codeterm/chat-core";
+import { HostTranscriptReader, type HostListState, type HostTranscriptRow } from "@codeterm/chat-core";
+import { deliveryState } from "./chatDeliveryModel";
+import { readChatSends } from "./chatSendStore";
 import { createHostChatPort, type HostChatPort } from "./hostChatPort";
 import { createHostChatFrameNotifier } from "./hostChatFrameNotifier";
 import { hostChatScope, readHostChatPicture, readLatestHostChatPicture, rememberHostChatPicture, retainHostChatPicture, subscribeHostChatTabPicture } from "./hostChatPictures";
+import { hostReceiptIdentity, hostReceiptsForRow, hostRowIdentity } from "./hostReceiptIdentity";
+
+/** Pace an unmatched new user row by at most one frame while a live tab receipt stands below,
+ *  so a status naming that row can land before paint and avoid a duplicate-bubble frame. */
+function hasStandingUnmatchedReceipt(
+  tabId: string,
+  sessionId: string | null,
+  row: HostTranscriptRow,
+  previous: HostListState,
+): boolean {
+  if (row.type !== "user" || row.inheritedFromSessionId) return false;
+  const sends = readChatSends(tabId);
+  if (sends.length === 0 || hostReceiptsForRow(sends, row, sessionId).length > 0) return false;
+  const candidates = sends.filter(send => {
+    if (send.dismissed) return false;
+    const sendSession = send.target?.expectedRecipient?.session_id
+      ?? send.echoBoundary?.sourceSessionId
+      ?? send.status?.system_send?.placement?.sourceSessionId
+      ?? null;
+    if (sendSession && sessionId && sendSession !== sessionId) return false;
+    const state = deliveryState(send);
+    if (state === "sending" || state === "queued" || state === "written") return true;
+    if (!send.restored && send.status?.state === "submit_unconfirmed" && !send.status.error) return true;
+    return state === "delivered" && !send.restored && hostReceiptIdentity(send).length === 1;
+  });
+  if (candidates.length === 0) return false;
+  const represented = new Set<string>();
+  for (const existing of previous.rows) {
+    for (const key of hostRowIdentity(existing, sessionId)) represented.add(key);
+  }
+  return candidates.some(send => !hostReceiptIdentity(send).some(key => represented.has(key)));
+}
 
 export class HostChatSessionReader {
   private reader: HostTranscriptReader | null = null;
@@ -12,7 +46,14 @@ export class HostChatSessionReader {
   private latestState: HostListState;
   private trustedResume: boolean;
 
-  constructor(readonly scope: string, private readonly tabId: string, readonly port: HostChatPort, kept?: HostListState, switching = false) {
+  constructor(
+    readonly scope: string,
+    private readonly tabId: string,
+    readonly port: HostChatPort,
+    kept?: HostListState,
+    switching = false,
+    private readonly sessionId: string | null = null,
+  ) {
     const cached = readHostChatPicture(scope);
     const latest = kept?.epoch != null ? kept : switching ? readLatestHostChatPicture(tabId) : cached;
     this.state = { ...(latest.epoch != null ? latest : cached), phase: "empty", failure: null,
@@ -33,6 +74,7 @@ export class HostChatSessionReader {
     const reader = new HostTranscriptReader(this.port, this.latestState, {
       trustedResume: this.trustedResume,
       notifier,
+      deferUnmatchedInput: (row, previous) => hasStandingUnmatchedReceipt(this.tabId, this.sessionId, row, previous),
       onUpdate: (next) => {
         if (this.reader !== reader) return;
         this.latestState = next;
@@ -67,7 +109,7 @@ export function useHostChatReader({ tabId, sessionId, nonce, active, retain = fa
   const scope = hostChatScope(tabId, sessionId, nonce);
   const prior = useRef<{ tabId: string; session: HostChatSessionReader } | null>(null);
   const session = useMemo(() => new HostChatSessionReader(scope, tabId, createHostChatPort(tabId),
-    prior.current?.tabId === tabId ? prior.current.session.latest() : undefined, switching), [scope, tabId, switching]);
+    prior.current?.tabId === tabId ? prior.current.session.latest() : undefined, switching, sessionId), [scope, tabId, switching, sessionId]);
   prior.current = { tabId, session };
   const activated = useRef<string | null>(null);
   if (active) activated.current = scope;

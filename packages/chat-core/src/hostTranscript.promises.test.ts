@@ -9,7 +9,7 @@ import {
   receiveHostPage,
   resolveHostRowTarget,
 } from "./hostTranscriptModel";
-import { HostTranscriptReader, HostTranscriptUnavailableError, type HostTranscriptPort } from "./hostTranscriptReader";
+import { HostTranscriptReader, HostTranscriptUnavailableError, type HostTranscriptNotifier, type HostTranscriptPort } from "./hostTranscriptReader";
 import { liveRowHash, liveRowHashHex, type LiveRowAppend } from "./liveRowAppend";
 import { reduceToolEvents } from "./toolEvents";
 import type { NormalizedChatMessage } from "./types";
@@ -478,6 +478,63 @@ test("equal-text distinct-ID rows and interleaved stop/compaction/routed rows ke
     await reader.tail();
     assert.deepEqual(reader.snapshot().rows.map((item) => item.id), expectedIds);
     assert.equal(reader.snapshot().rows[8].content, "initial + grown");
+  } finally {
+    reader.close();
+  }
+});
+
+test("deferUnmatchedInput paces a new unmatched user row for one frame and flushes immediately on match, existing edit, or non-paceable change", async () => {
+  let emit!: (event: HostTranscriptChange) => void;
+  let queued: (() => void) | null = null;
+  let enqueues = 0;
+  let immediates = 0;
+  const notifier: HostTranscriptNotifier = {
+    enqueue(deliver) { enqueues++; queued = deliver; },
+    immediate(deliver) { immediates++; queued = null; deliver(); },
+    flush() { const run = queued; queued = null; run?.(); },
+    dispose() { queued = null; },
+  };
+  let defer = true;
+  const port: HostTranscriptPort = {
+    around: unavailableAround,
+    async subscribe(changed) { emit = changed; return () => {}; },
+    async page() { return { kind: "page", page: page([row("seed", 0, "seed")], 1, { start: 0, end: 1 }) }; },
+    async backfill() { return page([], 1); },
+    async newer() { return page([], 1); },
+  };
+  const reader = new HostTranscriptReader(port, undefined, { notifier, deferUnmatchedInput: () => defer });
+  try {
+    await reader.attach();
+    const immAfterAttach = immediates;
+
+    // 1. New unmatched user row goes through enqueue (snapshot holds until the single frame, latest updates at once).
+    emit(change(2, { upserts: [row("provider-1", 1, "relay 12", { type: "user" })] }));
+    assert.equal(enqueues, 1);
+    assert.equal(immediates, immAfterAttach);
+    assert.deepEqual(reader.snapshot().rows.map(r => r.id), ["seed"]);
+    assert.deepEqual(reader.latest().rows.map(r => r.id), ["seed", "provider-1"]);
+    notifier.flush();
+    assert.deepEqual(reader.snapshot().rows.map(r => r.id), ["seed", "provider-1"]);
+
+    // 2. Updating an existing user row is not new and flushes immediately.
+    emit(change(3, { upserts: [row("provider-1", 1, "relay 12 updated", { type: "user" })] }));
+    assert.equal(immediates, immAfterAttach + 1);
+    assert.equal(reader.snapshot().rows[1].content, "relay 12 updated");
+
+    // 3. When predicate returns false (matched receipt or no standing receipt), a new user row flushes immediately.
+    defer = false;
+    emit(change(4, { upserts: [row("provider-2", 2, "matched", { type: "user" })] }));
+    assert.equal(immediates, immAfterAttach + 2);
+    assert.deepEqual(reader.snapshot().rows.map(r => r.id), ["seed", "provider-1", "provider-2"]);
+
+    // 4. A deferred user row followed by a finished tool in the same frame flushes everything at once.
+    defer = true;
+    emit(change(5, { upserts: [row("provider-3", 3, "queued", { type: "user" })] }));
+    assert.equal(enqueues, 2);
+    assert.deepEqual(reader.snapshot().rows.map(r => r.id), ["seed", "provider-1", "provider-2"]);
+    emit(change(6, { upserts: [row("tool-1", 4, "", { type: "tool_call", toolId: "t1", toolName: "Read", toolStatus: "completed" })] }));
+    assert.equal(immediates, immAfterAttach + 3);
+    assert.deepEqual(reader.snapshot().rows.map(r => r.id), ["seed", "provider-1", "provider-2", "provider-3", "tool-1"]);
   } finally {
     reader.close();
   }

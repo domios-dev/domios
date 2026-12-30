@@ -15,8 +15,8 @@ export interface HostTranscriptNotifier {
   dispose(): void;
 }
 
-/** Only pure assistant/thinking prose deltas may be paced; user/own-send rows, tools, choices,
- *  errors, structured segments, attachments, markers, and removals flush immediately. */
+/** Only pure assistant/thinking prose deltas — plus an optional single-frame deferral for a new
+ *  unmatched user row while a tab receipt stands below — may be paced; all other changes flush immediately. */
 function isPaceableStreamRow(row: HostTranscriptRow): boolean {
   if (row.type !== "assistant" && row.type !== "thinking") return false;
   if (
@@ -39,10 +39,19 @@ function isPaceableStreamRow(row: HostTranscriptRow): boolean {
   return !extra.contextCompaction && extra.level !== "error" && !extra.isCompactSummary;
 }
 
-function isPaceableChange(change: HostTranscriptChange, next: HostListState): boolean {
+function isPaceableChange(
+  change: HostTranscriptChange,
+  previous: HostListState,
+  next: HostListState,
+  deferUnmatchedInput?: (row: HostTranscriptRow, previous: HostListState) => boolean,
+): boolean {
   if (change.removals.length > 0) return false;
   if (change.upserts.length === 0 && change.appends.length === 0) return false;
-  for (const row of change.upserts) if (!isPaceableStreamRow(row)) return false;
+  for (const row of change.upserts) {
+    if (isPaceableStreamRow(row)) continue;
+    if (row.type === "user" && !previous.index.has(row.id) && deferUnmatchedInput?.(row, previous) === true) continue;
+    return false;
+  }
   for (const append of change.appends) {
     const index = next.index.get(append.id);
     if (index == null || !isPaceableStreamRow(next.rows[index])) return false;
@@ -91,15 +100,22 @@ export class HostTranscriptReader {
   private readonly trustedResume: boolean;
   private readonly notifier: HostTranscriptNotifier | undefined;
   private readonly onUpdate: ((state: HostListState) => void) | undefined;
+  private readonly deferUnmatchedInput: ((row: HostTranscriptRow, previous: HostListState) => boolean) | undefined;
 
   constructor(
     private readonly port: HostTranscriptPort,
     picture?: HostListState,
-    options?: { trustedResume?: boolean; notifier?: HostTranscriptNotifier; onUpdate?: (state: HostListState) => void },
+    options?: {
+      trustedResume?: boolean;
+      notifier?: HostTranscriptNotifier;
+      onUpdate?: (state: HostListState) => void;
+      deferUnmatchedInput?: (row: HostTranscriptRow, previous: HostListState) => boolean;
+    },
   ) {
     this.trustedResume = options?.trustedResume === true;
     this.notifier = options?.notifier;
     this.onUpdate = options?.onUpdate;
+    this.deferUnmatchedInput = options?.deferUnmatchedInput;
     if (picture?.epoch != null && picture.phase !== "closed") {
       this.current = { ...picture, generation: 0, phase: "empty", failure: null, focus: null,
         buffered: [], backfills: new Map(), removals: new Map(), skippedChanges: new Map(), skippedOverflow: -1, nextRequest: 0 };
@@ -259,7 +275,7 @@ export class HostTranscriptReader {
         }
         const next = receiveHostChange(previous, change);
         const coalesce = previous.phase === "attached" && next.phase === "attached"
-          && previous.epoch === next.epoch && isPaceableChange(change, next);
+          && previous.epoch === next.epoch && isPaceableChange(change, previous, next, this.deferUnmatchedInput);
         this.publish(next, coalesce);
         if (next !== previous && next.phase === "resync") void this.replace();
       }, controller.signal, recover);
