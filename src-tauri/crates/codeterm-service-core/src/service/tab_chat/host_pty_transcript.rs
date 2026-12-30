@@ -14,6 +14,8 @@ use std::{
 
 mod claims;
 mod file;
+mod retention;
+use retention::RecordRetention;
 pub mod reader;
 pub use file::project_sourced_rows;
 mod history;
@@ -99,6 +101,7 @@ struct Source {
     aliases: HashMap<String, Vec<i64>>,
     groups: std::collections::HashSet<String>,
     sizes: HashMap<i64, usize>,
+    records: RecordRetention,
     bytes: usize,
     journal: HostChangeLog,
     results: ToolResults,
@@ -137,10 +140,7 @@ impl Source {
     fn clear_notices(&mut self) {
         for id in std::mem::take(&mut self.notices) {
             if let Some(seq) = self.positions.remove(&id) {
-                self.rows.remove(&seq);
-                self.bytes = self
-                    .bytes
-                    .saturating_sub(self.sizes.remove(&seq).unwrap_or(0));
+                self.forget_row(seq);
                 self.revision += 1;
                 self.journal.remove(&self.epoch, self.revision, &id);
             }
@@ -158,6 +158,7 @@ impl Source {
             aliases: HashMap::new(),
             groups: Default::default(),
             sizes: HashMap::new(),
+            records: RecordRetention::default(),
             bytes: 0,
             journal: HostChangeLog::default(),
             results: ToolResults::default(),
@@ -260,7 +261,11 @@ impl Source {
         }
     }
 
-    fn upsert(&mut self, mut row: ChatMsg, preserve: bool) -> Result<(), String> {
+    fn upsert(&mut self, row: ChatMsg, preserve: bool) -> Result<(), String> {
+        self.upsert_row(row, preserve, true)
+    }
+
+    fn upsert_row(&mut self, mut row: ChatMsg, preserve: bool, retain: bool) -> Result<(), String> {
         if let Some(current) = self.rows.get(&row.seq).filter(|current| {
             current.kind == "user"
                 && current.runtime_source_item_id.as_deref() == Some(row.id.as_str())
@@ -280,6 +285,10 @@ impl Source {
             }
         }
         let bytes = super::host_page_edge::row_bytes(&row)?;
+        if self.file_backed {
+            self.records.validate_one(&row, bytes)?;
+        }
+        self.records.insert(&row, bytes);
         self.bytes = self
             .bytes
             .saturating_sub(self.sizes.insert(row.seq, bytes).unwrap_or(0))
@@ -326,24 +335,8 @@ impl Source {
             *self = fresh;
             return Ok(());
         }
-        while self.rows.len() > MAX_ROWS || self.bytes > MAX_BYTES {
-            if let Some((_, row)) = self.rows.pop_first() {
-                self.positions.remove(&row.id);
-                self.notices.remove(&row.id);
-                self.aliases.retain(|_, members| {
-                    members.retain(|seq| *seq != row.seq);
-                    !members.is_empty()
-                });
-                self.groups.retain(|alias| self.aliases.contains_key(alias));
-                self.bytes = self
-                    .bytes
-                    .saturating_sub(self.sizes.remove(&row.seq).unwrap_or(0));
-                self.older = if self.file_backed {
-                    HostTranscriptOlder::Available
-                } else {
-                    HostTranscriptOlder::Lost
-                };
-            }
+        if retain {
+            self.retain_records();
         }
         Ok(())
     }
@@ -390,13 +383,13 @@ impl Source {
         } else {
             None
         };
+        self.validate_record_rows(&rows)?;
         let mut page = if capture { rows.clone() } else { Vec::new() };
-        for row in rows {
-            let paired = reconciliation
-                .as_ref()
-                .is_some_and(|pairing| pairing.calls.contains(&row.id));
-            self.upsert(row, preserve && !paired)?;
-        }
+        self.adopt_record_rows(
+            rows,
+            preserve,
+            reconciliation.as_ref().map(|pairing| &pairing.calls),
+        )?;
         if let Some(pairing) = reconciliation.filter(|pairing| pairing.epoch == self.epoch) {
             self.results = pairing.results;
             self.retired_result_bytes = pairing.retired_bytes;
@@ -404,15 +397,7 @@ impl Source {
                 .extend(pairing.removals.iter().cloned());
             for id in pairing.removals {
                 if let Some(seq) = self.positions.remove(&id) {
-                    self.rows.remove(&seq);
-                    self.aliases.retain(|_, members| {
-                        members.retain(|held| *held != seq);
-                        !members.is_empty()
-                    });
-                    self.groups.retain(|alias| self.aliases.contains_key(alias));
-                    self.bytes = self
-                        .bytes
-                        .saturating_sub(self.sizes.remove(&seq).unwrap_or(0));
+                    self.forget_row(seq);
                 }
                 self.revision += 1;
                 self.journal.remove(&self.epoch, self.revision, &id);
