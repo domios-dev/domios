@@ -807,6 +807,170 @@ async function testFrameCoalescingOwnRowAndHiddenDocument(): Promise<void> {
   }
 }
 
+async function testUnmatchedInputSingleFrameHandoff(): Promise<void> {
+  const g = globalThis as Record<string, unknown>;
+  const prevRaf = g.requestAnimationFrame, prevCaf = g.cancelAnimationFrame;
+  const frames = new Map<number, FrameRequestCallback>();
+  let nextFrame = 1;
+  g.requestAnimationFrame = (cb: FrameRequestCallback) => { const id = nextFrame++; frames.set(id, cb); return id; };
+  g.cancelAnimationFrame = (id: number) => { frames.delete(id); };
+  const pendingFrames = () => frames.size;
+  const runFrames = async () => {
+    await act(async () => {
+      const pending = [...frames.entries()];
+      frames.clear();
+      for (const [, cb] of pending) cb(16);
+    });
+  };
+  const TAB_ID = "tab-unmatched-handoff", SESSION_ID = "session-relay";
+  resetHostChatFrameNotifierForTest();
+  clearHostChatPictures();
+  forgetChatSendsInMemory();
+  setEventStreamId("stream-1");
+  __setChatSendRepositoryForTest(new MemoryChatSendRepository());
+  const bridge = await import("../../lib/bridge");
+  const { useChatSession } = await import("./useChatSession");
+
+  let handler: ChatHandler | null = null;
+  let currentRevision = 1;
+  (bridge as never as { __setListenForTest: (fn: unknown) => void }).__setListenForTest(
+    async (event: string, next: ChatHandler) => {
+      if (event === `tab-chat-msg-${TAB_ID}`) handler = next;
+      return () => { if (event === `tab-chat-msg-${TAB_ID}` && handler === next) handler = null; };
+    },
+  );
+  (bridge as never as { __setInvokeForTest: (fn: unknown) => void }).__setInvokeForTest(
+    async (command: string, args: Record<string, unknown>) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
+      if (command === "chat_start") return hostStartPage(args.subscriptionId, hostPage([msg("m0", "seed", 0)], { epoch: "epoch-1", revision: 1, start: 0, end: 1 }));
+      return {};
+    },
+  );
+
+  const commits: string[][] = [];
+  const commitCount = () => commits.length;
+  let sessionRef: ReturnType<typeof useChatSession> | null = null;
+  function Harness() {
+    const session = useChatSession({ tabId: TAB_ID, agentSessionId: SESSION_ID, sessionBindingNonce: "nonce-relay", active: true });
+    sessionRef = session;
+    useEffect(() => { commits.push(session.allMessages.map((row) => `${row.id}:${row.content}`)); }, [session.allMessages]);
+    return createElement("output", null, session.allMessages.map((row) => `${row.id}:${row.content}`).join("|"));
+  }
+
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const relayRow = (id: string, seq: number, content: string, itemId: string, extra: Partial<Omit<HostTranscriptRow, "id" | "seq" | "content">> = {}): HostTranscriptRow => ({
+    id, seq, type: "user", content, timestamp: String(seq), sourceSessionId: SESSION_ID, runtimeSourceItemId: itemId, ...extra,
+  });
+  const matched = (itemId: string) => ({
+    ordinal: 0,
+    source: { source_session_id: SESSION_ID, record: { kind: "structured" as const, thread_id: SESSION_ID, item_id: itemId } },
+  });
+  const countText = (entries: string[], text: string) => entries.filter((item) => item.endsWith(`:${text}`)).length;
+  const emitRow = (row: HostTranscriptRow) => handler?.({ payload: hostChatEvent(TAB_ID, hostChange(++currentRevision, { epoch: "epoch-1", upserts: [row] })) });
+  try {
+    await act(async () => { root.render(createElement(Harness)); });
+    await flush();
+
+    // 1. Row then status in the same task before the frame: never two copies, row + removal land together on the frame.
+    await act(async () => {
+      sessionRef!.observeChatSendStatus({
+        tab_id: TAB_ID, send_id: "tx-relay-12", correlationId: "corr-12", state: "written",
+        error: null, ledger_id: "l1", sequence: 1, retained_from: 1, system_send: { content: "relay 12", sent_at_ms: 100 },
+      });
+    });
+    const start1 = commitCount();
+    await act(async () => {
+      emitRow(relayRow("provider-12", 1, "relay 12", "item-12"));
+      sessionRef!.observeChatSendStatus({
+        tab_id: TAB_ID, send_id: "tx-relay-12", correlationId: "corr-12", state: "delivered",
+        error: null, ledger_id: "l1", sequence: 2, retained_from: 1,
+        matched_row: matched("item-12"), system_send: { content: "relay 12", sent_at_ms: 100 },
+      });
+    });
+    assert(pendingFrames() === 1, "unmatched new user row queued for one frame");
+    const beforeFrame1 = commitCount();
+    await runFrames();
+    assert(commitCount() === beforeFrame1 + 1, "same-task frame commits row + removal in one commit");
+    for (const snap of commits.slice(start1)) assert(countText(snap, "relay 12") === 1, "same-task row->status never draws two copies");
+    assert(commits[commits.length - 1]!.includes("provider-12:relay 12") && !commits[commits.length - 1]!.includes("tx-relay-12:relay 12"),
+      "frame swaps in provider-12 and removes tx-relay-12 in one commit");
+
+    // 2. Row then status in the NEXT task before the frame: 0 commits after row, status lands, frame swaps in 1 commit.
+    await act(async () => {
+      sessionRef!.observeChatSendStatus({
+        tab_id: TAB_ID, send_id: "tx-relay-13", correlationId: "corr-13", state: "delivered",
+        error: null, ledger_id: "l1", sequence: 3, retained_from: 1, system_send: { content: "relay 13", sent_at_ms: 101 },
+      });
+    });
+    const start2 = commitCount();
+    await act(async () => { emitRow(relayRow("provider-13", 2, "relay 13", "item-13")); });
+    assert(commitCount() === start2 && pendingFrames() === 1, "next-task case defers unmatched user row until frame");
+    await act(async () => {
+      sessionRef!.observeChatSendStatus({
+        tab_id: TAB_ID, send_id: "tx-relay-13", correlationId: "corr-13", state: "delivered",
+        error: null, ledger_id: "l1", sequence: 4, retained_from: 1,
+        matched_row: matched("item-13"), system_send: { content: "relay 13", sent_at_ms: 101 },
+      });
+    });
+    const beforeFrame2 = commitCount();
+    await runFrames();
+    assert(commitCount() === beforeFrame2 + 1, "next-task frame commits row + removal in one commit");
+    for (const snap of commits.slice(start2)) assert(countText(snap, "relay 13") === 1, "next-task row->status never draws two copies");
+    assert(commits[commits.length - 1]!.includes("provider-13:relay 13") && !commits[commits.length - 1]!.includes("tx-relay-13:relay 13"),
+      "next-task frame replaces tail bubble with provider-13");
+
+    // 3. Status first, then row: matched receipt flushes immediately (0 frames queued).
+    await act(async () => {
+      sessionRef!.observeChatSendStatus({
+        tab_id: TAB_ID, send_id: "tx-relay-14", correlationId: "corr-14", state: "delivered",
+        error: null, ledger_id: "l1", sequence: 5, retained_from: 1,
+        matched_row: matched("item-14"), system_send: { content: "relay 14", sent_at_ms: 102 },
+      });
+    });
+    const start3 = commitCount();
+    await act(async () => { emitRow(relayRow("provider-14", 3, "relay 14", "item-14")); });
+    assert(pendingFrames() === 0 && commitCount() === start3 + 1, "status-first matched user row paints immediately without waiting a frame");
+    assert(countText(commits[commits.length - 1]!, "relay 14") === 1, "status-first never draws two copies");
+
+    // 4. No standing waiting/unnamed receipts (only already-represented + failed): new user row paints immediately.
+    await act(async () => {
+      sessionRef!.observeChatSendStatus({
+        tab_id: TAB_ID, send_id: "tx-failed", correlationId: "corr-failed", state: "failed",
+        error: "boom", ledger_id: "l1", sequence: 6, retained_from: 1, system_send: { content: "failed msg", sent_at_ms: 103 },
+      });
+    });
+    const start4 = commitCount();
+    await act(async () => { emitRow(relayRow("provider-15", 4, "no pending below", "item-15")); });
+    assert(pendingFrames() === 0 && commitCount() === start4 + 1, "no standing waiting/unnamed receipts paints immediately");
+
+    // 5. Inherited user row paints immediately even while an active waiting receipt stands below.
+    await act(async () => {
+      sessionRef!.observeChatSendStatus({
+        tab_id: TAB_ID, send_id: "tx-wait-16", correlationId: "corr-16", state: "written",
+        error: null, ledger_id: "l1", sequence: 7, retained_from: 1, system_send: { content: "waiting 16", sent_at_ms: 104 },
+      });
+    });
+    const start5 = commitCount();
+    await act(async () => { emitRow(relayRow("inherited-1", 5, "from parent", "item-parent", { inheritedFromSessionId: "parent-session" })); });
+    assert(pendingFrames() === 0 && commitCount() === start5 + 1, "inherited user rows never defer");
+  } finally {
+    await act(async () => root.unmount());
+    await flush();
+    host.remove();
+    setEventStreamId(null);
+    resetHostChatFrameNotifierForTest();
+    clearHostChatPictures();
+    forgetChatSendsInMemory();
+    __setChatSendRepositoryForTest(null);
+    (bridge as never as { __setInvokeForTest: (fn: unknown) => void }).__setInvokeForTest(null as never);
+    (bridge as never as { __setListenForTest: (fn: unknown) => void }).__setListenForTest(null as never);
+    g.requestAnimationFrame = prevRaf;
+    g.cancelAnimationFrame = prevCaf;
+  }
+}
+
 function testResponsivenessPrearmRequiresProvenLiveOwnAssistant(): void {
   let now = 0;
   const trace = new ChatResponsivenessTrace(() => ++now, () => 1234);
@@ -1001,6 +1165,7 @@ async function main(): Promise<void> {
   await testFrozenTailSignatureIntegration();
   await testActivationRemountIntegration();
   await testFrameCoalescingOwnRowAndHiddenDocument();
+  await testUnmatchedInputSingleFrameHandoff();
   console.log("PASS chat projection diagnostics: stage distinction, bounded monotonic counters, lifecycle cleanup, post-paint probe, stable-id frozen-tail read seam, snapshot recovery coords, away→back reconcile oracle, empty/cursor/offset adversarial reactivation, test-only exposure, frame coalescing");
 }
 
