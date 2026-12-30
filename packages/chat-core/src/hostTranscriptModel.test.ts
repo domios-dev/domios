@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { HostTranscriptChange, HostTranscriptPage, HostTranscriptRow } from "./hostTranscript";
 import { beginHostAttach, beginHostBackfill, beginHostNewer, closeHostList, createHostList, focusHostList, HOST_LOADED_ROW_LIMIT, receiveHostBackfill, receiveHostNewer, receiveHostChange,
   receiveHostPage, receiveHostCatchup, resolveHostRowTarget } from "./hostTranscriptModel";
-import { HostTranscriptReader, type HostTranscriptPort } from "./hostTranscriptReader";
+import { HostTranscriptReader, HostTranscriptUnavailableError, type HostTranscriptPort } from "./hostTranscriptReader";
 import { liveRowHash, liveRowHashHex } from "./liveRowAppend";
 
 const row = (id: string, seq: number, content = "opaque"): HostTranscriptRow => ({ id, seq, type: "assistant", content });
@@ -186,6 +186,36 @@ test("older read, adjacent forward reads and a forced tail read recover newer ev
   await reader.focus(shown[Math.max(0, shown.length - 20)].id, shown[shown.length - 1].id, true);
   assert.equal(reader.snapshot().rows[reader.snapshot().rows.length - 1].id, "row-1999");
   reader.close();
+});
+
+test("an unavailable newer anchor stops automatic repeats while keeping the position and a fresh tail escape", async () => {
+  const all = Array.from({ length: 2000 }, (_, index) => row(`row-${index}`, index));
+  let forwardReads = 0;
+  const cuts: Array<{ epoch: string; revision: number } | null> = [];
+  const reader = new HostTranscriptReader({
+    around: unavailableTarget,
+    async subscribe() { return () => {}; },
+    async page(_signal, known) { cuts.push(known); return { kind: "page", page: page(all) }; },
+    async backfill(_before, epoch, _signal, beforeId) {
+      const end = all.findIndex(value => value.id === beforeId);
+      return page(all.slice(Math.max(0, end - 200), end), 1, epoch);
+    },
+    async newer() { forwardReads++; throw new HostTranscriptUnavailableError("history_unavailable"); },
+  });
+  try {
+    await reader.attach(); await reader.focus("row-1220", "row-1240", false); await reader.older();
+    const picture = reader.snapshot();
+    assert.ok(picture.afterId); assert.equal(reader.canReadNewer(), true);
+    await reader.newer(); await reader.newer();
+    assert.equal(forwardReads, 1); assert.equal(reader.canReadNewer(), false);
+    assert.equal(reader.snapshot().rows, picture.rows);
+    assert.deepEqual(reader.snapshot().focus, picture.focus);
+    assert.equal(reader.snapshot().afterId, picture.afterId);
+    await reader.tail();
+    assert.equal(cuts[cuts.length - 1], null);
+    assert.equal(reader.snapshot().rows[reader.snapshot().rows.length - 1].id, "row-1999");
+    assert.equal(reader.snapshot().afterId, null);
+  } finally { reader.close(); }
 });
 
 test("a valid catchup preserves a detached older window and its exact forward recovery anchor", () => {
