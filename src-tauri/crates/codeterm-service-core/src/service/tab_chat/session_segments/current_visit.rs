@@ -1,0 +1,156 @@
+use super::*;
+use crate::multiplexer::types::Tab;
+use codeterm_types::agent::{chat_types::ChatTimelineMarker, delivery::SourceRecord};
+
+#[derive(Clone, Debug)]
+pub struct CurrentVisitBoundary {
+    pub after: Option<SourceRecord>,
+    pub end_offset: Option<u64>,
+}
+
+pub(super) fn previous_current_visit<'a>(
+    archives: &'a [ContextEpochArchive],
+    source: &Tab,
+) -> Result<Option<&'a ContextEpochArchive>, String> {
+    let (provider, session) = super::super::snapshot_source::effective_tab_provider_session(source)
+        .ok_or("provider_switch_history_unavailable: source session is missing")?;
+    Ok(archives.iter().rev().find(|archive| {
+        archive.provider == provider
+            && archive.session_id == session
+            && archive.cwd == source.cwd.as_deref().unwrap_or_default()
+            && !is_retained_visit(archive)
+            && archive.visit.as_ref().is_some_and(|visit| {
+                visit.tab_id == source.id
+                    && visit.account_id
+                        == source
+                            .restorable_launch
+                            .account_id
+                            .clone()
+                            .filter(|id| id != "default")
+                    && visit.account_namespace == source.restorable_launch.account_namespace
+                    && visit.launch_profile
+                        == crate::service::agent_runtime::launch_profile::of_tab(source)
+            })
+    }))
+}
+
+fn validated_previous(
+    svc: &ServiceContext,
+    source: &Tab,
+) -> Result<Option<ContextEpochArchive>, String> {
+    let Some(previous) = previous_current_visit(&source.context_epoch_archives, source)? else {
+        return Ok(None);
+    };
+    let visit = previous
+        .visit
+        .as_ref()
+        .ok_or("Current visit has no recorded boundary")?;
+    let invocation = crate::service::provider_accounts::recorded_invocation(
+        svc,
+        &previous.provider,
+        visit.account_id.as_deref(),
+        visit.account_namespace.as_deref(),
+    )?;
+    let validated = codeterm_plugin::provider_account::with_context(invocation, || {
+        validate_visit_records(svc, previous)
+    })?;
+    if !validated.empty
+        && validated
+            .visit
+            .as_ref()
+            .is_some_and(|visit| visit.end_at.is_none() && visit.end_offset.is_none())
+    {
+        return Err("Current visit has no exact recorded lower boundary".into());
+    }
+    if !svc.mux.read().get_tab(&source.id).is_some_and(|current| {
+        crate::service::messenger::switch_handoff::same_binding(source, current)
+            && current.context_epoch_archives == source.context_epoch_archives
+    }) {
+        return Err(
+            "provider_switch_superseded: current visit changed during boundary validation".into(),
+        );
+    }
+    Ok(Some(validated))
+}
+
+pub fn current_visit_boundary(
+    svc: &ServiceContext,
+    source: &Tab,
+) -> Result<Option<CurrentVisitBoundary>, String> {
+    Ok(validated_previous(svc, source)?.and_then(|archive| {
+        archive.visit.map(|visit| CurrentVisitBoundary {
+            after: visit.end_at,
+            end_offset: visit.end_offset,
+        })
+    }))
+}
+
+fn filter_validated(
+    previous: &ContextEpochArchive,
+    mut rows: Vec<ChatMsg>,
+    window_start: u64,
+) -> Result<Vec<ChatMsg>, String> {
+    let visit = previous
+        .visit
+        .as_ref()
+        .ok_or("Current visit has no recorded boundary")?;
+    let beyond = visit.end_offset.is_some_and(|end| window_start >= end);
+    if visit.end_at.is_none() && !beyond {
+        let end = visit
+            .end_offset
+            .ok_or("Current visit has no exact recorded lower boundary")?;
+        if rows.iter().any(|row| {
+            row.timeline_marker.is_none()
+                && !matches!(row.source_record.as_ref(), Some(SourceRecord::Jsonl { .. }))
+        }) {
+            return Err(
+                "Current visit row has no exact source position before its lower cut".into(),
+            );
+        }
+        rows.retain(|row| matches!(row.source_record.as_ref(), Some(SourceRecord::Jsonl { record_start, .. }) if *record_start >= end));
+    }
+    if !beyond
+        && matches!(visit.end_at.as_ref(), Some(SourceRecord::Jsonl { .. }))
+        && rows
+            .iter()
+            .any(|row| row.timeline_marker.is_none() && row.source_record.is_none())
+    {
+        return Err("Current visit row has no exact source position before its lower cut".into());
+    }
+    rows = rows_after_visit_at(previous, rows, Some(window_start))?;
+    rows.retain(|row| {
+        !matches!(
+            row.timeline_marker.as_ref(),
+            Some(ChatTimelineMarker::HistoryGap { .. })
+        )
+    });
+    Ok(rows)
+}
+
+pub fn current_visit_prefix(
+    svc: &ServiceContext,
+    source: &Tab,
+    mut rows: Vec<ChatMsg>,
+    window_start: u64,
+) -> Result<Vec<ChatMsg>, String> {
+    let Some(previous) = validated_previous(svc, source)? else {
+        rows.retain(|row| {
+            !matches!(
+                row.timeline_marker.as_ref(),
+                Some(ChatTimelineMarker::HistoryGap { .. })
+            )
+        });
+        return Ok(rows);
+    };
+    super::super::stamp_session_incarnation(
+        svc,
+        &previous.provider,
+        &previous.cwd,
+        &previous.session_id,
+        &mut rows,
+    )?;
+    filter_validated(&previous, rows, window_start)
+}
+
+#[cfg(test)]
+mod tests;
