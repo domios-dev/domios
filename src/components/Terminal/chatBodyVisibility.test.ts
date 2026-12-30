@@ -342,11 +342,11 @@ describe("chatRowVisible", () => {
     expect(ledgerProjection.filter(row => chatRowVisible(row, { ...before, setupView: none }))).toEqual([]);
 
     const rows: HostTranscriptRow[] = sends.flatMap((send, index): HostTranscriptRow[] => [
-      { ...sendRow(send), seq: 2 * index, sourceSessionId: sessionId },
+      { ...(sendRow(send) as HostTranscriptRow), seq: 2 * index, sourceSessionId: sessionId },
       { id: `answer-${index}`, type: "assistant", content: `answer ${index}`, seq: 2 * index + 1,
         timestamp: String(send.sentAtMs + 1), sourceSessionId: sessionId },
     ]);
-    const full = projection.project({ phase: "attached", epoch: "epoch-1", rows }, sends).rows.map(entry => entry.row);
+    const full = projection.project({ phase: "attached", epoch: "epoch-1", rows }, sends).rows.map(entry => entry.row as NormalizedChatMessage);
     const after = { ...before, snapshotReady: true, setupView: none, attachmentState: "attached" as const };
     expect(full.filter(row => chatRowVisible(row, after)).map(row => row.id)).toEqual(rows.map(row => row.id));
     expect(full.filter(row => chatRowVisible(row, { ...before, setupView: none, hasHeldWindow: true })))

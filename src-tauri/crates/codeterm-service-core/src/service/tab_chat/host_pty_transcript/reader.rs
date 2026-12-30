@@ -223,7 +223,19 @@ pub fn seed_rows(
     }
     source.binding = Some((session.into(), nonce.map(str::to_owned)));
     source.older = older;
-    let rows = source.ingest_with_page(rows, true, true)?;
+    let rows = match source.ingest_with_page(rows, true, true) {
+        Ok(rows) => rows,
+        Err(error) => {
+            if !replace && is_retirement_budget_error(&error) {
+                let retired = owner.take();
+                drop(owner);
+                drop(mux);
+                drop(retired);
+                emit_epoch_replacement(svc, tab);
+            }
+            return Err(error);
+        }
+    };
     if let Some(fresh) = fresh {
         *owner = Some(fresh);
     }
