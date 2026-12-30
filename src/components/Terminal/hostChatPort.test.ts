@@ -12,6 +12,7 @@ import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "../../lib/terminalViewerEvent
 import { HostChatSessionReader } from "./useHostChatReader";
 import { clearHostChatPictures, hostChatScope, readHostChatPicture, retainHostChatPicture } from "./hostChatPictures";
 import { HostDeliveryProjection } from "./hostDeliveryRows";
+import type { DeliverySend } from "./chatDeliveryModel";
 import { configureDaemonTransport } from "../../lib/daemonBootstrap";
 
 const page: HostTranscriptPage = { epoch: "source/visit", revision: 1, rows: [{ id: "row", seq: 1, type: "user", content: "opaque" }], start: 0, end: 2, older: "complete" };
@@ -107,6 +108,19 @@ for (const changedBinding of [false, true]) test(`a remounted session keeps its 
     "a kept picture never crosses tab ownership");
   const projection = new HostDeliveryProjection(next.snapshot().rows);
   const receipt = { id: "local", correlationId: "local", content: "opaque", sentAtMs: 1 };
+  const restored: DeliverySend[] = Array.from({ length: 38 }, (_, index) => ({
+    id: `old-${index}`, correlationId: `old-${index}`, content: "opaque old outcome", sentAtMs: index, restored: true,
+    status: { tab_id: "remount", send_id: `native-old-${index}`, state: "submit_unconfirmed", error: null,
+      ledger_id: "ledger", sequence: index + 1, retained_from: 1 },
+  }));
+  const owned = (["failed", "submit_unconfirmed"] as const).map(state => {
+    const own: DeliverySend = { id: `own-${state}`, correlationId: `own-${state}`, content: "opaque own outcome",
+      sentAtMs: 40, ownedLocally: true, restored: false,
+      status: { tab_id: "remount", send_id: `native-own-${state}`, state, error: null,
+        ledger_id: "ledger", sequence: 40, retained_from: 1 } };
+    const receipts = [...restored, own];
+    return { own, receipts, projection: new HostDeliveryProjection(next.snapshot().rows, receipts) };
+  });
   next.subscribe(() => { if (next.snapshot().phase === "attached") attached.resolve(); });
   try {
     assert.deepEqual(next.snapshot().rows.map(row => row.id), ["row"]);
@@ -114,11 +128,25 @@ for (const changedBinding of [false, true]) test(`a remounted session keeps its 
     const beforePage = projection.project(next.snapshot(), [receipt]);
     assert.deepEqual(beforePage.rows.map(value => value.row.id), ["row"]);
     assert.deepEqual(beforePage.tail, []);
+    for (const own of owned) {
+      const before = own.projection.project(next.snapshot(), own.receipts);
+      assert.deepEqual(before.rows.map(value => value.row.id), ["row"]);
+      assert.deepEqual(before.tail, [], "an existing local outcome waits for the current host answer on remount");
+      assert.equal(before.history, undefined);
+    }
     secondPage.resolve({ ...page, revision: 2, rows: [{ id: "current", seq: 2, type: "assistant", content: "opaque" }] });
     await attached.promise;
     const afterPage = projection.project(next.snapshot(), [receipt]);
     assert.deepEqual(afterPage.rows.map(value => value.row.id), ["current"]);
     assert.deepEqual(afterPage.tail.map(value => value.id), ["local"]);
+    for (const own of owned) {
+      const after = own.projection.project(next.snapshot(), own.receipts);
+      assert.deepEqual(after.rows.map(value => value.row.id), ["current"]);
+      assert.deepEqual(after.tail, [own.own], "this window's own outcome stays outside the restored-outcome disclosure");
+      assert.deepEqual(after.history, restored);
+      assert.equal(own.projection.project({ ...next.snapshot(), phase: "attaching" }, own.receipts), after,
+        "once painted, the own outcome stays in place during the next revalidation too");
+    }
     const releaseEarlier = retainHostChatPicture(scope, "remount"); releaseEarlier();
     assert.deepEqual(new HostChatSessionReader(hostChatScope("remount", null, "third-binding"), "remount", port, undefined, true).snapshot().rows.map(row => row.id), ["current"],
       "releasing an earlier reader cannot revive its older picture");

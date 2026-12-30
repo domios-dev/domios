@@ -88,8 +88,9 @@ export class HostDeliveryProjection {
       const state = deliveryState(receipt);
       const waiting = state === "queued" || state === "sending" || state === "written";
       if (!answered && !this.tail.has(receipt.id) && !this.fresh.has(receipt.id) && !historyIds.has(receipt.id)) continue;
+      const windowOwned = local.has(receipt.id) && (answered || this.tail.has(receipt.id));
       if (receipt.status?.state !== "delivered" || this.tail.has(receipt.id) || admissions.has(receipt.id) || this.attachAdmissions.has(receipt.id)) {
-        if (!this.priorRows.has(id) && (waiting || this.fresh.has(receipt.id) || receipt.status?.state === "delivered")) {
+        if (!this.priorRows.has(id) && (waiting || this.fresh.has(receipt.id) || windowOwned || receipt.status?.state === "delivered")) {
           tail.push(receipt); retained.add(receipt.id);
         } else { history.push(receipt); forceGroup ||= this.priorRows.has(id); }
       }
