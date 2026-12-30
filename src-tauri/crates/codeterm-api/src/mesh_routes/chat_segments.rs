@@ -18,7 +18,6 @@ pub(crate) fn is_chat_messages_path(path: &str) -> bool {
             tail,
             "chat-raw/start"
                 | "chat-raw/backfill"
-                | "chat-raw/history"
                 | "chat-raw/resume"
                 | "chat-raw/page"
         )
