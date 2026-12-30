@@ -1,10 +1,11 @@
 import { createHostList, type HostListState, type HostTranscriptRow } from "@codeterm/chat-core";
 
-interface Picture { tabId: string; state: HostListState; owners: number }
+interface Picture { tabId: string; state: HostListState; owners: number; publication: number }
 const pictures = new Map<string, Picture>();
 const listeners = new Map<string, Set<() => void>>();
 const tabListeners = new Map<string, Set<() => void>>();
 const empty = createHostList();
+let publication = 0;
 const rowSizes = new WeakMap<HostTranscriptRow, number>();
 const MAX_IDLE_PICTURES = 8;
 const MAX_IDLE_CHARS = 3_000_000;
@@ -56,13 +57,14 @@ function evictIdle(): void {
 export function readHostChatPicture(scope: string): HostListState { return pictures.get(scope)?.state ?? empty; }
 
 export function readLatestHostChatPicture(tabId: string): HostListState {
-  let latest = empty;
-  for (const picture of pictures.values()) if (picture.tabId === tabId && picture.state.epoch != null) latest = picture.state;
-  return latest;
+  let latest: Picture | undefined;
+  for (const picture of pictures.values()) if (picture.tabId === tabId && picture.state.epoch != null
+    && (!latest || picture.publication > latest.publication)) latest = picture;
+  return latest?.state ?? empty;
 }
 
 export function retainHostChatPicture(scope: string, tabId: string): () => void {
-  const picture = pictures.get(scope) ?? { tabId, state: empty, owners: 0 };
+  const picture = pictures.get(scope) ?? { tabId, state: empty, owners: 0, publication: 0 };
   picture.owners++;
   pictures.delete(scope); pictures.set(scope, picture);
   let released = false;
@@ -78,7 +80,7 @@ export function rememberHostChatPicture(scope: string, state: HostListState): vo
   const picture = pictures.get(scope);
   if (!picture || picture.state === state || state.phase === "closed") return;
   picture.state = state;
-  pictures.delete(scope); pictures.set(scope, picture);
+  picture.publication = ++publication;
   emit(scope); emitTab(picture.tabId);
 }
 

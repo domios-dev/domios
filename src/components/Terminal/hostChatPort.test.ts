@@ -10,7 +10,7 @@ import { fireResync } from "../../lib/resync";
 import { EVENT_STREAM_READY, setEventStreamId } from "../../lib/eventStreamReady";
 import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "../../lib/terminalViewerEvents";
 import { HostChatSessionReader } from "./useHostChatReader";
-import { clearHostChatPictures, hostChatScope, readHostChatPicture } from "./hostChatPictures";
+import { clearHostChatPictures, hostChatScope, readHostChatPicture, retainHostChatPicture } from "./hostChatPictures";
 import { HostDeliveryProjection } from "./hostDeliveryRows";
 import { configureDaemonTransport } from "../../lib/daemonBootstrap";
 
@@ -117,6 +117,9 @@ for (const changedBinding of [false, true]) test(`a remounted session keeps its 
     const afterPage = projection.project(next.snapshot(), [receipt]);
     assert.deepEqual(afterPage.rows.map(value => value.row.id), ["current"]);
     assert.deepEqual(afterPage.tail.map(value => value.id), ["local"]);
+    const releaseEarlier = retainHostChatPicture(scope, "remount"); releaseEarlier();
+    assert.deepEqual(new HostChatSessionReader(hostChatScope("remount", null, "third-binding"), "remount", port).snapshot().rows.map(row => row.id), ["current"],
+      "releasing an earlier reader cannot revive its older picture");
     assert.deepEqual(new HostChatSessionReader(scope, "remount", port, next.snapshot()).snapshot().rows.map(row => row.id), ["current"],
       "returning to an old UI scope keeps the currently painted cut instead of reviving its stale cached visit");
     assert.deepEqual(readHostChatPicture(hostChatScope("remount", "session", "other-binding")).rows, []);
