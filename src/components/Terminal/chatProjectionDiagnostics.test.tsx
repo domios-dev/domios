@@ -13,7 +13,9 @@ import { ChatProjectionMonitor, ChatResponsivenessTrace, scheduleAfterPaint } fr
 import { paintTailSignature, tailSignatureOf } from "./useChatSession";
 import type { ChatSessionDiagnosticEvent } from "./useChatSession";
 import { hostChange, hostChatEvent, hostPage, hostStartPage } from "./hostTranscript.testSupport";
-import { clearHostChatPictures } from "./hostChatPictures";
+import { clearHostChatPictures, hostChatScope, readHostChatPicture } from "./hostChatPictures";
+import { resetHostChatFrameNotifierForTest } from "./hostChatFrameNotifier";
+import { setEventStreamId } from "../../lib/eventStreamReady";
 import { __setChatSendRepositoryForTest, forgetChatSendsInMemory } from "./chatSendStore";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 
@@ -420,8 +422,10 @@ type ChatHandler = (event: { payload: unknown }) => void;
 
 async function testFrozenTailSignatureIntegration(): Promise<void> {
   setupHookDom();
+  resetHostChatFrameNotifierForTest();
   clearHostChatPictures();
   forgetChatSendsInMemory();
+  setEventStreamId("stream-1");
   __setChatSendRepositoryForTest(new MemoryChatSendRepository());
   const bridge = await import("../../lib/bridge");
   const { useChatSession } = await import("./useChatSession");
@@ -512,6 +516,8 @@ async function testFrozenTailSignatureIntegration(): Promise<void> {
 
   await act(async () => root.unmount());
   await flush();
+  setEventStreamId(null);
+  resetHostChatFrameNotifierForTest();
   clearHostChatPictures();
   forgetChatSendsInMemory();
   __setChatSendRepositoryForTest(null);
@@ -522,8 +528,10 @@ async function testFrozenTailSignatureIntegration(): Promise<void> {
 // Proves the archived tail survives real teardown and the reactivated snapshot is attributed as a clean, cursor/signature-gated recovery — end to end, not just through the monitor's own API.
 async function testActivationRemountIntegration(): Promise<void> {
   setupHookDom();
+  resetHostChatFrameNotifierForTest();
   clearHostChatPictures();
   forgetChatSendsInMemory();
+  setEventStreamId("stream-1");
   __setChatSendRepositoryForTest(new MemoryChatSendRepository());
   const bridge = await import("../../lib/bridge");
   const { useChatSession } = await import("./useChatSession");
@@ -611,11 +619,180 @@ async function testActivationRemountIntegration(): Promise<void> {
 
   await act(async () => root2.unmount());
   await flush();
+  setEventStreamId(null);
+  resetHostChatFrameNotifierForTest();
   clearHostChatPictures();
   forgetChatSendsInMemory();
   __setChatSendRepositoryForTest(null);
   (bridge as never as { __setInvokeForTest: (fn: unknown) => void }).__setInvokeForTest(null as never);
   (bridge as never as { __setListenForTest: (fn: unknown) => void }).__setListenForTest(null as never);
+}
+
+async function testFrameCoalescingOwnRowAndHiddenDocument(): Promise<void> {
+  setupHookDom();
+  const g = globalThis as unknown as {
+    requestAnimationFrame?: (cb: () => void) => number;
+    cancelAnimationFrame?: (id: number) => void;
+  };
+  const prevRaf = g.requestAnimationFrame;
+  const prevCaf = g.cancelAnimationFrame;
+  const frames = new Map<number, () => void>();
+  let nextFrame = 0;
+  let rafRequests = 0;
+  g.requestAnimationFrame = (cb) => {
+    rafRequests += 1;
+    const id = ++nextFrame;
+    frames.set(id, cb);
+    return id;
+  };
+  g.cancelAnimationFrame = (id) => { frames.delete(id); };
+  const runFrames = async () => {
+    await act(async () => {
+      const pending = [...frames.values()];
+      frames.clear();
+      for (const cb of pending) cb();
+    });
+  };
+
+  resetHostChatFrameNotifierForTest();
+  clearHostChatPictures();
+  forgetChatSendsInMemory();
+  setEventStreamId("stream-1");
+  __setChatSendRepositoryForTest(new MemoryChatSendRepository());
+  const bridge = await import("../../lib/bridge");
+  const { useChatSession } = await import("./useChatSession");
+
+  let handler: ChatHandler | null = null;
+  (bridge as never as { __setListenForTest: (fn: unknown) => void }).__setListenForTest(
+    async (event: string, next: ChatHandler) => {
+      if (event === `tab-chat-msg-${TAB_ID}`) handler = next;
+      return () => { if (event === `tab-chat-msg-${TAB_ID}` && handler === next) handler = null; };
+    },
+  );
+  (bridge as never as { __setInvokeForTest: (fn: unknown) => void }).__setInvokeForTest(
+    async (command: string, args: Record<string, unknown>) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
+      if (command === "chat_start") {
+        return hostStartPage(args.subscriptionId, hostPage([msg("m0", "seed", 0)], { epoch: "epoch-1", revision: 1, start: 0, end: 1 }));
+      }
+      return {};
+    },
+  );
+
+  const commits: string[][] = [];
+  let sessionRef: ReturnType<typeof useChatSession> | null = null;
+  function Harness() {
+    const session = useChatSession({
+      tabId: TAB_ID,
+      agentSessionId: "session-own",
+      sessionBindingNonce: "nonce-a",
+      active: true,
+    });
+    sessionRef = session;
+    useEffect(() => {
+      commits.push(session.allMessages.map((row) => `${row.id}:${row.content}`));
+    }, [session.allMessages]);
+    return createElement("output", null, session.allMessages.map((row) => row.content).join("|"));
+  }
+
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(createElement(Harness)); });
+    await flush();
+    const scope = hostChatScope(TAB_ID, "session-own", "nonce-a");
+
+    // 1. 100 paceable prose deltas in one animation frame = one React commit with final text.
+    const commitsBeforeBurst = commits.length;
+    await act(async () => {
+      for (let i = 1; i <= 100; i += 1) {
+        handler?.({
+          payload: hostChatEvent(TAB_ID, hostChange(1 + i, {
+            epoch: "epoch-1",
+            upserts: [msg("m1", `chunk-${i}`, 1)],
+          })),
+        });
+      }
+    });
+    assert(commits.length === commitsBeforeBurst, "100 paceable prose deltas commit zero times before the frame fires");
+    assert(readHostChatPicture(scope).rows[1]?.content === "chunk-100", "latest picture updates synchronously before paint");
+    await runFrames();
+    assert(commits.length === commitsBeforeBurst + 1, "100 deltas in one frame produce exactly one commit");
+    assert(host.textContent === "seed|chunk-100", "the single coalesced commit paints the final text");
+
+    // 2. Own user row + receipt flush pending prose and settle together in one commit with no missing-bubble frame.
+    await act(async () => {
+      sessionRef!.addOptimistic("my prompt", "local-own");
+      sessionRef!.observeChatSendStatus({
+        tab_id: TAB_ID, send_id: "tx-own", correlationId: "local-own", state: "written",
+        error: null, ledger_id: "l1", sequence: 1, retained_from: 1,
+      });
+    });
+    const commitsBeforeOwn = commits.length;
+    await act(async () => {
+      for (let i = 1; i <= 5; i += 1) {
+        handler?.({
+          payload: hostChatEvent(TAB_ID, hostChange(101 + i, {
+            epoch: "epoch-1",
+            upserts: [msg("m1", `prose-${i}`, 1)],
+          })),
+        });
+      }
+      handler?.({
+        payload: hostChatEvent(TAB_ID, hostChange(107, {
+          epoch: "epoch-1",
+          upserts: [{ id: "tx-own", seq: 2, type: "user", content: "my prompt", timestamp: "2" }],
+        })),
+      });
+      sessionRef!.observeChatSendStatus({
+        tab_id: TAB_ID, send_id: "tx-own", correlationId: "local-own", state: "delivered",
+        error: null, ledger_id: "l1", sequence: 2, retained_from: 1,
+      });
+    });
+    assert(commits.length === commitsBeforeOwn + 1, "pending prose + own row + delivered receipt commit immediately in one commit");
+    assert(commits[commits.length - 1]!.includes("tx-own:my prompt"), "own user bubble is present without any gap frame");
+    assert(commits[commits.length - 1]!.includes("m1:prose-5"), "preceding prose flushed atomically with own row");
+
+    // 3. Hidden document holds notifications (0 rAF, 0 commits) while updating latest picture, then delivers on visible.
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    const commitsAtHide = commits.length;
+    const rafsAtHide = rafRequests;
+    await act(async () => {
+      for (let i = 1; i <= 50; i += 1) {
+        handler?.({
+          payload: hostChatEvent(TAB_ID, hostChange(107 + i, {
+            epoch: "epoch-1",
+            upserts: [msg("m1", `hidden-${i}`, 1)],
+          })),
+        });
+      }
+    });
+    assert(commits.length === commitsAtHide, "hidden document runs zero React commits while streaming");
+    assert(rafRequests === rafsAtHide, "hidden document requests zero animation frames while streaming");
+    assert(readHostChatPicture(scope).rows[1]?.content === "hidden-50", "hidden document keeps latest picture up to date");
+    await act(async () => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    assert(commits.length === commitsAtHide + 1, "returning visible delivers all held deltas in one commit");
+    assert(host.textContent === "seed|hidden-50|my prompt", "returning visible renders the final text");
+  } finally {
+    await act(async () => root.unmount());
+    await flush();
+    host.remove();
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    setEventStreamId(null);
+    resetHostChatFrameNotifierForTest();
+    clearHostChatPictures();
+    forgetChatSendsInMemory();
+    __setChatSendRepositoryForTest(null);
+    (bridge as never as { __setInvokeForTest: (fn: unknown) => void }).__setInvokeForTest(null as never);
+    (bridge as never as { __setListenForTest: (fn: unknown) => void }).__setListenForTest(null as never);
+    g.requestAnimationFrame = prevRaf;
+    g.cancelAnimationFrame = prevCaf;
+  }
 }
 
 function testResponsivenessPrearmRequiresProvenLiveOwnAssistant(): void {
@@ -811,7 +988,8 @@ async function main(): Promise<void> {
   testTestOnlyExposure();
   await testFrozenTailSignatureIntegration();
   await testActivationRemountIntegration();
-  console.log("PASS chat projection diagnostics: stage distinction, bounded monotonic counters, lifecycle cleanup, post-paint probe, stable-id frozen-tail read seam, snapshot recovery coords, away→back reconcile oracle, empty/cursor/offset adversarial reactivation, test-only exposure");
+  await testFrameCoalescingOwnRowAndHiddenDocument();
+  console.log("PASS chat projection diagnostics: stage distinction, bounded monotonic counters, lifecycle cleanup, post-paint probe, stable-id frozen-tail read seam, snapshot recovery coords, away→back reconcile oracle, empty/cursor/offset adversarial reactivation, test-only exposure, frame coalescing");
 }
 
 main().catch((error) => {

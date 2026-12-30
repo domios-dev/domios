@@ -90,12 +90,12 @@ export function useHostChatWindowView({ tabId, scope, state, session, cwd, follo
   });
   const showLatest = useLatestCallback(() => {
     followTailRef.current = true; stopped.current = false;
-    const reader = session.current(), current = reader?.snapshot();
+    const reader = session.current(), current = reader?.latest();
     if (reader && current?.phase === "attached" && current.afterId != null) void reader.tail();
   }, [session]);
   const loadOlder = useLatestCallback((automatic = false): boolean => {
     if (automatic && !visible) return false;
-    const reader = session.current(), before = reader?.snapshot();
+    const reader = session.current(), before = reader?.latest();
     if (!reader || before?.phase !== "attached" || before.older !== "available" || before.backfills.size > 0 || readInFlight.current?.reader === reader) return false;
     if (automatic && (stopped.current || before.rows.length >= HOST_LOADED_ROW_LIMIT)) return false;
     if (!automatic) {
@@ -105,7 +105,7 @@ export function useHostChatWindowView({ tabId, scope, state, session, cwd, follo
     }
     const token = { reader }; readInFlight.current = token; setReading(token);
     void reader.older().then(() => {
-      const after = reader.snapshot();
+      const after = reader.latest();
       if (session.current() !== reader) return;
       if (after.phase === "attached" && after.older === "available" && after.rows[0]?.id === before.rows[0]?.id && after.start === before.start) {
         stopped.current = true; setNotice({ scope, value: "stalled_cursor" });
@@ -116,7 +116,7 @@ export function useHostChatWindowView({ tabId, scope, state, session, cwd, follo
   }, [session, scope, visible]);
   const revealNewer = useLatestCallback((): boolean => {
     const reader = session.current();
-    if (!reader || readInFlight.current?.reader === reader || reader.snapshot().backfills.size > 0 || !reader.canReadNewer()) return false;
+    if (!reader || readInFlight.current?.reader === reader || reader.latest().backfills.size > 0 || !reader.canReadNewer()) return false;
     const token = { reader }; readInFlight.current = token; setReading(token);
     void reader.newer().catch(error => { if (session.current() === reader) onError?.(error); }).finally(() => releaseRead(token));
     return true;

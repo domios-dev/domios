@@ -29,7 +29,7 @@ export function useHostChatRecovery(tabId: string, session: HostChatSessionReade
     const recover = (loss = true, carrier?: string) => {
       if (lifetime.signal.aborted) return;
       const reader = session.current();
-      if (remote && reader?.snapshot().phase === "attaching") remoteReconcilePending = true;
+      if (remote && reader?.latest().phase === "attaching") remoteReconcilePending = true;
       else reader?.refresh(loss, carrier);
       registerControl();
     };
@@ -42,7 +42,7 @@ export function useHostChatRecovery(tabId: string, session: HostChatSessionReade
     const stops = [onResync(reason => recover(resyncRequiresTranscriptRecovery(reason)))];
     stops.push(session.subscribe(() => {
       if (!remoteReconcilePending) return;
-      const phase = session.current()?.snapshot().phase;
+      const phase = session.current()?.latest().phase;
       if (phase === "attached" || phase === "pending" || phase === "failed") {
         remoteReconcilePending = false;
         if (phase === "failed") recover();
