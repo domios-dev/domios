@@ -3,8 +3,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
+import { setEventStreamId } from "../../lib/eventStreamReady";
 import { useChatSession } from "./useChatSession";
-import { clearTranscriptWindows } from "./transcriptStore";
+import { clearHostChatPictures } from "./hostChatPictures";
+import { hostPage, hostRow, hostStartPage } from "./hostTranscript.testSupport";
 import { chatBodyView } from "./chatBodyVisibility";
 import { ChatSetupState } from "./ChatSetupState";
 
@@ -14,7 +16,6 @@ let root: Root;
 let starts: number;
 let failSnapshot: boolean;
 let failListener: boolean;
-const authority = { source_session_id: "own-session", session_binding_nonce: "own-nonce" };
 
 function Harness({ active = true }: { active?: boolean }) {
   const session = useChatSession({ tabId: "failed-attach", agentSessionId: "own-session",
@@ -27,7 +28,8 @@ function Harness({ active = true }: { active?: boolean }) {
 }
 
 beforeEach(() => {
-  clearTranscriptWindows();
+  clearHostChatPictures();
+  setEventStreamId("fixture-stream");
   starts = 0;
   failSnapshot = true;
   failListener = false;
@@ -38,8 +40,7 @@ beforeEach(() => {
     if (command !== "chat_start") return [];
     starts++;
     if (failSnapshot) throw new Error("request_busy");
-    return { ...authority, subscription_id: args.subscriptionId, messages: [{ id: "row", type: "assistant", content: "Restored transcript" }],
-      text: "", start_offset: 0, offset: 40, pending: false };
+    return hostStartPage(args.subscriptionId, hostPage([hostRow("row", 0, "Restored transcript")]));
   }) as never);
   __setListenForTest(async event => {
     if (event === "tab-chat-msg-failed-attach" && failListener) throw new Error("listener refused");
@@ -52,7 +53,8 @@ afterEach(async () => {
   host.remove();
   __setInvokeForTest(null);
   __setListenForTest(null);
-  clearTranscriptWindows();
+  clearHostChatPictures();
+  setEventStreamId(null);
   vi.useRealTimers();
 });
 
@@ -144,7 +146,7 @@ it("recovers a superseded start without presenting a terminal attach failure", a
     if (command !== "chat_start") return [];
     starts++;
     if (starts === 1) throw new DOMException("Attachment superseded", "AbortError");
-    return { ...authority, subscription_id: args.subscriptionId, messages: [{ id: "row", type: "assistant", content: "Restored transcript" }], text: "", start_offset: 0, offset: 40, pending: false };
+    return hostStartPage(args.subscriptionId, hostPage([hostRow("row", 0, "Restored transcript")]));
   }) as never);
   const failures: string[] = [];
   function Probe() {
@@ -165,7 +167,7 @@ it("bounds aborted attach recovery and resumes on a later activation", async () 
     starts++;
     if (starts <= 2) throw new DOMException("Request aborted", "AbortError");
     if (starts === 3 && !resumed) throw new Error("unexpected automatic retry");
-    return { ...authority, subscription_id: args.subscriptionId, messages: [], text: "", start_offset: 0, offset: 0, pending: false };
+    return hostStartPage(args.subscriptionId, hostPage([]));
   }) as never);
   function Probe({ active = true }: { active?: boolean }) {
     latest = useChatSession({ tabId: "aborted", agentSessionId: "own-session", sessionBindingNonce: "own-nonce", active, retainAttachment: true });
@@ -201,7 +203,7 @@ it.each([new RetryableMuxError("/api/tabs/t/chat-raw/start", "Mux per-request bu
     if (command !== "chat_start") return [];
     starts++;
     if (starts === 1) throw failure;
-    return { ...authority, subscription_id: args.subscriptionId, messages: [{ id: "row", type: "assistant", content: "Restored transcript" }], text: "", start_offset: 0, offset: 40, pending: false };
+    return hostStartPage(args.subscriptionId, hostPage([hostRow("row", 0, "Restored transcript")]));
   }) as never);
   await act(async () => root.render(<Harness />));
   expect(host.querySelector(`[aria-label="Chat didn't connect"]`)).toBeNull();
