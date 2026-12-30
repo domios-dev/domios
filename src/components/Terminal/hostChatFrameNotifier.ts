@@ -3,6 +3,7 @@ import { frameNotifications } from "./frameNotifications";
 /** Matches HostTranscriptNotifier without pulling browser globals into chat-core. */
 export interface HostChatFrameNotifier {
   enqueue(deliver: () => void): void;
+  enqueueNextFrame(deliver: () => void): void;
   immediate(deliver: () => void): void;
   flush(): void;
   dispose(): void;
@@ -57,6 +58,13 @@ export function createHostChatFrameNotifier(scope: string): HostChatFrameNotifie
       attachDocumentListeners();
       deliveries.set(key, deliver);
       if (typeof globalThis.requestAnimationFrame === "function") notifications.enqueue(key);
+      else notifications.immediate(key);
+    },
+    enqueueNextFrame(deliver) {
+      if (disposed) return;
+      attachDocumentListeners();
+      deliveries.set(key, deliver);
+      if (typeof globalThis.requestAnimationFrame === "function") notifications.enqueueNextFrame(key);
       else notifications.immediate(key);
     },
     immediate(deliver) {

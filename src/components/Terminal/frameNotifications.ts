@@ -41,6 +41,7 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
   const holdWhenHidden = scheduler.holdWhenHidden === true;
 
   const pending = new Set<string>();
+  const nextFrame = new Set<string>();
   let frameHandle: number | null = null;
   let timerHandle: number | null = null;
   let postPaintPending = false;
@@ -81,6 +82,7 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
   const deliverAll = (measureDutyCycle: boolean) => {
     const keys = [...pending];
     pending.clear();
+    nextFrame.clear();
     pendingSince = null;
     postPaintPending = false;
     postPaintSeq++;
@@ -142,6 +144,18 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
       deliverAll(false);
       return;
     }
+    if (nextFrame.size > 0 && (yieldInputFrame || now() < nextAllowedAt)) {
+      const urgentKeys = [...nextFrame];
+      nextFrame.clear();
+      for (const key of urgentKeys) pending.delete(key);
+      for (const key of urgentKeys) notify(key);
+      if (pending.size > 0) schedule();
+      else {
+        pendingSince = null;
+        yieldInputFrame = false;
+      }
+      return;
+    }
     if (yieldInputFrame) {
       yieldInputFrame = false;
       const overdue = pendingSince !== null && now() - pendingSince >= MAX_INPUT_DEFER_MS;
@@ -176,6 +190,10 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
 
   const schedule = () => {
     if (pending.size === 0 || frameHandle !== null || timerHandle !== null || postPaintPending) return;
+    if (nextFrame.size > 0) {
+      frameHandle = scheduler.request(onFrame);
+      return;
+    }
     const remaining = nextAllowedAt - now();
     if (remaining > 0) {
       timerHandle = setTimer(onCooldown, Math.ceil(remaining));
@@ -186,6 +204,7 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
 
   const remove = (key: string) => {
     pending.delete(key);
+    nextFrame.delete(key);
     if (pending.size === 0) {
       pendingSince = null;
       cancelScheduled();
@@ -215,6 +234,25 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
       }
       pending.add(key);
       schedule();
+    },
+    enqueueNextFrame(key: string) {
+      if (isHidden()) {
+        if (holdWhenHidden) {
+          cancelScheduled();
+          yieldInputFrame = false;
+          pending.add(key);
+          nextFrame.add(key);
+          return;
+        }
+        remove(key);
+        notify(key);
+        return;
+      }
+      if (pending.size === 0) pendingSince = now();
+      pending.add(key);
+      nextFrame.add(key);
+      if (timerHandle !== null || postPaintPending) cancelScheduled();
+      if (frameHandle === null) frameHandle = scheduler.request(onFrame);
     },
     immediate(key: string) {
       generation++;
@@ -254,6 +292,7 @@ export function frameNotifications(notify: (key: string) => void, scheduler: Fra
     clear() {
       generation++;
       pending.clear();
+      nextFrame.clear();
       pendingSince = null;
       cancelScheduled();
       nextAllowedAt = 0;

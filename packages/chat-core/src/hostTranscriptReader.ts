@@ -10,6 +10,8 @@ export type HostTranscriptReadOutcome = HostTranscriptRead & { pending?: boolean
 /** Optional frame-level notification coalescer supplied by the host UI; chat-core stays DOM-free. */
 export interface HostTranscriptNotifier {
   enqueue(deliver: () => void): void;
+  /** Guaranteed next-frame delivery that bypasses prose cooldown and typing yield. */
+  enqueueNextFrame?(deliver: () => void): void;
   immediate(deliver: () => void): void;
   flush(): void;
   dispose(): void;
@@ -39,24 +41,30 @@ function isPaceableStreamRow(row: HostTranscriptRow): boolean {
   return !extra.contextCompaction && extra.level !== "error" && !extra.isCompactSummary;
 }
 
-function isPaceableChange(
+type PublishMode = "immediate" | "prose" | "nextFrame";
+
+function classifyChange(
   change: HostTranscriptChange,
   previous: HostListState,
   next: HostListState,
   deferUnmatchedInput?: (row: HostTranscriptRow, previous: HostListState) => boolean,
-): boolean {
-  if (change.removals.length > 0) return false;
-  if (change.upserts.length === 0 && change.appends.length === 0) return false;
+): PublishMode {
+  if (change.removals.length > 0) return "immediate";
+  if (change.upserts.length === 0 && change.appends.length === 0) return "immediate";
+  let mode: PublishMode = "prose";
   for (const row of change.upserts) {
     if (isPaceableStreamRow(row)) continue;
-    if (row.type === "user" && !previous.index.has(row.id) && deferUnmatchedInput?.(row, previous) === true) continue;
-    return false;
+    if (row.type === "user" && !previous.index.has(row.id) && deferUnmatchedInput?.(row, previous) === true) {
+      mode = "nextFrame";
+      continue;
+    }
+    return "immediate";
   }
   for (const append of change.appends) {
     const index = next.index.get(append.id);
-    if (index == null || !isPaceableStreamRow(next.rows[index])) return false;
+    if (index == null || !isPaceableStreamRow(next.rows[index])) return "immediate";
   }
-  return true;
+  return mode;
 }
 
 export interface HostTranscriptPort {
@@ -150,12 +158,13 @@ export class HostTranscriptReader {
     for (const listener of this.listeners) listener();
   };
 
-  private publish(next: HostListState, coalesce = false): void {
+  private publish(next: HostListState, mode: PublishMode = "immediate"): void {
     if (next === this.current) return;
     this.current = next;
     this.onUpdate?.(next);
     if (this.samePainted(next)) return;
-    if (coalesce && this.notifier) this.notifier.enqueue(this.deliver);
+    if (mode === "prose" && this.notifier) this.notifier.enqueue(this.deliver);
+    else if (mode === "nextFrame" && this.notifier) (this.notifier.enqueueNextFrame ?? this.notifier.enqueue)(this.deliver);
     else if (this.notifier) this.notifier.immediate(this.deliver);
     else this.deliver();
   }
@@ -274,9 +283,11 @@ export class HostTranscriptReader {
           return;
         }
         const next = receiveHostChange(previous, change);
-        const coalesce = previous.phase === "attached" && next.phase === "attached"
-          && previous.epoch === next.epoch && isPaceableChange(change, previous, next, this.deferUnmatchedInput);
-        this.publish(next, coalesce);
+        const mode: PublishMode = previous.phase === "attached" && next.phase === "attached"
+          && previous.epoch === next.epoch
+          ? classifyChange(change, previous, next, this.deferUnmatchedInput)
+          : "immediate";
+        this.publish(next, mode);
         if (next !== previous && next.phase === "resync") void this.replace();
       }, controller.signal, recover);
       if (controller.signal.aborted || this.closed) { unsubscribe(); return; }
