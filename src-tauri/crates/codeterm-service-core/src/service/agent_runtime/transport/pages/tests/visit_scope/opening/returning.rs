@@ -5,6 +5,14 @@ use codeterm_types::{
 };
 
 fn terminal_visit(fixture: &ServiceFixture, tab: &str, cwd: &str) -> ContextEpochArchive {
+    terminal_visit_with_rows(fixture, tab, cwd).0
+}
+
+fn terminal_visit_with_rows(
+    fixture: &ServiceFixture,
+    tab: &str,
+    cwd: &str,
+) -> (ContextEpochArchive, Vec<ChatMsg>) {
     let provider = fixture
         .service
         .mux
@@ -56,7 +64,7 @@ fn terminal_visit(fixture: &ServiceFixture, tab: &str, cwd: &str) -> ContextEpoc
     let digest =
         tab_chat::session_record_digest(&fixture.service, &provider, cwd, "opening-session", &end)
             .unwrap();
-    ContextEpochArchive {
+    let archive = ContextEpochArchive {
         provider,
         cwd: cwd.into(),
         session_id: "opening-session".into(),
@@ -81,7 +89,8 @@ fn terminal_visit(fixture: &ServiceFixture, tab: &str, cwd: &str) -> ContextEpoc
         empty: false,
         cut_off_user: None,
         cut_off_answer: None,
-    }
+    };
+    (archive, rows)
 }
 
 pub(super) fn install_visit(fixture: &ServiceFixture, tab: &str, archive: ContextEpochArchive) {
@@ -116,7 +125,7 @@ fn terminal_origin_jsonl_visit_without_end_offset_starts_with_every_current_stor
             "type":"assistant", "uuid":last_old, "parentUuid":old.last(), "sessionId":"opening-session",
             "message":{"id":"last-old-message", "role":"assistant", "model":"fixture-model", "content":blocks,"stop_reason":"end_turn"}
         })).unwrap();
-        let archive = terminal_visit(&fixture, &tab, cwd);
+        let (archive, terminal_rows) = terminal_visit_with_rows(&fixture, &tab, cwd);
         let provider = archive.provider.clone();
         let SourceRecord::Jsonl {
             record_start: lower,
@@ -126,15 +135,24 @@ fn terminal_origin_jsonl_visit_without_end_offset_starts_with_every_current_stor
             unreachable!()
         };
         let lower = *lower;
-        let (terminal_rows, _) =
-            tab_chat::session_chat_window(&fixture.service, &provider, cwd, "opening-session")
-                .unwrap();
         let terminal_members: Vec<_> = terminal_rows.into_iter().filter(|row| matches!(row.source_record.as_ref(),Some(SourceRecord::Jsonl { record_start,.. }) if *record_start == lower)).collect();
         assert_eq!(terminal_members.len(), 2);
-        assert!(terminal_members.iter().all(|row| matches!(
-            row.source_record.as_ref(),
-            Some(SourceRecord::Jsonl { record_row: 0, .. })
-        )));
+        let ordinals: Vec<_> = terminal_members
+            .iter()
+            .map(|row| match row.source_record.as_ref().unwrap() {
+                SourceRecord::Jsonl { record_row, .. } => *record_row,
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(
+            ordinals,
+            [0, 0],
+            "UUID-bearing terminal rich records preserve their ordinal on both flattened members"
+        );
+        assert_eq!(
+            terminal_members.last().unwrap().source_record,
+            archive.visit.as_ref().unwrap().end_at
+        );
         let mut last = Some(last_old);
         for _ in 0..windows {
             last = append_visit(
