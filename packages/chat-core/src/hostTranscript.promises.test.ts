@@ -615,3 +615,23 @@ test("deferUnmatchedInput paces a new unmatched user row via enqueueNextFrame an
     reader.close();
   }
 });
+
+
+test("a throwing diagnostic observer cannot prevent or fail an authoritative attach", async () => {
+  const observed: string[] = [];
+  let reads = 0;
+  const reader = new HostTranscriptReader({
+    observeAttach(event) { observed.push(event.phase); throw new Error("observer failed"); },
+    async subscribe() { return () => {}; },
+    async page() { reads++; return { kind: "page", page: page([row("kept", 1)]) }; },
+    async backfill() { return page([]); }, async newer() { return page([]); }, around: unavailableAround,
+  });
+  try {
+    await reader.attach();
+    assert.equal(reads, 1);
+    assert.deepEqual(observed, ["request", "reply"]);
+    assert.equal(reader.snapshot().phase, "attached");
+    assert.deepEqual(reader.snapshot().rows.map(row => row.id), ["kept"]);
+    assert.equal(reader.snapshot().failure, null);
+  } finally { reader.close(); }
+});

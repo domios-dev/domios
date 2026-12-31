@@ -254,9 +254,11 @@ export class HostTranscriptReader {
     const observe = (phase: HostAttachDiagnostic["phase"], read?: HostTranscriptReadOutcome) => {
       if (!this.port.observeAttach) return;
       const cut = read?.kind === "page" ? read.page : read?.kind === "changes" ? read : null;
-      this.port.observeAttach({ phase, reason, generation, knownCut: known != null, replyKind: read?.kind ?? null,
-        pending: read?.pending === true, epoch: cut?.epoch ?? null, revision: cut?.revision ?? null,
-        rowCount: read?.kind === "page" ? read.page.rows.length : null });
+      try {
+        this.port.observeAttach({ phase, reason, generation, knownCut: known != null, replyKind: read?.kind ?? null,
+          pending: read?.pending === true, epoch: cut?.epoch ?? null, revision: cut?.revision ?? null,
+          rowCount: read?.kind === "page" ? read.page.rows.length : null });
+      } catch { /* Diagnostics cannot participate in attachment or recovery policy. */ }
     };
     observe("request");
     const unknownEpochs = new Map<string, number>();
