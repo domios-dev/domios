@@ -85,27 +85,24 @@ pub(crate) struct Page {
 
 pub(crate) fn open(
     svc: &ServiceContext,
-    tab_id: &str,
+    tab: &crate::multiplexer::types::Tab,
     provider: &dyn AgentProvider,
     cwd: &str,
     session: &str,
 ) -> Result<Option<(Source, Page)>, String> {
-    let tab = svc
-        .mux
-        .read()
-        .get_tab(tab_id)
-        .cloned()
-        .ok_or("Transcript tab has closed")?;
-    let environment = store_environment(svc, &tab, provider.id());
+    let environment = store_environment(svc, tab, provider.id());
     let path = codeterm_plugin::provider_account::with_context(None, || {
         codeterm_plugin::provider_account::with_store_environment(environment, || {
             provider.session_file_path_checked(cwd, session)
         })
     })?;
-    let Some(path) = path.filter(|path| path.is_file()) else {
+    let Some(path) = path else {
         return Ok(None);
     };
-    let owner = svc.chat_registry.jsonl_source(tab_id);
+    let owner = svc.chat_registry.bind_current(svc, tab, session, &path)?;
+    if !path.is_file() {
+        return Ok(None);
+    }
     let SourceObservation::Present {
         incarnation: Some(incarnation),
         ..
@@ -114,7 +111,7 @@ pub(crate) fn open(
         return Err("Provider prefix source incarnation is unavailable".into());
     };
     let stored = read_page(provider, &path, session, None, INITIAL_WINDOW_BYTES)?;
-    let lower = super::super::session_segments::current_visit_boundary(svc, &tab)?;
+    let lower = super::super::session_segments::current_visit_boundary(svc, tab)?;
     let start = lower.map_or(0, |cut| match cut.after {
         Some(codeterm_types::agent::delivery::SourceRecord::Jsonl { record_start, .. }) => {
             record_start
@@ -143,6 +140,16 @@ pub(crate) fn open(
         }
     };
     Ok(Some((source, page)))
+}
+
+pub(crate) fn open_for_launch(
+    svc: &ServiceContext,
+    tab: &crate::multiplexer::types::Tab,
+    provider: &dyn AgentProvider,
+    cwd: &str,
+    session: &str,
+) -> Result<Option<(Source, Page)>, String> {
+    open(svc, tab, provider, cwd, session)
 }
 
 impl Source {

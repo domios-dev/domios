@@ -271,18 +271,26 @@ impl SourceState {
             .as_ref()
             .map(|(session, bound)| session == session_id && bound == path)
     }
+
+    fn bind(&mut self, session_id: &str, path: &Path) {
+        if self.binds(session_id, path) != Some(true) {
+            *self = Self {
+                bound: Some((session_id.to_string(), path.to_path_buf())),
+                ..Self::default()
+            };
+        }
+    }
 }
 
 impl JsonlSource {
+    fn bind(&self, session_id: &str, path: &Path) {
+        self.state.lock().bind(session_id, path);
+    }
+
     pub fn capture(&self, session_id: &str, path: &Path) -> SourceCapture {
         let mut guard = self.state.lock();
         let state = &mut *guard;
-        if state.binds(session_id, path) != Some(true) {
-            *state = SourceState {
-                bound: Some((session_id.to_string(), path.to_path_buf())),
-                ..SourceState::default()
-            };
-        }
+        state.bind(session_id, path);
         match std::fs::metadata(path) {
             Ok(metadata) => SourceCapture::Present {
                 len: metadata.len(),
@@ -647,8 +655,11 @@ mod tests {
             source.capture(SID, &path),
             SourceCapture::Absent { .. }
         ));
+        source.bind(SID, &path);
         std::fs::write(&path, b"first\n").unwrap();
         let first = incarnation(&source, &path);
+        source.bind(SID, &path);
+        assert_eq!(incarnation(&source, &path), first);
         let rebuilt = incarnation(&JsonlSource::default(), &path);
         assert_eq!(first.boot_id, rebuilt.boot_id);
         assert_eq!(first.durable_id, rebuilt.durable_id);
@@ -662,6 +673,37 @@ mod tests {
         let after_append = incarnation(&JsonlSource::default(), &path);
         assert_eq!(first.boot_id, after_append.boot_id);
         assert_eq!(first.durable_id, after_append.durable_id);
+    }
+
+    #[test]
+    fn launch_rebind_handles_a_new_session_or_store_without_a_late_reader_reclaiming_it() {
+        let root = tempfile::tempdir().unwrap();
+        let old_path = root.path().join("old-store.jsonl");
+        let other_path = root.path().join("new-store.jsonl");
+        std::fs::write(&old_path, b"old\n").unwrap();
+        std::fs::write(&other_path, b"new\n").unwrap();
+        for (session, path) in [("new-session", &old_path), (SID, &other_path)] {
+            let source = JsonlSource::default();
+            let old = incarnation(&source, &old_path);
+            source.bind(session, path);
+            let SourceObservation::Present {
+                incarnation: Some(current),
+                ..
+            } = source.observe(session, path, None, 0)
+            else {
+                panic!("launch must adopt its exact source")
+            };
+            assert!(matches!(
+                source.observe(SID, &old_path, Some(&old), 0),
+                SourceObservation::Present {
+                    incarnation: None,
+                    ..
+                }
+            ));
+            assert!(matches!(source.observe(session, path, Some(&current), 0),
+                SourceObservation::Present { incarnation: Some(after), restart: false }
+                    if after == current));
+        }
     }
 
     #[test]
