@@ -309,7 +309,8 @@ export function reconcileDeliverySnapshot(send: DeliverySend, statuses: readonly
     return { ...(writtenAtMs === undefined ? send : unstamped),
       status: { ...send.status, state: "submit_unconfirmed", pending_reason: undefined } };
   }
-  return send;
+  // A person's forgotten failure must not offer Retry; a system send has none and keeps its only copy of the text here.
+  return send.status.state === "failed" && !send.status.system_send ? { ...send, status: undefined } : send;
 }
 
 export function deliverySendForRow(sends: readonly DeliverySend[], row: NormalizedChatMessage): DeliverySend | undefined {
