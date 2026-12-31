@@ -42,6 +42,74 @@ pub(in crate::service::agent_runtime) struct Preparation {
     from_read: bool,
 }
 
+#[derive(Debug)]
+pub(in crate::service::agent_runtime) enum LaunchPreparation {
+    NotStored,
+    Ready,
+    HistoryUnavailable { reason: String },
+}
+
+pub(in crate::service::agent_runtime) fn history_failure(session: &Session) -> Option<String> {
+    if let Some(reason) = super::current(session).and_then(|prefix| prefix.history_error()) {
+        return Some(reason);
+    }
+    session
+        .transcript_io
+        .prefix_preparation
+        .lock()
+        .as_ref()
+        .filter(|operation| operation.key == Key::capture(session))
+        .and_then(|operation| operation.result.get())
+        .and_then(|result| result.as_ref().err())
+        .cloned()
+}
+
+pub(super) fn validate_tab(
+    svc: &ServiceContext,
+    expected: &crate::multiplexer::types::Tab,
+) -> Result<(), String> {
+    if svc.mux.read().get_tab(&expected.id).is_some_and(|current| {
+        crate::service::messenger::switch_handoff::same_binding(expected, current)
+            && expected.restorable_launch.session_store == current.restorable_launch.session_store
+            && super::super::launch_profile::of_tab(expected)
+                == super::super::launch_profile::of_tab(current)
+    }) {
+        Ok(())
+    } else {
+        Err("Transcript launch binding changed during history preparation".into())
+    }
+}
+
+pub(in crate::service::agent_runtime) fn prepare_for_launch(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+) -> Result<LaunchPreparation, String> {
+    let key = Key::capture(session);
+    key.validate(svc, session)?;
+    let tab_id = session.context.lock().tab_id.clone();
+    let expected = svc
+        .mux
+        .read()
+        .get_tab(&tab_id)
+        .cloned()
+        .ok_or("Transcript tab has closed")?;
+    let result = prepare(svc, session);
+    // Historical I/O cannot waive current launch authority, even when it fails.
+    key.validate(svc, session)?;
+    validate_tab(svc, &expected)?;
+    let prepared = match result {
+        Ok(false) => LaunchPreparation::NotStored,
+        Ok(true) => history_failure(session).map_or(LaunchPreparation::Ready, |reason| {
+            LaunchPreparation::HistoryUnavailable { reason }
+        }),
+        Err(reason) => LaunchPreparation::HistoryUnavailable { reason },
+    };
+    if let LaunchPreparation::HistoryUnavailable { ref reason } = prepared {
+        log::warn!("[transcript] live launch continues with unavailable history: {reason}");
+    }
+    Ok(prepared)
+}
+
 /// The slot lock only selects an operation. Neither waiting nor file I/O holds it.
 pub(in crate::service::agent_runtime) fn prepare(
     svc: &ServiceContext,
@@ -98,13 +166,16 @@ fn select(
 ) -> Result<Arc<Preparation>, String> {
     let key = Key::capture(session);
     key.validate(svc, session)?;
+    let retry_history = from_read && history_failure(session).is_some();
     let operation = {
         let mut slot = session.transcript_io.prefix_preparation.lock();
         if key != Key::capture(session) {
             return Err("Runtime prefix preparation was superseded".into());
         }
         if slot.as_ref().is_none_or(|operation| {
-            operation.key != key || operation.result.get().is_some_and(Result::is_err)
+            operation.key != key
+                || operation.result.get().is_some_and(Result::is_err)
+                || retry_history
         }) {
             let prior = slot.as_ref().filter(|operation| operation.key == key);
             let reset_epoch = prior.map_or(slot.is_some(), |operation| operation.reset_epoch);

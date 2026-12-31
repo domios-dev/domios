@@ -7,7 +7,10 @@ use crate::{
 mod archive_pages;
 mod current_visit;
 use current_visit::previous_current_visit;
-pub use current_visit::{current_visit_boundary, current_visit_prefix, CurrentVisitBoundary};
+pub use current_visit::{
+    current_visit_boundary, current_visit_prefix, current_visit_projection, CurrentVisitBoundary,
+    UNPLACED_VISIT_ROWS,
+};
 mod missing_cache;
 mod visit_validation;
 pub use archive_pages::{

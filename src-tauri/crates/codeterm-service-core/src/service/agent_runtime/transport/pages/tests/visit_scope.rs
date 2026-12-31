@@ -16,6 +16,10 @@ mod opening;
 mod stamp_race;
 
 fn provider_at(root: &Path) -> crate::plugin::js_runtime::JsProvider {
+    provider_with_records(root, true)
+}
+
+fn provider_with_records(root: &Path, records: bool) -> crate::plugin::js_runtime::JsProvider {
     let plugin =
         crate::test_support::fixture_manifest_dir().join("../../../plugins/provider-claude");
     let mut manifest: Value =
@@ -25,6 +29,12 @@ fn provider_at(root: &Path) -> crate::plugin::js_runtime::JsProvider {
         .as_object_mut()
         .unwrap()
         .remove("rootEnvironment");
+    if !records {
+        manifest["capabilities"]["recordSources"]
+            .as_object_mut()
+            .unwrap()
+            .remove("storedHistory");
+    }
     manifest["capabilities"]["agentRuntime"] = serde_json::json!({
         "storedHistory": true, "runtime":"stdio-jsonrpc",
         "command":{"binary":"unused-fixture-runtime","args":[]},

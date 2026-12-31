@@ -85,11 +85,19 @@ pub fn current_visit_boundary(
     }))
 }
 
-fn filter_validated(
+pub struct CurrentVisitProjection {
+    pub rows: Vec<ChatMsg>,
+    pub incomplete: bool,
+}
+
+pub const UNPLACED_VISIT_ROWS: &str =
+    "Current visit history has rows without exact source positions; retry history reading";
+
+fn filter_projection(
     previous: &ContextEpochArchive,
     mut rows: Vec<ChatMsg>,
     window_start: u64,
-) -> Result<Vec<ChatMsg>, String> {
+) -> Result<CurrentVisitProjection, String> {
     let visit = previous
         .visit
         .as_ref()
@@ -125,15 +133,31 @@ fn filter_validated(
             Some(ChatTimelineMarker::HistoryGap { .. })
         )
     });
-    Ok(rows)
+    Ok(CurrentVisitProjection {
+        rows,
+        incomplete: unplaced > 0,
+    })
 }
 
 pub fn current_visit_prefix(
     svc: &ServiceContext,
     source: &Tab,
-    mut rows: Vec<ChatMsg>,
+    rows: Vec<ChatMsg>,
     window_start: u64,
 ) -> Result<Vec<ChatMsg>, String> {
+    let projection = current_visit_projection(svc, source, rows, window_start)?;
+    if projection.incomplete {
+        return Err(UNPLACED_VISIT_ROWS.into());
+    }
+    Ok(projection.rows)
+}
+
+pub fn current_visit_projection(
+    svc: &ServiceContext,
+    source: &Tab,
+    mut rows: Vec<ChatMsg>,
+    window_start: u64,
+) -> Result<CurrentVisitProjection, String> {
     let Some(previous) = validated_previous(svc, source)? else {
         rows.retain(|row| {
             !matches!(
@@ -141,16 +165,17 @@ pub fn current_visit_prefix(
                 Some(ChatTimelineMarker::HistoryGap { .. })
             )
         });
-        return Ok(rows);
+        return Ok(CurrentVisitProjection {
+            rows,
+            incomplete: false,
+        });
     };
-    super::super::stamp_session_incarnation(
-        svc,
-        &previous.provider,
-        &previous.cwd,
-        &previous.session_id,
-        &mut rows,
-    )?;
-    filter_validated(&previous, rows, window_start)
+    if rows.iter().any(|row| matches!(row.source_record.as_ref(), Some(SourceRecord::Jsonl { incarnation, .. }) if incarnation.is_empty())) {
+        super::super::stamp_session_incarnation(
+            svc, &previous.provider, &previous.cwd, &previous.session_id, &mut rows,
+        )?;
+    }
+    filter_projection(&previous, rows, window_start)
 }
 
 #[cfg(test)]

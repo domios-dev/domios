@@ -444,6 +444,7 @@ fn read(svc: &ServiceContext, tab_id: &str, before: Option<u64>) -> Result<Optio
 
 fn project_stored_input(
     provider: &dyn AgentProvider,
+    path: &Path,
     session: &str,
     input: StoredInput,
     started: std::time::Instant,
@@ -475,6 +476,16 @@ fn project_stored_input(
             (messages, start, end)
         }
     };
+    if messages.iter().any(|row| {
+        matches!(
+            row.source_record,
+            Some(codeterm_types::agent::delivery::SourceRecord::Jsonl { .. })
+        )
+    }) {
+        let identity =
+            super::registry::durable_file_identity(path).map_err(|error| error.to_string())?;
+        super::stamp_record_incarnation(&mut messages, &identity);
+    }
     stamp_stored_item_cursors(&mut messages);
     for row in &mut messages {
         bootstrap_origin::clear(row);
@@ -525,7 +536,7 @@ fn read_stored_window_at_path(
         StoredInput::Text(records, start, end)
     };
     let read_us = reading.elapsed().as_micros();
-    project_stored_input(provider, session, input, started, read_us)
+    project_stored_input(provider, path, session, input, started, read_us)
 }
 
 fn read_stored_delta(
@@ -548,7 +559,7 @@ fn read_stored_delta(
         StoredInput::Text(records, start, end)
     };
     let read_us = reading.elapsed().as_micros();
-    project_stored_input(provider, session, input, started, read_us)
+    project_stored_input(provider, path, session, input, started, read_us)
 }
 
 #[cfg(test)]

@@ -1,5 +1,34 @@
 use super::*;
 
+fn filter_validated(
+    previous: &ContextEpochArchive,
+    rows: Vec<ChatMsg>,
+    start: u64,
+) -> Result<Vec<ChatMsg>, String> {
+    filter_projection(previous, rows, start).map(|projection| projection.rows)
+}
+
+#[test]
+fn overlapping_unknown_members_are_incomplete_while_exact_members_survive() {
+    let projection = filter_projection(
+        &previous(),
+        vec![
+            row("old", Some(10)),
+            row("unplaced", None),
+            row("current", Some(30)),
+        ],
+        0,
+    )
+    .unwrap();
+    assert!(projection.incomplete);
+    assert_eq!(projection.rows, vec![row("current", Some(30))]);
+    assert!(
+        !filter_projection(&previous(), vec![row("later", None)], 30)
+            .unwrap()
+            .incomplete
+    );
+}
+
 fn previous() -> ContextEpochArchive {
     serde_json::from_value(serde_json::json!({
         "provider":"opaque-provider", "cwd":"opaque-cwd", "session_id":"A",

@@ -56,6 +56,7 @@ fn project_range(
     };
     let mut stored = project_stored_input(
         provider,
+        path,
         session,
         input,
         started,
@@ -120,6 +121,7 @@ pub(crate) fn open_at(
 ) -> Result<Option<(Source, Page)>, String> {
     let owner = svc.chat_registry.bind_current(svc, tab, session, &path)?;
     if !path.is_file() {
+        super::super::session_segments::current_visit_boundary(svc, tab)?;
         return Ok(None);
     }
     let SourceObservation::Present {
