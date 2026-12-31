@@ -219,11 +219,38 @@ async fn narrow_arriving_after_newer_chat_start_keeps_new_chat_and_late_leave_ca
         )
         .await
         .unwrap();
-    assert!(
-        start_response.status() == StatusCode::OK
-            || start_response.status() == StatusCode::CONFLICT,
+    assert_eq!(
+        start_response.status(),
+        StatusCode::OK,
         "unexpected chat_raw_start status: {}",
         start_response.status()
+    );
+    let started: Value = serde_json::from_slice(
+        &to_bytes(start_response.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(started["pending"], true);
+    assert_eq!(started["transcript"]["kind"], "page");
+    let pending_page = &started["transcript"]["page"];
+    assert_eq!(pending_page["rows"], json!([]));
+    assert_eq!(pending_page["older"], "complete");
+    assert_eq!(pending_page["revision"], 1);
+    assert!(pending_page["epoch"]
+        .as_str()
+        .is_some_and(|epoch| !epoch.is_empty()));
+    let initialized = next_frame(&mut body, "pending-owner-initialization").await;
+    assert_eq!(initialized["event_type"], format!("tab-chat-msg-{tab_b}"));
+    assert_eq!(
+        initialized["data"],
+        json!({
+            "tab_id": &tab_b,
+            "transcript_change": {
+                "epoch": pending_page["epoch"], "revision": pending_page["revision"],
+                "upserts": [], "removals": [], "appends": [],
+            },
+        })
     );
 
     // Delayed narrow(["tab-a"]) arrives AFTER chat_start(tab_b): must NEVER remove tab_b.
@@ -302,6 +329,7 @@ async fn narrow_arriving_after_newer_chat_start_keeps_new_chat_and_late_leave_ca
     state.events.publish(chat_msg(&tab_b, "after-late-leave"));
     let frame = next_frame(&mut body, "after-late-leave").await;
     assert_eq!(frame["event_type"], format!("tab-chat-msg-{tab_b}"));
+    assert_eq!(frame["data"]["marker"], "after-late-leave");
 
     // Leave matching generation=2 removes tab_b while keeping tab-a.
     let current_leave = app
@@ -331,6 +359,7 @@ async fn narrow_arriving_after_newer_chat_start_keeps_new_chat_and_late_leave_ca
     state.events.publish(chat_msg("tab-a", "kept-a"));
     let frame = next_frame(&mut body, "kept-a").await;
     assert_eq!(frame["event_type"], "tab-chat-msg-tab-a");
+    assert_eq!(frame["data"]["marker"], "kept-a");
 }
 
 #[tokio::test]
