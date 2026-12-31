@@ -78,6 +78,7 @@ import { TransportError } from "../../lib/transportClient";
 import { invoke } from "../../lib/bridge";
 import { probeProviderInstallMap } from "../../lib/providerInstallStatus";
 import { NewSessionPicker } from "./NewSessionPicker";
+import { remoteWorkspaceManagementPort } from "../Sidebar/remoteWorkspaceManagement";
 import { cloudExecution } from "./cloudExecution";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -113,19 +114,21 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   cloudExecution.enabled = true;
   if (root) await act(async () => root!.unmount());
   root = null;
   host.remove();
 });
 
-async function renderPicker(props: { onClose?: () => void; section?: "general" | "workspace"; initialProviderId?: string } = {}) {
+async function renderPicker(props: { onClose?: () => void; section?: "general" | "workspace"; initialProviderId?: string; remotePeerId?: string; remoteWorkspaceId?: string } = {}) {
   await act(async () => {
     root!.render(
       <NewSessionPicker
         workspaceId={workspace.id}
         section={props.section}
         initialProviderId={props.initialProviderId}
+        remotePeerId={props.remotePeerId} remoteWorkspaceId={props.remoteWorkspaceId}
         workspaceCwd={workspace.cwd}
         onClose={props.onClose ?? (() => undefined)}
       />,
@@ -164,7 +167,7 @@ async function choose(control: string, option: string) {
 
 describe("NewSessionPicker modal", () => {
   it("routes a single agent to the selected machine and names the destination before start", async () => {
-    vi.mocked(invoke).mockImplementation(async (command) => command === "mesh_list_peers" ? {
+    vi.mocked(invoke).mockImplementation(async (command) => command === "mesh_peer_workspaces_list" ? [{ id: "peer-project", name: "Peer Project", cwd: "/peer/project" }] as never : command === "mesh_list_peers" ? {
       local_instance_name: "LOCAL",
       paired: [
         { instance_id: "machine-x", instance_name: "BLACKSTAR", online: true, access_level: "full", relay_protocol_version: RELAY_PROTOCOL_VERSION },
@@ -173,6 +176,8 @@ describe("NewSessionPicker modal", () => {
     } as never : undefined as never);
     await renderPicker();
     await choose("Where it runs", "BLACKSTAR");
+    expect(dialog().querySelector<HTMLButtonElement>('[data-testid="picker-confirm"]')!.disabled).toBe(true);
+    await choose("Workspace", "Peer Project");
     const confirm = dialog().querySelector<HTMLButtonElement>('[data-testid="picker-confirm"]')!;
     expect(confirm.textContent).toMatch(/agent/i);
     expect(confirm.textContent).toContain("BLACKSTAR");
@@ -180,6 +185,7 @@ describe("NewSessionPicker modal", () => {
     const spawn = fixture.actions.spawnAgentTab.mock.calls[0] as unknown as unknown[];
     expect(spawn[2]).toBeUndefined();
     expect(spawn[10]).toBe("machine-x");
+    expect(spawn[11]).toBe("peer-project");
   });
 
   it("keeps the General New session form local without a machine selector", async () => {
@@ -800,4 +806,49 @@ it("honors initialProviderId when the install probe confirms it is installed des
   await renderPicker({ section: "workspace", initialProviderId: "cursor" });
   expect(buttonNamed("Agent provider")?.getAttribute("data-value")).toBe("cursor");
   expect(dialog().querySelector<HTMLButtonElement>('[data-testid="picker-confirm"]')!.disabled).toBe(false);
+});
+
+
+it("never creates locally after choosing a remote terminal destination, including a changed machine", async () => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "mesh_list_peers") return { local_instance_name: "LOCAL", paired: [
+      { instance_id: "machine-x", instance_name: "BLACKSTAR", online: true, access_level: "full", relay_protocol_version: RELAY_PROTOCOL_VERSION },
+    ] } as never;
+    if (command === "mesh_peer_workspaces_list") {
+      expect(args?.peerId).toBe("machine-x");
+      return [{ id: "workspace-on-x", name: "X Project", cwd: "/x/project" }] as never;
+    }
+    return undefined as never;
+  });
+  const createRemote = vi.spyOn(remoteWorkspaceManagementPort, "createTerminalTab").mockResolvedValue({ id: "remote-terminal", title: "Terminal" });
+  await renderPicker({ remotePeerId: "original-peer", remoteWorkspaceId: "original-workspace" });
+  await choose("Where it runs", "BLACKSTAR");
+  await act(async () => buttonNamed("Terminal")!.click());
+  const confirm = dialog().querySelector<HTMLButtonElement>('[data-testid="picker-confirm"]')!;
+  expect(confirm.disabled).toBe(true);
+  await act(async () => confirm.click());
+  expect(fixture.actions.createTab).not.toHaveBeenCalled();
+  expect(createRemote).not.toHaveBeenCalled();
+  await choose("Workspace", "X Project");
+  expect(confirm.disabled).toBe(false);
+  await act(async () => confirm.click());
+  expect(createRemote).toHaveBeenCalledExactlyOnceWith("machine-x", "workspace-on-x", "/x/project", undefined);
+  expect(fixture.actions.createTab).not.toHaveBeenCalled();
+});
+
+it("reports a remote workspace read failure and never falls back to local creation", async () => {
+  vi.mocked(invoke).mockImplementation(async command => {
+    if (command === "mesh_peer_workspaces_list") throw new Error("workspace read refused");
+    if (command === "mesh_list_peers") return { local_instance_name: "LOCAL", paired: [
+      { instance_id: "machine-x", instance_name: "BLACKSTAR", online: true, access_level: "full", relay_protocol_version: RELAY_PROTOCOL_VERSION },
+    ] } as never;
+    return undefined as never;
+  });
+  await renderPicker();
+  await choose("Where it runs", "BLACKSTAR");
+  await act(async () => buttonNamed("Terminal")!.click());
+  expect(dialog().querySelector('[role="alert"]')?.textContent).toContain("workspace read refused");
+  expect(dialog().querySelector<HTMLButtonElement>('[data-testid="picker-confirm"]')!.disabled).toBe(true);
+  expect(fixture.actions.createTab).not.toHaveBeenCalled();
+  expect(fixture.actions.spawnAgentTab).not.toHaveBeenCalled();
 });

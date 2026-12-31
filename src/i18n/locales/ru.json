@@ -9492,5 +9492,6 @@
       "other": "Показать ещё {count} изображения"
     }
   },
-  "This computer already has a General agent.": "На этом компьютере уже есть главный агент."
+  "This computer already has a General agent.": "На этом компьютере уже есть главный агент.",
+  "Could not read workspaces on {machine}.": "Не удалось прочитать рабочие пространства на {machine}."
 }

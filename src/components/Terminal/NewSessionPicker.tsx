@@ -31,6 +31,7 @@ import {
 } from "../../lib/newSessionChoice";
 import { probeProviderInstallMap } from "../../lib/providerInstallStatus";
 import { OrchestrationPairForm, OrchestrationRoleRow } from "../Sidebar/OrchestrationPairForm";
+import { usePickerRemoteWorkspace } from "./usePickerRemoteWorkspace";
 import { ModeCards, TerminalModePanel } from "./NewSessionPickerParts";
 import { useAnimatedHeight } from "../shared/useAnimatedHeight";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
@@ -116,7 +117,6 @@ export function NewSessionPicker({
   const [machineId, setMachineId] = useState(remotePeerId ?? LOCAL_MACHINE_ID);
   const selectedMachine = machineInventory.choices?.find((machine) => machine.id === machineId);
   const remoteMachineId = machineId === LOCAL_MACHINE_ID ? undefined : machineId;
-  const targetRemoteWorkspaceId = remoteMachineId && remoteMachineId === remotePeerId ? remoteWorkspaceId : undefined;
   const targetMachineName = selectedMachine?.name ?? (remoteMachineId === remotePeerId ? remoteMachineName : undefined) ?? t("the selected machine");
   const machineAvailable = !remoteMachineId || (selectedMachine ? selectedMachine.unavailableReason === null : Boolean(remotePeerId));
   const { providers, loading: providersLoading, refetch: refreshProviders } = useAgentProviders(remoteMachineId);
@@ -155,6 +155,9 @@ export function NewSessionPicker({
   const accountProviderId = !remoteMachineId && location === "local" && selectedProvider?.accounts ? selectedProvider.id : null;
   const accounts = useSpawnAccounts(accountProviderId, workspaceId);
   const [busy, setBusy] = useState(false);
+  const remoteWorkspace = usePickerRemoteWorkspace(section === "workspace" ? remoteMachineId : undefined,
+    remotePeerId, remoteWorkspaceId, targetMachineName, busy);
+  const targetRemoteWorkspaceId = remoteWorkspace.workspaceId;
   const [dismissing, setDismissing] = useState(false);
   const [startError, setStartError] = useState<StartErrorView | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -504,9 +507,12 @@ export function NewSessionPicker({
   }, [choice, createOrchestrationPair, disabledProviderIds, finishSpawn, workspaceId, section, orchestratorProfile, plannerProfile, orchestratorAccountId, plannerAccountId, templates, selectTabByTab, onClose, upsertToast, remoteMachineId, targetRemoteWorkspaceId, refreshPeerInventory, attachRemoteTab]);
 
   const runTerminalSpawn = useCallback(async () => {
-    if (choice.mode !== "terminal") return;
-    const targetCwd = selectedWorkspace?.cwd ?? workspaceCwd ?? undefined;
-    if (remoteMachineId && targetRemoteWorkspaceId) {
+    if (choice.mode !== "terminal" || !remoteWorkspace.ready) return;
+    const targetCwd = remoteMachineId
+      ? remoteWorkspace.cwd ?? (remoteMachineId === remotePeerId ? workspaceCwd ?? undefined : undefined)
+      : selectedWorkspace?.cwd ?? workspaceCwd ?? undefined;
+    if (remoteMachineId) {
+      if (!targetRemoteWorkspaceId) return;
       await finishSpawn(async () => {
         const created = await remoteWorkspaceManagementPort.createTerminalTab(remoteMachineId, targetRemoteWorkspaceId, targetCwd, choice.shellProfile);
         refreshPeerInventory?.(remoteMachineId);
@@ -527,10 +533,10 @@ export function NewSessionPicker({
       const created = await createTab(workspaceId, targetCwd, choice.shellProfile);
       return created ? { workspaceId, tabId: created.id } : null;
     });
-  }, [choice, createTab, finishSpawn, selectedWorkspace?.cwd, workspaceCwd, workspaceId, remoteMachineId, targetRemoteWorkspaceId, refreshPeerInventory, attachRemoteTab, targetMachineName]);
+  }, [choice, createTab, finishSpawn, selectedWorkspace?.cwd, workspaceCwd, workspaceId, remoteMachineId, targetRemoteWorkspaceId, refreshPeerInventory, attachRemoteTab, targetMachineName, remoteWorkspace.ready, remoteWorkspace.cwd, remotePeerId]);
 
   const handleStart = useCallback(() => {
-    if (busy || dismissing || selectedWorkspace?.cwd_missing) return;
+    if (busy || dismissing || (!remoteMachineId && selectedWorkspace?.cwd_missing) || ((choice.mode === "single" || choice.mode === "terminal") && !remoteWorkspace.ready)) return;
     if (choice.mode === "pair" && templates.usesTemplate) {
       void runPairSpawn();
       return;
@@ -547,7 +553,7 @@ export function NewSessionPicker({
       }
     };
     void start();
-  }, [busy, dismissing, onClose, selectedWorkspace?.cwd_missing, choice.mode, runPairSpawn, runSingleSpawn, runTerminalSpawn, templates.usesTemplate]);
+  }, [busy, dismissing, onClose, selectedWorkspace?.cwd_missing, choice.mode, runPairSpawn, runSingleSpawn, runTerminalSpawn, templates.usesTemplate, remoteWorkspace.ready, remoteMachineId]);
 
   const handleModeSelect = useCallback((mode: NewSessionMode) => {
     if (!allowedNewSessionModes(section).includes(mode)) return;
@@ -580,9 +586,9 @@ export function NewSessionPicker({
     : undefined;
   const teamMachineAvailable = !templates.remotePeer || selectedTeamMachine?.unavailableReason === null;
   const canStart = choice.mode === "terminal"
-    ? true
+    ? machineAvailable && remoteWorkspace.ready
     : choice.mode === "single"
-      ? machineAvailable && (location === "cloud" ? remoteCanStart : choice.providerId.length > 0 && !disabledProviderIds.has(choice.providerId) && profileReady)
+      ? machineAvailable && remoteWorkspace.ready && (location === "cloud" ? remoteCanStart : choice.providerId.length > 0 && !disabledProviderIds.has(choice.providerId) && profileReady)
         && (!accountProviderId || (!accounts.loading && Boolean(accounts.snapshot && accounts.selectedAccountId)))
       : choice.orchestratorProviderId.length > 0
         && choice.plannerProviderId.length > 0
@@ -664,6 +670,7 @@ export function NewSessionPicker({
           style={teamForm ? { minHeight: 0, flexShrink: 1, overflowY: "auto", overflowX: "hidden" } : undefined}>
           <div ref={modeContentRef} className={teamForm ? "pb-4" : undefined}>
             <div key={choice.mode} className="picker-mode-panel">
+              {(choice.mode === "single" || choice.mode === "terminal") && remoteWorkspace.control}
               {choice.mode === "single" && !remoteMachineId && location === "local" && presets.some((preset) => preset.provider === choice.providerId) && <label>
                 <span>Preset</span><select aria-label="Preset" disabled={presetsLoading} value={choice.preset ?? ""} onChange={(event) => {
                   const preset = presets.find((preset) => preset.provider === choice.providerId && preset.name === event.target.value);
