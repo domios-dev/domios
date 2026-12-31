@@ -309,12 +309,33 @@ fn a_failed_attempt_is_replaceable_on_the_same_key_without_resetting_live_rows()
                 let page = rows_of(read);
                 assert_eq!(pending, !resident);
                 assert_eq!(page.rows.len(), usize::from(resident));
-                assert_eq!(page.older, HostTranscriptOlder::Complete);
+                assert_eq!(
+                    page.older,
+                    if resident {
+                        HostTranscriptOlder::Available
+                    } else {
+                        HostTranscriptOlder::Complete
+                    }
+                );
             } else {
                 assert!(host_prefix::prepare(&fixture.service, &session).is_err());
             }
             assert!(host_prefix::current(&session).is_none());
             let epoch = session.cache.lock().counting_epoch().to_owned();
+            if resident {
+                let (read, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
+                assert!(!pending);
+                assert_eq!(rows_of(read).older, HostTranscriptOlder::Available);
+                assert!(host_page_at(
+                    &fixture.service,
+                    &tab,
+                    &epoch,
+                    &HostTranscriptTarget::Before {
+                        id: "live-before-retry".into()
+                    }
+                )
+                .is_err());
+            }
             if !resident {
                 session.cache.lock().reconcile(ChatMsg {
                     id: "live-before-retry".into(),
@@ -324,7 +345,33 @@ fn a_failed_attempt_is_replaceable_on_the_same_key_without_resetting_live_rows()
                 });
             }
             std::fs::write(&file, &stored).unwrap();
-            if read_first {
+            if resident {
+                let HostTranscriptPageResult::Page { page: older } = host_page_at(
+                    &fixture.service,
+                    &tab,
+                    &epoch,
+                    &HostTranscriptTarget::Before {
+                        id: "live-before-retry".into(),
+                    },
+                )
+                .unwrap() else {
+                    panic!("the public older read must recover the prefix")
+                };
+                assert_eq!(
+                    older
+                        .rows
+                        .iter()
+                        .map(|row| row.id.as_str())
+                        .collect::<Vec<_>>(),
+                    [
+                        "opening-user-1",
+                        "opening-answer-1",
+                        "opening-user-2",
+                        "opening-answer-2"
+                    ]
+                );
+                assert_eq!(older.older, HostTranscriptOlder::Complete);
+            } else if read_first {
                 assert!(host_prefix::prepare(&fixture.service, &session).unwrap());
             }
             let (read, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
@@ -371,9 +418,17 @@ fn a_failed_attempt_is_replaceable_on_the_same_key_without_resetting_live_rows()
 }
 
 #[test]
-fn a_filtered_physical_tail_keeps_older_history_available_without_an_invalid_pending_page() {
+fn a_filtered_physical_tail_returns_an_exact_anchor_for_public_older_paging() {
     let (_root, fixture, tab, file) = source(true);
     let mut output = std::fs::OpenOptions::new().append(true).open(file).unwrap();
+    let mut parent = "opening-answer-2".to_owned();
+    for index in 0..1200 {
+        let id = format!("history-{index}");
+        writeln!(output, "{}", serde_json::json!({"type":"assistant", "uuid":id,
+            "parentUuid":parent,"sessionId":"opening-session", "message":{"id":format!("message-{index}"),
+            "role":"assistant","content":[{"type":"text","text":"x".repeat(1024)}],"stop_reason":"end_turn"}})).unwrap();
+        parent = id;
+    }
     for index in 0..160 {
         writeln!(
             output,
@@ -387,30 +442,27 @@ fn a_filtered_physical_tail_keeps_older_history_available_without_an_invalid_pen
     let (_runtime, session) = unloaded(&fixture, &tab);
     let (read, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
     let page = rows_of(read);
-    assert!(page.rows.is_empty());
+    assert!(
+        !page.rows.is_empty(),
+        "the first answer supplies a real canonical paging anchor"
+    );
     assert!(!pending);
     assert_eq!(page.older, HostTranscriptOlder::Available);
-    let cut = HostTranscriptCut {
-        epoch: page.epoch,
-        revision: page.revision,
-    };
-    let (read, pending) = host_read_with_pending(&fixture.service, &tab, Some(&cut)).unwrap();
-    assert!(!pending);
-    assert_eq!(rows_of(read).older, HostTranscriptOlder::Available);
-    let older = host_prefix::current(&session)
-        .unwrap()
-        .before(&fixture.service, &session, None)
-        .unwrap();
-    assert_eq!(older.rows.len(), 4);
+    let public = rows_of(
+        tab_chat::host_reader::read(&fixture.service, &tab, "filtered-tail", false, None).unwrap(),
+    );
+    assert_eq!(
+        page.rows.iter().map(|row| &row.id).collect::<Vec<_>>(),
+        public.rows.iter().map(|row| &row.id).collect::<Vec<_>>()
+    );
+    let (_, rows) = all_pages(&fixture.service, &tab);
+    assert_eq!(rows.len(), 1204);
+    assert_eq!(rows.first().unwrap().id, "opening-user-1");
+    assert_eq!(rows.last().unwrap().id, "history-1199");
     session.thread_loaded.store(true, Ordering::Release);
     session.state.lock().phase = RuntimePhase::Ready;
-    let (read, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
+    let (_, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
     assert!(!pending);
-    assert_eq!(
-        rows_of(read).older,
-        HostTranscriptOlder::Available,
-        "an empty physical tail never certifies that older history is empty"
-    );
 }
 
 #[test]

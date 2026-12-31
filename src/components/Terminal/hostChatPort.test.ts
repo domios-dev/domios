@@ -26,6 +26,7 @@ function callsWith(load: (command: string, args: Args) => unknown | Promise<unkn
   }) as Parameters<typeof __setInvokeForTest>[0]);
   return calls;
 }
+
 let previousWindow: PropertyDescriptor | undefined;
 beforeEach(() => {
   previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -528,4 +529,42 @@ test("a failed or cancelled attachment releases only its own minted subscription
   await late;
   release();
   assert.ok(calls.filter(value => value.command === "chat_stop").every(value => value.args.subscriptionId === own || value.args.subscriptionId === latest));
+});
+
+test("first visible stored anchors and refused-prefix resident anchors both admit public older reads", async () => {
+  __setListenForTest(async () => () => {});
+  for (const unreadable of [false, true]) {
+    const tail = { id: unreadable ? "live" : "stored-tail", seq: 10, type: "assistant", content: "opaque tail" };
+    const initial: HostTranscriptPage = { ...page, rows: [tail], start: 10, end: 11, older: "available" };
+    const earlier: HostTranscriptPage = { ...page, rows: [{ id: "stored-first", seq: 1, type: "user", content: "opaque older" }], start: 1, end: 2 };
+    let refused = unreadable;
+    const calls = callsWith((command, args) => {
+      if (command === "chat_start") return { subscription_id: args.subscriptionId, pending: false, transcript: { kind: "page", page: initial } };
+      if (command === "chat_page") {
+        assert.deepEqual(args.target, { kind: "before", id: tail.id });
+        assert.equal(args.epoch, initial.epoch);
+        if (refused) throw new Error("Provider prefix source is temporarily unreadable");
+        return { transcript: { kind: "page", page: earlier } };
+      }
+    });
+    const reader = new HostTranscriptReader(createHostChatPort("prefix-recovery"));
+    try {
+      await reader.attach();
+      assert.equal(reader.snapshot().phase, "attached");
+      assert.equal(reader.snapshot().older, "available");
+      assert.deepEqual(reader.snapshot().rows.map(row => row.id), [tail.id]);
+      if (unreadable) {
+        await assert.rejects(reader.older(), /temporarily unreadable/);
+        assert.equal(reader.snapshot().phase, "attached");
+        assert.equal(reader.snapshot().older, "available");
+        assert.deepEqual(reader.snapshot().rows.map(row => row.id), [tail.id]);
+        refused = false;
+      }
+      await reader.older();
+      assert.deepEqual(reader.snapshot().rows.map(row => row.id), ["stored-first", tail.id]);
+      assert.equal(reader.snapshot().older, "complete");
+      assert.equal(calls.filter(call => call.command === "chat_start").length, 1);
+      assert.equal(calls.filter(call => call.command === "chat_page").length, unreadable ? 2 : 1);
+    } finally { reader.close(); }
+  }
 });

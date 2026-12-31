@@ -82,6 +82,7 @@ pub fn host_read_with_pending(
     super::super::host_transcript::bind(svc, &session);
     let prefix_older =
         super::super::host_prefix::current(&session).is_some_and(|prefix| prefix.has_older());
+    let unprepared = preparation_error.is_some();
     let visit_older = svc.mux.read().get_tab(tab).is_some_and(|tab| {
         !tab.context_epoch_archives.is_empty() || tab.fork_source_session_id.is_some()
     });
@@ -92,12 +93,18 @@ pub fn host_read_with_pending(
         .load(std::sync::atomic::Ordering::Acquire)
         && matches!(state.phase, RuntimePhase::Loading);
     drop(state);
-    if cache.rows().next().is_none() && !loading {
+    if cache.rows().next().is_none()
+        && (!loading
+            || preparation_error.as_deref()
+                == Some(super::super::host_prefix::VISIBLE_INTERVAL_LIMIT))
+    {
         if let Some(reason) = preparation_error {
             return Err(reason);
         }
     }
-    if let Some(changes) = known.and_then(|cut| cache.transcript_changes(&cut.epoch, cut.revision))
+    if let Some(changes) = known
+        .filter(|_| !unprepared)
+        .and_then(|cut| cache.transcript_changes(&cut.epoch, cut.revision))
     {
         if cache.rows().next().is_some() {
             return Ok((
@@ -140,7 +147,12 @@ pub fn host_read_with_pending(
                 .last()
                 .map_or(0, |row| seq_to_offset(row.seq.saturating_add(1))),
             rows,
-            older: resident_history_state(&session, &cache, skipped, prefix_older || visit_older),
+            older: resident_history_state(
+                &session,
+                &cache,
+                skipped,
+                prefix_older || visit_older || unprepared,
+            ),
         },
         loading,
     ))
@@ -185,6 +197,17 @@ fn host_page_at_current(
 ) -> Result<HostTranscriptPageResult, String> {
     let unavailable = |reason| Ok(HostTranscriptPageResult::Unavailable { reason });
     let session = host_session(svc, tab)?;
+    if session.cache.lock().counting_epoch() != epoch {
+        return unavailable(HostTranscriptUnavailable::EpochChanged);
+    }
+    if matches!(target, HostTranscriptTarget::Before { .. })
+        && super::super::host_prefix::current(&session).is_none()
+        && !session
+            .thread_loaded
+            .load(std::sync::atomic::Ordering::Acquire)
+    {
+        super::super::host_prefix::prepare_for_read(svc, &session)?;
+    }
     super::super::host_transcript::bind(svc, &session);
     let prefix = super::super::host_prefix::current(&session);
     let prefix_older = prefix.as_ref().is_some_and(|prefix| prefix.has_older());

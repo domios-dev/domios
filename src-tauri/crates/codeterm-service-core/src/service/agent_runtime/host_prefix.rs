@@ -14,6 +14,8 @@ use std::{
 const FLOOR: i64 = -(1_i64 << 40);
 const MAX_ROWS: usize = 8192;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
+pub(super) const VISIBLE_INTERVAL_LIMIT: &str =
+    "Provider prefix visible interval exceeds its read budget";
 const MAX_LOCATORS: usize = 32768;
 
 mod preparation;
@@ -136,13 +138,39 @@ fn prepare_once(
         state: Mutex::new(State::default()),
     });
     key.validate(svc, session)?;
-    if let Some(page) = initial {
-        let rows = prefix.ingest(svc, session, page)?;
-        let mut cache = session.cache.lock();
-        if cache.counting_epoch() != prefix.epoch {
-            return Err("Runtime prefix owner changed before seeding".into());
+    if let Some(mut page) = initial {
+        let mut remaining = MAX_BYTES as u64;
+        loop {
+            key.validate(svc, session)?;
+            let (start, end) = (page.start, page.end);
+            remaining = remaining
+                .checked_sub(end.saturating_sub(start))
+                .ok_or(VISIBLE_INTERVAL_LIMIT)?;
+            let rows = prefix.ingest(svc, session, page)?;
+            let visible = !rows.is_empty();
+            {
+                let mut cache = session.cache.lock();
+                if cache.counting_epoch() != prefix.epoch {
+                    return Err("Runtime prefix owner changed before seeding".into());
+                }
+                cache.seed_prefix(rows)?;
+            }
+            let source = prefix
+                .source
+                .as_ref()
+                .ok_or("Provider prefix source is unavailable")?;
+            if visible || start <= source.start {
+                prefix.state.lock().first_window = Some((start, end));
+                break;
+            }
+            if remaining == 0 {
+                return Err(VISIBLE_INTERVAL_LIMIT.into());
+            }
+            page = source.before(prefix.provider.as_ref(), start)?;
+            if page.start >= start {
+                return Err("Provider prefix visible interval made no source progress".into());
+            }
         }
-        cache.seed_prefix(rows)?;
     }
     let current_context = session.context.lock().clone();
     if current_context.binding_nonce != context.binding_nonce
