@@ -122,6 +122,7 @@ pub fn host_read_with_pending(
     }
     let skipped = cache.rows().len().saturating_sub(INITIAL_PAGE_ROWS);
     let rows: Vec<_> = cache.rows().skip(skipped).cloned().collect();
+    let resident_unprepared = unprepared && !rows.is_empty();
     if rows.is_empty() && visit_older {
         let cut = HostTranscriptCut {
             epoch: cache.counting_epoch().into(),
@@ -151,7 +152,7 @@ pub fn host_read_with_pending(
                 &session,
                 &cache,
                 skipped,
-                prefix_older || visit_older || unprepared,
+                prefix_older || visit_older || resident_unprepared,
             ),
         },
         loading,

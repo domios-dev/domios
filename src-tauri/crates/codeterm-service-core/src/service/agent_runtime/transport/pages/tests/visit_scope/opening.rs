@@ -69,6 +69,13 @@ fn rows_of(read: HostTranscriptRead) -> HostTranscriptPage {
     page
 }
 
+fn stopped_page(fixture: &ServiceFixture, tab: &str) -> HostTranscriptPage {
+    rows_of(
+        tab_chat::host_reader::read(&fixture.service, tab, "stopped-identity", false, None)
+            .unwrap(),
+    )
+}
+
 #[test]
 fn first_unloaded_runtime_read_matches_real_stopped_history_and_late_engine_prepare_is_idempotent()
 {
@@ -283,6 +290,12 @@ fn a_failed_attempt_is_replaceable_on_the_same_key_without_resetting_live_rows()
     for read_first in [true, false] {
         for resident in [true, false] {
             let (_root, fixture, tab, file) = source(true);
+            let expected: Vec<_> = stopped_page(&fixture, &tab)
+                .rows
+                .into_iter()
+                .map(|row| row.id)
+                .collect();
+            assert_eq!(expected.len(), 4);
             let stored = std::fs::read(&file).unwrap();
             let broken = std::fs::File::create(&file).unwrap();
             broken
@@ -357,12 +370,7 @@ fn a_failed_attempt_is_replaceable_on_the_same_key_without_resetting_live_rows()
                         .iter()
                         .map(|row| row.id.as_str())
                         .collect::<Vec<_>>(),
-                    [
-                        "opening-user-1",
-                        "opening-answer-1",
-                        "opening-user-2",
-                        "opening-answer-2"
-                    ]
+                    expected.iter().map(String::as_str).collect::<Vec<_>>()
                 );
                 assert_eq!(older.older, HostTranscriptOlder::Complete);
             } else if read_first {
@@ -414,7 +422,16 @@ fn a_failed_attempt_is_replaceable_on_the_same_key_without_resetting_live_rows()
 #[test]
 fn a_filtered_physical_tail_returns_an_exact_anchor_for_public_older_paging() {
     let (_root, fixture, tab, file) = source(true);
-    let mut output = std::fs::OpenOptions::new().append(true).open(file).unwrap();
+    let expected_first = stopped_page(&fixture, &tab)
+        .rows
+        .first()
+        .unwrap()
+        .id
+        .clone();
+    let mut output = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&file)
+        .unwrap();
     let mut parent = "opening-answer-2".to_owned();
     for index in 0..1200 {
         let id = format!("history-{index}");
@@ -423,6 +440,12 @@ fn a_filtered_physical_tail_returns_an_exact_anchor_for_public_older_paging() {
             "role":"assistant","content":[{"type":"text","text":"x".repeat(1024)}],"stop_reason":"end_turn"}})).unwrap();
         parent = id;
     }
+    drop(output);
+    let expected_last = stopped_page(&fixture, &tab).rows.last().unwrap().id.clone();
+    let mut output = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&file)
+        .unwrap();
     for index in 0..160 {
         writeln!(
             output,
@@ -451,8 +474,8 @@ fn a_filtered_physical_tail_returns_an_exact_anchor_for_public_older_paging() {
     );
     let (_, rows) = all_pages(&fixture.service, &tab);
     assert_eq!(rows.len(), 1204);
-    assert_eq!(rows.first().unwrap().id, "opening-user-1");
-    assert_eq!(rows.last().unwrap().id, "history-1199");
+    assert_eq!(rows.first().unwrap().id, expected_first);
+    assert_eq!(rows.last().unwrap().id, expected_last);
     session.thread_loaded.store(true, Ordering::Release);
     session.state.lock().phase = RuntimePhase::Ready;
     let (_, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
@@ -462,6 +485,12 @@ fn a_filtered_physical_tail_returns_an_exact_anchor_for_public_older_paging() {
 #[test]
 fn unreadable_prefix_does_not_veto_resident_older_rows_before_the_actual_source_edge() {
     let (_root, fixture, tab, file) = source(true);
+    let expected: Vec<_> = stopped_page(&fixture, &tab)
+        .rows
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    assert_eq!(expected.len(), 4);
     let stored = std::fs::read(&file).unwrap();
     let broken = std::fs::File::create(&file).unwrap();
     broken
@@ -515,11 +544,17 @@ fn unreadable_prefix_does_not_veto_resident_older_rows_before_the_actual_source_
         panic!("manual prefix retry must recover the historical interval")
     };
     assert_eq!(prefix.rows.len(), 4);
-    assert_eq!(prefix.rows.first().unwrap().id, "opening-user-1");
+    assert_eq!(
+        prefix.rows.iter().map(|row| &row.id).collect::<Vec<_>>(),
+        expected.iter().collect::<Vec<_>>()
+    );
     assert_eq!(prefix.older, HostTranscriptOlder::Complete);
     let (_, rows) = all_pages(&fixture.service, &tab);
     assert_eq!(rows.len(), 104);
-    assert_eq!(rows.first().unwrap().id, "opening-user-1");
+    assert_eq!(
+        rows[..4].iter().map(|row| &row.id).collect::<Vec<_>>(),
+        expected.iter().collect::<Vec<_>>()
+    );
     assert_eq!(rows.last().unwrap().id, "resident-99");
 }
 
