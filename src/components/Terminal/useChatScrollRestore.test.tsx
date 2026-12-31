@@ -1,4 +1,4 @@
-import { act, useLayoutEffect, useMemo, useRef } from "react";
+import { act, startTransition, Suspense, useLayoutEffect, useMemo, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HostTranscriptPage } from "@codeterm/chat-core";
@@ -17,6 +17,7 @@ import { clearPersistedChatScrollState, getPersistedChatScrollState } from "./ch
 const TAB = "restart-scroll", SESSION = "same-source-session", MEMORY = `${TAB}:${SESSION}`, HEIGHT = 500;
 let root: Root, host: HTMLDivElement, scroll: UseChatScrollResult;
 let sessionView: ReturnType<typeof useChatSession>, visibility: boolean[];
+let nativeGesture: { current: boolean };
 let page: HostTranscriptPage;
 let requests: Array<{ epoch: unknown; target: unknown }>;
 let answer: ((value: unknown) => void) | undefined;
@@ -46,20 +47,25 @@ function makePage(epoch: string, start = 0, end = 80): HostTranscriptPage {
   return hostPage(Array.from({ length: end - start }, (_, i) => hostRow(`row-${start + i}`, start + i)),
     { epoch, start, end, older: start > 0 ? "available" : "complete" });
 }
-function Harness() {
-  const follow = useRef(true), ref = useRef<HTMLDivElement>(null);
+type Handover = { epoch: string; start: number; suspend?: Promise<void>;
+  prepareMessage: (id: string, epoch: string, signal: AbortSignal) => Promise<boolean> };
+function HandoverBarrier({ wait }: { wait?: Promise<void> }) { if (wait) throw wait; return null; }
+function Harness({ handover }: { handover?: Handover }) {
+  const follow = useRef(true), userScrolling = useRef(false), ref = useRef<HTMLDivElement>(null);
+  nativeGesture = userScrolling;
   const session = useChatSession({ tabId: TAB, agentSessionId: SESSION, sessionBindingNonce: "binding", followTailRef: follow });
   sessionView = session;
-  const restore = useChatScrollRestore({ tabId: TAB, sessionId: SESSION, epoch: session.epoch, ready: session.snapshotReady,
-    active: true, rows: session.enrichedMessages, sessionKey: session.displaySessionKey, prepareMessage: session.prepareMessage });
+  const restore = useChatScrollRestore({ tabId: TAB, sessionId: SESSION, epoch: handover?.epoch ?? session.epoch, ready: session.snapshotReady,
+    active: true, rows: handover ? session.enrichedMessages.filter(({ msg }) => msg.seq! >= handover.start) : session.enrichedMessages,
+    sessionKey: handover ? JSON.stringify([TAB, handover.epoch]) : session.displaySessionKey, prepareMessage: handover?.prepareMessage ?? session.prepareMessage });
   const mounted = useMountedChatWindow({ rows: restore.rows, sourceRevision: session.committedRows, scrollRef: ref,
-    active: restore.ready, sessionKey: restore.sessionKey, scrollMemoryKey: restore.memoryKey, followTailRef: follow });
+    active: restore.ready, sessionKey: restore.sessionKey, scrollMemoryKey: restore.memoryKey, followTailRef: follow, userScrollingRef: userScrolling });
   const version = useMemo(() => ({ rows: restore.rows, range: mounted.range, revision: mounted.revision }),
     [restore.rows, mounted.range.start, mounted.range.end, mounted.revision]);
   scroll = useChatScroll({ scrollRef: ref, contentRef: mounted.contentRef, sessionKey: restore.sessionKey,
     scrollMemoryKey: restore.memoryKey, active: restore.ready, loading: (session.loading && restore.rows.length === 0) || !restore.ready,
     messageCount: restore.rows.length, contentVersion: version, prependVersion: restore.rows[0]?.msg.id,
-    followTailRef: follow, capturePositionRef: restore.capturePositionRef, onViewportChange: mounted.syncViewport, readMountedAnchor: mounted.readContentAnchor,
+    followTailRef: follow, userScrollingRef: userScrolling, capturePositionRef: restore.capturePositionRef, onViewportChange: mounted.syncViewport, readMountedAnchor: mounted.readContentAnchor,
     reconcileDetachedLayout: mounted.reconcileDetachedLayout, applyViewportIntent: mounted.applyViewportIntent,
     finishLayoutGesture: mounted.finishLayoutGesture, onModeChange: mode => { restore.onModeChange(mode); session.setHistoryReading(mode === "detached"); } });
   useLayoutEffect(() => {
@@ -89,7 +95,7 @@ function Harness() {
       </div>)}
       </div><div ref={mounted.bottomSpacerRef} />
     </div></div>
-  </div></>;
+  </div><HandoverBarrier wait={handover?.suspend} /></>;
 }
 async function frame() {
   await act(async () => { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(callback => callback(0)); });
@@ -105,7 +111,8 @@ async function readMiddle() {
   expect(getPersistedChatScrollState(MEMORY)?.anchor?.id).toBe("row-31");
   expect(getPersistedChatScrollState(MEMORY)?.anchor?.offset).toBe(83);
 }
-async function open() { await act(async () => root.render(<Harness />)); }
+function surface(handover?: Handover) { return <Suspense fallback={<div data-testid="suspended" />}><Harness handover={handover} /></Suspense>; }
+async function open(handover?: Handover) { await act(async () => root.render(surface(handover))); }
 
 beforeEach(() => {
   page = makePage("before-restart"); requests = []; paints = []; visibility = []; answer = undefined; rejectAnswer = undefined; slowStart = false; failStart = false; finishStart = undefined; frames = new Map();
@@ -423,4 +430,61 @@ it("keeps a saved middle when a returning chat then hands over to a short live-o
   expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
   await beginOwnerHandover(); await finishOwnerAtReadingRow();
   expect(requests).toHaveLength(1);
+});
+for (const landing of ["top", "middle"] as const) {
+  it(`the first wheel wins over a saved pinned mode when an owner handover lands at ${landing}`, async () => {
+    page = makePage("first-owner", 0, 80); await open(); await frame(); visibility = [];
+    expect(getPersistedChatScrollState(MEMORY)?.mode).toBe("pinned");
+    await act(async () => {
+      viewport().dispatchEvent(new WheelEvent("wheel", { deltaY: -100000, bubbles: true }));
+      viewport().scrollTop = landing === "top" ? 0 : (viewport().scrollHeight - HEIGHT) / 2;
+    });
+    await frame();
+    expect(nativeGesture.current).toBe(true);
+    expect(getPersistedChatScrollState(MEMORY)?.mode).toBe("pinned");
+    const witness = Array.from(host.querySelectorAll<HTMLElement>("[data-message-id]")).find(element => {
+      const top = offset(element) - viewport().scrollTop; return top >= 0 && top < HEIGHT;
+    });
+    expect(witness, "the first native wheel must expose a real reading row").toBeDefined();
+    const id = witness!.dataset.messageId!, before = offset(witness!) - viewport().scrollTop;
+    page = makePage("replacement-owner", 0, 80); slowStart = true;
+    await act(async () => changed!({ payload: { tab_id: TAB, transcript_change: {
+      epoch: page.epoch, revision: 1, upserts: [], removals: [], appends: [],
+    } } }));
+    await act(async () => finishStart!()); await frame();
+    expect(row(id)).not.toBeNull();
+    expect(offset(row(id)!) - viewport().scrollTop).toBe(before);
+    expect(getPersistedChatScrollState(MEMORY)?.mode).toBe("detached");
+    expect(requests).toEqual([]);
+    expect(visibility.every(Boolean)).toBe(true);
+    if (landing === "top") expect(viewport().scrollTop).toBe(0);
+  });
+}
+
+it("does not consume a suspended handover and captures the continued wheel at its actual commit", async () => {
+  page = makePage("committed-owner", 0, 200); await open(); await frame(); await wheelToReadingRow();
+  const saved = getPersistedChatScrollState(MEMORY);
+  const prepared: string[] = [];
+  const handover: Handover = { epoch: "speculative-owner", start: 120,
+    prepareMessage: (id, _epoch, signal) => {
+      prepared.push(id);
+      return new Promise(resolve => signal.addEventListener("abort", () => resolve(false), { once: true }));
+    } };
+  const suspended = new Promise<void>(() => {});
+  await act(async () => { startTransition(() => root.render(surface({ ...handover, suspend: suspended }))); });
+  expect(host.querySelector('[data-testid="suspended"]')).toBeNull();
+  expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
+  expect(getPersistedChatScrollState(MEMORY)).toEqual(saved);
+  expect(prepared).toEqual([]);
+  await act(async () => {
+    viewport().dispatchEvent(new WheelEvent("wheel", { deltaY: 1000, bubbles: true }));
+    viewport().scrollTop += 1000;
+  });
+  expect(row("row-40"), "continued wheel stays inside the committed mounted picture").not.toBeNull();
+  expect(offset(row("row-40")!) - viewport().scrollTop).toBe(-17);
+  await open(handover);
+  expect(prepared).toEqual(["row-41"]);
+  expect(getPersistedChatScrollState(MEMORY)?.anchor?.id).toBe("row-41");
+  expect(getPersistedChatScrollState(MEMORY)?.anchor?.offset).toBe(83);
+  expect(offset(row("row-40")!) - viewport().scrollTop).toBe(-17);
 });

@@ -277,14 +277,6 @@ export function useChatScroll({
     setPersistedChatScrollState(memoryKeyRef.current, state);
   }, []);
 
-  if (capturePositionRef) capturePositionRef.current = () => {
-    const el = scrollRef.current;
-    if (!el || !activeRef.current || loadingRef.current || el.clientHeight === 0) return;
-    contentAnchorRef.current = modeRef.current === "detached"
-      ? readMountedAnchor?.(el.scrollTop) ?? captureChatContentAnchor(el) ?? contentAnchorRef.current : null;
-    persist(el);
-  };
-
   // A shown session reads its viewport on the first write again, whatever an earlier showing last reported.
   useLayoutEffect(() => {
     notifiedViewportRef.current = null;
@@ -376,6 +368,17 @@ export function useChatScroll({
     }
     persist(el);
   }, [followTailRef, overflowAnchor, persist, readMountedAnchor, userScrollingRef]);
+
+  if (capturePositionRef) capturePositionRef.current = () => {
+    const el = scrollRef.current;
+    if (!el || !activeRef.current || loadingRef.current || el.clientHeight === 0) return;
+    if (modeRef.current === "pinned" && userScrollingRef.current && !isChatViewportAtBottom(el)) {
+      setMode("detached", el, "scroll"); return;
+    }
+    contentAnchorRef.current = modeRef.current === "detached"
+      ? readMountedAnchor?.(el.scrollTop) ?? captureChatContentAnchor(el) ?? contentAnchorRef.current : null;
+    persist(el);
+  };
 
   gestureStartRef.current = (detail) => {
     cancelReveals("gesture");

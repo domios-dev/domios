@@ -13,27 +13,31 @@ export function useChatScrollRestore<Row extends ScrollRow>({ tabId, sessionId, 
 }) {
   const memoryKey = `${tabId}:${sessionId ?? ""}`;
   const capturePositionRef = useRef<(() => void) | null>(null);
-  const previous = useRef({ memoryKey, epoch, ready, active });
-  // The previous mounted lookup still owns the old DOM before this handover renders.
-  if (active && previous.current.active && previous.current.memoryKey === memoryKey
-    && (previous.current.epoch !== epoch || previous.current.ready !== ready)) capturePositionRef.current?.();
-  previous.current = { memoryKey, epoch, ready, active };
+  const previous = useRef<{ memoryKey: string; epoch: string | null; ready: boolean; active: boolean } | null>(null);
   const attempt = useMemo(() => ({ initial: getPersistedChatScrollState(memoryKey), stage: "idle" as "idle" | "reading" | "assess" | "done",
     reads: 0, failed: false, requested: "", controller: null as AbortController | null }), [memoryKey, epoch, active, ready]);
   const picture = useRef<{ scope: string; epoch: string | null; sessionKey: string; rows: readonly Row[] } | null>(null);
-  if (picture.current?.scope !== memoryKey) picture.current = null;
+  const kept = picture.current?.scope === memoryKey ? picture.current : null;
+  const capture = active && previous.current?.active && previous.current.memoryKey === memoryKey
+    && (previous.current.epoch !== epoch || previous.current.ready !== ready) && kept != null && kept.rows.length > 0;
   const [, update] = useReducer((value: number) => value + 1, 0);
-  const latest = useRef(prepareMessage); latest.current = prepareMessage;
+  const latest = useRef(prepareMessage);
   const saved = getPersistedChatScrollState(memoryKey);
   const anchor = saved?.mode === "detached" ? saved.anchor : null, anchorId = anchor?.id ?? anchor?.key;
   const loaded = anchorId != null && rows.some(row => row.msg.id === anchorId);
-  const waiting = attempt.initial?.mode === "detached" && attempt.stage !== "done"
+  const waiting = capture || attempt.initial?.mode === "detached" && attempt.stage !== "done"
     && (attempt.stage !== "idle" || !loaded);
-  if (!waiting) picture.current = { scope: memoryKey, epoch, sessionKey, rows };
-  const held = waiting ? picture.current : null;
+  const held = waiting ? kept : null;
   const visible = !(waiting && !held && ready && epoch && rows.length > 0);
 
   useLayoutEffect(() => {
+    latest.current = prepareMessage;
+    previous.current = { memoryKey, epoch, ready, active };
+    if (capture) {
+      capturePositionRef.current?.();
+      attempt.initial = getPersistedChatScrollState(memoryKey);
+      update(); return;
+    }
     if (!active || attempt.stage === "done") return;
     if (saved?.mode !== "detached") {
       attempt.stage = "done"; attempt.controller?.abort(); update(); return;
@@ -65,6 +69,9 @@ export function useChatScrollRestore<Row extends ScrollRow>({ tabId, sessionId, 
       if (controller.signal.aborted) return;
       attempt.failed = true; attempt.stage = "assess"; attempt.controller = null; update();
     });
+  });
+  useLayoutEffect(() => {
+    if (!waiting) picture.current = { scope: memoryKey, epoch, sessionKey, rows };
   });
   useLayoutEffect(() => {
     if (!active) return;
