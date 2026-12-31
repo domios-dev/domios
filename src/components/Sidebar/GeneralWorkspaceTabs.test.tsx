@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it, vi } from "vitest";
-import { OPEN_NEW_SESSION_EVENT, type OpenNewSessionDetail } from "../../lib/newSessionChoice";
-import { act, useEffect, useState } from "react";
+import { openNewSessionPicker } from "../../lib/newSessionChoice";
+import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { MultiplexerProvider, useMuxState } from "../../store/multiplexer";
@@ -9,7 +9,9 @@ import { PairedWorkspaceInventoryContext } from "../../store/multiplexer/context
 import type { GeneralAvailability, PairedGeneral } from "../../store/multiplexer/pairedWorkspaceProjection";
 import { setSidebarMachineFilter, useSidebarMachineFilter } from "./sidebarMachineFilter";
 import { GeneralWorkspaceTabs } from "./GeneralWorkspaceTabs";
-import { NewSessionPicker } from "../Terminal/NewSessionPicker";
+import { NewSessionPickerHost } from "../Terminal/NewSessionPickerHost";
+import { createTabsTransport, type TabsTransportClient } from "../../lib/transport/tabs";
+import type { HttpMethod } from "../../lib/transportClient";
 import { SidebarDnd } from "./sortable";
 
 const fixture = vi.hoisted(() => ({ providers: [
@@ -37,6 +39,11 @@ async function mountGeneral(generals: PairedGeneral[] = [], refreshPeerInventory
     tabs: { [main.id]: main }, active_workspace_id: "general", focused_tab_id: main.id, generation: 1,
   };
   let observed: MultiplexerState = snapshot;
+  const http: Array<{ path: string; body: unknown }> = [];
+  const transport = createTabsTransport({ async json<T>(_method: HttpMethod, path: string, body?: unknown): Promise<T> {
+    http.push({ path, body });
+    return { ok: true, data: { tab_id: "remote-fresh-tab" }, peer: { instance_id: "machine-x" } } as T;
+  } } satisfies TabsTransportClient);
   const requests: Array<{ command: string; args?: Record<string, unknown> }> = [];
   __setListenForTest(async () => () => {});
   __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
@@ -53,6 +60,7 @@ async function mountGeneral(generals: PairedGeneral[] = [], refreshPeerInventory
         relay_protocol_version: peer.availability === "update-required" ? RELAY_PROTOCOL_VERSION - 1 : RELAY_PROTOCOL_VERSION,
       })),
     } as T;
+    if (command === "mux_spawn_tab") return transport.mux_spawn_tab(args as Parameters<typeof transport.mux_spawn_tab>[0]) as Promise<T>;
     if (command === "spawn_general_agent_session") {
       if (args?.peerId === "machine-x") return { snapshot, tab_id: "remote-fresh-tab", workspace_id: "peer-general" } as T;
       const fresh: Tab = {
@@ -70,19 +78,13 @@ async function mountGeneral(generals: PairedGeneral[] = [], refreshPeerInventory
     }
     if (command === "mesh_peer_tabs_list") return {
       peer_id: "machine-x", peer_name: "BLACKSTAR", tabs: [{
-        id: "remote-fresh-tab", title: "Fresh", role: "Manager", role_profile: "general_agent",
-        cwd: "/peer/general", pty_id: "remote-pty", tab_type: "Terminal", agent_type: "peer-provider",
+        id: "remote-fresh-tab", title: "Fresh", role: "Worker", role_profile: "worker",
+        cwd: "/peer/project", pty_id: "remote-pty", tab_type: "Terminal", agent_type: "peer-provider",
       }],
     } as T;
     return [] as unknown as T;
   });
   function Probe() {
-    const [picker, setPicker] = useState<OpenNewSessionDetail | null>(null);
-    useEffect(() => {
-      const open = (event: Event) => setPicker((event as CustomEvent<OpenNewSessionDetail>).detail);
-      window.addEventListener(OPEN_NEW_SESSION_EVENT, open);
-      return () => window.removeEventListener(OPEN_NEW_SESSION_EVENT, open);
-    }, []);
     const state = useMuxState();
     const machineFilter = useSidebarMachineFilter();
     observed = state;
@@ -102,7 +104,7 @@ async function mountGeneral(generals: PairedGeneral[] = [], refreshPeerInventory
             sidebarActionText="" orchestrators={[]} onBeforeOpenPlan={() => {}}
             onActivateTab={() => {}} onCloseTab={() => {}} onRenameTab={() => {}}
           />
-          {picker && <NewSessionPicker {...picker} onClose={() => setPicker(null)} />}
+          <NewSessionPickerHost firstRunActive={false} />
         </SidebarDnd>
       </PairedWorkspaceInventoryContext.Provider>
     </>;
@@ -114,7 +116,7 @@ async function mountGeneral(generals: PairedGeneral[] = [], refreshPeerInventory
   return {
     host,
     main,
-    requests,
+    requests, http,
     refreshPeerInventory,
     observed: () => observed,
     close: async () => {
@@ -154,4 +156,31 @@ describe("General has one agent", () => {
       }
     },
   );
+});
+
+
+it("opens an ordinary agent in the remote workspace even with local General selected", async () => {
+  localStorage.removeItem("codeterm:new-session-choice");
+  const view = await mountGeneral([{ peerId: "machine-x", name: "BLACKSTAR", availability: "online", sessions: [] }]);
+  try {
+    await act(async () => openNewSessionPicker({ workspaceId: "general", workspaceCwd: "/peer/project",
+      remotePeerId: "machine-x", remoteWorkspaceId: "peer-project", remoteMachineName: "BLACKSTAR" }));
+    const single = document.body.querySelector<HTMLButtonElement>('[data-testid="picker-mode-single"]');
+    assert.ok(single);
+    await act(async () => single.click());
+    assert.equal(single.getAttribute("aria-pressed"), "true");
+    const confirm = document.body.querySelector<HTMLButtonElement>('[data-testid="picker-confirm"]');
+    assert.ok(confirm);
+    assert.equal(confirm.disabled, false);
+    await act(async () => confirm.click());
+    assert.equal(view.requests.filter(request => request.command === "mux_spawn_tab").length, 1);
+    assert.equal(view.http.length, 1);
+    assert.deepEqual(view.http[0], { path: "/api/mesh/relay-to", body: {
+      target_instance_id: "machine-x", method: "POST", path: "/api/agents/spawn",
+      body: { agent: "configured-provider", workspace_id: "peer-project", model: "default",
+        reasoning_effort: undefined, preset: undefined, launch_profile: undefined },
+    } });
+    assert.equal(view.requests.filter(request => request.command === "spawn_general_agent_session").length, 0);
+    assert.equal(view.observed().focused_tab_id, "mesh:machine-x/remote-fresh-tab");
+  } finally { await view.close(); }
 });

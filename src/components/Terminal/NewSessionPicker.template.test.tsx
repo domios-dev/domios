@@ -58,6 +58,8 @@ vi.mock("../../lib/teamTemplates/hostPeers", async (importOriginal) => ({
   createPeerWorkspace: fixture.createPeerWorkspace,
 }));
 
+import { invoke } from "../../lib/bridge";
+import { RELAY_PROTOCOL_VERSION } from "../../lib/types";
 import { NewSessionPicker } from "./NewSessionPicker";
 import { openTemplateFileReview, openTemplatePreview } from "../../lib/teamTemplates/pendingPreview";
 import { openSecretsSettings } from "../../lib/teamTemplates/vaultSecrets";
@@ -1028,4 +1030,28 @@ describe("Team template start in the session dialog", () => {
     await openPlacement();
     expect(dialog().querySelector('[data-testid="template-where-reason"]')?.textContent).toBe("REASON-FRAGMENT");
   });
+});
+
+
+it.each([false, true])("refuses remote package creation without local fallback (workspace selected=%s)", async selected => {
+  localStorage.setItem("codeterm:new-session-choice", JSON.stringify({ mode: "single", providerId: "harness-a" }));
+  vi.mocked(invoke).mockImplementation(async command => command === "mesh_list_peers" ? {
+    local_instance_name: "LOCAL", paired: [{ instance_id: "machine-x", instance_name: "BLACKSTAR", online: true,
+      access_level: "full", relay_protocol_version: RELAY_PROTOCOL_VERSION }],
+  } as never : command === "mesh_peer_workspaces_list" ? [{ id: "peer-project", name: "Peer Project" }] as never : undefined as never);
+  await renderPicker();
+  await choose("Where it runs", "BLACKSTAR");
+  if (selected) await choose("Workspace", "Peer Project");
+  await click(button("Team"));
+  await chooseResearchDesk();
+  expect(dialog().querySelector('[data-testid="template-review-consent"]')).not.toBeNull();
+  await click(button("Use template"));
+  const form = dialog().querySelector('[data-testid="template-start-form"]');
+  expect(form).not.toBeNull();
+  await type(form!.querySelector<HTMLTextAreaElement>('textarea[placeholder="The market question to research"]')!, "Opaque fixture input");
+  expect(dialog().textContent).toContain("Starting a Team package on the selected remote machine is unavailable.");
+  expect(start().disabled).toBe(true);
+  await click(start());
+  expect(fixture.actions.createOrchestrationPair).not.toHaveBeenCalled();
+  expect(fixture.templates.peerStart).not.toHaveBeenCalled();
 });

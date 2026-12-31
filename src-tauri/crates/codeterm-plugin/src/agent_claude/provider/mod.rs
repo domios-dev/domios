@@ -87,6 +87,14 @@ impl AgentProvider for ClaudeProvider {
         stored_history::runtime_stored_history(session_id, records)
     }
 
+    fn runtime_stored_records(
+        &self,
+        session: &str,
+        window: &crate::jsonl_window::records::RecordWindow,
+    ) -> Result<Vec<codeterm_types::agent::chat_types::ChatMsg>, String> {
+        stored_history::runtime_stored_records(session, window)
+    }
+
     fn account_capability(&self) -> Option<crate::provider_account::storage::AccountCapability> {
         serde_json::from_str::<crate::js_runtime::PluginManifest>(MANIFEST_JSON)
             .ok()?

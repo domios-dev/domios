@@ -42,8 +42,16 @@ for (const alias of aliases) {
   const row = offline.find(model => model.id === alias)!;
   assert.ok(row, `saved ${alias} choices remain valid`);
   assert.equal(row.primary, undefined);
-  assert.equal(row.group, "CLI aliases");
+  assert.equal(row.group, "Always uses the latest version");
+  assert.ok(!/alias/i.test(row.displayName));
   assert.ok(!/\d\.\d/.test(row.displayName), "an alias never promises a version");
+}
+
+for (const id of ["opus[1m]", "sonnet[1m]", "fable[1m]", "best", "opusplan"]) {
+  const row = offline.find(model => model.id === id)!;
+  assert.ok(row);
+  assert.equal(row.group, "Always uses the latest version");
+  assert.ok(!/alias/i.test(row.displayName));
 }
 
 for (const [id, minimum] of [
@@ -94,7 +102,7 @@ assert.equal(live.find(model => model.id === pins[0])?.displayName, "Opus 5.6", 
 assert.equal(live.find(model => model.id === pins[0])?.available, true);
 assert.equal(live.find(model => model.id === "claude-sonnet-6-1")?.displayName, "Sonnet 6.1", "a later model needs no manifest release");
 assert.equal(live.find(model => model.id === pins[1])?.available, false, "family presence is not evidence that a specific pin exists");
-assert.equal(live.find(model => model.id === "opus")?.displayName, "Opus (CLI alias)");
+assert.equal(live.find(model => model.id === "opus")?.displayName, "Opus");
 assert.equal(live.find(model => model.id === "opus")?.defaultReasoningEffort, "medium");
 assert.deepEqual(live.find(model => model.id === "opus")?.reasoningEfforts?.map(effort => effort.id), ["low", "medium", "high", "xhigh", "max"]);
 assert.deepEqual(live.filter(model => model.primary).map(model => model.id), pins);
@@ -120,7 +128,7 @@ for (const fetch of [
 ]) {
   const fallback = discover({ key: true, fetch });
   assert.deepEqual(fallback.filter(model => model.primary).map(model => model.id), pins);
-  assert.equal(fallback.find(model => model.id === "opus")?.displayName, "Opus (CLI alias)");
+  assert.equal(fallback.find(model => model.id === "opus")?.displayName, "Opus");
 }
 
 for (const [available, version, expected] of [[false, "2.1.358", true], [undefined, "2.1.0", false]] as const) {

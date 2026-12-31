@@ -227,7 +227,11 @@ export function StatusLineModelPicker({
   const modelName = findCatalogueModel(descriptor?.available_models, selection.model)?.display_name
     || selection.model;
   const afterTurn = Boolean(pendingSelection);
-  const confirmedModelName = modelName;
+  const reportedModel = tab && !pending && !applied && !configModel
+    ? currentModelId(descriptor, [tab.agent_session_model, tab.agent_provider_resolved_model]) : undefined;
+  const confirmedModelName = reportedModel
+    ? findCatalogueModel(descriptor?.available_models, reportedModel)?.display_name || reportedModel
+    : modelName;
   const tierLabel = serviceTierLabel(descriptor, currentServiceTier);
   const selectionStatus = pendingSelection?.confirmation_pending ? t("confirming") : afterTurn ? (restartBased ? t("pending") : t("after turn")) : undefined;
   const selectionTitle = pendingSelection?.confirmation_pending ? t("Switch sent. Confirms when this turn ends.") : null;

@@ -67,7 +67,6 @@ export function NewSessionPickerHost({ firstRunActive, agentsConfig, openedTeamF
 
   if (!request) return null;
   const { detail } = request;
-  const isProtected = state.workspaces.find((workspace) => workspace.id === detail.workspaceId)?.protected;
   return (
     <NewSessionPicker
       key={request.serial}
@@ -75,7 +74,7 @@ export function NewSessionPickerHost({ firstRunActive, agentsConfig, openedTeamF
       workspaceCwd={detail.workspaceCwd}
       agentsConfig={agentsConfig}
       initialProviderId={detail.initialProviderId}
-      section={detail.section ?? (isProtected ? "general" : "workspace")}
+      section={detail.section ?? "workspace"}
       remotePeerId={detail.remotePeerId}
       remoteWorkspaceId={detail.remoteWorkspaceId}
       remoteMachineName={detail.remoteMachineName}

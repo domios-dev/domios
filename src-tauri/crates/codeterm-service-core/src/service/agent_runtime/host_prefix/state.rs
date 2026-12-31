@@ -17,9 +17,24 @@ impl State {
             return Err("Provider prefix page locator budget is exhausted".into());
         }
         for row in &mut rows {
+            let mut position = ChatMsg {
+                source_record: row.source_record.clone(),
+                ..Default::default()
+            };
+            if let Some(location) = self.locations.get(&row.id) {
+                crate::service::tab_chat::host_page_edge::keep_earliest_position(
+                    &mut position,
+                    location.record.as_ref(),
+                );
+                row.seq = location.seq;
+            }
             if let Some((known, _)) = self.rows.get(&row.id) {
                 *row = known.clone();
             }
+            crate::service::tab_chat::host_page_edge::keep_earliest_position(
+                row,
+                position.source_record.as_ref(),
+            );
         }
         let mut seen_tools = HashSet::new();
         let paired: HashSet<_> = rows
@@ -61,10 +76,17 @@ impl State {
         self.removed.extend(removals);
         self.first_window.get_or_insert((start, end));
         for (row, bytes) in rows.iter().zip(sizes) {
-            self.locations.entry(row.id.clone()).or_insert(Location {
+            let location = self.locations.entry(row.id.clone()).or_insert(Location {
                 start,
                 end,
                 seq: row.seq,
+                record: None,
+            });
+            location.record = row.source_record.clone().filter(|record| {
+                matches!(
+                    record,
+                    codeterm_types::agent::delivery::SourceRecord::Jsonl { .. }
+                )
             });
             if let Some((_, prior)) = self.rows.insert(row.id.clone(), (row.clone(), bytes)) {
                 self.bytes = self.bytes.saturating_sub(prior);

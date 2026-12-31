@@ -4,6 +4,7 @@ import { storedNotice, toolResultOutcome } from "../sdk-host/cliNotices.mjs";
 import type { ClaudeEntry } from "./session";
 import {
   splitMergedUserBlocks,
+  userMessageUuids,
   unansweredTurnReplies,
   withQueuedPrompt,
   type UserContentPart,
@@ -11,6 +12,7 @@ import {
 
 interface StoredRecord {
   row: number;
+  offset?: number;
   value: unknown;
 }
 
@@ -171,10 +173,11 @@ export function runtimeStoredRecords(
     if (record.oversized && !value.message && !value.attachment) {
       normalized.push({
         row: record.row,
+        offset: record.offset,
         value: { uuid: `oversized-${record.offset}`, ...value, type: "oversized_record" },
       });
     } else {
-      normalized.push({ row: record.row, value: record.value });
+      normalized.push({ row: record.row, offset: record.offset, value: record.value });
     }
   }
   return projectClaudeRecords(sessionId, normalized);
@@ -376,6 +379,19 @@ export function extractVerifiedAssistantCursors(
 
 function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[]): ChatMsg[] {
   const rows: ChatMsg[] = [];
+  let offset: number | undefined, ordinal = 0;
+  const beginnings = new Map<string, NonNullable<ChatMsg["sourceRecord"]>>();
+  const append = (...incoming: ChatMsg[]) => {
+    for (const row of incoming) {
+      if (offset !== undefined) {
+        const source = beginnings.get(row.id) ?? { kind: "jsonl" as const, incarnation: "", record_start: offset, record_row: ordinal };
+        ordinal++;
+        beginnings.set(row.id, source);
+        row.sourceRecord = source;
+      }
+      rows.push(row);
+    }
+  };
   const toolRowsById = new Map<string, ChatMsg>();
   const blockCursorByMsgId = new Map<string, number>();
   const seenUuidBlockByMsgId = new Map<string, number>();
@@ -394,6 +410,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
 
   for (let idx = 0; idx < records.length; idx++) {
     const { row, value } = records[idx];
+    offset = records[idx].offset; ordinal = 0;
     const raw = withQueuedPrompt(asObject(value));
     if (
       isSidechainRecord(raw)
@@ -406,7 +423,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
     const timestamp = asText(raw.timestamp);
 
     if (raw.type === "oversized_record") {
-      rows.push({
+      append({
         id: baseId,
         seq: ++seq,
         type: "system",
@@ -418,7 +435,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
 
     if (raw.type === "system") {
       if (raw.subtype === "compact_boundary") {
-        rows.push({
+        append({
           id: baseId,
           seq: ++seq,
           type: "system",
@@ -427,7 +444,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
           ...(timestamp ? { timestamp } : {}),
         });
       } else if (raw.subtype === "api_error" && typeof raw.error === "string") {
-        rows.push({
+        append({
           id: baseId,
           seq: ++seq,
           type: "system",
@@ -444,7 +461,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
       if (isCompactSummaryRecord(raw)) {
         const text = typeof msg.content === "string" ? msg.content : "";
         if (text.trim()) {
-          rows.push({
+          append({
             id: baseId,
             seq: ++seq,
             type: "system",
@@ -458,12 +475,12 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
       }
       const notice = storedNotice(raw, msg.content, baseId, timestamp);
       if (notice.row) {
-        rows.push({ ...notice.row, seq: ++seq });
+        append({ ...notice.row, seq: ++seq });
         continue;
       }
       if (typeof msg.content === "string") {
         if (!msg.content || isImageDisplayMetadata(toClaudeEntry(raw, msg.content))) continue;
-        rows.push({
+        append({
           id: baseId,
           seq: ++seq,
           type: "user",
@@ -476,9 +493,16 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
       const textParts: string[] = [];
       const attachments: ChatAttachment[] = [];
       const userParts: UserContentPart[] = [];
+      const userOrdinals: number[] = [];
+      let userOrdinal: number | undefined;
+      const reserveUser = () => {
+        userOrdinal ??= ordinal;
+        userOrdinals.push(ordinal++);
+      };
       let imageIndex = 0;
       for (const [index, entry] of msg.content.entries()) {
-        if (index === notice.skipIndex) continue;
+        ordinal = index;
+        if (index === notice.skipIndex) { ordinal++; continue; }
         const block = asObject(entry);
         if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
           let target = toolRowsById.get(block.tool_use_id);
@@ -492,17 +516,23 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
               toolId: block.tool_use_id,
               ...(timestamp ? { timestamp } : {}),
             };
-            rows.push(target);
+            append(target);
+            delete target.sourceRecord;
+            beginnings.delete(target.id);
+          } else {
+            ordinal++;
           }
           Object.assign(target, toolResultOutcome(raw, block, extractToolResultText(block.content)));
           continue;
         }
         if (block.type === "text" && typeof block.text === "string") {
           if (!isImageDisplayMetadata(toClaudeEntry(raw, block.text))) {
+            reserveUser();
             textParts.push(block.text);
             userParts.push({ kind: "text", text: block.text });
-          }
+          } else { ordinal++; }
         } else if (block.type === "image") {
+          reserveUser();
           imageIndex++;
           const source = asObject(block.source);
           const mimeType = typeof source.media_type === "string" ? source.media_type : "image/png";
@@ -512,6 +542,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
           });
           userParts.push({ kind: "attachment", tag: "img", mimeType });
         } else if (block.type === "document") {
+          reserveUser();
           imageIndex++;
           const source = asObject(block.source);
           const mimeType = typeof source.media_type === "string" ? source.media_type : "application/pdf";
@@ -520,12 +551,22 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
             mimeType,
           });
           userParts.push({ kind: "attachment", tag: "doc", mimeType });
-        }
+        } else { ordinal++; }
       }
+      const nextOrdinal = msg.content.length;
+      ordinal = userOrdinal ?? ordinal;
       const splitRows = splitMergedUserBlocks(raw, baseId, userParts);
       if (splitRows) {
+        const starts: number[] = [];
+        let bucket = 0;
+        for (const [index, part] of userParts.entries()) {
+          starts[bucket] ??= userOrdinals[index];
+          if (part.kind === "text") bucket++;
+        }
+        const slots = new Map(userMessageUuids({ ...raw, uuid: baseId }).map((id, index) => [id, starts[index]]));
         for (const entry of splitRows) {
-          rows.push({
+          ordinal = slots.get(entry.id) ?? nextOrdinal;
+          append({
             id: entry.id,
             seq: ++seq,
             type: "user",
@@ -537,7 +578,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
       } else {
         const content = textParts.join("\n").trim();
         if (content || attachments.length > 0) {
-          rows.push({
+          append({
             id: baseId,
             seq: ++seq,
             type: "user",
@@ -547,7 +588,8 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
           });
         }
       }
-      if (notice.after) rows.push({ ...notice.after, seq: ++seq });
+      ordinal = Math.max(ordinal, nextOrdinal);
+      if (notice.after) append({ ...notice.after, seq: ++seq });
       continue;
     }
 
@@ -561,7 +603,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
       const cursorInfo = eligibleCursors.get(idx);
       if (typeof msg.content === "string") {
         if (!msg.content) continue;
-        rows.push(withForkCursor({
+        append(withForkCursor({
           id: msgId ? `${msgId}:text:0` : baseId,
           seq: ++seq,
           type: "assistant",
@@ -596,6 +638,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
         }
       }
       for (let b = 0; b < msg.content.length; b++) {
+        ordinal = b;
         const block = asObject(msg.content[b]);
         const blockIdx = singleBlockIdx !== undefined ? singleBlockIdx : b;
         if (block.type === "thinking") {
@@ -603,7 +646,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
             ? block.thinking
             : (typeof block.text === "string" ? block.text : "");
           if (!thought) continue;
-          rows.push({
+          append({
             id: msgId ? `${msgId}:thinking:${blockIdx}` : `${baseId}:thinking:${b}`,
             seq: ++seq,
             type: "thinking",
@@ -612,7 +655,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
             ...(timestamp ? { timestamp } : {}),
           });
         } else if (block.type === "text" && typeof block.text === "string" && block.text) {
-          rows.push(withForkCursor({
+          append(withForkCursor({
             id: msgId
               ? `${msgId}:text:${blockIdx}`
               : (b === 0 && msg.content.length === 1 ? baseId : `${baseId}:text:${b}`),
@@ -660,7 +703,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
                 ...(timestamp ? { timestamp } : {}),
               };
           toolRowsById.set(block.id, row);
-          rows.push(row);
+          append(row);
         }
       }
     }

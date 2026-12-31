@@ -112,3 +112,66 @@ fn same_binding_replacement_gets_a_new_prefix_epoch_but_reconnect_keeps_it() {
     assert!(transcript::has_epoch_log(&session));
     assert!(session.cache.lock().get("live-after-cut").is_none());
 }
+
+#[test]
+fn repeated_prefix_items_keep_their_first_sequence_earliest_position_and_newest_body() {
+    use codeterm_types::agent::delivery::SourceRecord;
+    let position = |start| {
+        Some(SourceRecord::Jsonl {
+            incarnation: "same-file".into(),
+            record_start: start,
+            record_row: 0,
+        })
+    };
+    let mut state = State::default();
+    let newest = ChatMsg {
+        id: "call".into(),
+        kind: "tool_call".into(),
+        seq: -10,
+        content: "newest body".into(),
+        source_record: position(200),
+        ..Default::default()
+    };
+    let first = state.ingest(vec![newest], 200, 300, |_, _| Ok(())).unwrap();
+    let mut cache = ItemCache::default();
+    cache.seed_prefix(first).unwrap();
+    let cut = cache.revision();
+    let earlier = ChatMsg {
+        id: "call".into(),
+        kind: "tool_call".into(),
+        seq: -100,
+        content: "old body".into(),
+        source_record: position(100),
+        ..Default::default()
+    };
+    let rows = state
+        .ingest(vec![earlier], 100, 200, |_, _| Ok(()))
+        .unwrap();
+    assert!(cache.retain_prefix_positions(&rows));
+    let canonical = cache.canonical_prefix_page(rows).unwrap();
+    assert_eq!(canonical.len(), 1);
+    assert_eq!(canonical[0].seq, -10);
+    assert_eq!(canonical[0].source_record, position(100));
+    assert_eq!(canonical[0].content, "newest body");
+    let changes = cache
+        .transcript_changes(cache.counting_epoch(), cut)
+        .unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].upserts, canonical);
+    let output = ChatMsg {
+        id: "call:output".into(),
+        kind: "tool_result".into(),
+        seq: -9,
+        source_record: position(200),
+        ..Default::default()
+    };
+    let rows = state.ingest(vec![output], 200, 300, |_, _| Ok(())).unwrap();
+    assert_eq!(rows[0].source_record, position(200));
+    cache.reconcile(ChatMsg {
+        content: "later live body".into(),
+        source_record: position(300),
+        ..canonical[0].clone()
+    });
+    assert_eq!(cache.get("call").unwrap().source_record, position(100));
+    assert_eq!(cache.get("call").unwrap().content, "later live body");
+}

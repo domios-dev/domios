@@ -23,6 +23,41 @@ impl Changes {
 }
 
 impl ItemCache {
+    pub(in crate::service::agent_runtime) fn retain_prefix_positions(
+        &mut self,
+        rows: &[ChatMsg],
+    ) -> bool {
+        let mut changed = false;
+        for row in rows {
+            let Some(index) = self.index(&row.id) else {
+                continue;
+            };
+            let mut position = ChatMsg {
+                source_record: self.items[index].source_record.clone(),
+                ..Default::default()
+            };
+            crate::service::tab_chat::host_page_edge::keep_earliest_position(
+                &mut position,
+                row.source_record.as_ref(),
+            );
+            if position.source_record == self.items[index].source_record {
+                continue;
+            }
+            let mut current = self.items[index].clone();
+            current.source_record = position.source_record;
+            self.revision = self.revision.wrapping_add(1);
+            self.publication
+                .upsert(&self.counting_epoch, self.revision, &mut current);
+            self.items[index] = current;
+            changed = true;
+        }
+        if changed && self.rereadable {
+            self.cached_bytes = self.items.iter().map(Self::row_bytes).sum();
+            self.evict();
+        }
+        changed
+    }
+
     pub(in crate::service::agent_runtime) fn prefix_target_removed(&self, id: &str) -> bool {
         self.prefix_changes.ids.get(id) == Some(&true)
     }

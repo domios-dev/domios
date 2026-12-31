@@ -1432,6 +1432,22 @@ function withQueuedPrompt(entry) {
     message: { role: "user", content: prompt }
   };
 }
+function userMessageUuids(record5) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const add = (value) => {
+    if (typeof value !== "string") return;
+    const trimmed = value.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    out.push(trimmed);
+  };
+  if (Array.isArray(record5?.mergedSendUuids)) {
+    for (const id of record5.mergedSendUuids) add(id);
+  }
+  add(record5?.uuid);
+  return out;
+}
 function splitMergedUserBlocks(raw, baseId, parts) {
   if (!Array.isArray(raw?.mergedSendUuids) || raw.mergedSendUuids.length === 0) return null;
   const ids = [];
@@ -2252,9 +2268,9 @@ function isModelAlias(id) {
 }
 function modelDisplayName(id, reported = "") {
   const alias = /^(opus|sonnet|haiku|fable)(\[1m\])?$/.exec(id.toLowerCase());
-  if (alias) return `${FAMILIES[alias[1]]}${alias[2] ? " (1M context)" : ""} (CLI alias)`;
-  if (id === "best") return "Claude Best (CLI alias)";
-  if (id === "opusplan") return "Opus Plan (CLI alias)";
+  if (alias) return `${FAMILIES[alias[1]]}${alias[2] ? " (1M context)" : ""}`;
+  if (id === "best") return "Claude Best";
+  if (id === "opusplan") return "Opus Plan";
   const major = /^claude-(opus|sonnet|haiku|fable)-(\d+)$/.exec(id);
   if (major) return `${FAMILIES[major[1]]} ${major[2]}`;
   const exact = /^claude-(opus|sonnet|haiku|fable)-(\d+)-(\d{1,3})(?:-\d{8})?(\[1m\])?$/.exec(id);
@@ -2397,7 +2413,7 @@ function mapAliasesToLive(aliases, live, installed) {
       id: model.id,
       displayName: modelDisplayName(model.id, liveDisplay(model)),
       available: true,
-      group: isModelAlias(model.id) ? "CLI aliases" : "Additional models"
+      group: isModelAlias(model.id) ? "Always uses the latest version" : "Additional models"
     }));
   }
   return out;
@@ -3029,10 +3045,11 @@ function runtimeStoredRecords(sessionId, records) {
     if (record5.oversized && !value.message && !value.attachment) {
       normalized.push({
         row: record5.row,
+        offset: record5.offset,
         value: { uuid: `oversized-${record5.offset}`, ...value, type: "oversized_record" }
       });
     } else {
-      normalized.push({ row: record5.row, value: record5.value });
+      normalized.push({ row: record5.row, offset: record5.offset, value: record5.value });
     }
   }
   return projectClaudeRecords(sessionId, normalized);
@@ -3168,6 +3185,19 @@ function computeEligibleAssistantCursors(records, sessionId) {
 }
 function projectClaudeRecords(sessionId, records) {
   const rows = [];
+  let offset, ordinal = 0;
+  const beginnings = /* @__PURE__ */ new Map();
+  const append = (...incoming) => {
+    for (const row of incoming) {
+      if (offset !== void 0) {
+        const source = beginnings.get(row.id) ?? { kind: "jsonl", incarnation: "", record_start: offset, record_row: ordinal };
+        ordinal++;
+        beginnings.set(row.id, source);
+        row.sourceRecord = source;
+      }
+      rows.push(row);
+    }
+  };
   const toolRowsById = /* @__PURE__ */ new Map();
   const blockCursorByMsgId = /* @__PURE__ */ new Map();
   const seenUuidBlockByMsgId = /* @__PURE__ */ new Map();
@@ -3184,12 +3214,14 @@ function projectClaudeRecords(sessionId, records) {
   const isUnansweredTurnReply = unansweredTurnReplies();
   for (let idx = 0; idx < records.length; idx++) {
     const { row, value } = records[idx];
+    offset = records[idx].offset;
+    ordinal = 0;
     const raw = withQueuedPrompt(asObject3(value));
     if (isSidechainRecord(raw) || isImageDisplayMetadata(toClaudeEntry(raw)) || isMetaRecord(raw) && !isCompactSummaryRecord(raw) || isUnansweredTurnReply(raw)) continue;
     const baseId = asText3(raw.uuid) ?? `hist-${row}`;
     const timestamp2 = asText3(raw.timestamp);
     if (raw.type === "oversized_record") {
-      rows.push({
+      append({
         id: baseId,
         seq: ++seq,
         type: "system",
@@ -3200,7 +3232,7 @@ function projectClaudeRecords(sessionId, records) {
     }
     if (raw.type === "system") {
       if (raw.subtype === "compact_boundary") {
-        rows.push({
+        append({
           id: baseId,
           seq: ++seq,
           type: "system",
@@ -3209,7 +3241,7 @@ function projectClaudeRecords(sessionId, records) {
           ...timestamp2 ? { timestamp: timestamp2 } : {}
         });
       } else if (raw.subtype === "api_error" && typeof raw.error === "string") {
-        rows.push({
+        append({
           id: baseId,
           seq: ++seq,
           type: "system",
@@ -3225,7 +3257,7 @@ function projectClaudeRecords(sessionId, records) {
       if (isCompactSummaryRecord(raw)) {
         const text2 = typeof msg.content === "string" ? msg.content : "";
         if (text2.trim()) {
-          rows.push({
+          append({
             id: baseId,
             seq: ++seq,
             type: "system",
@@ -3239,12 +3271,12 @@ function projectClaudeRecords(sessionId, records) {
       }
       const notice = storedNotice(raw, msg.content, baseId, timestamp2);
       if (notice.row) {
-        rows.push({ ...notice.row, seq: ++seq });
+        append({ ...notice.row, seq: ++seq });
         continue;
       }
       if (typeof msg.content === "string") {
         if (!msg.content || isImageDisplayMetadata(toClaudeEntry(raw, msg.content))) continue;
-        rows.push({
+        append({
           id: baseId,
           seq: ++seq,
           type: "user",
@@ -3257,9 +3289,19 @@ function projectClaudeRecords(sessionId, records) {
       const textParts = [];
       const attachments = [];
       const userParts = [];
+      const userOrdinals = [];
+      let userOrdinal;
+      const reserveUser = () => {
+        userOrdinal ?? (userOrdinal = ordinal);
+        userOrdinals.push(ordinal++);
+      };
       let imageIndex = 0;
       for (const [index, entry] of msg.content.entries()) {
-        if (index === notice.skipIndex) continue;
+        ordinal = index;
+        if (index === notice.skipIndex) {
+          ordinal++;
+          continue;
+        }
         const block = asObject3(entry);
         if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
           let target = toolRowsById.get(block.tool_use_id);
@@ -3272,17 +3314,25 @@ function projectClaudeRecords(sessionId, records) {
               toolId: block.tool_use_id,
               ...timestamp2 ? { timestamp: timestamp2 } : {}
             };
-            rows.push(target);
+            append(target);
+            delete target.sourceRecord;
+            beginnings.delete(target.id);
+          } else {
+            ordinal++;
           }
           Object.assign(target, toolResultOutcome(raw, block, extractToolResultText(block.content)));
           continue;
         }
         if (block.type === "text" && typeof block.text === "string") {
           if (!isImageDisplayMetadata(toClaudeEntry(raw, block.text))) {
+            reserveUser();
             textParts.push(block.text);
             userParts.push({ kind: "text", text: block.text });
+          } else {
+            ordinal++;
           }
         } else if (block.type === "image") {
+          reserveUser();
           imageIndex++;
           const source = asObject3(block.source);
           const mimeType = typeof source.media_type === "string" ? source.media_type : "image/png";
@@ -3292,6 +3342,7 @@ function projectClaudeRecords(sessionId, records) {
           });
           userParts.push({ kind: "attachment", tag: "img", mimeType });
         } else if (block.type === "document") {
+          reserveUser();
           imageIndex++;
           const source = asObject3(block.source);
           const mimeType = typeof source.media_type === "string" ? source.media_type : "application/pdf";
@@ -3300,12 +3351,24 @@ function projectClaudeRecords(sessionId, records) {
             mimeType
           });
           userParts.push({ kind: "attachment", tag: "doc", mimeType });
+        } else {
+          ordinal++;
         }
       }
+      const nextOrdinal = msg.content.length;
+      ordinal = userOrdinal ?? ordinal;
       const splitRows = splitMergedUserBlocks(raw, baseId, userParts);
       if (splitRows) {
+        const starts = [];
+        let bucket = 0;
+        for (const [index, part] of userParts.entries()) {
+          starts[bucket] ?? (starts[bucket] = userOrdinals[index]);
+          if (part.kind === "text") bucket++;
+        }
+        const slots = new Map(userMessageUuids({ ...raw, uuid: baseId }).map((id, index) => [id, starts[index]]));
         for (const entry of splitRows) {
-          rows.push({
+          ordinal = slots.get(entry.id) ?? nextOrdinal;
+          append({
             id: entry.id,
             seq: ++seq,
             type: "user",
@@ -3317,7 +3380,7 @@ function projectClaudeRecords(sessionId, records) {
       } else {
         const content = textParts.join("\n").trim();
         if (content || attachments.length > 0) {
-          rows.push({
+          append({
             id: baseId,
             seq: ++seq,
             type: "user",
@@ -3327,7 +3390,8 @@ function projectClaudeRecords(sessionId, records) {
           });
         }
       }
-      if (notice.after) rows.push({ ...notice.after, seq: ++seq });
+      ordinal = Math.max(ordinal, nextOrdinal);
+      if (notice.after) append({ ...notice.after, seq: ++seq });
       continue;
     }
     if (raw.type === "assistant") {
@@ -3338,7 +3402,7 @@ function projectClaudeRecords(sessionId, records) {
       const cursorInfo = eligibleCursors.get(idx);
       if (typeof msg.content === "string") {
         if (!msg.content) continue;
-        rows.push(withForkCursor({
+        append(withForkCursor({
           id: msgId ? `${msgId}:text:0` : baseId,
           seq: ++seq,
           type: "assistant",
@@ -3369,12 +3433,13 @@ function projectClaudeRecords(sessionId, records) {
         }
       }
       for (let b = 0; b < msg.content.length; b++) {
+        ordinal = b;
         const block = asObject3(msg.content[b]);
         const blockIdx = singleBlockIdx !== void 0 ? singleBlockIdx : b;
         if (block.type === "thinking") {
           const thought = typeof block.thinking === "string" ? block.thinking : typeof block.text === "string" ? block.text : "";
           if (!thought) continue;
-          rows.push({
+          append({
             id: msgId ? `${msgId}:thinking:${blockIdx}` : `${baseId}:thinking:${b}`,
             seq: ++seq,
             type: "thinking",
@@ -3383,7 +3448,7 @@ function projectClaudeRecords(sessionId, records) {
             ...timestamp2 ? { timestamp: timestamp2 } : {}
           });
         } else if (block.type === "text" && typeof block.text === "string" && block.text) {
-          rows.push(withForkCursor({
+          append(withForkCursor({
             id: msgId ? `${msgId}:text:${blockIdx}` : b === 0 && msg.content.length === 1 ? baseId : `${baseId}:text:${b}`,
             seq: ++seq,
             type: "assistant",
@@ -3427,7 +3492,7 @@ function projectClaudeRecords(sessionId, records) {
             ...timestamp2 ? { timestamp: timestamp2 } : {}
           };
           toolRowsById.set(block.id, row2);
-          rows.push(row2);
+          append(row2);
         }
       }
     }

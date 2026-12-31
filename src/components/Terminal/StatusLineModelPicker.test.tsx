@@ -1001,3 +1001,38 @@ test("real provider fallback surfaces its reason beside the actual model without
     __setTabModelApiForTest(null);
   }
 });
+
+
+test("the model chip names the reported model while the family choice stays unchanged", async () => {
+  const { setAgentDescriptors } = await import("../../lib/agentDescriptorCache");
+  const { TabStatusLineModelPicker } = await import("./StatusLineModelPicker");
+  const provider: ProviderDescriptor = { ...descriptor("live_command"), id: "reported-model-fixture", transport: "chat_backend", available_models: [
+    { id: "opus", display_name: "Opus", group: "Always uses the latest version" },
+    { id: "opus[1m]", display_name: "Opus (1M context)", group: "Always uses the latest version" },
+    { id: "claude-opus-5-6", display_name: "Opus 5.6" },
+  ] };
+  setAgentDescriptors([provider]);
+  const tab = { id: "tab", pty_id: null, agent_type: provider.id, agent_requested_model: "opus",
+    backing: { kind: "chat_backend", plugin_id: provider.id, session_id: "reported-session" },
+    agent_provider_resolved_model: "opus", agent_runtime_state: { controls: { model: "opus", configOptions: [{
+      id: "runtime-model", name: "Model", category: "model", currentValue: "opus", options: [
+        { value: "opus", name: "Opus" }, { value: "claude-opus-5-6", name: "Opus 5.6" },
+      ],
+    }] } } } as unknown as Tab;
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<TabStatusLineModelPicker tab={tab} label="Vendor" />));
+    assert.equal(host.querySelector('button[aria-haspopup="dialog"]')?.textContent?.trim(), "Opus");
+    await act(async () => root.render(<TabStatusLineModelPicker tab={{ ...tab, agent_session_model: "claude-opus-5-6" }} label="Vendor" />));
+    const chip = host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+    assert.equal(chip.textContent?.trim(), "Opus 5.6");
+    assert.equal(tab.agent_requested_model, "opus");
+    assert.equal(tab.agent_runtime_state?.controls?.model, "opus");
+    await act(async () => chip.click());
+    assert.ok(!document.body.textContent?.includes("CLI alias"));
+    assert.ok(document.body.textContent?.includes("Always uses the latest version"));
+  } finally {
+    await act(async () => root.unmount()); host.remove(); setAgentDescriptors([]);
+  }
+});

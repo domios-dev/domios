@@ -1154,7 +1154,7 @@ function TabSessionChatBody({
         {isActive && askPlacement.trailing.map(renderAsk)}
         {!tabLock.locked && !signInState && <ChatTranscriptNotices tab={tab} workspaceId={workspaceId} remote={remoteChat}
           retrySend={retryChatDelivery} retryAttachment={retryAttachment} attaching={recovering || (loading && attachmentState === "attaching")}
-          runtime={runtime} launchedFailure={launchedFailure} starting={!snapshotReady || bootSetupView.kind === "starting"}
+          hasRows={renderedEnrichedMessages.length > 0} runtime={runtime} launchedFailure={launchedFailure} starting={!snapshotReady || bootSetupView.kind === "starting"}
           showRuntime={!restoreLoadRefused && setupView.kind !== "attach_failed" && setupView.kind !== "launch_failed"} />}
         <PtyChatReceipt tabId={tabId} visible={setupView.kind === "none"} />
         <PtyChatMidSessionCard tab={tab} providerName={provider?.displayName ?? "The agent"} onOpenTerminal={effectiveChatBackend ? undefined : (ptyActions?.onOpenTerminalView ?? onOpenTerminalFallback)} />

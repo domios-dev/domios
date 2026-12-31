@@ -207,11 +207,85 @@ fn interrupted_row(
     }
 }
 
+#[derive(Default)]
+struct PositionedRows {
+    rows: Vec<ChatMsg>,
+    offset: Option<u64>,
+    ordinal: u32,
+    beginnings: HashMap<String, codeterm_types::agent::delivery::SourceRecord>,
+}
+impl std::ops::Deref for PositionedRows {
+    type Target = Vec<ChatMsg>;
+    fn deref(&self) -> &Self::Target {
+        &self.rows
+    }
+}
+impl std::ops::DerefMut for PositionedRows {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.rows
+    }
+}
+impl PositionedRows {
+    fn push(&mut self, mut row: ChatMsg) {
+        if let Some(offset) = self.offset {
+            let ordinal = self.ordinal;
+            self.ordinal += 1;
+            row.source_record = self.beginnings.get(&row.id).cloned().or_else(|| {
+                Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
+                    incarnation: String::new(),
+                    record_start: offset,
+                    record_row: ordinal,
+                })
+            });
+        }
+        if let Some(source) = &row.source_record {
+            self.beginnings.insert(row.id.clone(), source.clone());
+        }
+        self.rows.push(row);
+    }
+}
+
+pub(super) fn runtime_stored_records(
+    session: &str,
+    window: &crate::jsonl_window::records::RecordWindow,
+) -> Result<Vec<ChatMsg>, String> {
+    project(
+        session,
+        window.records.iter().map(|record| {
+            let mut value = record.value.clone();
+            if record.oversized
+                && value.get("message").is_none()
+                && value.get("attachment").is_none()
+            {
+                value["type"] = json!("oversized_record");
+                if value.get("uuid").is_none() {
+                    value["uuid"] = json!(format!("oversized-{}", record.offset));
+                }
+            }
+            (record.row, Some(record.offset), value)
+        }),
+    )
+}
+
 pub(super) fn runtime_stored_history(
     session_id: &str,
     records: &str,
 ) -> Result<Vec<ChatMsg>, String> {
-    let mut rows: Vec<ChatMsg> = Vec::new();
+    project(
+        session_id,
+        records.lines().enumerate().filter_map(|(idx, line)| {
+            serde_json::from_str::<Value>(line.trim())
+                .ok()
+                .map(|raw| (idx, None, raw))
+        }),
+    )
+}
+
+fn project(
+    session_id: &str,
+    records: impl IntoIterator<Item = (usize, Option<u64>, Value)>,
+) -> Result<Vec<ChatMsg>, String> {
+    let mut rows = PositionedRows::default();
     let mut tool_index_by_id: HashMap<String, usize> = HashMap::new();
     let mut block_cursor_by_msg: HashMap<String, usize> = HashMap::new();
     let mut seen_uuid_block_by_msg: HashMap<(String, String), usize> = HashMap::new();
@@ -219,14 +293,9 @@ pub(super) fn runtime_stored_history(
     let mut child_ordinal: u64 = 0;
     let mut unanswered = UnansweredTurnReplies::default();
 
-    for (idx, line) in records.lines().enumerate() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Ok(raw) = serde_json::from_str::<Value>(trimmed) else {
-            continue;
-        };
+    for (idx, offset, raw) in records {
+        rows.offset = offset;
+        rows.ordinal = 0;
         // A prompt queued during a turn is a person's text, whatever it says.
         let written = raw["type"] == "user";
         let raw = with_queued_prompt(raw);
@@ -346,14 +415,18 @@ pub(super) fn runtime_stored_history(
                 continue;
             };
             let mut text_parts = Vec::new();
+            let mut user_ordinal = None;
             let mut attachments = Vec::new();
             let mut image_index = 0usize;
             let skipped = interruption.as_ref().and_then(|found| found.beside_block);
             for (index, block) in blocks.iter().enumerate() {
+                rows.ordinal = index as u32;
                 if Some(index) == skipped {
+                    rows.ordinal += 1;
                     continue;
                 }
                 let Some(block_obj) = block.as_object() else {
+                    rows.ordinal += 1;
                     continue;
                 };
                 match block_obj.get("type").and_then(Value::as_str) {
@@ -364,7 +437,10 @@ pub(super) fn runtime_stored_history(
                             let is_err =
                                 block_obj.get("is_error").and_then(Value::as_bool) == Some(true);
                             let row_idx = match tool_index_by_id.get(tool_use_id) {
-                                Some(&row_idx) => row_idx,
+                                Some(&row_idx) => {
+                                    rows.ordinal += 1;
+                                    row_idx
+                                }
                                 None => {
                                     // The call is in an earlier window; the chat joins them by tool id.
                                     seq += 1;
@@ -376,7 +452,11 @@ pub(super) fn runtime_stored_history(
                                         timestamp: timestamp.clone(),
                                         ..Default::default()
                                     });
-                                    rows.len() - 1
+                                    let last = rows.len() - 1;
+                                    let id = rows[last].id.clone();
+                                    rows[last].source_record = None;
+                                    rows.beginnings.remove(&id);
+                                    last
                                 }
                             };
                             let target = &mut rows[row_idx];
@@ -392,16 +472,30 @@ pub(super) fn runtime_stored_history(
                                     Some(if is_err { "error" } else { "completed" }.into());
                             }
                             target.tool_pairing = Some("paired".into());
+                        } else {
+                            rows.ordinal += 1;
                         }
                     }
                     Some("text") => {
                         if let Some(text) = block_obj.get("text").and_then(Value::as_str) {
                             if !is_image_display_metadata(text) {
+                                if user_ordinal.is_none() {
+                                    user_ordinal = Some(rows.ordinal);
+                                    rows.ordinal += 1;
+                                }
                                 text_parts.push(text);
+                            } else {
+                                rows.ordinal += 1;
                             }
+                        } else {
+                            rows.ordinal += 1;
                         }
                     }
                     Some("image") => {
+                        if user_ordinal.is_none() {
+                            user_ordinal = Some(rows.ordinal);
+                            rows.ordinal += 1;
+                        }
                         image_index += 1;
                         let mime = block_obj
                             .get("source")
@@ -415,6 +509,10 @@ pub(super) fn runtime_stored_history(
                         });
                     }
                     Some("document") => {
+                        if user_ordinal.is_none() {
+                            user_ordinal = Some(rows.ordinal);
+                            rows.ordinal += 1;
+                        }
                         image_index += 1;
                         let mime = block_obj
                             .get("source")
@@ -427,9 +525,13 @@ pub(super) fn runtime_stored_history(
                             ..Default::default()
                         });
                     }
-                    _ => {}
+                    _ => {
+                        rows.ordinal += 1;
+                    }
                 }
             }
+            let next_ordinal = blocks.len() as u32;
+            rows.ordinal = user_ordinal.unwrap_or(rows.ordinal);
             let content = text_parts.join("\n").trim().to_owned();
             if !content.is_empty() || !attachments.is_empty() {
                 seq += 1;
@@ -443,6 +545,7 @@ pub(super) fn runtime_stored_history(
                     ..Default::default()
                 });
             }
+            rows.ordinal = rows.ordinal.max(next_ordinal);
             if let Some(interruption) = &interruption {
                 seq += 1;
                 let id = format!("{base_id}:interrupted");
@@ -509,6 +612,7 @@ pub(super) fn runtime_stored_history(
                 None
             };
             for (b, block) in blocks.iter().enumerate() {
+                rows.ordinal = b as u32;
                 let Some(block_obj) = block.as_object() else {
                     continue;
                 };
@@ -621,5 +725,5 @@ pub(super) fn runtime_stored_history(
         }
     }
 
-    Ok(rows)
+    Ok(rows.rows)
 }

@@ -682,9 +682,10 @@ async fn start_locked_inner(
             let prefix_svc = svc.clone();
             let prefix_session = session.clone();
             codeterm_plugin::js_runtime::spawn_blocking(move || {
-                let seeded = super::host_prefix::prepare(&prefix_svc, &prefix_session)?;
+                let prepared =
+                    super::host_prefix::prepare_for_launch(&prefix_svc, &prefix_session)?;
                 super::host_transcript::announce_binding(&prefix_svc, &prefix_session);
-                Ok::<bool, String>(seeded)
+                Ok::<_, String>(prepared)
             })
             .await
             .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))?

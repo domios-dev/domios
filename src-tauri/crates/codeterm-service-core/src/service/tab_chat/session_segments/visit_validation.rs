@@ -103,11 +103,38 @@ pub(in crate::service::tab_chat) fn validate_visit_records(
                 visit.end_at.as_ref(),
                 Some(SourceRecord::Structured { thread_id, .. }) if thread_id.as_str() == thread
             )
-            || matches!(visit.start_after.as_ref(), Some(SourceRecord::Jsonl { .. }))
         {
             return Err("History visit session identity changed".into());
         }
-        return Ok(archive.clone());
+        if matches!(visit.start_after.as_ref(), Some(SourceRecord::Structured { thread_id, .. }) if thread_id != thread)
+            || (matches!(
+                visit.start_after.as_ref(),
+                Some(SourceRecord::Structured { .. })
+            ) && visit.start_digest.is_some())
+        {
+            return Err("History visit session identity changed".into());
+        }
+        let mut validated = archive.clone();
+        if let Some(record @ SourceRecord::Jsonl { incarnation, .. }) = visit.start_after.as_ref() {
+            let identity = super::super::session_file_identity(
+                svc,
+                &archive.provider,
+                &archive.cwd,
+                &archive.session_id,
+            )?;
+            if incarnation != identity.as_str() && !is_sha256_hex(incarnation) {
+                return Err("History visit transcript identity changed".into());
+            }
+            verify_jsonl_digest(svc, archive, record, visit.start_digest.as_ref())?;
+            if let Some(SourceRecord::Jsonl { incarnation, .. }) = validated
+                .visit
+                .as_mut()
+                .and_then(|visit| visit.start_after.as_mut())
+            {
+                *incarnation = identity.into_string();
+            }
+        }
+        return Ok(validated);
     }
     if let Some(thread) = expected_identity
         .strip_prefix("retained:")
@@ -138,7 +165,7 @@ pub(in crate::service::tab_chat) fn validate_visit_records(
                 verify_jsonl_digest(svc, archive, record, visit.end_digest.as_ref())?;
             }
             Some(SourceRecord::Structured { .. }) => {
-                return Err("History visit session identity changed".into());
+                return Err("History visit session identity changed".into())
             }
             None => {}
         }
@@ -149,8 +176,10 @@ pub(in crate::service::tab_chat) fn validate_visit_records(
                 }
                 verify_jsonl_digest(svc, archive, record, visit.start_digest.as_ref())?;
             }
+            Some(SourceRecord::Structured { thread_id, .. })
+                if thread_id == &archive.session_id && visit.start_digest.is_none() => {}
             Some(SourceRecord::Structured { .. }) => {
-                return Err("History visit session identity changed".into());
+                return Err("History visit session identity changed".into())
             }
             None => {}
         }
@@ -163,7 +192,7 @@ pub(in crate::service::tab_chat) fn validate_visit_records(
             end_record @ SourceRecord::Jsonl {
                 incarnation,
                 record_start: end_start,
-                record_row: end_row,
+                record_row: _,
             },
         ) = visit.end_at.as_ref()
         else {
@@ -180,14 +209,12 @@ pub(in crate::service::tab_chat) fn validate_visit_records(
                     start_record @ SourceRecord::Jsonl {
                         incarnation: start_inc,
                         record_start,
-                        record_row,
+                        record_row: _,
                     },
                 ),
                 Some(start_digest),
             ) => {
-                if !is_sha256_hex(start_inc)
-                    || (*record_start, *record_row) > (*end_start, *end_row)
-                {
+                if !is_sha256_hex(start_inc) || *record_start > *end_start {
                     return Err("History visit transcript identity changed".into());
                 }
                 verify_jsonl_digest(svc, archive, start_record, Some(start_digest))?;
@@ -195,8 +222,10 @@ pub(in crate::service::tab_chat) fn validate_visit_records(
             (Some(SourceRecord::Jsonl { .. }), None) => {
                 return Err("History visit record fingerprint is unavailable".into());
             }
+            (Some(SourceRecord::Structured { thread_id, .. }), None)
+                if thread_id == &archive.session_id => {}
             (Some(SourceRecord::Structured { .. }), _) => {
-                return Err("History visit session identity changed".into());
+                return Err("History visit session identity changed".into())
             }
             (None, Some(_)) => {
                 return Err("History visit transcript identity changed".into());

@@ -21,8 +21,14 @@ const MAX_LOCATORS: usize = 32768;
 mod preparation;
 mod state;
 #[cfg(test)]
+pub(super) use preparation::prepare;
+#[cfg(test)]
+pub(super) use preparation::LaunchPreparation;
+#[cfg(test)]
 pub(super) use preparation::Probe as PreparationProbe;
-pub(super) use preparation::{prepare, prepare_for_read, Preparation};
+#[cfg(test)]
+pub(super) use preparation::SelectedProbe as SelectedPreparationProbe;
+pub(super) use preparation::{history_failure, prepare_for_launch, prepare_for_read, Preparation};
 
 pub(super) struct Prefix {
     epoch: String,
@@ -38,11 +44,12 @@ pub(super) struct Prefix {
     state: Mutex<State>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Location {
     start: u64,
     end: u64,
     seq: i64,
+    record: Option<codeterm_types::agent::delivery::SourceRecord>,
 }
 
 #[derive(Default)]
@@ -54,6 +61,7 @@ struct State {
     first_window: Option<(u64, u64)>,
     removed: HashSet<String>,
     results: ToolResults,
+    incomplete: bool,
 }
 
 pub(super) fn current(session: &Session) -> Option<Arc<Prefix>> {
@@ -106,7 +114,7 @@ fn prepare_once(
     {
         return Err("Transcript source binding changed before prefix seeding".into());
     }
-    if current(session).is_some() {
+    if current(session).is_some_and(|prefix| prefix.history_error().is_none()) {
         return Ok(true);
     }
     reset_epoch();
@@ -138,6 +146,7 @@ fn prepare_once(
         state: Mutex::new(State::default()),
     });
     key.validate(svc, session)?;
+    preparation::validate_tab(svc, &prefix.tab)?;
     if let Some(mut page) = initial {
         let mut remaining = MAX_BYTES as u64;
         loop {
@@ -147,6 +156,7 @@ fn prepare_once(
                 .checked_sub(end.saturating_sub(start))
                 .ok_or(VISIBLE_INTERVAL_LIMIT)?;
             let rows = prefix.ingest(svc, session, page)?;
+            preparation::validate_tab(svc, &prefix.tab)?;
             let visible = !rows.is_empty();
             {
                 let mut cache = session.cache.lock();
@@ -159,7 +169,8 @@ fn prepare_once(
                 .source
                 .as_ref()
                 .ok_or("Provider prefix source is unavailable")?;
-            if visible || start <= source.start {
+            let incomplete = prefix.state.lock().incomplete;
+            if visible || incomplete || start <= source.start {
                 prefix.state.lock().first_window = Some((start, end));
                 break;
             }
@@ -180,6 +191,7 @@ fn prepare_once(
         return Err("Transcript binding changed during prefix seeding".into());
     }
     key.validate(svc, session)?;
+    preparation::validate_tab(svc, &prefix.tab)?;
     let mut publisher = session.host_publisher.lock();
     let mut cache = session.cache.lock();
     if cache.counting_epoch() != prefix.epoch {
@@ -191,6 +203,12 @@ fn prepare_once(
 }
 
 impl Prefix {
+    pub(super) fn history_error(&self) -> Option<String> {
+        self.state
+            .lock()
+            .incomplete
+            .then(|| crate::service::tab_chat::session_segments::UNPLACED_VISIT_ROWS.into())
+    }
     pub(super) fn owns(&self, id: &str) -> bool {
         self.state.lock().locations.contains_key(id)
     }
@@ -202,6 +220,9 @@ impl Prefix {
     }
 
     pub(super) fn has_older(&self) -> bool {
+        if self.state.lock().incomplete {
+            return true;
+        }
         self.source.as_ref().is_some_and(|source| {
             self.state
                 .lock()
@@ -227,10 +248,11 @@ impl Prefix {
         {
             return Err("Provider prefix exceeds its canonical sequence range".into());
         }
-        let rows = crate::service::tab_chat::session_segments::current_visit_prefix(
+        let projection = crate::service::tab_chat::session_segments::current_visit_projection(
             svc, &self.tab, page.rows, page.start,
         )?;
-        let rows: Vec<_> = rows
+        let rows: Vec<_> = projection
+            .rows
             .into_iter()
             .enumerate()
             .map(|(index, mut row)| {
@@ -251,6 +273,14 @@ impl Prefix {
             }
             Ok(())
         })?;
+        state.incomplete |= projection.incomplete;
+        {
+            let mut cache = session.cache.lock();
+            if cache.counting_epoch() != self.epoch {
+                return Err("Provider prefix epoch changed during its page read".into());
+            }
+            published |= cache.retain_prefix_positions(&rows);
+        }
         drop(state);
         if published {
             super::host_transcript::publish_retained(session);
@@ -275,9 +305,9 @@ impl Prefix {
             if id.is_some_and(|id| state.removed.contains(id)) {
                 return Err("Provider prefix target was removed".into());
             }
-            id.and_then(|id| state.locations.get(id).copied())
+            id.and_then(|id| state.locations.get(id).cloned())
         };
-        let window = match location {
+        let window = match location.as_ref() {
             Some(location) => source.range(self.provider.as_ref(), location.start, location.end)?,
             None if id.is_none() => {
                 let (start, end) = self
@@ -302,6 +332,7 @@ impl Prefix {
             rows = self.ingest(svc, session, page)?;
         }
         super::engine::validate_binding(svc, session).map_err(|error| error.to_string())?;
+        let history_error = self.history_error();
         let cache = session.cache.lock();
         if cache.counting_epoch() != self.epoch {
             return Err("Provider prefix epoch changed".into());
@@ -310,6 +341,11 @@ impl Prefix {
             return Err("Provider prefix target was withdrawn".into());
         }
         let rows = cache.canonical_prefix_page(rows)?;
+        if rows.is_empty() {
+            if let Some(reason) = history_error.as_ref() {
+                return Err(reason.clone());
+            }
+        }
         if rows.is_empty() && start > source.start {
             return Err("Provider prefix page has no canonical progress".into());
         }
@@ -326,7 +362,7 @@ impl Prefix {
             end: rows.last().map_or(0, |row| {
                 super::model::seq_to_offset(row.seq.saturating_add(1))
             }),
-            older: if start == source.start && first == 0 {
+            older: if start == source.start && first == 0 && history_error.is_none() {
                 HostTranscriptOlder::Complete
             } else {
                 HostTranscriptOlder::Available
