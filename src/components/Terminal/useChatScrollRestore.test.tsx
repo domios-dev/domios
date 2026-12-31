@@ -432,25 +432,27 @@ it("keeps a saved middle when a returning chat then hands over to a short live-o
   expect(requests).toHaveLength(1);
 });
 for (const landing of ["top", "middle"] as const) {
-  it(`the first wheel wins over a saved pinned mode when an owner handover lands at ${landing}`, async () => {
+  it(`a delivered first-wheel scroll records the reading position during owner attach at ${landing}`, async () => {
     page = makePage("first-owner", 0, 80); await open(); await frame(); visibility = [];
     expect(getPersistedChatScrollState(MEMORY)?.mode).toBe("pinned");
+    page = makePage("replacement-owner", 0, 80); slowStart = true;
+    await act(async () => changed!({ payload: { tab_id: TAB, transcript_change: {
+      epoch: page.epoch, revision: 1, upserts: [], removals: [], appends: [],
+    } } }));
+    expect(sessionView.attachmentState).toBe("attaching");
     await act(async () => {
       viewport().dispatchEvent(new WheelEvent("wheel", { deltaY: -100000, bubbles: true }));
       viewport().scrollTop = landing === "top" ? 0 : (viewport().scrollHeight - HEIGHT) / 2;
+      viewport().dispatchEvent(new Event("scroll", { bubbles: true }));
     });
     await frame();
     expect(nativeGesture.current).toBe(true);
-    expect(getPersistedChatScrollState(MEMORY)?.mode).toBe("pinned");
+    expect(getPersistedChatScrollState(MEMORY)?.mode).toBe("detached");
     const witness = Array.from(host.querySelectorAll<HTMLElement>("[data-message-id]")).find(element => {
       const top = offset(element) - viewport().scrollTop; return top >= 0 && top < HEIGHT;
     });
     expect(witness, "the first native wheel must expose a real reading row").toBeDefined();
     const id = witness!.dataset.messageId!, before = offset(witness!) - viewport().scrollTop;
-    page = makePage("replacement-owner", 0, 80); slowStart = true;
-    await act(async () => changed!({ payload: { tab_id: TAB, transcript_change: {
-      epoch: page.epoch, revision: 1, upserts: [], removals: [], appends: [],
-    } } }));
     await act(async () => finishStart!()); await frame();
     expect(row(id)).not.toBeNull();
     expect(offset(row(id)!) - viewport().scrollTop).toBe(before);
@@ -487,4 +489,60 @@ it("does not consume a suspended handover and captures the continued wheel at it
   expect(getPersistedChatScrollState(MEMORY)?.anchor?.id).toBe("row-41");
   expect(getPersistedChatScrollState(MEMORY)?.anchor?.offset).toBe(83);
   expect(offset(row("row-40")!) - viewport().scrollTop).toBe(-17);
+});
+it("keeps a short stationary touch pinned when content grows before handover", async () => {
+  page = makePage("touch-owner", 0, 80); await open(); await frame();
+  const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+  const top = viewport().scrollTop;
+  await act(async () => { viewport().dispatchEvent(new Event("touchstart", { bubbles: true })); });
+  expect(nativeGesture.current).toBe(true);
+  const tail = row("row-79")!.closest<HTMLElement>("[data-chat-window-row]")!;
+  tail.dataset.height = "180";
+  expect(viewport().scrollTop).toBe(top);
+  expect(viewport().scrollHeight - viewport().scrollTop - HEIGHT).toBeGreaterThan(0);
+  clock.mockReturnValue(1020);
+  page = makePage("touch-owner-replaced", 0, 80);
+  await act(async () => changed!({ payload: { tab_id: TAB, transcript_change: {
+    epoch: page.epoch, revision: 1, upserts: [], removals: [], appends: [],
+  } } }));
+  await frame();
+  expect(getPersistedChatScrollState(MEMORY)?.mode).toBe("pinned");
+  expect(requests).toEqual([]);
+  expect(viewport().scrollTop).toBe(viewport().scrollHeight - HEIGHT);
+});
+it("keeps one reading row through stopped-to-live Around and the later same-epoch live-gap reread", async () => {
+  page = makePage("stopped-sequence", 0, 200); await open(); await frame(); visibility = [];
+  await act(async () => {
+    viewport().dispatchEvent(new WheelEvent("wheel", { deltaY: -100000, bubbles: true }));
+    viewport().scrollTop = 0;
+    viewport().dispatchEvent(new Event("scroll", { bubbles: true }));
+  });
+  await frame();
+  const witness = Array.from(host.querySelectorAll<HTMLElement>("[data-message-id]")).find(element => {
+    const top = offset(element) - viewport().scrollTop; return top >= 0 && top < HEIGHT;
+  });
+  expect(witness, "the one real wheel exposes a canonical row before either read").toBeDefined();
+  const id = witness!.dataset.messageId!, before = offset(witness!) - viewport().scrollTop;
+  const index = Number(id.slice(4));
+  await beginOwnerHandover("live-sequence");
+  await act(async () => finishStart!());
+  expect(requests[0]).toEqual({ epoch: "live-sequence", target: { kind: "around", id } });
+  const firstAround = makePage("live-sequence", Math.max(0, index - 5), index + 50);
+  await act(async () => answer!({ transcript: { kind: "page", page: firstAround } }));
+  await frame();
+  expect(offset(row(id)!) - viewport().scrollTop).toBe(before);
+  page = makePage("live-sequence", 120, 200); page.revision = 3;
+  await act(async () => changed!({ payload: { tab_id: TAB, transcript_change: {
+    epoch: "live-sequence", revision: 3, upserts: [], removals: [], appends: [],
+  } } }));
+  expect(sessionView.attachmentState).toBe("attaching");
+  await act(async () => finishStart!());
+  expect(requests[1]).toEqual({ epoch: "live-sequence", target: { kind: "around", id } });
+  const secondAround = { ...firstAround, revision: 3 };
+  await act(async () => answer!({ transcript: { kind: "page", page: secondAround } }));
+  await frame();
+  expect(offset(row(id)!) - viewport().scrollTop).toBe(before);
+  expect(getPersistedChatScrollState(MEMORY)?.mode).toBe("detached");
+  expect(requests).toHaveLength(2);
+  expect(visibility.every(Boolean)).toBe(true);
 });
