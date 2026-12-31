@@ -10,7 +10,7 @@ import {
   __setChatSendClockForTest,
   __setChatSendRepositoryForTest, ensureChatSendTabHydrated, chatSendTabHydrationState, isChatSendTabHydrated,
   retryChatSendTabHydration,
-  useChatSendSnapshot,
+  useChatSendSnapshot, persistLocalChatSendDismissal,
 } from "./chatSendStore";
 import { deliveryState } from "./chatDeliveryModel";
 import type { MessageSegment } from "@codeterm/chat-core";
@@ -18,6 +18,29 @@ import type { ChatSendStatus } from "./chatSendStatus";
 import { MemoryChatSendDatabase, MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 import { encodeChatSend, encodeChatSendTombstone, SETTLED_SEND_MAX_AGE_MS } from "./chatSendDurableModel";
 import { createChatSendRepository, type ChatSendRepositoryPort } from "./chatSendRepository";
+
+test("forgotten failed system and uncertain outcomes stay dismissed after reload without touching held input", async () => {
+  const tabId = "forgotten-outcomes";
+  const repository = new MemoryChatSendRepository();
+  const now = Date.now();
+  for (const [index, state] of (["failed", "submit_unconfirmed", "held"] as const).entries()) {
+    const send = { id: `send-${index}`, content: "", sentAtMs: now,
+      status: { tab_id: tabId, send_id: `send-${index}`, state, error: state === "failed" ? "launch_degraded_before_write" : null,
+        ledger_id: "ledger", sequence: index + 1, retained_from: 1, system_send: { content: `body-${index}`, sent_at_ms: now } } };
+    await repository.persist(tabId, undefined, send);
+  }
+  __setChatSendRepositoryForTest(repository);
+  try {
+    await ensureChatSendTabHydrated(tabId);
+    reconcileDeliveryStatuses(tabId, []);
+    const sends = readChatSends(tabId);
+    assert.equal(sends.find(send => send.id === "send-0")?.status?.state, "failed");
+    for (const send of sends.filter(send => send.id !== "send-2")) await persistLocalChatSendDismissal(tabId, send);
+    forgetChatSendsInMemory();
+    await ensureChatSendTabHydrated(tabId);
+    assert.deepEqual(readChatSends(tabId).filter(send => !send.dismissed).map(send => send.id), ["send-2"]);
+  } finally { __setChatSendRepositoryForTest(null); }
+});
 
 test("the snapshot counts held sends this window has no record of, once its ledger has loaded", async () => {
   const tabId = "unowned-held";
