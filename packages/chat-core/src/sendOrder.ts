@@ -19,7 +19,7 @@ export interface SendEcho {
   sourceSessionId?: string;
 }
 
-export interface InputPlacement {
+interface InputPlacement {
   sourceSessionId: string;
   toolFlowId: string;
   inputMidTurn: boolean;
