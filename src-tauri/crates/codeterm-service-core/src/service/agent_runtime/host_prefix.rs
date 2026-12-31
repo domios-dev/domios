@@ -104,15 +104,7 @@ pub(super) fn prepare(svc: &ServiceContext, session: &Arc<Session>) -> Result<bo
     let opened = context
         .thread_id
         .as_deref()
-        .map(|thread| {
-            frozen::open(
-                svc,
-                &context.tab_id,
-                provider.as_ref(),
-                &context.cwd,
-                thread,
-            )
-        })
+        .map(|thread| frozen::open_for_launch(svc, &tab, provider.as_ref(), &context.cwd, thread))
         .transpose()?
         .flatten();
     let (source, initial) = match opened {

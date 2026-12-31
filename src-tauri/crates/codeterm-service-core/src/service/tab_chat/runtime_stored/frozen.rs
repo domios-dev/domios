@@ -90,6 +90,27 @@ pub(crate) fn open(
     cwd: &str,
     session: &str,
 ) -> Result<Option<(Source, Page)>, String> {
+    open_with_launch(svc, tab_id, provider, cwd, session, None)
+}
+
+pub(crate) fn open_for_launch(
+    svc: &ServiceContext,
+    tab: &crate::multiplexer::types::Tab,
+    provider: &dyn AgentProvider,
+    cwd: &str,
+    session: &str,
+) -> Result<Option<(Source, Page)>, String> {
+    open_with_launch(svc, &tab.id, provider, cwd, session, Some(tab))
+}
+
+fn open_with_launch(
+    svc: &ServiceContext,
+    tab_id: &str,
+    provider: &dyn AgentProvider,
+    cwd: &str,
+    session: &str,
+    launch: Option<&crate::multiplexer::types::Tab>,
+) -> Result<Option<(Source, Page)>, String> {
     let tab = svc
         .mux
         .read()
@@ -106,6 +127,18 @@ pub(crate) fn open(
         return Ok(None);
     };
     let owner = svc.chat_registry.jsonl_source(tab_id);
+    if let Some(expected) = launch {
+        let mux = svc.mux.read();
+        let current = mux.get_tab(tab_id).ok_or("Transcript tab has closed")?;
+        if !crate::service::messenger::switch_handoff::same_binding(expected, current)
+            || current.restorable_launch.session_store != expected.restorable_launch.session_store
+            || crate::service::agent_runtime::launch_profile::of_tab(current)
+                != crate::service::agent_runtime::launch_profile::of_tab(expected)
+        {
+            return Err("Provider prefix launch binding changed before source adoption".into());
+        }
+        owner.bind_for_launch(session, &path);
+    }
     let SourceObservation::Present {
         incarnation: Some(incarnation),
         ..

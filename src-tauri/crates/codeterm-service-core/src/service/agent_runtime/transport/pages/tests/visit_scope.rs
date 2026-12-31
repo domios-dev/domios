@@ -459,3 +459,83 @@ fn a_b_a_pages_fork_evidence_and_subagent_rows_keep_their_own_scope() {
     let matched = confirmed.matched_row.unwrap();
     assert_eq!(matched.source.source_session_id, child);
 }
+
+#[test]
+fn a_stopped_reader_cannot_block_a_new_launch_or_rebind_it_with_a_late_page() {
+    use crate::service::tab_chat::{host_reader, runtime_stored::frozen};
+
+    let root = tempfile::tempdir().unwrap();
+    let (mux, tab) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(provider_at(root.path())));
+    let project = root.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    let cwd = project.to_string_lossy().into_owned();
+    let a = uuid::Uuid::new_v4().to_string();
+    let b = uuid::Uuid::new_v4().to_string();
+    let a_path = path(&fixture.service, root.path(), &cwd, &a);
+    let b_path = path(&fixture.service, root.path(), &cwd, &b);
+    append_visit(&a_path, &a, &uuid::Uuid::new_v4().to_string(), None);
+    let b_ids = append_visit(&b_path, &b, &uuid::Uuid::new_v4().to_string(), None);
+    {
+        let mut mux = fixture.service.mux.write();
+        let target = mux.get_tab_mut(&tab).unwrap();
+        target.agent_type = Some("claude".into());
+        target.agent_session_id = Some(a.clone());
+        target.session_binding_nonce = Some("stopped-A".into());
+        target.reported_session_binding_nonce = Some("stopped-A".into());
+        target.cwd = Some(cwd.clone());
+        target.backing = TabBacking::ChatBackend {
+            plugin_id: "claude".into(),
+            session_id: a.clone(),
+        };
+    }
+    assert!(engine::for_tab(&tab).is_none());
+    let HostTranscriptRead::Page { page: stopped } =
+        host_reader::read(&fixture.service, &tab, "stopped-reader", false, None).unwrap()
+    else {
+        panic!("the stopped reader must establish A's disk source")
+    };
+    assert!(!stopped.rows.is_empty());
+    assert!(engine::for_tab(&tab).is_none());
+    let adapter = fixture
+        .service
+        .agent_registry
+        .provider_arc("claude")
+        .unwrap();
+    let (old_file, _) = frozen::open(&fixture.service, &tab, adapter.as_ref(), &cwd, &a)
+        .unwrap()
+        .unwrap();
+    let stopped_tab = fixture.service.mux.read().get_tab(&tab).unwrap().clone();
+    let _runtime = bind_runtime(&fixture.service, &tab, &cwd, &b, "launch-B");
+    let (epoch, before_late_reader) = all_pages(&fixture.service, &tab);
+    assert_messages(&before_late_reader, &[&b_ids]);
+
+    assert!(old_file.before(adapter.as_ref(), old_file.end).is_err());
+    assert!(frozen::open(&fixture.service, &tab, adapter.as_ref(), &cwd, &a).is_err());
+    assert!(
+        frozen::open_for_launch(&fixture.service, &stopped_tab, adapter.as_ref(), &cwd, &a,)
+            .is_err()
+    );
+    assert!(matches!(
+        host_reader::page(
+            &fixture.service,
+            &tab,
+            &stopped.epoch,
+            &HostTranscriptTarget::Around {
+                id: stopped.rows[0].id.clone()
+            },
+        )
+        .unwrap(),
+        HostTranscriptPageResult::Unavailable {
+            reason: HostTranscriptUnavailable::EpochChanged
+        }
+    ));
+
+    let (after_epoch, after_late_reader) = all_pages(&fixture.service, &tab);
+    assert_eq!(after_epoch, epoch);
+    assert_eq!(after_late_reader, before_late_reader);
+}
