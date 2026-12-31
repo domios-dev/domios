@@ -66,6 +66,121 @@ fn a_host_kept_session_reads_every_retained_row_in_order() {
 }
 
 #[test]
+fn a_closed_chat_keeps_large_images_and_exact_pages_reach_the_reply_behind_them() {
+    use codeterm_types::host_transcript::HostTranscriptTarget;
+    let (mux, _) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let (provider, session) = (unique("closed-images"), unique("session"));
+    let path = chatbackend_history::archive_path(&provider, &session);
+    let mut rows = vec![
+        row("answer", 0, "reply behind images"),
+        row("image-1", 1, ""),
+        row("image-2", 2, ""),
+    ];
+    for row in &mut rows[1..] {
+        row.image_data = Some("x".repeat(3 * 1024 * 1024));
+    }
+    ChatBackendHistory::open_at(path.clone())
+        .try_upsert(&rows)
+        .unwrap();
+    let closed = snapshot(&fixture.service, &record(&provider, &session), 0).unwrap();
+    assert_eq!(
+        closed
+            .messages
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        ["answer", "image-1", "image-2"]
+    );
+    assert_eq!(
+        closed
+            .messages
+            .last()
+            .unwrap()
+            .image_data
+            .as_ref()
+            .unwrap()
+            .len(),
+        3 * 1024 * 1024
+    );
+    let paths = [path];
+    let older = chatbackend_history::retained::page_at_id(
+        &paths,
+        &HostTranscriptTarget::Before {
+            id: "image-2".into(),
+        },
+        200,
+        1024 * 1024,
+        0,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(older.messages[0].id, "image-1");
+    let first = chatbackend_history::retained::page_at_id(
+        &paths,
+        &HostTranscriptTarget::Before {
+            id: "image-1".into(),
+        },
+        200,
+        1024 * 1024,
+        0,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(first.messages[0].id, "answer");
+    let newer = chatbackend_history::retained::page_at_id(
+        &paths,
+        &HostTranscriptTarget::After {
+            id: "answer".into(),
+        },
+        200,
+        1024 * 1024,
+        0,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(newer.messages[0].id, "image-1");
+    let around = chatbackend_history::retained::page_at_id(
+        &paths,
+        &HostTranscriptTarget::Around {
+            id: "image-2".into(),
+        },
+        200,
+        1024 * 1024,
+        0,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(around.messages[0].id, "image-2");
+}
+
+#[test]
+fn an_oversized_closed_image_keeps_the_row_readable_with_its_exact_identity() {
+    let (mux, _) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let (provider, session) = (unique("closed-oversized"), unique("session"));
+    let mut image = row("exact-image", 7, "");
+    image.image_data = Some("opaque-small-image".into());
+    let mut history =
+        ChatBackendHistory::open_at(chatbackend_history::archive_path(&provider, &session));
+    history.try_upsert(&[image.clone()]).unwrap();
+    let before = snapshot(&fixture.service, &record(&provider, &session), 0).unwrap();
+    assert_eq!(before.messages.len(), 1);
+    assert_eq!(before.messages[0].id, "exact-image");
+    image.image_data = Some("x".repeat(20 * 1024 * 1024));
+    history.try_upsert(&[image]).unwrap();
+    let closed = snapshot(&fixture.service, &record(&provider, &session), 0).unwrap();
+    assert_eq!(closed.messages.len(), 1);
+    assert_eq!(closed.messages[0].id, "exact-image");
+    assert_eq!(closed.messages[0].seq, before.messages[0].seq);
+    assert!(closed.messages[0]
+        .image_data
+        .as_deref()
+        .unwrap()
+        .starts_with("[image omitted:"));
+}
+
+#[test]
 fn a_session_with_no_retained_transcript_is_missing_not_empty() {
     let (mux, _) = MultiplexerState::new();
     let fixture = ServiceFixture::new(mux);

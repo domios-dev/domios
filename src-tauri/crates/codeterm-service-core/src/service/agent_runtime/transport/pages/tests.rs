@@ -1,7 +1,6 @@
 use super::*;
 use crate::agent::provider::{AgentLaunchParams, AgentProvider, ReadinessStrategy, TaskDelivery};
 use crate::multiplexer::{state::MultiplexerState, types::TabBacking};
-use crate::ports::host::UiEvents;
 use crate::service::agent_runtime::{
     engine::test_support,
     model::{ItemCache, LOADED_ROWS_START, REREADABLE_CACHE_ROWS},
@@ -11,9 +10,11 @@ use crate::service::tab_chat::chatbackend_history::{
 };
 use crate::service::test_fixture::ServiceFixture;
 use codeterm_plugin::agent_runtime::AgentRuntimeCapability;
-use parking_lot::Mutex;
 use serde_json::Value;
 use std::{collections::HashSet, time::Duration};
+
+mod late_visit;
+mod visit_scope;
 
 fn msg(id: &str, content: &str) -> ChatMsg {
     ChatMsg {
@@ -235,6 +236,25 @@ fn counting_epoch_rotates_on_restart_reset_backfill_truncate_and_refuses_stale_b
 }
 
 #[test]
+fn inactive_a_b_a_visits_have_distinct_epochs_even_when_the_nonce_is_reused() {
+    let (mut mux, tab_id) = MultiplexerState::new();
+    let tab = mux.get_tab_mut(&tab_id).unwrap();
+    tab.agent_type = Some("provider".into());
+    tab.session_binding_nonce = Some("binding".into());
+    tab.agent_session_id = Some("A".into());
+    let first = kept_counting_epoch(tab);
+    tab.archive_empty_context_epoch("provider", "A");
+    tab.agent_session_id = Some("B".into());
+    let second = kept_counting_epoch(tab);
+    tab.archive_empty_context_epoch("provider", "B");
+    tab.agent_session_id = Some("A".into());
+    let third = kept_counting_epoch(tab);
+    assert_ne!(first, second);
+    assert_ne!(second, third);
+    assert_ne!(first, third);
+}
+
+#[test]
 fn provider_history_replay_negative_seqs_and_history_origin_keep_valid_monotonic_offsets() {
     let mut cache = ItemCache::default();
     // A live row arrives at seq 0 before backfill prepends older history with negative seqs.
@@ -283,58 +303,26 @@ fn provider_history_replay_negative_seqs_and_history_origin_keep_valid_monotonic
     assert_eq!(cache.rows().next().unwrap().id, "live-0");
 }
 
-#[derive(Default)]
-struct CapturedUi(Mutex<Vec<Value>>);
-
-impl UiEvents for CapturedUi {
-    fn emit(&self, _: &str, payload: Value) {
-        self.0.lock().push(payload);
-    }
-
-    fn emit_to(&self, _: &str, event: &str, payload: Value) {
-        self.emit(event, payload);
-    }
-}
-
 #[test]
 fn live_items_cursor_tracks_item_cache_seq_not_streaming_chunk_sequence() {
     let mut cache = ItemCache::default();
-    let ui = CapturedUi::default();
-    let tab = format!("live-cursor-{}", uuid::Uuid::new_v4());
-
-    // Stream 25 chunks on an old row r0: wire row.seq inflates via sequence::assign,
-    // but cursor.end stays pinned to ItemCache's seq_to_offset(0 + 1).
     let mut text = String::new();
     for chunk in 0..25 {
         text.push('a');
-        let item = cache.reconcile_live(msg("r0", &text), chunk);
-        let cursor = cache.items_cursor_for(&item);
-        crate::service::tab_chat::structured_sink::emit_live_runtime_chat_msg(
-            &ui,
-            &tab,
-            &item,
-            Some(&cursor),
-            Some("thread"),
-            Some("nonce"),
-            None,
-        );
+        cache.reconcile_live(msg("r0", &text), chunk);
     }
-    let old_events = ui.0.lock().clone();
     let last_old_cursor: Value =
-        serde_json::from_str(old_events.last().unwrap()["cursor"].as_str().unwrap()).unwrap();
+        serde_json::from_str(&cache.items_cursor_for(cache.get("r0").unwrap())).unwrap();
     assert_eq!(last_old_cursor["kind"].as_str(), Some("items"));
     assert_eq!(
         last_old_cursor["epoch"].as_str(),
         Some(cache.counting_epoch())
     );
-    assert_eq!(
-        last_old_cursor["end"].as_u64(),
-        Some(LOADED_ROWS_START + 1),
-        "streaming chunks must not inflate item end"
-    );
-
-    // Advance 10 rows and take a snapshot: r0's cursor.end <= snapshot.end even though
-    // r0's wire sequence::assign seq (24) > snapshot's last row.seq (10).
+    assert_eq!(last_old_cursor["end"].as_u64(), Some(LOADED_ROWS_START + 1));
+    let changes = cache.transcript_changes(cache.counting_epoch(), 0).unwrap();
+    assert_eq!(changes.len(), 25);
+    assert_eq!(changes[0].upserts[0].seq, 0);
+    assert!(changes[1..].iter().all(|change| change.appends[0].seq == 0));
     for n in 1..=10 {
         cache.reconcile_live(msg(&format!("r{n}"), "done"), 100 + n);
     }
@@ -345,8 +333,6 @@ fn live_items_cursor_tracks_item_cache_seq_not_streaming_chunk_sequence() {
         parse_cursor(&snap_cursor)["epoch"].as_str()
     );
     assert!(last_old_cursor["end"].as_u64().unwrap() <= snap_end);
-
-    // A racing row arriving after the snapshot read has cursor.end > snap_end.
     let newer = cache.reconcile_live(msg("r11", "after"), 200);
     let newer_cursor: Value = serde_json::from_str(&cache.items_cursor_for(&newer)).unwrap();
     assert!(newer_cursor["end"].as_u64().unwrap() > snap_end);
@@ -567,7 +553,7 @@ fn evicted_span_above_older_anchor_flags_older_lost_without_jumping() {
 }
 
 #[test]
-fn transcript_start_page_returns_initial_tail_and_unchanged_until_cache_mutates() {
+fn host_read_replays_mutations_and_pages_without_waking_runtime() {
     let cwd = tempfile::tempdir().unwrap();
     let provider = format!("pages-start-{}", uuid::Uuid::new_v4());
     let (mut mux, root) = MultiplexerState::new();
@@ -583,7 +569,14 @@ fn transcript_start_page_returns_initial_tail_and_unchanged_until_cache_mutates(
     }
     let fixture = ServiceFixture::new(mux);
     let tab = fixture.service.mux.read().get_tab(&tab_id).unwrap().clone();
-    let _live = test_support::loaded_runtime(&tab, None);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(LoggedFixtureProvider {
+            id: provider.clone(),
+        }));
+    let adapter = fixture.service.agent_registry.provider_arc(&provider);
+    let _live = test_support::loaded_runtime(&tab, adapter);
     {
         let session = engine::for_tab(&tab_id).unwrap();
         let mut cache = session.cache.lock();
@@ -592,27 +585,37 @@ fn transcript_start_page_returns_initial_tail_and_unchanged_until_cache_mutates(
         }
     }
 
-    let first = transcript_start_page(&fixture.service, &tab_id, None).unwrap();
-    assert_eq!(first.kind, ChatStartKind::Snapshot);
-    assert_eq!(first.page.messages.len(), INITIAL_PAGE_ROWS);
-    assert_eq!(first.page.messages.first().unwrap().id, "m170");
-    assert_eq!(first.page.messages.last().unwrap().id, "m249");
-    let revision = first.file_length.expect("live start must emit revision");
-
-    let known = KnownChatWindow {
-        source_session_id: "own-thread".into(),
-        session_binding_nonce: Some("own-nonce".into()),
-        end_offset: first.page.end,
-        file_length: revision,
-        cursor: first.page.cursor.clone().expect("items cursor"),
+    let session = engine::for_tab(&tab_id).unwrap();
+    session
+        .thread_loaded
+        .store(false, std::sync::atomic::Ordering::Release);
+    let HostTranscriptRead::Page { page: first } =
+        host_read(&fixture.service, &tab_id, None).unwrap()
+    else {
+        panic!("initial host read must return a page")
     };
-    let unchanged = transcript_start_page(&fixture.service, &tab_id, Some(&known)).unwrap();
-    assert_eq!(unchanged.kind, ChatStartKind::Unchanged);
-    assert!(unchanged.page.messages.is_empty());
-    assert_eq!(unchanged.page.end, first.page.end);
-    assert_eq!(unchanged.file_length, Some(revision));
+    assert_eq!(first.rows.len(), INITIAL_PAGE_ROWS);
+    assert_eq!(first.rows.first().unwrap().id, "m170");
+    assert_eq!(first.rows.last().unwrap().id, "m249");
+    let revision = first.revision;
+    assert_eq!(first.epoch, session.cache.lock().counting_epoch());
+    let known = HostTranscriptCut {
+        epoch: first.epoch.clone(),
+        revision,
+    };
+    match host_read(&fixture.service, &tab_id, Some(&known)).unwrap() {
+        HostTranscriptRead::Changes {
+            revision: cut,
+            changes,
+            ..
+        } => {
+            assert_eq!(cut, revision);
+            assert!(changes.is_empty());
+        }
+        _ => panic!("the retained exact cut must be caught up"),
+    }
 
-    // Amending the tail row in place keeps `end_offset` identical, so `revision` must reject `Unchanged`.
+    // An in-place amendment keeps the order key but must advance the replay cut.
     {
         let session = engine::for_tab(&tab_id).unwrap();
         session
@@ -620,22 +623,136 @@ fn transcript_start_page_returns_initial_tail_and_unchanged_until_cache_mutates(
             .lock()
             .reconcile_live(msg("m249", "amended body"), 999);
     }
-    let amended = transcript_start_page(&fixture.service, &tab_id, Some(&known)).unwrap();
-    assert_eq!(amended.kind, ChatStartKind::Snapshot);
-    assert_ne!(amended.file_length, Some(revision));
-    assert_eq!(amended.page.messages.len(), INITIAL_PAGE_ROWS);
-    assert_eq!(
-        amended.page.messages.last().unwrap().content,
-        "amended body"
-    );
+    let HostTranscriptRead::Page { page: amended } =
+        host_read(&fixture.service, &tab_id, None).unwrap()
+    else {
+        panic!("full host read must return a page")
+    };
+    assert_ne!(amended.revision, revision);
+    assert_eq!(amended.end, first.end);
+    assert_eq!(amended.rows.len(), INITIAL_PAGE_ROWS);
+    assert_eq!(amended.rows.last().unwrap().content, "amended body");
+    match host_read(&fixture.service, &tab_id, Some(&known)).unwrap() {
+        HostTranscriptRead::Changes {
+            revision: cut,
+            changes,
+            ..
+        } => {
+            assert_eq!(cut, amended.revision);
+            assert_eq!(changes.len(), 1);
+            assert_eq!(changes[0].upserts[0].id, "m249");
+            assert_eq!(changes[0].upserts[0].seq, 249);
+            assert_eq!(changes[0].upserts[0].content, "amended body");
+        }
+        _ => panic!("the retained cut must replay the amended row"),
+    }
 
     // Backfill directly before the initial tail returns m0..m169 with zero gaps or duplicates.
-    let older = transcript_page(&fixture.service, &tab_id, Some(first.page.start)).unwrap();
-    assert_eq!(older.start, 0);
-    assert_eq!(older.end, first.page.start);
-    assert_eq!(older.messages.len(), 170);
-    assert_eq!(older.messages.first().unwrap().id, "m0");
-    assert_eq!(older.messages.last().unwrap().id, "m169");
+    let target = HostTranscriptTarget::Before {
+        id: first.rows[0].id.clone(),
+    };
+    let HostTranscriptPageResult::Page { page: older } =
+        host_page_at(&fixture.service, &tab_id, &known.epoch, &target).unwrap()
+    else {
+        panic!("exact adjacent read must return a page")
+    };
+    assert_eq!(older.epoch, known.epoch);
+    assert_eq!(older.revision, amended.revision);
+    assert_eq!(older.older, HostTranscriptOlder::Complete);
+    assert_eq!(older.end, first.start);
+    assert_eq!(older.rows.len(), 170);
+    assert_eq!(older.rows.first().unwrap().id, "m0");
+    assert_eq!(older.rows.last().unwrap().id, "m169");
+    assert!(!session
+        .thread_loaded
+        .load(std::sync::atomic::Ordering::Acquire));
+    assert!(Arc::ptr_eq(&session, &engine::for_tab(&tab_id).unwrap()));
+}
+
+#[test]
+fn host_before_serves_the_partial_resident_boundary_when_the_log_cannot_read_it() {
+    let provider = format!("pages-resident-boundary-{}", uuid::Uuid::new_v4());
+    let (mut mux, tab_id) = MultiplexerState::new();
+    {
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.agent_type = Some(provider.clone());
+        tab.agent_session_id = Some("own-thread".into());
+        tab.session_binding_nonce = Some("own-nonce".into());
+        tab.reported_session_binding_nonce = Some("own-nonce".into());
+    }
+    let fixture = ServiceFixture::new(mux);
+    let tab = fixture.service.mux.read().get_tab(&tab_id).unwrap().clone();
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(LoggedFixtureProvider {
+            id: provider.clone(),
+        }));
+    let adapter = fixture.service.agent_registry.provider_arc(&provider);
+    let _live = test_support::loaded_runtime(&tab, adapter);
+    let session = engine::for_tab(&tab_id).unwrap();
+    assert!(engine::validate_binding(&fixture.service, &session).is_ok());
+    {
+        let mut cache = session.cache.lock();
+        cache.bound_rereadable();
+        for n in 1..=2000usize {
+            cache.reconcile_live(msg(&format!("text:{n}"), "body"), n as u64);
+        }
+    }
+    let HostTranscriptRead::Page { page: tail } =
+        host_read(&fixture.service, &tab_id, None).unwrap()
+    else {
+        panic!("expected resident tail")
+    };
+    assert_eq!(tail.rows.len(), 80);
+    assert_eq!(tail.rows[0].id, "text:1921");
+    let HostTranscriptPageResult::Page { page: older } = host_page_at(
+        &fixture.service,
+        &tab_id,
+        &tail.epoch,
+        &HostTranscriptTarget::Before {
+            id: tail.rows[0].id.clone(),
+        },
+    )
+    .unwrap() else {
+        panic!("expected first resident older page")
+    };
+    assert_eq!(older.rows.len(), 200);
+    assert_eq!(older.rows[0].id, "text:1721");
+    assert!(
+        transcript::session_page_at_id(
+            &session,
+            &HostTranscriptTarget::Before {
+                id: "text:1721".into()
+            }
+        )
+        .map_or(true, |page| page.is_none()),
+        "the fixture cannot obtain this interval from a log"
+    );
+    let HostTranscriptPageResult::Page { page: boundary } = host_page_at(
+        &fixture.service,
+        &tab_id,
+        &tail.epoch,
+        &HostTranscriptTarget::Before {
+            id: older.rows[0].id.clone(),
+        },
+    )
+    .unwrap() else {
+        panic!("a lost archive cannot veto resident rows at index zero")
+    };
+    assert_eq!(boundary.epoch, tail.epoch);
+    assert_eq!(boundary.revision, tail.revision);
+    assert_eq!(
+        boundary
+            .rows
+            .iter()
+            .map(|row| row.id.clone())
+            .collect::<Vec<_>>(),
+        (1601..=1720)
+            .map(|n| format!("text:{n}"))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(session.cache.lock().rows().next().unwrap().id, "text:1601");
 }
 
 #[test]

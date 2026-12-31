@@ -167,6 +167,7 @@ export function ToolCardFrame({ marker, testId = "chat-tool-call", event, expand
       data-testid={testId}
       data-tool-status={status}
       data-tool-kind={event.kind}
+      data-waiting-command={event.kind === "command" && status === "pending" || undefined}
       data-tool-id={event.id}
       data-expanded={open}
       data-compact={compact}

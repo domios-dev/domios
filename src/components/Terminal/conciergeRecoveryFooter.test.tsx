@@ -12,6 +12,9 @@ import { TabContent } from "./TabContent";
 import { TabFailureNotice } from "./TabFailureNotice";
 import { SessionResumeRecovery } from "./recovery/SessionResumeRecovery";
 import { openChatStatus } from "./chatStatus.testSupport";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { clearHostChatPictures } from "./hostChatPictures";
+import { hostPage, hostStartPage } from "./hostTranscript.testSupport";
 
 vi.mock("../../hooks/useAgentProviders", () => ({ useAgentProviders: () => ({ providers: [], loading: false, error: null }) }));
 vi.mock("./TerminalTab", async () => {
@@ -180,13 +183,11 @@ it.each(NEIGHBOR_WAKE_CASES)("explains $code in plain words across describeError
 });
 
 it("keeps one status control on concierge tabs: recovery replaces model/Sleeping details and clears without replacing the control", async () => {
+  setEventStreamId("fixture-stream");
   __setListenForTest(async () => () => {});
   __setInvokeForTest(<T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
     if (command === "chat_start") {
-      return Promise.resolve({
-        text: "", offset: 0, start_offset: 0, pending: false, messages: [], source_session_id: "saved",
-        session_binding_nonce: "bound", subscription_id: args?.subscriptionId,
-      } as T);
+      return Promise.resolve(hostStartPage(args?.subscriptionId, hostPage([], { epoch: "epoch-concierge" })) as T);
     }
     if (command === "wake_tab") return new Promise<T>(() => {});
     const value = command === "delayed_send_list" || command === "list_agent_providers" ? []
@@ -368,6 +369,8 @@ it("keeps one status control on concierge tabs: recovery replaces model/Sleeping
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    clearHostChatPictures();
+    setEventStreamId(null);
     __setInvokeForTest(null);
     __setListenForTest(null);
   }

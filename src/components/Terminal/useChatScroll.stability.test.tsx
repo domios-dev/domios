@@ -3,13 +3,16 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  createTranscriptState,
-  reduceTranscript,
-  transcriptBackfillCursor,
-  transcriptRows,
+  beginHostAttach,
+  beginHostBackfill,
+  createHostList,
+  receiveHostBackfill,
+  receiveHostChange,
+  receiveHostPage,
+  type HostListState,
+  type HostTranscriptRow,
   type NormalizedChatMessage,
   type TimelineItem,
-  type TranscriptState,
 } from "@codeterm/chat-core";
 import { clearPersistedChatScrollState } from "./chatViewport";
 import {
@@ -23,14 +26,11 @@ import { useChatScroll, type UseChatScrollResult } from "./useChatScroll";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const SESSION = "tab-stability:session";
-const AUTHORITY = { sourceSessionId: "sid", sessionBindingNonce: "nonce" };
+const EPOCH = "epoch-1";
 const RETENTION_LIMIT = 24;
-const ROW_BYTES = 100;
 const ROW_HEIGHT = 50;
 const VIEWPORT = 400;
 const TRANSCRIPT_TYPES = ["assistant", "user", "tool_call", "tool_result", "image", "assistant"] as const;
-
-type Batch = Parameters<typeof reduceTranscript>[1];
 
 class RecordingResizeObserver {
   static instances = new Set<RecordingResizeObserver>();
@@ -49,8 +49,9 @@ class RecordingResizeObserver {
   deliver(): void { this.callback([], this as unknown as ResizeObserver); }
 }
 
-let transcript: TranscriptState;
-let sourceLog: NormalizedChatMessage[];
+let transcript: HostListState;
+let revision = 0;
+let sourceLog: HostTranscriptRow[];
 let optimistic: NormalizedChatMessage[];
 const heights = new Map<string, number>();
 const followTail = { current: true };
@@ -138,10 +139,10 @@ function stubScrollerGeometry(el: HTMLElement): void {
 }
 
 function visibleRows(): NormalizedChatMessage[] {
-  return [...transcriptRows(transcript), ...optimistic];
+  return [...(transcript.rows as NormalizedChatMessage[]), ...optimistic];
 }
 
-function sourceRow(type: string, extra: Partial<NormalizedChatMessage> = {}): NormalizedChatMessage {
+function sourceRow(type: string, extra: Partial<NormalizedChatMessage> = {}): HostTranscriptRow {
   const index = sourceLog.length;
   const row = {
     id: `src-${index}`,
@@ -150,20 +151,32 @@ function sourceRow(type: string, extra: Partial<NormalizedChatMessage> = {}): No
     timestamp: String(10_000 + index),
     seq: index,
     ...extra,
-  } as NormalizedChatMessage;
+  } as HostTranscriptRow;
   sourceLog.push(row);
   return row;
 }
 
-function commit(batch: Batch): void {
-  const result = reduceTranscript(transcript, batch, RETENTION_LIMIT);
-  expect(result.outcome).toBe("adopted");
-  transcript = result.state;
-}
-
-function appendDelta(row: NormalizedChatMessage): void {
-  const start = (row.seq ?? 0) * ROW_BYTES;
-  commit({ kind: "delta", authority: AUTHORITY, range: { start, end: start + ROW_BYTES }, rows: [row] });
+function appendDelta(row: HostTranscriptRow): void {
+  revision += 1;
+  if (transcript.phase !== "attached") {
+    const attaching = beginHostAttach(transcript);
+    transcript = receiveHostPage(attaching, attaching.generation, {
+      epoch: EPOCH, revision, rows: [row], start: row.seq, end: row.seq + 1, older: row.seq > 0 ? "available" : "complete",
+    });
+    return;
+  }
+  const next = receiveHostChange(transcript, { epoch: EPOCH, revision, upserts: [row], removals: [], appends: [] });
+  if (next.rows.length <= RETENTION_LIMIT) {
+    transcript = next;
+    return;
+  }
+  const kept = next.rows.slice(next.rows.length - RETENTION_LIMIT);
+  const start = kept[0].seq;
+  const attaching = beginHostAttach(next);
+  transcript = receiveHostPage(attaching, attaching.generation, {
+    epoch: EPOCH, revision: revision + 1, rows: kept, start, end: row.seq + 1, older: start > 0 ? "available" : "complete",
+  });
+  revision += 1;
 }
 
 function fill(count: number): void {
@@ -173,13 +186,11 @@ function fill(count: number): void {
 }
 
 function refreshRetainedTail(): void {
-  const start = transcriptBackfillCursor(transcript);
-  if (start == null) throw new Error("no retained range to refresh");
-  commit({
-    kind: "snapshot",
-    authority: AUTHORITY,
-    range: { start, end: sourceLog.length * ROW_BYTES },
-    rows: sourceLog.slice(start / ROW_BYTES),
+  const start = transcript.start;
+  revision += 1;
+  const attaching = beginHostAttach(transcript);
+  transcript = receiveHostPage(attaching, attaching.generation, {
+    epoch: EPOCH, revision, rows: sourceLog.slice(start), start, end: sourceLog.length, older: start > 0 ? "available" : "complete",
   });
 }
 
@@ -265,7 +276,8 @@ afterAll(() => {
 });
 
 beforeEach(() => {
-  transcript = createTranscriptState();
+  transcript = createHostList();
+  revision = 0;
   sourceLog = [];
   optimistic = [];
   heights.clear();
@@ -285,7 +297,7 @@ afterEach(async () => {
 describe("attached tail at the history cap", () => {
   it("stays at the bottom through optimistic send, committed turn, streamed rows, eviction and async growth", async () => {
     await mount();
-    expect(transcript.evictedOlder).toBeGreaterThan(0);
+    expect(transcript.start).toBeGreaterThan(0);
     expectPinnedToBottom();
     expect([...RecordingResizeObserver.instances].some((observer) => observer.targets.has(scroll().firstElementChild!)))
       .toBe(true);
@@ -295,11 +307,11 @@ describe("attached tail at the history cap", () => {
     await update();
     expectPinnedToBottom();
 
-    const evictedBeforeCommit = transcript.evictedOlder;
+    const evictedBeforeCommit = transcript.start;
     optimistic = [];
     appendDelta(sourceRow("user", { correlationId: "opt-1" }));
     await update();
-    expect(transcript.evictedOlder).toBeGreaterThan(evictedBeforeCommit);
+    expect(transcript.start).toBeGreaterThan(evictedBeforeCommit);
     expectPinnedToBottom();
 
     for (const streamed of [
@@ -439,12 +451,12 @@ describe("detached reader at the history cap", () => {
     await update();
     expect(readerPosition(anchor)).toBe(position);
 
-    const evictedBefore = transcript.evictedOlder;
+    const evictedBefore = transcript.start;
     const firstRenderedBefore = domRows()[0].dataset.messageId;
     optimistic = [];
     appendDelta(sourceRow("user", { correlationId: "opt-2" }));
     await update();
-    expect(transcript.evictedOlder).toBeGreaterThan(evictedBefore);
+    expect(transcript.start).toBeGreaterThan(evictedBefore);
     expect(domRows()[0].dataset.messageId).not.toBe(firstRenderedBefore);
     expect(readerPosition(anchor)).toBe(position);
 
@@ -584,13 +596,12 @@ describe("intentional viewport movement", () => {
     const anchor = domRows()[10].dataset.sourceMessageId!;
     const position = readerPosition(anchor);
 
-    const end = transcriptBackfillCursor(transcript)!;
-    const start = end - 8 * ROW_BYTES;
-    commit({
-      kind: "backfill",
-      authority: AUTHORITY,
-      range: { start, end },
-      rows: sourceLog.slice(start / ROW_BYTES, end / ROW_BYTES),
+    const end = transcript.start;
+    const start = end - 8;
+    const begun = beginHostBackfill(transcript);
+    expect(begun.token).not.toBeNull();
+    transcript = receiveHostBackfill(begun.state, begun.token!, {
+      epoch: EPOCH, revision, rows: sourceLog.slice(start, end), start, end, older: start > 0 ? "available" : "complete",
     });
     await update();
     expect(domRows()).toHaveLength(RETENTION_LIMIT + 8);

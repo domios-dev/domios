@@ -383,6 +383,9 @@ async fn publish_with_origin(
                 log::debug!("[neighbors] incoming runtime handling: {error}");
             }
         }
+        if chat_item {
+            super::super::transcript::pressure_checkpoint(session).await;
+        }
         apply(svc, session, epoch, at, runtime, origin, &evidence);
         if let Some((thread, send, turn)) = evidence_for_continuation {
             let owner = svc.clone();
@@ -549,8 +552,37 @@ fn apply(
             thread_id,
             mut item,
         } if owned(&thread_id) => {
+            let observation =
+                (!matches!(origin, PublishOrigin::HostRows)).then(|| {
+                    codeterm_types::agent::chat_types::ChatMsg {
+                    id: item.id.clone(),
+                    kind: item.kind.clone(),
+                    tool_flow_id: item.tool_flow_id.clone(),
+                    tool_status: item.tool_status.clone(),
+                    tool_input: item.tool_input.as_ref().map(|input| serde_json::json!({
+                        "background_is_backgrounded": input.get("background_is_backgrounded")
+                    })),
+                    ..Default::default()
+                }
+                });
+            if item.kind == "user" && item.runtime_source_item_id.is_some() {
+                for claim in &context.claimed_sends {
+                    if claim.thread_id == thread_id
+                        && super::super::events::RuntimeMaps::written_input_id(
+                            &thread_id,
+                            &claim.send_id,
+                        ) == item.id
+                    {
+                        svc.chat_send_ledger.attach_input_placement(
+                            &context.tab_id,
+                            &thread_id,
+                            &claim.send_id,
+                            &item,
+                        );
+                    }
+                }
+            }
             if !matches!(origin, PublishOrigin::HostRows) {
-                super::super::turn_requests::observe_item(svc, session, &context, &item);
                 if !matches!(session.state.lock().phase, RuntimePhase::Loading) {
                     super::compaction::observe_error_item(svc, session, epoch, &item);
                 }
@@ -610,26 +642,28 @@ fn apply(
                 let cursor = shown.as_ref().map(|item| cache.items_cursor_for(item));
                 (shown, cursor)
             };
-            let Some(item) = shown.filter(|_| public) else {
-                return;
-            };
-            crate::flow_trace::SourceCursor::rpc(
-                &context.tab_id,
-                &session.provider,
-                &thread_id,
-                Some(&context.binding_nonce),
-                &item,
-            );
-            crate::service::tab_chat::structured_sink::emit_live_runtime_chat_msg(
-                svc.ui.as_ref(),
-                &context.tab_id,
-                &item,
-                cursor.as_deref(),
-                Some(&thread_id),
-                Some(&context.binding_nonce),
-                origin.as_ref(),
-            );
             drop(terminal_maps);
+            if let Some(item) = shown.filter(|_| public) {
+                crate::flow_trace::SourceCursor::rpc(
+                    &context.tab_id,
+                    &session.provider,
+                    &thread_id,
+                    Some(&context.binding_nonce),
+                    &item,
+                );
+                crate::service::tab_chat::structured_sink::emit_live_runtime_chat_msg(
+                    svc.ui.as_ref(),
+                    &context.tab_id,
+                    &item,
+                    cursor.as_deref(),
+                    Some(&thread_id),
+                    Some(&context.binding_nonce),
+                    origin.as_ref(),
+                );
+            }
+            if let Some(observation) = observation {
+                super::super::turn_requests::observe_item(svc, session, &context, &observation);
+            }
         }
         RuntimeEvent::EvidenceUpdated {
             item_id,
@@ -655,6 +689,21 @@ fn apply(
             let row = item_id.or_else(|| {
                 super::super::turn_requests::joined::written_row(session, &thread_id, &send_id)
             });
+            let written = session
+                .cache
+                .lock()
+                .get(&super::super::events::RuntimeMaps::written_input_id(
+                    &thread_id, &send_id,
+                ))
+                .cloned();
+            if let Some(written) = written {
+                svc.chat_send_ledger.attach_input_placement(
+                    &context.tab_id,
+                    &thread_id,
+                    &send_id,
+                    &written,
+                );
+            }
             if let Some(status) = svc.chat_send_ledger.confirm_rpc_send(
                 &context.tab_id,
                 &thread_id,
@@ -762,10 +811,9 @@ fn apply(
                     let same_turn = context.active_turn_id == turn_id
                         || (context.active_turn_id.is_none()
                             && session.state.lock().active_turn_started_at_ms.is_some());
-                    session
-                        .state
-                        .lock()
-                        .working(same_turn, at, request_start.or(started_at))
+                    let mut state = session.state.lock();
+                    state.working(same_turn, at, request_start.or(started_at));
+                    state.active_turn_flow_id = turn_id.clone();
                 }
                 RuntimeTurnState::Idle => {
                     if chat_backend {

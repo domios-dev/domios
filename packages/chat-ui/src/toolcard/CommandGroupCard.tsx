@@ -165,6 +165,7 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
     <section
 
       data-testid="chat-command-group"
+      data-waiting-command={status === "pending" || undefined}
       data-tool-status={status}
       data-live={live || undefined}
       data-expanded={expanded || fullscreen}

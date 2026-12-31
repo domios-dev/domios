@@ -33,6 +33,7 @@ interface ChatTranscriptNoticesProps {
   launchedFailure: TabFailure | null;
   starting: boolean;
   showRuntime: boolean;
+  hasRows?: boolean;
 }
 
 export const ChatTranscriptNotices = memo(function ChatTranscriptNotices(props: ChatTranscriptNoticesProps) {
@@ -45,9 +46,9 @@ export const ChatTranscriptNotices = memo(function ChatTranscriptNotices(props: 
 });
 
 function TranscriptNoticeBody({ tab, workspaceId, remote, retrySend, retryAttachment, attaching, runtime,
-  launchedFailure, starting, showRuntime }: ChatTranscriptNoticesProps) {
+  launchedFailure, starting, showRuntime, hasRows }: ChatTranscriptNoticesProps) {
   if (remote.state && remote.peerId) return <RemoteChatNotice
-    state={remote.state} machine={remote.machine} peerId={remote.peerId} failure={remote.failure}
+    hasRows={hasRows} state={remote.state} machine={remote.machine} peerId={remote.peerId} failure={remote.failure}
     canRetrySend={remote.canRetrySend} busy={remote.checking || attaching}
     onRetry={() => {
       if (remote.pendingSend) void remote.checkDelivery(retrySend);

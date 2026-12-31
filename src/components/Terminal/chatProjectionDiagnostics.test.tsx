@@ -1,5 +1,5 @@
 // Run: pnpm exec tsx src/components/Terminal/chatProjectionDiagnostics.test.tsx
-import type { NormalizedChatMessage } from "@codeterm/chat-core";
+import type { HostTranscriptRow } from "@codeterm/chat-core";
 import {
   act,
   createElement,
@@ -12,6 +12,12 @@ import { Window } from "happy-dom";
 import { ChatProjectionMonitor, ChatResponsivenessTrace, scheduleAfterPaint } from "./chatProjectionDiagnostics";
 import { paintTailSignature, tailSignatureOf } from "./useChatSession";
 import type { ChatSessionDiagnosticEvent } from "./useChatSession";
+import { hostChange, hostChatEvent, hostPage, hostStartChanges, hostStartPage } from "./hostTranscript.testSupport";
+import { clearHostChatPictures, hostChatScope, readHostChatPicture } from "./hostChatPictures";
+import { resetHostChatFrameNotifierForTest } from "./hostChatFrameNotifier";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { __setChatSendRepositoryForTest, forgetChatSendsInMemory } from "./chatSendStore";
+import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
 
 function assert(condition: unknown, label: string): asserts condition {
   if (!condition) throw new Error(label);
@@ -392,13 +398,16 @@ function setupHookDom(): void {
   Object.defineProperty(globalThis, "window", { configurable: true, value: hookWindow });
   Object.defineProperty(globalThis, "document", { configurable: true, value: hookWindow.document });
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: hookWindow.navigator });
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: hookWindow.localStorage });
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: hookWindow.sessionStorage });
   Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: hookWindow.HTMLElement });
+  Object.defineProperty(globalThis, "Node", { configurable: true, value: hookWindow.Node });
   Object.defineProperty(globalThis, "Event", { configurable: true, value: hookWindow.Event });
   Object.defineProperty(globalThis, "CustomEvent", { configurable: true, value: hookWindow.CustomEvent });
 }
 
-function msg(id: string, content = id): NormalizedChatMessage {
-  return { id, type: "assistant", content, timestamp: id.slice(1) || "0" };
+function msg(id: string, content = id, seq = 0): HostTranscriptRow {
+  return { id, seq, type: "assistant", content, timestamp: id.slice(1) || "0" };
 }
 
 async function flush(): Promise<void> {
@@ -413,25 +422,27 @@ type ChatHandler = (event: { payload: unknown }) => void;
 
 async function testFrozenTailSignatureIntegration(): Promise<void> {
   setupHookDom();
+  resetHostChatFrameNotifierForTest();
+  clearHostChatPictures();
+  forgetChatSendsInMemory();
+  setEventStreamId("stream-1");
+  __setChatSendRepositoryForTest(new MemoryChatSendRepository());
   const bridge = await import("../../lib/bridge");
   const { useChatSession } = await import("./useChatSession");
 
-  const snapshot: NormalizedChatMessage[] = [msg("m0")];
+  const snapshot: HostTranscriptRow[] = [msg("m0", "m0", 0)];
   let handler: ChatHandler | null = null;
   (bridge as never as { __setListenForTest: (fn: unknown) => void }).__setListenForTest(
-    async (_event: string, next: ChatHandler) => {
-      handler = next;
-      return () => { handler = null; };
+    async (event: string, next: ChatHandler) => {
+      if (event === `tab-chat-msg-${TAB_ID}`) handler = next;
+      return () => { if (event === `tab-chat-msg-${TAB_ID}` && handler === next) handler = null; };
     },
   );
   (bridge as never as { __setInvokeForTest: (fn: unknown) => void }).__setInvokeForTest(
     async (command: string, args: Record<string, unknown>) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       if (command === "chat_start") {
-        return {
-          text: "", start_offset: 0, offset: snapshot.length, pending: false,
-          messages: [...snapshot], source_session_id: "session-own",
-          session_binding_nonce: "nonce-a", subscription_id: String(args.subscriptionId ?? ""),
-        };
+        return hostStartPage(args.subscriptionId, hostPage(snapshot, { epoch: "epoch-1", revision: 1, start: 0, end: snapshot.length }));
       }
       return {};
     },
@@ -477,10 +488,10 @@ async function testFrozenTailSignatureIntegration(): Promise<void> {
   await act(async () => {
     for (let i = 0; i < streamCount; i += 1) {
       handler?.({
-        payload: {
-          tab_id: TAB_ID, messages: [msg("m1", "x".repeat(i + 1))],
-          source_session_id: "session-own", session_binding_nonce: "nonce-a",
-        },
+        payload: hostChatEvent(TAB_ID, hostChange(i + 2, {
+          epoch: "epoch-1",
+          upserts: [msg("m1", "x".repeat(i + 1), 1)],
+        })),
       });
       flushSync(bumpUrgent!);
       const edge = monitor.firstStalledEdge(TAB_ID);
@@ -505,6 +516,11 @@ async function testFrozenTailSignatureIntegration(): Promise<void> {
 
   await act(async () => root.unmount());
   await flush();
+  setEventStreamId(null);
+  resetHostChatFrameNotifierForTest();
+  clearHostChatPictures();
+  forgetChatSendsInMemory();
+  __setChatSendRepositoryForTest(null);
   (bridge as never as { __setInvokeForTest: (fn: unknown) => void }).__setInvokeForTest(null as never);
   (bridge as never as { __setListenForTest: (fn: unknown) => void }).__setListenForTest(null as never);
 }
@@ -512,28 +528,30 @@ async function testFrozenTailSignatureIntegration(): Promise<void> {
 // Proves the archived tail survives real teardown and the reactivated snapshot is attributed as a clean, cursor/signature-gated recovery — end to end, not just through the monitor's own API.
 async function testActivationRemountIntegration(): Promise<void> {
   setupHookDom();
+  resetHostChatFrameNotifierForTest();
+  clearHostChatPictures();
+  forgetChatSendsInMemory();
+  setEventStreamId("stream-1");
+  __setChatSendRepositoryForTest(new MemoryChatSendRepository());
   const bridge = await import("../../lib/bridge");
   const { useChatSession } = await import("./useChatSession");
 
   // The backend transcript the tailer would replay on re-attach. It grows as the
   // stream commits, so a remount recovers the full content (clean recovery).
-  const backend: NormalizedChatMessage[] = [msg("m0")];
-  let cursor = "cur-0";
+  const backend: HostTranscriptRow[] = [msg("m0", "m0", 0)];
+  let revision = 1;
   let handler: ChatHandler | null = null;
   (bridge as never as { __setListenForTest: (fn: unknown) => void }).__setListenForTest(
-    async (_event: string, next: ChatHandler) => {
-      handler = next;
-      return () => { handler = null; };
+    async (event: string, next: ChatHandler) => {
+      if (event === `tab-chat-msg-${TAB_ID}`) handler = next;
+      return () => { if (event === `tab-chat-msg-${TAB_ID}` && handler === next) handler = null; };
     },
   );
   (bridge as never as { __setInvokeForTest: (fn: unknown) => void }).__setInvokeForTest(
     async (command: string, args: Record<string, unknown>) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       if (command === "chat_start") {
-        return {
-          text: "", start_offset: 0, offset: backend.length, cursor, pending: false,
-          messages: [...backend], source_session_id: "session-own",
-          session_binding_nonce: "nonce-a", subscription_id: String(args.subscriptionId ?? ""),
-        };
+        return hostStartPage(args.subscriptionId, hostPage([...backend], { epoch: "epoch-1", revision, start: 0, end: backend.length }));
       }
       return {};
     },
@@ -571,13 +589,14 @@ async function testActivationRemountIntegration(): Promise<void> {
   const streamCount = 24;
   await act(async () => {
     for (let i = 0; i < streamCount; i += 1) {
-      const grown = msg("m1", "x".repeat(i + 1));
+      revision += 1;
+      const grown = msg("m1", "x".repeat(i + 1), 1);
       backend[1] = grown;
       handler?.({
-        payload: {
-          tab_id: TAB_ID, messages: [grown],
-          source_session_id: "session-own", session_binding_nonce: "nonce-a",
-        },
+        payload: hostChatEvent(TAB_ID, hostChange(revision, {
+          epoch: "epoch-1",
+          upserts: [grown],
+        })),
       });
     }
   });
@@ -591,18 +610,201 @@ async function testActivationRemountIntegration(): Promise<void> {
   assert(monitor.priorActivation(TAB_ID)!.committedTail === `m1#${streamCount}`, "prior committed tail survives real unmount teardown");
 
   // Back to Chat: remount re-runs chat_start, which replays the full transcript.
-  cursor = "cur-1";
   const root2 = createRoot(host);
   await act(async () => { root2.render(createElement(Harness)); });
   await flush();
   assert(monitor.snapshot(TAB_ID)!.snapshotTail === `m1#${streamCount}`, "reactivated snapshot recovered the full committed tail");
-  assert(monitor.snapshot(TAB_ID)!.snapshotCursor === "cur-1", "reactivated snapshot recorded the fresh backend cursor");
+  assert(monitor.snapshot(TAB_ID)!.snapshotCursor === `epoch-1@${revision}`, "reactivated snapshot recorded the fresh host cut");
   assert(monitor.activationRecovery(TAB_ID) === "recovered", "away→back reconcile is a clean signature-gated recovery end to end");
 
   await act(async () => root2.unmount());
   await flush();
+  setEventStreamId(null);
+  resetHostChatFrameNotifierForTest();
+  clearHostChatPictures();
+  forgetChatSendsInMemory();
+  __setChatSendRepositoryForTest(null);
   (bridge as never as { __setInvokeForTest: (fn: unknown) => void }).__setInvokeForTest(null as never);
   (bridge as never as { __setListenForTest: (fn: unknown) => void }).__setListenForTest(null as never);
+}
+
+async function testFrameCoalescingOwnRowAndHiddenDocument(): Promise<void> {
+  setupHookDom();
+  const g = globalThis as unknown as {
+    requestAnimationFrame?: (cb: () => void) => number;
+    cancelAnimationFrame?: (id: number) => void;
+  };
+  const prevRaf = g.requestAnimationFrame;
+  const prevCaf = g.cancelAnimationFrame;
+  const frames = new Map<number, () => void>();
+  let nextFrame = 0;
+  let rafRequests = 0;
+  g.requestAnimationFrame = (cb) => {
+    rafRequests += 1;
+    const id = ++nextFrame;
+    frames.set(id, cb);
+    return id;
+  };
+  g.cancelAnimationFrame = (id) => { frames.delete(id); };
+  const runFrames = async () => {
+    await act(async () => {
+      const pending = [...frames.values()];
+      frames.clear();
+      for (const cb of pending) cb();
+    });
+  };
+
+  resetHostChatFrameNotifierForTest();
+  clearHostChatPictures();
+  forgetChatSendsInMemory();
+  setEventStreamId("stream-1");
+  __setChatSendRepositoryForTest(new MemoryChatSendRepository());
+  const bridge = await import("../../lib/bridge");
+  const { useChatSession } = await import("./useChatSession");
+
+  let handler: ChatHandler | null = null;
+  let currentRevision = 1;
+  (bridge as never as { __setListenForTest: (fn: unknown) => void }).__setListenForTest(
+    async (event: string, next: ChatHandler) => {
+      if (event === `tab-chat-msg-${TAB_ID}`) handler = next;
+      return () => { if (event === `tab-chat-msg-${TAB_ID}` && handler === next) handler = null; };
+    },
+  );
+  (bridge as never as { __setInvokeForTest: (fn: unknown) => void }).__setInvokeForTest(
+    async (command: string, args: Record<string, unknown>) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
+      if (command === "chat_start") {
+        const known = args.knownCut as { epoch: string; revision: number } | undefined;
+        if (known?.epoch === "epoch-1" && known.revision === currentRevision) {
+          return hostStartChanges(args.subscriptionId, "epoch-1", currentRevision, []);
+        }
+        return hostStartPage(args.subscriptionId, hostPage([msg("m0", "seed", 0)], { epoch: "epoch-1", revision: 1, start: 0, end: 1 }));
+      }
+      return {};
+    },
+  );
+
+  const commits: string[][] = [];
+  const commitCount = () => commits.length;
+  const renderedText = () => host.textContent ?? "";
+  let sessionRef: ReturnType<typeof useChatSession> | null = null;
+  function Harness() {
+    const session = useChatSession({
+      tabId: TAB_ID,
+      agentSessionId: "session-own",
+      sessionBindingNonce: "nonce-a",
+      active: true,
+    });
+    sessionRef = session;
+    useEffect(() => {
+      commits.push(session.allMessages.map((row) => `${row.id}:${row.content}`));
+    }, [session.allMessages]);
+    return createElement("output", null, session.allMessages.map((row) => row.content).join("|"));
+  }
+
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(createElement(Harness)); });
+    await flush();
+    const scope = hostChatScope(TAB_ID, "session-own", "nonce-a");
+
+    // 1. 100 paceable prose deltas in one animation frame = one React commit with final text.
+    const commitsBeforeBurst = commitCount();
+    await act(async () => {
+      for (let i = 1; i <= 100; i += 1) {
+        currentRevision = 1 + i;
+        handler?.({
+          payload: hostChatEvent(TAB_ID, hostChange(currentRevision, {
+            epoch: "epoch-1",
+            upserts: [msg("m1", `chunk-${i}`, 1)],
+          })),
+        });
+      }
+    });
+    assert(commitCount() === commitsBeforeBurst, "100 paceable prose deltas commit zero times before the frame fires");
+    assert(readHostChatPicture(scope).rows[1]?.content === "chunk-100", "latest picture updates synchronously before paint");
+    await runFrames();
+    assert(commitCount() === commitsBeforeBurst + 1, "100 deltas in one frame produce exactly one commit");
+    assert(renderedText() === "seed|chunk-100", "the single coalesced commit paints the final text");
+
+    // 2. Own user row + receipt flush pending prose and settle together in one commit with no missing-bubble frame.
+    await act(async () => {
+      sessionRef!.addOptimistic("my prompt", "local-own");
+      sessionRef!.observeChatSendStatus({
+        tab_id: TAB_ID, send_id: "tx-own", correlationId: "local-own", state: "written",
+        error: null, ledger_id: "l1", sequence: 1, retained_from: 1,
+      });
+    });
+    const commitsBeforeOwn = commitCount();
+    await act(async () => {
+      for (let i = 1; i <= 5; i += 1) {
+        currentRevision = 101 + i;
+        handler?.({
+          payload: hostChatEvent(TAB_ID, hostChange(currentRevision, {
+            epoch: "epoch-1",
+            upserts: [msg("m1", `prose-${i}`, 1)],
+          })),
+        });
+      }
+      currentRevision = 107;
+      handler?.({
+        payload: hostChatEvent(TAB_ID, hostChange(currentRevision, {
+          epoch: "epoch-1",
+          upserts: [{ id: "tx-own", seq: 2, type: "user", content: "my prompt", timestamp: "2" }],
+        })),
+      });
+      sessionRef!.observeChatSendStatus({
+        tab_id: TAB_ID, send_id: "tx-own", correlationId: "local-own", state: "delivered",
+        error: null, ledger_id: "l1", sequence: 2, retained_from: 1,
+      });
+    });
+    assert(commitCount() === commitsBeforeOwn + 1, "pending prose + own row + delivered receipt commit immediately in one commit");
+    assert(commits[commits.length - 1]!.includes("tx-own:my prompt"), "own user bubble is present without any gap frame");
+    assert(commits[commits.length - 1]!.includes("m1:prose-5"), "preceding prose flushed atomically with own row");
+
+    // 3. Hidden document holds notifications (0 rAF, 0 commits) while updating latest picture, then delivers on visible.
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    const commitsAtHide = commitCount();
+    const rafsAtHide = rafRequests;
+    await act(async () => {
+      for (let i = 1; i <= 50; i += 1) {
+        currentRevision = 107 + i;
+        handler?.({
+          payload: hostChatEvent(TAB_ID, hostChange(currentRevision, {
+            epoch: "epoch-1",
+            upserts: [msg("m1", `hidden-${i}`, 1)],
+          })),
+        });
+      }
+    });
+    assert(commitCount() === commitsAtHide, "hidden document runs zero React commits while streaming");
+    assert(rafRequests === rafsAtHide, "hidden document requests zero animation frames while streaming");
+    assert(readHostChatPicture(scope).rows[1]?.content === "hidden-50", "hidden document keeps latest picture up to date");
+    await act(async () => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await flush();
+    assert(commitCount() === commitsAtHide + 1, "returning visible delivers all held deltas in one commit");
+    assert(renderedText() === "seed|hidden-50|my prompt", "returning visible renders the final text");
+  } finally {
+    await act(async () => root.unmount());
+    await flush();
+    host.remove();
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    setEventStreamId(null);
+    resetHostChatFrameNotifierForTest();
+    clearHostChatPictures();
+    forgetChatSendsInMemory();
+    __setChatSendRepositoryForTest(null);
+    (bridge as never as { __setInvokeForTest: (fn: unknown) => void }).__setInvokeForTest(null as never);
+    (bridge as never as { __setListenForTest: (fn: unknown) => void }).__setListenForTest(null as never);
+    g.requestAnimationFrame = prevRaf;
+    g.cancelAnimationFrame = prevCaf;
+  }
 }
 
 function testResponsivenessPrearmRequiresProvenLiveOwnAssistant(): void {
@@ -798,7 +1000,8 @@ async function main(): Promise<void> {
   testTestOnlyExposure();
   await testFrozenTailSignatureIntegration();
   await testActivationRemountIntegration();
-  console.log("PASS chat projection diagnostics: stage distinction, bounded monotonic counters, lifecycle cleanup, post-paint probe, stable-id frozen-tail read seam, snapshot recovery coords, away→back reconcile oracle, empty/cursor/offset adversarial reactivation, test-only exposure");
+  await testFrameCoalescingOwnRowAndHiddenDocument();
+  console.log("PASS chat projection diagnostics: stage distinction, bounded monotonic counters, lifecycle cleanup, post-paint probe, stable-id frozen-tail read seam, snapshot recovery coords, away→back reconcile oracle, empty/cursor/offset adversarial reactivation, test-only exposure, frame coalescing");
 }
 
 main().catch((error) => {

@@ -202,8 +202,28 @@ fn kernel_stored_page_matches_text_projection_for_445kb_and_oversized_records() 
             (parsed.meta.from_offset, parsed.meta.new_offset),
             (start, end)
         );
+        let content: Vec<_> = actual
+            .iter()
+            .cloned()
+            .map(|mut row| {
+                row.source_record = None;
+                row
+            })
+            .collect();
+        for row in &actual {
+            if row.kind != "system" {
+                let expected_start = if row.id == "first" {
+                    0
+                } else {
+                    first.len() as u64
+                };
+                assert!(
+                    matches!(row.source_record.as_ref(), Some(codeterm_types::agent::delivery::SourceRecord::Jsonl { incarnation, record_start, record_row: 0 }) if incarnation.is_empty() && *record_start == expected_start)
+                );
+            }
+        }
         assert_eq!(
-            serde_json::to_value(&actual).unwrap(),
+            serde_json::to_value(content).unwrap(),
             serde_json::to_value(expected).unwrap()
         );
         assert!(actual.iter().any(|row| row.id == "last"));
@@ -243,11 +263,15 @@ fn stored_window_populates_runtime_source_item_id_from_row_id_for_record_provide
     let mut rows = provider.runtime_stored_records("own", &parsed).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, item_id);
-    assert!(rows[0].source_record.is_none());
+    let position = rows[0].source_record.clone();
+    assert!(
+        matches!(position.as_ref(), Some(codeterm_types::agent::delivery::SourceRecord::Jsonl { incarnation, record_start: 0, record_row: 0 }) if incarnation.is_empty())
+    );
     assert!(rows[0].runtime_source_item_id.is_none());
 
     stamp_stored_item_cursors(&mut rows);
     assert_eq!(rows[0].runtime_source_item_id.as_deref(), Some(item_id));
+    assert_eq!(rows[0].source_record, position);
 
     let mut explicit = vec![
         ChatMsg {
@@ -685,6 +709,7 @@ fn stored_owner_digest_serialized_response_preserves_literal_quoted_frames_on_re
         read_stored_window_at_path(&provider, file.path(), "own", None, INITIAL_WINDOW_BYTES)
             .unwrap();
     let response = ChatStartResult {
+        transcript: None,
         kind: ChatStartKind::Snapshot,
         file_length: Some(window.end),
         text: String::new(),

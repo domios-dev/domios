@@ -1,8 +1,9 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { NormalizedChatMessage } from "@codeterm/chat-core";
+import { HOST_LOADED_ROW_LIMIT, type HostTranscriptRow } from "@codeterm/chat-core";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
+import { setEventStreamId } from "../../lib/eventStreamReady";
 import { fireResync } from "../../lib/resync";
 import { OutcomeUnknown, RetryableMuxError } from "../../lib/streamMux";
 import { TERMINAL_VIEWER_RECONNECTED_EVENT } from "../../lib/terminalViewerEvents";
@@ -13,30 +14,37 @@ import {
   claimChatStartInterest,
   webListen,
 } from "../../lib/webEvents";
-import { chatBodyView, chatRowVisible } from "./chatBodyVisibility";
-import { clearTranscriptWindows } from "./transcriptStore";
+import { clearHostChatPictures } from "./hostChatPictures";
+import {
+  DEFAULT_HOST_EPOCH,
+  hostBackfillPage,
+  hostChange,
+  hostChatEvent,
+  hostPage,
+  hostPageResult,
+  hostRow,
+  hostStartChanges,
+  hostStartPage,
+} from "./hostTranscript.testSupport";
 import { useChatSession } from "./useChatSession";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const AUTHORITY = { source_session_id: "claude-sess-1", session_binding_nonce: "nonce-1" };
 
-function runningBashRow(id = "bash-1"): NormalizedChatMessage {
-  return {
-    id,
+function runningBashRow(id = "bash-1", seq = 1): HostTranscriptRow {
+  return hostRow(id, seq, "npm test", {
     type: "tool_call",
     toolId: id,
     toolName: "Bash",
     toolStatus: "running",
     toolStartedAtMs: 1_000,
-    content: "npm test",
     timestamp: "2026-12-17T00:00:01.000Z",
-  };
+  });
 }
 
-function completedBashRow(id = "bash-1"): NormalizedChatMessage {
-  return {
-    id,
+function completedBashRow(id = "bash-1", seq = 1): HostTranscriptRow {
+  return hostRow(id, seq, "npm test", {
     type: "tool_call",
     toolId: id,
     toolName: "Bash",
@@ -45,27 +53,26 @@ function completedBashRow(id = "bash-1"): NormalizedChatMessage {
     toolCompletedAtMs: 2_000,
     toolExitCode: 0,
     toolResult: "all passed",
-    content: "npm test",
     timestamp: "2026-12-17T00:00:02.000Z",
-  };
+  });
 }
 
-function assistantRow(id: string, content: string, timestamp = "2026-12-17T00:00:03.000Z"): NormalizedChatMessage {
-  return { id, type: "assistant", content, timestamp };
+function assistantRow(id: string, content: string, seq = 2, timestamp = "2026-12-17T00:00:03.000Z"): HostTranscriptRow {
+  return hostRow(id, seq, content, { timestamp });
 }
 
-function itemSnapshot(subscriptionId: unknown, messages: NormalizedChatMessage[], start = 0, end = messages.length) {
-  return {
-    ...AUTHORITY,
-    subscription_id: subscriptionId,
-    kind: "snapshot",
-    offset_kind: "items",
-    start_offset: start,
-    offset: end,
-    pending: false,
-    text: "",
-    messages,
-  };
+function pageReply(
+  subscriptionId: unknown,
+  rows: HostTranscriptRow[],
+  options: { epoch?: string; revision?: number; start?: number; end?: number; older?: "available" | "complete" | "lost" } = {},
+) {
+  return hostStartPage(subscriptionId, hostPage(rows, {
+    epoch: options.epoch ?? DEFAULT_HOST_EPOCH,
+    revision: options.revision ?? 1,
+    start: options.start ?? 0,
+    end: options.end ?? rows.length,
+    older: options.older ?? "complete",
+  }));
 }
 
 function setDocumentVisibility(state: "visible" | "hidden") {
@@ -110,7 +117,8 @@ describe("useChatSession connection sync & recovery", () => {
   }
 
   beforeEach(() => {
-    clearTranscriptWindows();
+    clearHostChatPictures();
+    setEventStreamId("fixture-stream");
     __resetWebEventsForTest();
     setDocumentVisibility("visible");
     latest = undefined;
@@ -125,7 +133,8 @@ describe("useChatSession connection sync & recovery", () => {
     __setInvokeForTest(null);
     __setListenForTest(null);
     __resetWebEventsForTest();
-    clearTranscriptWindows();
+    clearHostChatPictures();
+    setEventStreamId(null);
   });
 
   it("forwards AbortSignal to chat_start and aborts it on unmount", async () => {
@@ -156,9 +165,9 @@ describe("useChatSession connection sync & recovery", () => {
     __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
       if (cmd !== "chat_start") return [];
       starts += 1;
-      if (starts === 1) return itemSnapshot(args.subscriptionId, [runningBashRow()]);
+      if (starts === 1) return pageReply(args.subscriptionId, [runningBashRow()], { revision: 1 });
       if (starts === 2) throw new DOMException("The operation timed out.", "TimeoutError");
-      return itemSnapshot(args.subscriptionId, [completedBashRow(), assistantRow("a-timeout", "Recovered after timeout")]);
+      return pageReply(args.subscriptionId, [completedBashRow(), assistantRow("a-timeout", "Recovered after timeout", 2)], { revision: 2 });
     }) as never);
 
     const view = mountSession(tabId);
@@ -183,9 +192,9 @@ describe("useChatSession connection sync & recovery", () => {
     __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
       if (cmd !== "chat_start") return [];
       startCalls.push({ subscriptionId: args.subscriptionId, signal: args.signal });
-      if (startCalls.length === 1) return itemSnapshot(args.subscriptionId, [runningBashRow()]);
+      if (startCalls.length === 1) return pageReply(args.subscriptionId, [runningBashRow()], { revision: 1 });
       if (startCalls.length === 2) return new Promise(() => {});
-      return itemSnapshot(args.subscriptionId, [completedBashRow(), assistantRow("a-1", "Done long ago")]);
+      return pageReply(args.subscriptionId, [completedBashRow(), assistantRow("a-1", "Done long ago", 2)], { revision: 2 });
     }) as never);
 
     const view = mountSession(tabId);
@@ -224,10 +233,10 @@ describe("useChatSession connection sync & recovery", () => {
     __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
       if (cmd !== "chat_start") return [];
       starts += 1;
-      if (starts === 1) return itemSnapshot(args.subscriptionId, [runningBashRow()]);
+      if (starts === 1) return pageReply(args.subscriptionId, [runningBashRow()], { revision: 1 });
       if (starts === 2) throw new RetryableMuxError(`/api/tabs/${tabId}/chat-raw/start`, "Carrier lost");
       if (starts === 3) throw new OutcomeUnknown("POST", `/api/tabs/${tabId}/chat-raw/start`, "Reconnect drop");
-      return itemSnapshot(args.subscriptionId, [completedBashRow(), assistantRow("a-ok", "Recovered")]);
+      return pageReply(args.subscriptionId, [completedBashRow(), assistantRow("a-ok", "Recovered", 2)], { revision: 2 });
     }) as never);
 
     const view = mountSession(tabId);
@@ -245,11 +254,10 @@ describe("useChatSession connection sync & recovery", () => {
 
     await act(async () => {
       liveHandler?.({
-        payload: {
-          tab_id: tabId,
-          ...AUTHORITY,
-          messages: [completedBashRow(), assistantRow("a-live", "Live update after interruption")],
-        },
+        payload: hostChatEvent(tabId, hostChange(3, {
+          epoch: DEFAULT_HOST_EPOCH,
+          upserts: [completedBashRow(), assistantRow("a-live", "Live update after interruption", 3)],
+        })),
       });
     });
     await flush();
@@ -278,10 +286,10 @@ describe("useChatSession connection sync & recovery", () => {
     __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
       if (cmd !== "chat_start") return [];
       starts += 1;
-      if (starts === 1) return itemSnapshot(args.subscriptionId, [runningBashRow()]);
+      if (starts === 1) return pageReply(args.subscriptionId, [runningBashRow()], { revision: 1 });
       if (starts === 2) throw new Error("server_unavailable");
       if (starts === 3) return new Promise((_resolve, reject) => { resolveRecovery = reject; });
-      return itemSnapshot(args.subscriptionId, [completedBashRow()]);
+      return pageReply(args.subscriptionId, [completedBashRow()], { revision: 2 });
     }) as never);
 
     const view = mountSession(tabId);
@@ -297,11 +305,10 @@ describe("useChatSession connection sync & recovery", () => {
     // Live event while failed buffers (does not paint or markAttached) and starts ONE recovery chat_start (#3).
     await act(async () => {
       liveHandler?.({
-        payload: {
-          tab_id: tabId,
-          ...AUTHORITY,
-          messages: [assistantRow("a-buffered", "Buffered during failed")],
-        },
+        payload: hostChatEvent(tabId, hostChange(2, {
+          epoch: DEFAULT_HOST_EPOCH,
+          upserts: [assistantRow("a-buffered", "Buffered during failed", 2)],
+        })),
       });
     });
     await flush();
@@ -318,11 +325,10 @@ describe("useChatSession connection sync & recovery", () => {
 
     await act(async () => {
       liveHandler?.({
-        payload: {
-          tab_id: tabId,
-          ...AUTHORITY,
-          messages: [assistantRow("a-buffered-2", "Second live event")],
-        },
+        payload: hostChatEvent(tabId, hostChange(3, {
+          epoch: DEFAULT_HOST_EPOCH,
+          upserts: [assistantRow("a-buffered-2", "Second live event", 3)],
+        })),
       });
     });
     await flush();
@@ -338,9 +344,9 @@ describe("useChatSession connection sync & recovery", () => {
     __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
       if (cmd !== "chat_start") return [];
       starts += 1;
-      if (starts === 1) return itemSnapshot(args.subscriptionId, [runningBashRow()]);
+      if (starts === 1) return pageReply(args.subscriptionId, [runningBashRow()], { revision: 1 });
       if (starts <= 3) throw new DOMException("Aborted", "AbortError");
-      return itemSnapshot(args.subscriptionId, [completedBashRow()]);
+      return pageReply(args.subscriptionId, [completedBashRow()], { revision: 2 });
     }) as never);
 
     const view = mountSession(tabId);
@@ -362,71 +368,21 @@ describe("useChatSession connection sync & recovery", () => {
     expect(latest?.allMessages.find(m => m.id === "bash-1")?.toolStatus).toBe("completed");
   });
 
-  it("exits attaching on unadoptable snapshot with unchanged authority, shows notice beside kept rows, and allows retry", async () => {
-    const tabId = `conn-mismatch-${++tabSeq}`;
-    let starts = 0;
-    __setListenForTest(async () => () => {});
-    __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
-      if (cmd !== "chat_start") return [];
-      starts += 1;
-      if (starts === 1) return itemSnapshot(args.subscriptionId, [runningBashRow()]);
-      if (starts === 2) {
-        return {
-          ...itemSnapshot(args.subscriptionId, []),
-          source_session_id: "stale-other-session",
-          session_binding_nonce: "other-nonce",
-        };
-      }
-      return itemSnapshot(args.subscriptionId, [completedBashRow(), assistantRow("a-m", "Recovered")]);
-    }) as never);
-
-    const view = mountSession(tabId);
-    await view.render(true);
-    expect(latest?.snapshotReady).toBe(true);
-
-    await act(async () => {
-      setDocumentVisibility("hidden");
-      setDocumentVisibility("visible");
-    });
-    await flush();
-
-    const renderedView = chatBodyView({
-      snapshotReady: latest?.snapshotReady,
-      hasTranscript: (latest?.allMessages.length ?? 0) > 0,
-      chatLoading: latest?.loading ?? false,
-      unavailable: latest?.transcriptUnavailable ?? null,
-      bootView: { kind: "none" },
-      attachmentError: latest?.attachmentState === "failed" ? latest?.error : null,
-    });
-    expect(latest?.attachmentState).toBe("failed");
-    expect(renderedView).toEqual({ kind: "failed", reason: "authority_mismatch" });
-    expect(chatRowVisible(latest!.allMessages[0]!, {
-      setupView: renderedView,
-      snapshotReady: latest!.snapshotReady,
-      hasHeldWindow: false,
-      attachmentState: latest!.attachmentState,
-      preSnapshotSends: [],
-    })).toBe(true);
-
-    await act(async () => latest?.retry());
-    await flush();
-    expect(starts).toBe(3);
-    expect(latest?.attachmentState).toBe("attached");
-    expect(latest?.transcriptUnavailable).toBeNull();
-    expect(latest?.allMessages.find(m => m.id === "bash-1")?.toolStatus).toBe("completed");
-  });
-
   it("supersedes an in-flight attach when overflow resync arrives", async () => {
     const tabId = `conn-overflow-attaching-${++tabSeq}`;
     let resolveSecondStart!: (value: unknown) => void;
+    let secondSubId: unknown;
     let starts = 0;
     __setListenForTest(async () => () => {});
     __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
       if (cmd !== "chat_start") return [];
       starts += 1;
-      if (starts === 1) return itemSnapshot(args.subscriptionId, [runningBashRow()]);
-      if (starts === 2) return new Promise(resolve => { resolveSecondStart = resolve; });
-      return itemSnapshot(args.subscriptionId, [completedBashRow(), assistantRow("a-post-overflow", "Post-overflow answer")]);
+      if (starts === 1) return pageReply(args.subscriptionId, [runningBashRow()], { revision: 1 });
+      if (starts === 2) {
+        secondSubId = args.subscriptionId;
+        return new Promise(resolve => { resolveSecondStart = resolve; });
+      }
+      return pageReply(args.subscriptionId, [completedBashRow(), assistantRow("a-post-overflow", "Post-overflow answer", 2)], { revision: 2 });
     }) as never);
 
     const view = mountSession(tabId);
@@ -446,7 +402,7 @@ describe("useChatSession connection sync & recovery", () => {
     await flush();
 
     await act(async () => {
-      resolveSecondStart(itemSnapshot("sub-pre-overflow", [runningBashRow()]));
+      resolveSecondStart(pageReply(secondSubId, [runningBashRow()], { revision: 1 }));
     });
     await flush();
 
@@ -458,6 +414,7 @@ describe("useChatSession connection sync & recovery", () => {
   it("caps live events queued during attaching and runs one follow-up attach after overflow", async () => {
     const tabId = `conn-pending-overflow-${++tabSeq}`;
     let resolveSecondStart!: (value: unknown) => void;
+    let secondSubId: unknown;
     let liveHandler: ((ev: { payload: unknown }) => void) | null = null;
     let starts = 0;
     __setListenForTest(async (event, handler) => {
@@ -467,9 +424,12 @@ describe("useChatSession connection sync & recovery", () => {
     __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
       if (cmd !== "chat_start") return [];
       starts += 1;
-      if (starts === 1) return itemSnapshot(args.subscriptionId, [runningBashRow()]);
-      if (starts === 2) return new Promise(resolve => { resolveSecondStart = resolve; });
-      return itemSnapshot(args.subscriptionId, [completedBashRow(), assistantRow("a-final", "Fresh after overflow")]);
+      if (starts === 1) return pageReply(args.subscriptionId, [runningBashRow()], { revision: 1 });
+      if (starts === 2) {
+        secondSubId = args.subscriptionId;
+        return new Promise(resolve => { resolveSecondStart = resolve; });
+      }
+      return pageReply(args.subscriptionId, [completedBashRow(), assistantRow("a-final", "Fresh after overflow", 2)], { revision: 700 });
     }) as never);
 
     const view = mountSession(tabId);
@@ -483,21 +443,19 @@ describe("useChatSession connection sync & recovery", () => {
     expect(latest?.attachmentState).toBe("attaching");
 
     await act(async () => {
-      for (let i = 0; i < 600; i++) {
+      for (let i = 0; i < 300; i++) {
         liveHandler?.({
-          payload: {
-            tab_id: tabId,
-            ...AUTHORITY,
-            messages: [assistantRow(`live-${i}`, `chunk ${i}`, `2026-12-17T01:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.000Z`)],
-          },
+          payload: hostChatEvent(tabId, hostChange(2 + i, {
+            epoch: DEFAULT_HOST_EPOCH,
+            upserts: [assistantRow(`live-${i}`, `chunk ${i}`, 10 + i, `2026-12-17T01:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.000Z`)],
+          })),
         });
       }
     });
     await flush();
-    expect(starts).toBe(2);
 
     await act(async () => {
-      resolveSecondStart(itemSnapshot("sub-2", [runningBashRow()]));
+      resolveSecondStart(pageReply(secondSubId, [runningBashRow()], { revision: 1 }));
     });
     await flush();
 
@@ -513,7 +471,7 @@ describe("useChatSession connection sync & recovery", () => {
     __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
       if (cmd !== "chat_start") return [];
       starts += 1;
-      return itemSnapshot(args.subscriptionId, [completedBashRow()]);
+      return pageReply(args.subscriptionId, [completedBashRow()], { revision: 1 });
     }) as never);
 
     const view = mountSession(tabId);
@@ -531,6 +489,7 @@ describe("useChatSession connection sync & recovery", () => {
 
   it("supersedes an in-flight attach when SSE reconnects with a new stream_id (s-1 -> s-2)", async () => {
     const tabId = `conn-stream-id-race-${++tabSeq}`;
+    setEventStreamId(null);
     interface Sub {
       emit: (frame: unknown) => void;
       ready: () => void;
@@ -554,6 +513,7 @@ describe("useChatSession connection sync & recovery", () => {
     bindWebEventsTransport(mockClient);
 
     let resolveSecondStart!: (value: unknown) => void;
+    let secondSubId: unknown;
     const claimedStreams: Array<string | null> = [];
     let starts = 0;
 
@@ -562,9 +522,12 @@ describe("useChatSession connection sync & recovery", () => {
       if (cmd !== "chat_start") return [];
       starts += 1;
       claimedStreams.push(claimChatStartInterest(tabId)?.eventStreamId ?? null);
-      if (starts === 1) return itemSnapshot(args.subscriptionId, [runningBashRow()]);
-      if (starts === 2) return new Promise(resolve => { resolveSecondStart = resolve; });
-      return itemSnapshot(args.subscriptionId, [completedBashRow(), assistantRow("a-s2", "Anchored to s-2")]);
+      if (starts === 1) return pageReply(args.subscriptionId, [runningBashRow()], { revision: 1 });
+      if (starts === 2) {
+        secondSubId = args.subscriptionId;
+        return new Promise(resolve => { resolveSecondStart = resolve; });
+      }
+      return pageReply(args.subscriptionId, [completedBashRow(), assistantRow("a-s2", "Anchored to s-2", 2)], { revision: 2 });
     }) as never);
 
     const view = mountSession(tabId);
@@ -602,7 +565,7 @@ describe("useChatSession connection sync & recovery", () => {
     await flush();
 
     await act(async () => {
-      resolveSecondStart(itemSnapshot("sub-stale", [runningBashRow()]));
+      resolveSecondStart(pageReply(secondSubId, [runningBashRow()], { revision: 1 }));
     });
     await flush();
 
@@ -612,6 +575,7 @@ describe("useChatSession connection sync & recovery", () => {
 
   it("defers reconnect chat_start on onReady until placement-stream-ready publishes the new stream id", async () => {
     const tabId = `conn-onready-stream-id-${++tabSeq}`;
+    setEventStreamId(null);
     interface Sub {
       emit: (frame: unknown) => void;
       ready: () => void;
@@ -639,7 +603,7 @@ describe("useChatSession connection sync & recovery", () => {
     __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
       if (cmd !== "chat_start") return [];
       claimedStreams.push(claimChatStartInterest(tabId)?.eventStreamId ?? null);
-      return itemSnapshot(args.subscriptionId, [completedBashRow()]);
+      return pageReply(args.subscriptionId, [completedBashRow()], { revision: 1 });
     }) as never);
 
     const view = mountSession(tabId);
@@ -659,7 +623,6 @@ describe("useChatSession connection sync & recovery", () => {
     await act(async () => {
       window.dispatchEvent(new Event("online"));
     });
-    // Open stream 2 via wakeWebEvents (simulated by visibilitychange hidden->visible or direct wake):
     const { wakeWebEvents } = await import("../../lib/webEvents");
     await act(async () => {
       wakeWebEvents();
@@ -701,10 +664,11 @@ describe("useChatSession connection sync & recovery", () => {
     expect(claimedStreams).toHaveLength(startsBeforeOverflow + 1);
   });
 
-  it("wires item-counting cursors on chat_start snapshots, live events, and replayed buffered events", async () => {
+  it("wires epoch transitions on chat_start pages, live events, and replayed buffered events", async () => {
     const tabId = `conn-item-cursor-${++tabSeq}`;
     let liveHandler: ((ev: { payload: unknown }) => void) | null = null;
     let resolveSecondStart!: (value: unknown) => void;
+    let secondSubId: unknown;
     let starts = 0;
     __setListenForTest(async (event, handler) => {
       if (event === `tab-chat-msg-${tabId}`) liveHandler = handler as (ev: { payload: unknown }) => void;
@@ -714,34 +678,29 @@ describe("useChatSession connection sync & recovery", () => {
       if (cmd !== "chat_start") return [];
       starts += 1;
       if (starts === 1) {
-        return {
-          ...itemSnapshot(args.subscriptionId, [runningBashRow()], 0, 1),
-          cursor: JSON.stringify({ kind: "items", epoch: "epoch-1" }),
-        };
+        return pageReply(args.subscriptionId, [runningBashRow()], { epoch: "epoch-1", revision: 1 });
       }
       if (starts === 2) {
+        secondSubId = args.subscriptionId;
         return new Promise(resolve => { resolveSecondStart = resolve; });
       }
-      return {
-        ...itemSnapshot(args.subscriptionId, [completedBashRow(), assistantRow("a-e2", "Fresh epoch-2")], 0, 2),
-        cursor: JSON.stringify({ kind: "items", epoch: "epoch-2" }),
-      };
+      return pageReply(
+        args.subscriptionId,
+        [completedBashRow(), assistantRow("a-e2", "Fresh epoch-2", 2), assistantRow("a-fresh-e2", "Fresh epoch-2 live", 3)],
+        { epoch: "epoch-2", revision: 2 },
+      );
     }) as never);
 
     const view = mountSession(tabId);
     await view.render(true);
     expect(latest?.allMessages.find(m => m.id === "bash-1")?.toolStatus).toBe("running");
 
-    // Live delta with an epoch-1 end advances cleanly, then wake triggers attach #2 while a stale epoch-1
-    // event buffers during attaching and replays after an epoch-2 snapshot.
     await act(async () => {
       liveHandler?.({
-        payload: {
-          tab_id: tabId,
-          ...AUTHORITY,
-          cursor: JSON.stringify({ kind: "items", epoch: "epoch-1", end: 2 }),
-          messages: [assistantRow("a-e1-live", "Epoch 1 live")],
-        },
+        payload: hostChatEvent(tabId, hostChange(2, {
+          epoch: "epoch-1",
+          upserts: [assistantRow("a-e1-live", "Epoch 1 live", 2)],
+        })),
       });
     });
     await flush();
@@ -757,28 +716,25 @@ describe("useChatSession connection sync & recovery", () => {
     // Stale epoch-1 live event arrives while attach #2 is in flight, followed by fresh epoch-2 live event.
     await act(async () => {
       liveHandler?.({
-        payload: {
-          tab_id: tabId,
-          ...AUTHORITY,
-          cursor: JSON.stringify({ kind: "items", epoch: "epoch-1", end: 3 }),
-          messages: [assistantRow("a-stale-e1", "Stale epoch-1")],
-        },
+        payload: hostChatEvent(tabId, hostChange(3, {
+          epoch: "epoch-1",
+          upserts: [assistantRow("a-stale-e1", "Stale epoch-1", 3)],
+        })),
       });
       liveHandler?.({
-        payload: {
-          tab_id: tabId,
-          ...AUTHORITY,
-          cursor: JSON.stringify({ kind: "items", epoch: "epoch-2", end: 3 }),
-          messages: [assistantRow("a-fresh-e2", "Fresh epoch-2 live")],
-        },
+        payload: hostChatEvent(tabId, hostChange(2, {
+          epoch: "epoch-2",
+          upserts: [assistantRow("a-fresh-e2", "Fresh epoch-2 live", 3)],
+        })),
       });
     });
 
     await act(async () => {
-      resolveSecondStart({
-        ...itemSnapshot("sub-e2", [completedBashRow(), assistantRow("a-e2", "Fresh epoch-2")], 0, 2),
-        cursor: JSON.stringify({ kind: "items", epoch: "epoch-2" }),
-      });
+      resolveSecondStart(pageReply(
+        secondSubId,
+        [completedBashRow(), assistantRow("a-e2", "Fresh epoch-2", 2)],
+        { epoch: "epoch-2", revision: 1 },
+      ));
     });
     await flush();
 
@@ -786,25 +742,29 @@ describe("useChatSession connection sync & recovery", () => {
     expect(latest?.allMessages.find(m => m.id === "bash-1")?.toolStatus).toBe("completed");
     expect(latest?.allMessages.map(m => m.id)).toContain("a-e2");
     expect(latest?.allMessages.map(m => m.id)).toContain("a-fresh-e2");
+    expect(latest?.allMessages.map(m => m.id)).not.toContain("a-stale-e1");
   });
 
-  it("keeps held messages immediately visible with loading=false on tab switch and revalidates items windows via knownWindow", async () => {
+  it("keeps held messages immediately visible on tab switch and revalidates via knownCut", async () => {
     const tabId = `conn-warm-switch-${++tabSeq}`;
     let starts = 0;
     const seenKnown: unknown[] = [];
+    let secondSubId: unknown;
     let resolveSecondStart!: (value: unknown) => void;
     __setListenForTest(async () => () => {});
     __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
       if (cmd !== "chat_start") return [];
       starts += 1;
-      seenKnown.push(args.knownWindow);
+      seenKnown.push(args.knownCut);
       if (starts === 1) {
-        return {
-          ...itemSnapshot(args.subscriptionId, [assistantRow("m-1", "Earlier"), assistantRow("m-2", "Latest")], 10, 12),
-          file_length: 42,
-          cursor: JSON.stringify({ kind: "items", epoch: "ep-warm" }),
-        };
+        return pageReply(args.subscriptionId, [assistantRow("m-1", "Earlier", 1), assistantRow("m-2", "Latest", 2)], {
+          epoch: "ep-warm",
+          revision: 1,
+          start: 10,
+          end: 12,
+        });
       }
+      secondSubId = args.subscriptionId;
       return new Promise((resolve) => {
         resolveSecondStart = resolve;
       });
@@ -820,34 +780,15 @@ describe("useChatSession connection sync & recovery", () => {
     await view.render(false);
     await view.render(true);
 
-    // Even before chat_start #2 resolves, the held window is already visible with loading=false.
+    // Even before chat_start #2 resolves, the held window is already visible.
     expect(starts).toBe(2);
-    expect(latest?.loading).toBe(false);
-    expect(latest?.snapshotReady).toBe(true);
+    expect(latest?.hasHeldWindow).toBe(true);
     expect(latest?.allMessages.map(m => m.id)).toEqual(["m-1", "m-2"]);
-    expect(seenKnown[1]).toEqual({
-      source_session_id: AUTHORITY.source_session_id,
-      session_binding_nonce: AUTHORITY.session_binding_nonce,
-      end_offset: 12,
-      file_length: 42,
-      cursor: JSON.stringify({ kind: "items", epoch: "ep-warm" }),
-    });
+    expect(seenKnown[1]).toEqual({ epoch: "ep-warm", revision: 1 });
 
-    // Server answers Unchanged (0 rows); held messages remain intact and attachment settles cleanly.
+    // Server answers zero changes; held messages remain intact and attachment settles cleanly.
     await act(async () => {
-      resolveSecondStart({
-        kind: "unchanged",
-        file_length: 42,
-        text: "",
-        offset_kind: "items",
-        start_offset: 12,
-        offset: 12,
-        pending: false,
-        messages: [],
-        cursor: JSON.stringify({ kind: "items", epoch: "ep-warm" }),
-        ...AUTHORITY,
-        subscription_id: "sub-unchanged",
-      });
+      resolveSecondStart(hostStartChanges(secondSubId, "ep-warm", 1, []));
     });
     await flush();
     expect(latest?.loading).toBe(false);
@@ -855,53 +796,42 @@ describe("useChatSession connection sync & recovery", () => {
     expect(latest?.allMessages.map(m => m.id)).toEqual(["m-1", "m-2"]);
   });
 
-  it("drops stale knownWindow and requests a full Snapshot when retention evicted the ranged tail", async () => {
+  it.each([1, 2])("lets the owning host decide a retained cut against revision floor %s", async floor => {
     const tabId = `conn-evicted-tail-${++tabSeq}`;
     let starts = 0;
     const seenKnown: unknown[] = [];
-    let liveHandler: ((ev: { payload: unknown }) => void) | null = null;
-    const byteCursor = JSON.stringify({
-      kind: "bytes",
-      epoch: AUTHORITY,
-      incarnation: "boot-1|t:abc|m:100",
-      offset: 2_000,
-    });
-    __setListenForTest(async (event, handler) => {
-      if (event === `tab-chat-msg-${tabId}`) liveHandler = handler as (ev: { payload: unknown }) => void;
-      return () => {};
-    });
+    let oldestRevision = 1;
+    const total = HOST_LOADED_ROW_LIMIT + 100;
+    const allRows = Array.from({ length: total }, (_, index) =>
+      assistantRow(`row-${index}`, `Row ${index}`, index),
+    );
+    __setListenForTest(async () => () => {});
     __setInvokeForTest((async (cmd: string, args: Record<string, unknown>) => {
-      if (cmd !== "chat_start") return [];
-      starts += 1;
-      seenKnown.push(args.knownWindow);
-      if (starts === 1) {
-        return {
-          kind: "snapshot",
-          file_length: 2_000,
-          text: "",
-          offset_kind: "bytes",
-          start_offset: 1_000,
-          offset: 2_000,
-          pending: false,
-          messages: [assistantRow("snap-1", "Initial tail")],
-          cursor: byteCursor,
-          ...AUTHORITY,
-          subscription_id: args.subscriptionId,
-        };
+      if (cmd === "chat_start") {
+        starts += 1;
+        seenKnown.push(args.knownCut);
+        if (starts === 1) {
+          return pageReply(args.subscriptionId, allRows, { epoch: "ep-evict", revision: 1, start: 0, end: total, older: "complete" });
+        }
+        const known = args.knownCut as { epoch: string; revision: number } | undefined;
+        if (known?.epoch === "ep-evict" && known.revision >= oldestRevision) {
+          return hostStartChanges(args.subscriptionId, "ep-evict", 1, []);
+        }
+        return pageReply(args.subscriptionId, [assistantRow("fresh-tail", "Fresh server tail", total)], {
+          epoch: "ep-evict",
+          revision: 2,
+          start: total,
+          end: total + 1,
+          older: "available",
+        });
       }
-      return {
-        kind: "snapshot",
-        file_length: 40_000,
-        text: "",
-        offset_kind: "bytes",
-        start_offset: 30_000,
-        offset: 40_000,
-        pending: false,
-        messages: [assistantRow("fresh-tail", "Fresh server tail")],
-        cursor: JSON.stringify({ kind: "bytes", epoch: AUTHORITY, incarnation: "boot-1|t:def|m:200", offset: 40_000 }),
-        ...AUTHORITY,
-        subscription_id: args.subscriptionId,
-      };
+      if (cmd === "chat_page") {
+        return hostPageResult(hostPage(allRows.slice(0, 100), { epoch: "ep-evict", revision: 1, start: 0, end: 100, older: "complete" }));
+      }
+      if (cmd === "chat_backfill") {
+        return hostBackfillPage(hostPage(allRows.slice(0, 100), { epoch: "ep-evict", revision: 1, start: 0, end: 100, older: "complete" }));
+      }
+      return [];
     }) as never);
 
     const view = mountSession(tabId);
@@ -909,31 +839,18 @@ describe("useChatSession connection sync & recovery", () => {
     expect(starts).toBe(1);
     expect(latest?.attachmentState).toBe("attached");
 
-    // Push 470 strictly newer live rows so retention evicts the ranged window and sets detachedUnit="bytes".
-    const baseMs = Date.parse("2026-04-01T12:00:00.000Z");
-    const liveBurst = Array.from({ length: 470 }, (_, index) => ({
-      id: `live-${index}`,
-      type: "assistant" as const,
-      content: `Live row ${index}`,
-      timestamp: new Date(baseMs + index * 1_000).toISOString(),
-      seq: 1_000 + index,
-    }));
-    await act(async () => {
-      liveHandler?.({
-        payload: {
-          tab_id: tabId,
-          ...AUTHORITY,
-          messages: liveBurst,
-        },
-      });
-    });
+    // Page into older history so the newer tail is evicted (afterId != null).
+    await act(async () => { latest?.loadOlder(false); });
     await flush();
+    expect(latest?.hasNewerMessages).toBe(true);
 
-    // Switching away and returning must NOT send the stale knownWindow after ranged-tail eviction.
+    const readingWindow = latest!.allMessages.map(message => message.id);
+    oldestRevision = floor;
     await view.render(false);
     await view.render(true);
     expect(starts).toBe(2);
-    expect(seenKnown[1]).toBeUndefined();
-    expect(latest?.allMessages.map(m => m.id)).toContain("fresh-tail");
+    expect(seenKnown[1]).toEqual({ epoch: "ep-evict", revision: 1 });
+    if (floor === 1) expect(latest?.allMessages.map(m => m.id)).toEqual(readingWindow);
+    else expect(latest?.allMessages.map(m => m.id)).toContain("fresh-tail");
   });
 });

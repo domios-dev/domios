@@ -12,6 +12,7 @@ struct Evicted {
     timestamp: Option<String>,
     digest: u64,
     closed: bool,
+    from_live: bool,
 }
 
 #[derive(Default)]
@@ -21,12 +22,19 @@ pub(super) struct EvictedRows {
 }
 
 impl EvictedRows {
-    pub(super) fn remember(&mut self, row: &ChatMsg) {
+    pub(super) fn contains(&self, id: &str) -> bool {
+        self.known.contains_key(id)
+    }
+    pub(super) fn live_override(&self, id: &str) -> bool {
+        self.known.get(id).is_some_and(|row| row.from_live)
+    }
+    pub(super) fn remember(&mut self, row: &ChatMsg, from_live: bool) {
         let entry = Evicted {
             seq: row.seq,
             timestamp: row.timestamp.clone(),
             digest: digest(row),
             closed: closed_tool(row),
+            from_live,
         };
         if self.known.insert(row.id.clone(), entry).is_none() {
             self.order.push_back(row.id.clone());
@@ -84,6 +92,9 @@ impl ItemCache {
 
     /// Takes one live row and returns it only when the chat has something new to show.
     pub fn show_live(&mut self, mut item: ChatMsg, at: u64) -> Option<ChatMsg> {
+        if self.archive_pending.retired(&item.id) {
+            return None;
+        }
         if let Some(previous) = self.get(&item.id).cloned() {
             let archived = !self.archive_dirty.contains(&item.id);
             let row = self.reconcile_live(item, at);
@@ -105,7 +116,8 @@ impl ItemCache {
         if digest(&row) == known.digest {
             return None;
         }
-        self.evicted.remember(&row);
+        self.evicted.remember(&row, true);
+        self.publish_row(&mut row);
         Some(row)
     }
 }

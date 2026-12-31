@@ -565,7 +565,7 @@ fn publish_line(
         let cursor = cache.items_cursor_for(&item);
         (item, cursor)
     };
-    crate::service::tab_chat::structured_sink::emit_chat_msgs(
+    crate::service::tab_chat::structured_sink::emit_cached_runtime_chat_msgs(
         svc.ui.as_ref(),
         &context.tab_id,
         &[item],

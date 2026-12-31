@@ -6,4 +6,4 @@ import type { MessageSegment } from "./MessageSegment";
  * A host-originated ledger row: the exact wire text it delivered and the
  * server-parsed segments the UI renders instead of re-parsing that text.
  */
-export type SystemSend = { placement?: InputPlacement, content: string, sent_at_ms: number, segments: Array<MessageSegment>, segments_version: number, };
+export type SystemSend = { runtime_source_item_id?: string, placement?: InputPlacement, content: string, sent_at_ms: number, segments: Array<MessageSegment>, segments_version: number, };

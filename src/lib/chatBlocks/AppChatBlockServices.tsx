@@ -230,7 +230,7 @@ export function AppChatBlockServices({ api, children }: { api: ApiConfig; childr
         links: {
           "new-agent": () => {
             const workspace = activeWorkspace();
-            if (workspace) openNewSessionPicker({ workspaceId: workspace.id, workspaceCwd: workspace.cwd });
+            if (workspace) openNewSessionPicker({ workspaceId: workspace.id, workspaceCwd: workspace.cwd, section: "workspace" });
           },
           plugins: () => openPanel("extensions"),
           jobs: () => {

@@ -3837,14 +3837,14 @@ function* textRecords(records) {
     if (!line.trim()) continue;
     const type = storedRecordType(line);
     if (type !== void 0 && type !== "event_msg" && type !== "session_meta" && type !== "response_item") continue;
-    yield JSON.parse(line);
+    yield { value: JSON.parse(line) };
   }
 }
 function runtimeStoredRecords(sessionId, records) {
   return projectStoredRecords(sessionId, records.map((record7) => {
-    if (!record7.oversized) return record7.value;
+    if (!record7.oversized) return { value: record7.value, offset: record7.offset };
     const value = object2(record7.value), payload = object2(value.payload);
-    return { ...value, payload: { ...payload, historyTruncated: true, item: { ...object2(payload.item), historyTruncated: true } } };
+    return { offset: record7.offset, value: { ...value, payload: { ...payload, historyTruncated: true, item: { ...object2(payload.item), historyTruncated: true } } } };
   }), records[0]?.offset === 0);
 }
 function unreadableNotice(sessionId, turn) {
@@ -3859,14 +3859,21 @@ function projectStoredRecords(sessionId, records, fromStart) {
   const rows2 = /* @__PURE__ */ new Map();
   let review;
   let turn, started, unreadable = false, storeShellWarned = false, first = fromStart;
+  let offset, ordinal = 0;
   const add = (projected) => {
     for (const row3 of projected) {
-      row3.seq = rows2.get(row3.id)?.seq ?? rows2.size;
+      const previous = rows2.get(row3.id);
+      if (previous?.sourceRecord) row3.sourceRecord = previous.sourceRecord;
+      else if (offset !== void 0) row3.sourceRecord = { kind: "jsonl", incarnation: "", record_start: offset, record_row: ordinal };
+      ordinal++;
+      row3.seq = previous?.seq ?? rows2.size;
       rows2.set(row3.id, row3);
     }
   };
-  for (const raw of records) {
-    const record7 = object2(raw), payload = object2(record7.payload), legacy = isLegacyRecord(record7);
+  for (const entry of records) {
+    offset = entry.offset;
+    ordinal = 0;
+    const record7 = object2(entry.value), payload = object2(record7.payload), legacy = isLegacyRecord(record7);
     if (record7.type === "session_meta" && (first || !legacy) && text2(payload.id) !== sessionId) throw new Error("Stored session identity differs");
     first = false;
     if (record7.type === "event_msg" && payload.type === "task_started") {

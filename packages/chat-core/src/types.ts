@@ -131,6 +131,8 @@ export interface NormalizedChatMessage extends Omit<Partial<ChatMsg>, "pluginIco
   id: string;
   /** An explicit source identity supplied by a projection adapter. */
   sourceMessageId?: string;
+  /** Window-local presentation identity; never a transcript membership or delivery key. */
+  presentationKey?: string;
   inputMidTurn?: boolean;
   inputAfterId?: string;
   archivedSourceItemId?: string;

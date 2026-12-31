@@ -1,4 +1,5 @@
-import { useCallback } from "react";
+import { useCallback, useLayoutEffect } from "react";
+import { recordChatTurnState } from "./chatStateJournal";
 import { useMuxSelector } from "../store/multiplexer/hooks";
 import type { ExtendedState } from "../store/multiplexer/tree";
 import { tabActivity } from "./tabActivity";
@@ -10,8 +11,12 @@ function sameActivity(a: TabActivity, b: TabActivity): boolean {
 }
 
 export function useTabActivity(tabId: string | null | undefined, fallbackTab?: Tab | null) {
-  return useMuxSelector(useCallback((state: ExtendedState) => tabActivity(
+  const activity = useMuxSelector(useCallback((state: ExtendedState) => tabActivity(
     (tabId ? state.tabs[tabId] : null) ?? fallbackTab,
     tabId ? state.tabStatuses[tabId] : null,
   ), [tabId, fallbackTab]), sameActivity, { tabId });
+  useLayoutEffect(() => {
+    if (tabId) recordChatTurnState(tabId, activity.kind === "working");
+  }, [tabId, activity.kind]);
+  return activity;
 }

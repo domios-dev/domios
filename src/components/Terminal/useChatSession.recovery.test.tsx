@@ -4,6 +4,16 @@ import { act } from "react";
 import { Window } from "happy-dom";
 import { createRoot } from "react-dom/client";
 import type { ChatAttachmentState } from "./chatSessionAuthority";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { clearHostChatPictures } from "./hostChatPictures";
+import {
+  hostChange,
+  hostChatEvent,
+  hostPage,
+  hostRow,
+  hostStartPage,
+  hostStartPending,
+} from "./hostTranscript.testSupport";
 import { useChatSession } from "./useChatSession";
 
 const window = new Window({ url: "http://localhost/" });
@@ -19,45 +29,49 @@ function assert(condition: unknown, label: string): asserts condition {
   if (!condition) throw new Error(label);
 }
 
-interface ChatEventPayload {
-  tab_id: string;
-  source_session_id: string | null;
-  session_binding_nonce: string | null;
-  messages: Array<{ id: string; type: "assistant"; content: string; timestamp: string }>;
-}
-
 async function main() {
   // Attach readiness is proven by an observed event or attach edge, never by a
-  // deadline, so any scheduled wait is itself the contract violation.
-  const scheduledWaits: number[] = [];
+  // deadline, so any lingering scheduled wait is itself the contract violation.
+  const activeWaits = new Set<unknown>();
   const nativeSetTimeout = globalThis.setTimeout;
+  const nativeClearTimeout = globalThis.clearTimeout;
   Object.defineProperty(globalThis, "setTimeout", {
     value: ((callback: () => void, delay?: number) => {
-      if ((delay ?? 0) >= 1_000) scheduledWaits.push(delay ?? 0);
-      return nativeSetTimeout(callback, delay);
+      const id = nativeSetTimeout(callback, delay);
+      if ((delay ?? 0) >= 1_000) activeWaits.add(id);
+      return id;
     }) as typeof setTimeout,
     configurable: true,
   });
+  Object.defineProperty(globalThis, "clearTimeout", {
+    value: ((id?: ReturnType<typeof setTimeout>) => {
+      activeWaits.delete(id);
+      return nativeClearTimeout(id);
+    }) as typeof clearTimeout,
+    configurable: true,
+  });
+
   const { __setInvokeForTest, __setListenForTest } = await import("../../lib/bridge");
+  setEventStreamId("fixture-stream");
+  clearHostChatPictures();
   let starts = 0;
   let stops = 0;
-  let listener: ((event: { payload: ChatEventPayload }) => void) | null = null;
-  __setListenForTest(async (_event, handler) => {
-    listener = handler as typeof listener;
+  let currentEpoch = "unbound:tab:null";
+  let revision = 0;
+  let nextSeq = 1;
+  let listener: ((event: { payload: unknown }) => void) | null = null;
+  __setListenForTest(async (event, handler) => {
+    if (event === "tab-chat-msg-tab") {
+      listener = handler as typeof listener;
+      return () => { if (listener === handler) listener = null; };
+    }
     return () => {};
   });
-  __setInvokeForTest((async (cmd: string, args: { agentSessionId?: string | null }) => {
+  __setInvokeForTest((async (cmd: string, args: Record<string, unknown> = {}) => {
+    if (cmd === "chat_send_status" || cmd === "chat_send_dismissals") return [];
     if (cmd === "chat_start") {
       starts += 1;
-      const sourceSessionId = args.agentSessionId ?? null;
-      return {
-        text: "",
-        offset: 0,
-        pending: true,
-        source_session_id: sourceSessionId,
-        session_binding_nonce: null,
-        subscription_id: sourceSessionId == null ? null : `sub-${starts}`,
-      };
+      return hostStartPending(args.subscriptionId, currentEpoch, revision);
     }
     if (cmd === "chat_stop") stops += 1;
     return {};
@@ -90,67 +104,72 @@ async function main() {
   const attachmentState = (): ChatAttachmentState => latest.attachmentState;
 
   const deliver = async (id: string, content: string) => {
+    revision += 1;
+    const row = hostRow(id, nextSeq++, content, { timestamp: id });
     await act(async () => listener?.({
-      payload: {
-        tab_id: "tab",
-        source_session_id: "bound-session",
-        session_binding_nonce: null,
-        messages: [{ id, type: "assistant", content, timestamp: id }],
-      },
+      payload: hostChatEvent("tab", hostChange(revision, { epoch: currentEpoch, upserts: [row] })),
     }));
   };
 
   const host = document.createElement("div");
   const root = createRoot(host);
-  await act(async () => root.render(<Harness sessionId={null} />));
-  assert(starts === 1, "fresh snapshot started more than once");
-  assert(attachmentState() === "awaiting_session", "fresh chat did not await its first session");
-  assert(!latest.recovering, "fresh chat was misclassified as recovering history");
-  assert(latest.error == null, "fresh chat surfaced a history error");
-  assert(scheduledWaits.length === 0, "awaiting a first session scheduled a wait");
+  try {
+    await act(async () => root.render(<Harness sessionId={null} />));
+    assert(starts === 1, "fresh snapshot started more than once");
+    assert(attachmentState() === "awaiting_session", "fresh chat did not await its first session");
+    assert(!latest.recovering, "fresh chat was misclassified as recovering history");
+    assert(latest.error == null, "fresh chat surfaced a history error");
+    assert(activeWaits.size === 0, "awaiting a first session scheduled a wait");
 
-  await act(async () => root.render(<Harness sessionId="bound-session" />));
-  assert(Number(starts) === 2, "bound snapshot did not start exactly once");
-  assert(stops === 0, "pending snapshot stopped the listener");
-  assert(attachmentState() === "awaiting_store", "bound pending snapshot did not await its store");
-  assert(latest.recovering, "a bound chat awaiting its store is recovering history");
-  assert(scheduledWaits.length === 0, "a pending attach scheduled a wait");
+    currentEpoch = "epoch-bound";
+    revision = 0;
+    await act(async () => root.render(<Harness sessionId="bound-session" />));
+    assert(Number(starts) === 2, "bound snapshot did not start exactly once");
+    assert(attachmentState() === "awaiting_store", "bound pending snapshot did not await its store");
+    assert(latest.recovering, "a bound chat awaiting its store is recovering history");
+    assert(activeWaits.size === 0, "a pending attach scheduled a wait");
 
-  await deliver("history", "history restored");
-  assert(!latest.recovering, "chat stayed in recovering state");
-  assert(attachmentState() === "attached", "an observed event did not complete the attach");
-  assert(latest.messages[0] === "history restored", "history was not restored");
-  assert(latest.error == null, "a completed attach surfaced an error");
+    await deliver("history", "history restored");
+    assert(!latest.recovering, "chat stayed in recovering state");
+    assert(attachmentState() === "attached", "an observed event did not complete the attach");
+    assert(latest.messages[0] === "history restored", "history was not restored");
+    assert(latest.error == null, "a completed attach surfaced an error");
 
-  await act(async () => latest.retry());
-  assert(Number(starts) === 3, "retry did not request a fresh snapshot");
-  assert(Number(stops) === 1, "retry did not stop exactly the prior subscription");
-  assert(attachmentState() === "awaiting_store", "retry did not re-enter the awaiting state");
-  assert(latest.recovering, "a re-attaching bound chat is recovering history");
-  assert(scheduledWaits.length === 0, "a re-attach scheduled a failure deadline");
+    const stopsBeforeRetry = stops;
+    await act(async () => latest.retry());
+    assert(Number(starts) === 3, "retry did not request a fresh snapshot");
+    assert(stops === stopsBeforeRetry + 1, "retry did not stop exactly the prior subscription");
+    assert(attachmentState() === "awaiting_store", "retry did not re-enter the awaiting state");
+    assert(latest.recovering, "a re-attaching bound chat is recovering history");
+    assert(activeWaits.size === 0, "a re-attach scheduled a failure deadline");
 
-  // The only thing that resolves the pending re-attach is the next observed
-  // event; nothing here can be advanced by elapsed time.
-  await deliver("tail", "tail restored");
-  assert(attachmentState() === "attached", "the observed event did not resolve the re-attach");
-  assert(!latest.recovering, "the re-attached chat stayed recovering");
-  assert(latest.error == null, "the re-attached chat surfaced an error");
-  assert(
-    latest.messages.join(",") === "history restored,tail restored",
-    `same-authority recovery lost loaded history (${latest.messages})`,
-  );
+    // The only thing that resolves the pending re-attach is the next observed
+    // event; nothing here can be advanced by elapsed time.
+    await deliver("tail", "tail restored");
+    assert(attachmentState() === "attached", "the observed event did not resolve the re-attach");
+    assert(!latest.recovering, "the re-attached chat stayed recovering");
+    assert(latest.error == null, "the re-attached chat surfaced an error");
+    assert(
+      latest.messages.join(",") === "history restored,tail restored",
+      `same-authority recovery lost loaded history (${latest.messages})`,
+    );
 
-  await act(async () => root.unmount());
-  assert(Number(stops) === 2, "unmount did not release the live subscription");
-  assert(scheduledWaits.length === 0, `attach scheduled ${scheduledWaits.length} timed waits`);
+    const stopsBeforeUnmount = stops;
+    await act(async () => root.unmount());
+    assert(stops === stopsBeforeUnmount + 1, "unmount did not release the live subscription");
+    assert(activeWaits.size === 0, `attach left ${activeWaits.size} timed waits`);
 
-  await verifyRemoteReconnectRecovery();
-
-  Object.defineProperty(globalThis, "setTimeout", {
-    value: nativeSetTimeout,
-    configurable: true,
-  });
-  console.log("PASS attach readiness comes from observed events, never from a deadline");
+    await verifyRemoteReconnectRecovery();
+    console.log("PASS attach readiness comes from observed events, never from a deadline");
+  } finally {
+    await act(async () => root.unmount());
+    clearHostChatPictures();
+    setEventStreamId(null);
+    __setInvokeForTest(null);
+    __setListenForTest(null);
+    Object.defineProperty(globalThis, "setTimeout", { value: nativeSetTimeout, configurable: true });
+    Object.defineProperty(globalThis, "clearTimeout", { value: nativeClearTimeout, configurable: true });
+  }
 }
 
 async function verifyRemoteReconnectRecovery() {
@@ -160,7 +179,10 @@ async function verifyRemoteReconnectRecovery() {
   const { bindRemoteTabEventsTransport } = await import("../../lib/remoteTabEvents");
   const { onRemoteTransportState } = await import("../../lib/remoteTabTransportState");
   bindRemoteTabEventsTransport({
-    subscribe: () => () => {},
+    subscribe: (_path: string, _receive: unknown, options?: { signal?: AbortSignal; onReady?: () => void }) => {
+      void Promise.resolve().then(() => { if (!options?.signal?.aborted) options?.onReady?.(); });
+      return () => {};
+    },
   } as never);
   resetRemoteChatStatus();
   updateRemoteChatPeers({
@@ -184,20 +206,14 @@ async function verifyRemoteReconnectRecovery() {
     if (change.ordinaryTabId === tabId && change.channel === "chat") chatChannels.push(change.availability);
   });
   __setListenForTest(async () => () => {});
-  __setInvokeForTest((async (cmd: string) => {
+  __setInvokeForTest((async (cmd: string, args: Record<string, unknown> = {}) => {
     if (cmd === "chat_start") {
       startAttempts++;
       if (startAttempts === 1) throw new Error("/api/mesh/relay-to → HTTP 503: Mesh networking is disabled");
-      return {
-        text: "",
-        offset: 1,
-        start_offset: 0,
-        pending: false,
-        source_session_id: "remote-session",
-        session_binding_nonce: "nonce",
-        subscription_id: `remote-sub-${startAttempts}`,
-        messages: [{ id: "m1", type: "assistant", content: "reconnected", timestamp: "t1" }],
-      };
+      return hostStartPage(
+        args.subscriptionId,
+        hostPage([hostRow("m1", 1, "reconnected", { timestamp: "t1" })], { epoch: "remote-epoch-1" }),
+      );
     }
     if (cmd === "chat_send_status" || cmd === "chat_send_dismissals") return [];
     return {};
@@ -247,22 +263,16 @@ async function verifyRemoteReconnectRecovery() {
   let raceAttempts = 0;
   const raceAttemptCount = () => raceAttempts;
   let rejectSlowStart!: (error: Error) => void;
-  __setInvokeForTest((async (cmd: string) => {
+  __setInvokeForTest((async (cmd: string, args: Record<string, unknown> = {}) => {
     if (cmd === "chat_start") {
       raceAttempts++;
       if (raceAttempts === 1) {
         return await new Promise((_resolve, reject) => { rejectSlowStart = reject; });
       }
-      return {
-        text: "",
-        offset: 1,
-        start_offset: 0,
-        pending: false,
-        source_session_id: "remote-session-race",
-        session_binding_nonce: "nonce-race",
-        subscription_id: `remote-race-sub-${raceAttempts}`,
-        messages: [{ id: "m2", type: "assistant", content: "recovered", timestamp: "t2" }],
-      };
+      return hostStartPage(
+        args.subscriptionId,
+        hostPage([hostRow("m2", 1, "recovered", { timestamp: "t2" })], { epoch: "remote-epoch-race" }),
+      );
     }
     if (cmd === "chat_send_status" || cmd === "chat_send_dismissals") return [];
     return {};
@@ -322,9 +332,11 @@ async function verifyRemoteReconnectRecovery() {
   let okAttempts = 0;
   const okAttemptCount = () => okAttempts;
   let resolveSlowStart!: (value: unknown) => void;
-  __setInvokeForTest((async (cmd: string) => {
+  let okSubscriptionId: unknown;
+  __setInvokeForTest((async (cmd: string, args: Record<string, unknown> = {}) => {
     if (cmd === "chat_start") {
       okAttempts++;
+      okSubscriptionId = args.subscriptionId;
       return await new Promise(resolve => { resolveSlowStart = resolve; });
     }
     if (cmd === "chat_send_status" || cmd === "chat_send_dismissals") return [];
@@ -352,16 +364,10 @@ async function verifyRemoteReconnectRecovery() {
     });
     assert(okAttemptCount() === 1, "reconcile waits for the running attach");
     await act(async () => {
-      resolveSlowStart({
-        text: "",
-        offset: 1,
-        start_offset: 0,
-        pending: false,
-        source_session_id: "remote-session-ok",
-        session_binding_nonce: "nonce-ok",
-        subscription_id: "remote-ok-sub-1",
-        messages: [{ id: "m3", type: "assistant", content: "ok", timestamp: "t3" }],
-      });
+      resolveSlowStart(hostStartPage(
+        okSubscriptionId,
+        hostPage([hostRow("m3", 1, "ok", { timestamp: "t3" })], { epoch: "remote-epoch-ok" }),
+      ));
       await Promise.resolve();
       await Promise.resolve();
     });

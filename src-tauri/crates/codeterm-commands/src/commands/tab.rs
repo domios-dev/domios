@@ -2,6 +2,10 @@ use codeterm_service_core::service::tab_chat::results::{
     ChatBackfillResult, ChatOffsetKind, ChatStartKind, ChatStartResult, KnownChatWindow,
 };
 use codeterm_service_core::service::ServiceState;
+mod host;
+pub use host::{
+    chat_backfill_host_core, chat_page_core, chat_resume_host_core, chat_start_host_core,
+};
 
 // Chat UI mode — thin Tauri wrappers over the tab_chat service.
 
@@ -298,6 +302,7 @@ fn chat_start_inner(
                 .unwrap_or_default();
             let has_rows = !messages.is_empty();
             return Ok(ChatStartResult {
+                transcript: None,
                 kind: ChatStartKind::Snapshot,
                 file_length: None,
                 text: String::new(),
@@ -341,6 +346,7 @@ fn chat_start_inner(
             page.messages.len()
         );
         return Ok(ChatStartResult {
+            transcript: None,
             kind: started.kind,
             file_length: started.file_length,
             text: String::new(),
@@ -372,6 +378,7 @@ fn chat_start_inner(
             return Err("Transcript binding changed during attach".into());
         }
         return Ok(ChatStartResult {
+            transcript: None,
             kind: Default::default(),
             file_length: None,
             text: String::new(),
@@ -399,6 +406,7 @@ fn chat_start_inner(
                     .unwrap_or_default();
                 let has_rows = !messages.is_empty();
                 return Ok(ChatStartResult {
+                    transcript: None,
                     kind: Default::default(),
                     file_length: None,
                     text: String::new(),
@@ -427,6 +435,7 @@ fn chat_start_inner(
             )
             .unwrap_or_default();
         return Ok(ChatStartResult {
+            transcript: None,
             kind: Default::default(),
             file_length: None,
             text: String::new(),
@@ -456,6 +465,7 @@ fn chat_start_inner(
         else {
             if tab.agent_booting || tab.boot_stage.is_some() {
                 return Ok(ChatStartResult {
+                    transcript: None,
                     kind: Default::default(),
                     file_length: None,
                     text: String::new(),
@@ -482,6 +492,7 @@ fn chat_start_inner(
         else {
             if let Some(content) = tab.pending_greeting.clone() {
                 return Ok(ChatStartResult {
+                    transcript: None,
                     kind: Default::default(),
                     file_length: None,
                     text: String::new(),
@@ -505,6 +516,7 @@ fn chat_start_inner(
                 });
             }
             return Ok(ChatStartResult {
+                transcript: None,
                 kind: Default::default(),
                 file_length: None,
                 text: String::new(),
@@ -594,6 +606,7 @@ fn chat_start_inner(
             );
         }
         return Ok(ChatStartResult {
+            transcript: None,
             kind: Default::default(),
             file_length: None,
             text: String::new(),
@@ -667,6 +680,7 @@ fn chat_start_inner(
             handle.register(&svc.chat_registry, subscription_id.clone());
         }
         return Ok(ChatStartResult {
+            transcript: None,
             kind: Default::default(),
             file_length: None,
             text: String::new(),
@@ -923,6 +937,7 @@ fn chat_start_inner(
     }
 
     Ok(ChatStartResult {
+        transcript: None,
         kind,
         file_length: Some(total),
         // `[start_offset, offset)` is the record-bounded snapshot range the
@@ -970,6 +985,7 @@ pub fn chat_backfill_core(
             Some(before_offset),
         )?;
         return Ok(ChatBackfillResult {
+            transcript: None,
             text: String::new(),
             offset_kind: ChatOffsetKind::Items,
             start_offset: page.start,
@@ -1044,6 +1060,7 @@ pub(crate) fn backfill_page(
         before_offset,
     )?;
     Ok(ChatBackfillResult {
+        transcript: None,
         text: String::new(),
         offset_kind: ChatOffsetKind::Bytes,
         start_offset: page.start_offset,

@@ -1,5 +1,7 @@
-import { act } from "react";
-import { Window } from "happy-dom";
+import { act, Profiler } from "react";
+import { proveStoppedChatOpening } from "./chatOpening.testSupport";
+import { setupDeliveryDom } from "./deliveryDom.testSupport";
+import { proveRelayReceiptHandoff, proveRowlessDeliveredHistory } from "./relayReceiptHandoff.testSupport";
 import type { Root } from "react-dom/client";
 import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
 import type { Tab, ProviderDescriptor } from "../../lib/types";
@@ -21,6 +23,10 @@ import type { ComposerSendQueue } from "./composerQueueModel";
 import { CHAT_TOOL_SHOW_DELAY_MS } from "./chatTranscriptActivity";
 import { withChatToolClock } from "./chatTranscriptActivity.testSupport";
 import { deliveryMarker, heldSendBeforeDegrade, openChatStatus, openDeliveryActions } from "./chatStatus.testSupport";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { clearHostChatPictures } from "./hostChatPictures";
+import { hostChange, hostChatEvent, hostPage, hostStartPage, hostStartUnavailable } from "./hostTranscript.testSupport";
+import type { HostTranscriptRow } from "@codeterm/chat-core";
 
 type TestFn = () => void | Promise<void>;
 const tests: Array<[string, TestFn]> = [];
@@ -35,6 +41,11 @@ function typeDraft(editor: HTMLTextAreaElement, value: string) {
   editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }));
   editor.dispatchEvent(new Event("change", { bubbles: true }));
 }
+test("stopped history paints once through boot completion, owner replacement and restart", () => proveStoppedChatOpening(renderChat));
+for (const sameId of [false, true]) for (const statusFirst of [false, true])
+  test(`sixteen relays hand off once while folded (sameId=${sameId}, statusFirst=${statusFirst})`, () => proveRelayReceiptHandoff(renderChat, sameId, statusFirst));
+for (const working of [false, true]) test(`rowless delivered outcomes remain inspectable without Retry (working=${working})`, () => proveRowlessDeliveredHistory(renderChat, working));
+
 test("a local preparation failure exposes its retained reason under the original bubble", async () => {
   const tabId = "local-image-refusal";
   const { host, root } = await renderChat(tabId);
@@ -47,23 +58,6 @@ test("a local preparation failure exposes its retained reason under the original
     assert(deliveryMarker(bubble)?.getAttribute("aria-label")?.includes("Image upload could not be read"), "local reason reaches the accessible marker");
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
-
-function setupDom() {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const window = new Window({ url: "http://localhost/" });
-  Object.defineProperty(window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 900 });
-  Object.defineProperty(globalThis, "window", { value: window, configurable: true });
-  for (const name of ["document", "navigator", "HTMLElement", "HTMLButtonElement", "HTMLTextAreaElement", "SVGElement",
-    "Element", "Node", "Event", "CustomEvent", "KeyboardEvent", "InputEvent"] as const) {
-    Object.defineProperty(globalThis, name, { value: window[name], configurable: true });
-  }
-  Object.defineProperty(globalThis, "requestAnimationFrame", {
-    configurable: true, value: (callback: FrameRequestCallback) => { callback(0); return 0; },
-  });
-  Object.defineProperty(globalThis, "cancelAnimationFrame", { configurable: true, value: () => {} });
-  Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: class { observe() {} unobserve() {} disconnect() {} } });
-  return window;
-}
 
 function tabState(tabId: string, runtimeState?: AgentRuntimeState, working = false): ExtendedState {
   const tab = {
@@ -136,7 +130,7 @@ function muxActions(): MultiplexerActionsContextType {
 type ChatEventHandler = (event: { payload: unknown }) => void;
 
 async function renderChat(tabId = "delivery-tab", runtimeState?: AgentRuntimeState, sessionIntent?: { title: string; goal: string }, chatError?: string,
-  seed: { messages?: unknown[]; working?: boolean; statuses?: unknown[]; general?: boolean; pty?: boolean; queue?: ComposerSendQueue; authority?: Partial<Pick<Tab, "managed" | "neighbor_authority" | "agent_type" | "role" | "role_profile">> } = {}): Promise<{
+  seed: { messages?: unknown[]; working?: boolean; statuses?: unknown[]; general?: boolean; pty?: boolean; queue?: ComposerSendQueue; authority?: Partial<Pick<Tab, "managed" | "neighbor_authority" | "agent_type" | "role" | "role_profile" | "agent_booting" | "context_epoch_archives">>; start?: (args: Record<string, unknown>) => unknown; onCommit?: (host: HTMLDivElement) => void } = {}): Promise<{
   host: HTMLDivElement;
   root: Root;
   dispatch: (event: string, payload: unknown) => void;
@@ -144,27 +138,25 @@ async function renderChat(tabId = "delivery-tab", runtimeState?: AgentRuntimeSta
   setWorking: (working: boolean) => void;
   setManaged: (managed: Tab["managed"]) => void;
   setRuntime: (runtime: AgentRuntimeState) => void;
-  setTabAccess: (patch: Pick<Tab, "locked" | "remote_peer_id">) => void;
+  setTabAccess: (patch: Partial<Tab>) => void;
 }> {
   setAgentDescriptors([{ id: "lmstudio", available_models: [], agent_runtime: { goals: { actions: ["read"] } } }] as unknown as ProviderDescriptor[]);
   const { __setInvokeForTest, __setListenForTest } = await import("../../lib/bridge");
   const { createRoot } = await import("react-dom/client");
   const { TabSessionChat } = await import("./TabSessionChat");
   const calls: string[] = [];
-  __setInvokeForTest((async (command: string) => {
+  __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
     calls.push(command);
     if (command === "agent_runtime_goal") return { supported: true, intent: sessionIntent, actions: [] };
     if (command === "agent_runtime_retry") return { state: "loaded", epoch: 3 };
     if (command === "chat_start") {
-      if (chatError) throw new Error(chatError);
-      return {
-        text: "",
-        offset: 0,
-        messages: seed.messages ?? (sessionIntent ? [{ id: "intent", type: "custom", content: "", timestamp: 1, sessionIntent }] : []),
-        source_session_id: "session-1",
-        session_binding_nonce: "nonce-1",
-        subscription_id: "delivery-subscription",
-      };
+      if (seed.start) return seed.start(args ?? {});
+      if (chatError) {
+        if (chatError.includes("chat_backend_plugin_removed")) return hostStartUnavailable(args?.subscriptionId, "provider_removed", chatError);
+        throw new Error(chatError);
+      }
+      const rows = (seed.messages ?? (sessionIntent ? [{ id: "intent", type: "custom", content: "", timestamp: "1", sessionIntent }] : [])) as HostTranscriptRow[];
+      return hostStartPage(args?.subscriptionId, hostPage(rows, { epoch: `epoch-${tabId}`, startSeq: 1 }));
     }
     if (command === "chat_send_status") return seed.statuses ?? [];
     if (command === "chat_send_queue") return seed.queue;
@@ -193,13 +185,12 @@ async function renderChat(tabId = "delivery-tab", runtimeState?: AgentRuntimeSta
   }
   const store = createMuxStateStore(() => state);
   await act(async () => {
-    root.render(
-      <MuxStateStoreContext.Provider value={store}>
+    const chat = <MuxStateStoreContext.Provider value={store}>
         <MultiplexerActionsContext.Provider value={muxActions()}>
           <TabSessionChat tabId={tabId} chatBackend={!seed.pty} isVisible />
         </MultiplexerActionsContext.Provider>
-      </MuxStateStoreContext.Provider>,
-    );
+      </MuxStateStoreContext.Provider>;
+    root.render(seed.onCommit ? <Profiler id="opening" onRender={() => seed.onCommit?.(host)}>{chat}</Profiler> : chat);
   });
   await act(async () => {
     await Promise.resolve();
@@ -590,18 +581,10 @@ test("three optimistic sends reconcile to ordered parts of one provider turn", a
     }));
   });
   await act(async () => {
-    dispatch(`tab-chat-msg-${tabId}`, {
-      tab_id: tabId,
-      source_session_id: "session-1",
-      session_binding_nonce: "nonce-1",
-      messages: [{
-        id: "merged-provider-turn",
-        type: "user",
-        content: bodies.join(""),
-        timestamp: String(sentAtMs + 100),
-        correlationId: "send-0",
-      }],
-    });
+    dispatch(`tab-chat-msg-${tabId}`, hostChatEvent(tabId, hostChange(2, {
+      epoch: `epoch-${tabId}`,
+      upserts: bodies.map((content, index) => ({ id: `send-${index}`, seq: index + 1, type: "user" as const, content, timestamp: String(sentAtMs + 100) })),
+    })));
     await Promise.resolve();
     await Promise.resolve();
   });
@@ -632,12 +615,13 @@ test("runtime early user row keeps two image chips through source echo", async (
   try {
     await act(async () => addChatSend(tabId, { id: "image-send", correlationId: "image-send", content, sentAtMs: Date.now() }));
     assertImages();
+    let rev = 1;
     for (const runtimeSourceItemId of [undefined, "provider-image-row"]) {
-      await act(async () => dispatch(`tab-chat-msg-${tabId}`, {
-        tab_id: tabId, source_session_id: "session-1", session_binding_nonce: "nonce-1",
-        messages: [{ id: "image-send", type: "user", content, attachments,
-          runtimeSourceItemId, correlationId: "image-send", timestamp: String(Date.now()) }],
-      }));
+      await act(async () => dispatch(`tab-chat-msg-${tabId}`, hostChatEvent(tabId, hostChange(++rev, {
+        epoch: `epoch-${tabId}`,
+        upserts: [{ id: "image-send", seq: 1, type: "user", content, attachments,
+          runtimeSourceItemId, timestamp: String(Date.now()) }],
+      }))));
       assertImages();
     }
   } finally {
@@ -685,13 +669,13 @@ for (const pty of [true, false]) {
     const tabId = `turn-end-${pty}`;
     const at = Date.now();
     const record = (offset: number) => ({ kind: "jsonl" as const, incarnation: "own-file", record_start: offset, record_row: 0 });
-    const tool = { id: "turn-tool", type: "tool_call", content: "", toolId: "turn-tool", toolKind: "command",
+    const tool = { id: "turn-tool", seq: 2, type: "tool_call" as const, content: "", toolId: "turn-tool", toolKind: "command" as const,
       sourceRecord: record(20),
-      toolInput: { cmd: "opaque-command" }, toolStatus: "running", toolStartedAtMs: at - 1000, timestamp: String(at - 1000) };
+      toolInput: { cmd: "opaque-command" }, toolStatus: "running" as const, toolStartedAtMs: at - 1000, timestamp: String(at - 1000) };
     const turn = [
-      { id: "turn-prompt", type: "user", content: "opaque-prompt", timestamp: String(at - 2000) },
+      { id: "turn-prompt", seq: 1, type: "user" as const, content: "opaque-prompt", timestamp: String(at - 2000) },
       tool,
-      { id: "turn-answer", type: "assistant", content: "opaque-stream", sourceRecord: record(30), timestamp: String(pty ? at + 1 : at - 500) },
+      { id: "turn-answer", seq: 3, type: "assistant" as const, content: "opaque-stream", sourceRecord: record(30), timestamp: String(pty ? at + 1 : at - 500) },
     ];
     const { host, root, dispatch, setWorking } = await renderChat(tabId, undefined, undefined, undefined, { messages: turn, working: true, pty });
     const { __setInvokeForTest } = await import("../../lib/bridge");
@@ -702,17 +686,19 @@ for (const pty of [true, false]) {
     });
     let latest = status("written", 1);
     __setInvokeForTest(async <T,>(command: string) => (command === "chat_send_status" ? [latest] : []) as T);
-    const emit = (messages: unknown[]) => dispatch(`tab-chat-msg-${tabId}`, {
-      tab_id: tabId, source_session_id: "session-1", session_binding_nonce: "nonce-1", messages,
-    });
+    let revision = 1;
+    const emit = (upserts: HostTranscriptRow[]) => dispatch(`tab-chat-msg-${tabId}`, hostChatEvent(tabId, hostChange(++revision, {
+      epoch: `epoch-${tabId}`, upserts,
+    })));
     try {
       await act(async () => addChatSend(tabId, { id: "turn-send", correlationId: "turn-send", content: "opaque-send", sentAtMs: at }));
       if (!pty) await act(async () => timers.tick(CHAT_TOOL_SHOW_DELAY_MS));
       const bubble = host.querySelector('[data-message-id="turn-send"]');
       const toolRow = host.querySelector('[data-chat-window-row="turn-tool"]');
       assert(bubble && toolRow, "send and running tool render");
+      let expectedId = "turn-send";
       const stable = () => {
-        assert(host.querySelector('[data-message-id="turn-send"]') === bubble, "the bubble node never unmounts");
+        assert(host.querySelector(`[data-message-id="${expectedId}"]`) === bubble, "the bubble node never unmounts");
         assert(host.querySelector('[data-chat-window-row="turn-tool"]') === toolRow, "the tool keeps its source row");
         assert(toolRow.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING, "the running and finished tool stay before the send");
         const answer = host.querySelector('[data-message-id="turn-answer"]');
@@ -721,6 +707,7 @@ for (const pty of [true, false]) {
           "delivery receipts preserve placement until the source echo owns its transcript slot");
       };
       stable();
+      expectedId = "turn-tx";
       for (const [state, sequence] of [["written", 2], ["submit_unconfirmed", 3]] as const) {
         latest = status(state, sequence);
         await act(async () => dispatch("chat-send-status", latest));
@@ -734,7 +721,7 @@ for (const pty of [true, false]) {
       await act(async () => emit([{ ...turn[2], content: "opaque-stream\n".repeat(600) }]));
       stable();
       await act(async () => {
-        emit([{ ...tool, toolStatus: "interrupted", toolDurationMs: 7000 }]);
+        emit([{ ...tool, toolStatus: "interrupted" as const, toolDurationMs: 7000 }]);
         setWorking(false);
       });
       stable();
@@ -744,12 +731,12 @@ for (const pty of [true, false]) {
       const position = () => [...host.querySelectorAll('[data-chat-window-row]')]
         .findIndex(row => row.contains(bubble));
       const handoffPositions = [position()];
-      const echo = { id: "source-send", type: "user", content: "opaque-send", sourceRecord: record(40), timestamp: String(at + 2000), correlationId: "turn-send",
-        segments: [{ type: "text", text: "opaque-send", correlationId: "turn-send" }] };
+      const echo: HostTranscriptRow = { id: "turn-tx", seq: 4, type: "user", content: "opaque-send", sourceRecord: record(40), timestamp: String(at + 2000),
+        segments: [{ type: "text", text: "opaque-send" }] };
       await act(async () => emit([echo]));
       handoffPositions.push(position());
-      assert(host.querySelector('[data-message-id="turn-send"]') === bubble, "a segmented source echo takes over the same bubble node");
-      assert(host.querySelectorAll('[data-message-id="turn-send"]').length === 1, "handoff renders exactly one bubble");
+      assert(host.querySelector('[data-source-message-id="turn-tx"]') === bubble, "a segmented source echo takes over the same bubble node");
+      assert(host.querySelectorAll('[data-source-message-id="turn-tx"]').length === 1, "handoff renders exactly one bubble");
       assert(host.querySelector('[data-chat-window-row="turn-tool"]') === toolRow, "source handoff keeps the finished tool row");
       const answer = host.querySelector('[data-message-id="turn-answer"]');
       assert(answer && answer.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -757,7 +744,7 @@ for (const pty of [true, false]) {
       await act(async () => dispatch("chat-send-status", latest));
       handoffPositions.push(position());
       assert(handoffPositions.every(index => index === handoffPositions[0]), "delivery and echo keep the same transcript slot without flicker");
-      assert(host.querySelector('[data-message-id="turn-send"]') === bubble, "settled delivery keeps the original DOM node");
+      assert(host.querySelector('[data-source-message-id="turn-tx"]') === bubble, "settled delivery keeps the original DOM node");
     } finally { await act(async () => root.unmount()); host.remove(); }
   }));
 }
@@ -765,7 +752,7 @@ for (const pty of [true, false]) {
 const degradedRuntime: AgentRuntimeState = { state: "degraded", epoch: 2, failureCode: "provider_refused",
   reason: "opaque deadline exceeded; runtime recovery required" };
 
-const heldBubble = (host: ParentNode) => host.querySelector('[data-testid="chat-message"][data-message-id="held-send"]');
+const heldBubble = (host: ParentNode) => host.querySelector('[data-testid="chat-message"][data-message-id="held-tx"]');
 
 test("a held send stays one Queued bubble across a degraded runtime and a reload", async () => {
   const tabId = "held-across-degrade";
@@ -785,7 +772,7 @@ test("a held send stays one Queued bubble across a degraded runtime and a reload
   const reloaded = await renderChat(tabId, degradedRuntime, undefined, undefined, { messages: [{ id: "row", type: "assistant", content: "opaque" }] });
   try {
     await act(async () => { await ensureChatSendTabHydrated(tabId); });
-    const bubbles = reloaded.host.querySelectorAll('[data-message-id="held-send"]');
+    const bubbles = reloaded.host.querySelectorAll('[data-message-id="held-tx"]');
     assert(bubbles.length === 1, "the reload restores one bubble");
     const queued = deliveryMarker(bubbles[0] ?? null);
     assert(queued, "the reloaded bubble still says Queued");
@@ -901,11 +888,12 @@ test("one bubble follows event state and Retry reuses it", async () => {
     await act(async () => addChatSend(tabId, { id: "bubble-one", correlationId: "bubble-one", content: "opaque-message", sentAtMs: Date.now() }));
     const bubble = () => host.querySelectorAll('[data-testid="chat-message"][data-message-role="user"]');
     assert(bubble().length === 1, "one optimistic row");
-    assert(bubble()[0]?.querySelector('[role="status"]')?.getAttribute("aria-live") === "polite", "subtle accessible status");
+    const initialBubble = bubble()[0];
+    assert(initialBubble?.querySelector('[role="status"]')?.getAttribute("aria-live") === "polite", "subtle accessible status");
     for (const [state, sequence] of [["held", 2], ["failed", 4]] as const) {
       latest = status(state, sequence);
       await act(async () => { dispatch("chat-send-status", latest); });
-      assert(bubble().length === 1, "state changes never add a row");
+      assert(bubble().length === 1 && bubble()[0] === initialBubble, "state changes never add or remount a row");
     }
     await openDeliveryActions(bubble()[0]);
     const retry = Array.from(document.querySelectorAll("button")).find((button) => button.textContent === "Retry");
@@ -913,14 +901,14 @@ test("one bubble follows event state and Retry reuses it", async () => {
     await act(async () => { retry.click(); retry.click(); });
     assert(requests === 1, "Retry admits once");
     assert(readChatSends(tabId).length === 1, "Retry keeps one send record");
-    assert(bubble()[0]?.getAttribute("data-message-id") === "bubble-one", "Retry retains bubble identity");
+    assert(bubble()[0] === initialBubble && bubble()[0]?.getAttribute("data-message-id") === "tx-two", "Retry retains the bubble DOM node under its canonical send id");
     latest = status("delivered", 6, "tx-two");
     await act(async () => { dispatch("chat-send-status", latest); });
     assert(!Array.from(document.querySelectorAll('[role="menu"][aria-label="Message actions"] button')).some((button) => button.textContent === "Retry"), "delivery removes Retry");
-    await act(async () => dispatch(`tab-chat-msg-${tabId}`, {
-      tab_id: tabId, source_session_id: "session-1", session_binding_nonce: "nonce-1",
-      messages: [{ id: "provider-echo", type: "user", content: "opaque-message", timestamp: String(Date.now()), correlationId: latest.correlationId }],
-    }));
+    await act(async () => dispatch(`tab-chat-msg-${tabId}`, hostChatEvent(tabId, hostChange(2, {
+      epoch: `epoch-${tabId}`,
+      upserts: [{ id: "tx-two", seq: 1, type: "user", content: "opaque-message", timestamp: String(Date.now()) }],
+    }))));
     assert(bubble().length === 1, "provider echo reconciles to one row");
   } finally {
     await act(async () => root.unmount()); host.remove();
@@ -999,7 +987,7 @@ test("hydrated tokenless input exposes recovery and stays removed after reload",
   const tabId = "hydrated-tokenless";
   const repository = new MemoryChatSendRepository();
   repository.records.set(JSON.stringify([tabId, "tokenless"]), encodeChatSend(tabId, {
-    id: "tokenless", content: "opaque stored input", sentAtMs: 1,
+    id: "tokenless", content: "opaque stored input", sentAtMs: Date.now(),
   }));
   __setChatSendRepositoryForTest(repository);
   const { host, root } = await renderChat(tabId);
@@ -1028,24 +1016,30 @@ test("hydrated tokenless input exposes recovery and stays removed after reload",
   }
 });
 
-test("failed image send with an early runtime row renders one bubble with visible recovery", async () => {
-  const tabId = "failed-image-identity";
+for (const state of ["failed", "submit_unconfirmed"] as const) test(`${state} image send with an early host row keeps its verdict and recovery`, async () => {
+  const tabId = `${state}-image-identity`;
   const { host, root, dispatch } = await renderChat(tabId);
   const content = 'inspect <domios type="attachment" kind="image" path="/opaque/first.png" /> <domios type="attachment" kind="image" path="/opaque/second.png" />';
   try {
     await act(async () => addChatSend(tabId, { id: "image-send", correlationId: "image-send", content, sentAtMs: Date.now() }));
-    await act(async () => dispatch(`tab-chat-msg-${tabId}`, {
-      tab_id: tabId, source_session_id: "session-1", session_binding_nonce: "nonce-1",
-      messages: [{ id: "image-send", type: "user", content, correlationId: "image-send", timestamp: String(Date.now()),
+    await act(async () => dispatch(`tab-chat-msg-${tabId}`, hostChatEvent(tabId, hostChange(2, {
+      epoch: `epoch-${tabId}`,
+      upserts: [{ id: "image-tx", seq: 1, type: "user", content, timestamp: String(Date.now()),
         attachments: ["first", "second"].map(name => ({ id: name, mimeType: "image/png", path: `/opaque/${name}.png`, data: "AQID" })) }],
-    }));
+    }))));
     await act(async () => dispatch("chat-send-status", { tab_id: tabId, send_id: "image-tx", correlationId: "image-send",
-      state: "failed", error: null, sequence: 1, ledger_id: "ledger", retained_from: 1 }));
+      state, error: state === "submit_unconfirmed" ? "agent_may_have_read: opaque" : null, sequence: 1, ledger_id: "ledger", retained_from: 1 }));
     const bubbles = host.querySelectorAll('[data-testid="chat-message"][data-message-role="user"]');
     assert(bubbles.length === 1, "same identity stays one bubble after failure");
+    const marker = deliveryMarker(bubbles[0]);
+    const markerState = marker?.querySelector("svg[data-state]")?.getAttribute("data-state") ?? null;
+    assert(markerState === (state === "failed" ? "failed" : "uncertain"),
+      `publishing a host row never substitutes delivered for the ledger's failed or uncertain verdict (marker=${JSON.stringify(markerState)}, button=${JSON.stringify(marker?.getAttribute("data-state") ?? null)}, label=${JSON.stringify(marker?.getAttribute("aria-label") ?? null)})`);
     await openDeliveryActions(bubbles[0]);
     const controls = [...document.querySelectorAll('[role="menu"][aria-label="Message actions"] button')].map(button => button.textContent);
-    assert(controls.includes("Retry") && controls.includes("Remove"), "failure offers both visible exits");
+    if (state === "failed") assert(controls.includes("Retry") && controls.includes("Remove"), "failure offers both visible exits");
+    else assert(!controls.includes("Retry") && controls.some(label => label?.startsWith("Edit and resend")) && controls.includes("Remove"),
+      "uncertainty exposes explicit recovery without claiming safe Retry");
     assert(bubbles[0].querySelector('[aria-label="Open image first.png"]'), "first image remains");
     assert(bubbles[0].querySelector('[aria-label="Open image second.png"]'), "second image remains");
   } finally { await act(async () => root.unmount()); host.remove(); }
@@ -1074,7 +1068,7 @@ test("Edit and resend restores text and images without sending and submits a fre
       }
       return [] as T;
     });
-    await openDeliveryActions(host.querySelector('[data-message-id="original"]')!);
+    await openDeliveryActions(host.querySelector('[data-message-id="original-tx"]')!);
     const edit = [...document.querySelectorAll("button")].find(button => button.textContent === "Edit and resend");
     assert(edit, "uncertain bubble exposes edit");
     assert(![...host.querySelectorAll("button")].some(button => button.textContent === "Retry"), "no replay control");
@@ -1171,7 +1165,7 @@ test("credential loss offers explicit in-chat sign-in while preserving the draft
   }
 });
 async function main() {
-  const window = setupDom();
+  const window = setupDeliveryDom();
   try {
     for (const [name, fn] of tests) {
       try {
@@ -1183,6 +1177,8 @@ async function main() {
       }
     }
   } finally {
+    clearHostChatPictures();
+    setEventStreamId(null);
     await window.happyDOM.abort();
   }
 }

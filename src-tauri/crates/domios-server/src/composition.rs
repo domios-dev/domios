@@ -54,6 +54,10 @@ pub(crate) fn compose_observed(
 
     let phase = startup::StartupStep::debug("desk restore");
     let states = startup::init_states(prepared.config, prepared.control, cloud_readiness.is_some());
+    if let Err(error) = codeterm_service_core::startup::cleanup_runtime_transcripts(&states.storage)
+    {
+        log::warn!("[runtime-transcript] startup epoch-log cleanup failed: {error}");
+    }
     drop(phase);
     api.complete("states");
     let local_account = codeterm_neighbors_service::service::account::startup::load(

@@ -24,6 +24,29 @@ use std::{
 /// crash can lose without a sync for every streamed row.
 const ARCHIVE_TICK_MS: u64 = 5_000;
 
+mod archive;
+pub(super) use archive::{older_session_rows, session_page_at_id};
+mod epoch_log;
+mod pressure;
+pub(crate) use epoch_log::cleanup_epoch_logs;
+pub(crate) use epoch_log::{has_epoch_log, start_epoch_log};
+pub(super) use pressure::persist_final;
+pub(super) use pressure::pressure_checkpoint;
+
+pub(super) fn final_flush_uncommitted(session: &Session) -> bool {
+    session
+        .transcript_io
+        .final_flush_uncommitted
+        .load(Ordering::Acquire)
+}
+
+pub(super) fn mark_final_flush_pending(session: &Session) {
+    session
+        .transcript_io
+        .final_flush_uncommitted
+        .store(true, Ordering::Release);
+}
+
 struct ArchiveWriter {
     path: PathBuf,
     log: ChatBackendHistory,
@@ -31,12 +54,22 @@ struct ArchiveWriter {
 
 #[derive(Default)]
 pub(super) struct TranscriptIo {
+    pub(super) prefix_preparation: Mutex<Option<Arc<super::host_prefix::Preparation>>>,
     read_failed: AtomicBool,
     write_failed: AtomicBool,
     archive_failed: AtomicBool,
     handoff_saved: AtomicBool,
     archive: Mutex<Option<ArchiveWriter>>,
+    epoch_log: Mutex<Option<epoch_log::EpochLog>>,
+    pending_withdrawals: Mutex<archive::Withdrawals>,
     last_archive_tick_ms: AtomicU64,
+    archive_running: AtomicBool,
+    archive_progress: tokio::sync::Notify,
+    archive_wait_failed_epoch: Mutex<Option<String>>,
+    archive_persist_requested: AtomicBool,
+    archive_handoff_requested: AtomicBool,
+    archive_committed: Mutex<Option<(String, u64)>>,
+    final_flush_uncommitted: AtomicBool,
 }
 
 impl TranscriptIo {
@@ -49,18 +82,13 @@ impl TranscriptIo {
         rotated: &Path,
         rotate_at: u64,
         tab: &str,
-    ) {
+    ) -> bool {
         let mut writer = self.archive.lock();
-        let rows = cache.lock().take_archive_rows();
-        if rows.is_empty() {
-            return;
-        }
-        let bounded: Vec<ChatMsg> = rows.iter().cloned().map(|row| bounded_row(row).0).collect();
-        let result = archive_log(&mut writer, path, rotated, rotate_at)
-            .and_then(|log| log.try_upsert(&bounded).map(|_| ()));
-        if let Err(error) = result {
-            cache.lock().mark_archive_rows(&rows);
+        if let Err(error) = self.flush_archive(&mut writer, cache, path, rotated, rotate_at, None) {
             warn_once(&self.archive_failed, tab, "archive", error);
+            false
+        } else {
+            true
         }
     }
 
@@ -96,9 +124,12 @@ impl TranscriptIo {
         }
     }
 
-    fn write_rows(&self, writer: &mut ChatBackendHistory, rows: Vec<ChatMsg>, tab: &str) {
+    fn write_rows(&self, writer: &mut ChatBackendHistory, rows: Vec<ChatMsg>, tab: &str) -> bool {
         if let Err(error) = writer.snapshot(rows) {
             warn_once(&self.write_failed, tab, "persist", error);
+            false
+        } else {
+            true
         }
     }
 }
@@ -184,6 +215,25 @@ fn selected(session: &Session) -> bool {
         .as_ref()
         .and_then(|adapter| adapter.agent_runtime())
         .is_some_and(|capability| enabled(&capability))
+}
+
+pub(super) fn history_lost_at(session: &Session, cache: &ItemCache) -> bool {
+    if cache.archive_rows_lost() {
+        return true;
+    }
+    let epoch = cache.counting_epoch();
+    {
+        let pending = session.transcript_io.pending_withdrawals.lock();
+        if pending.epoch == epoch && pending.lost {
+            return true;
+        }
+    }
+    session
+        .transcript_io
+        .epoch_log
+        .lock()
+        .as_ref()
+        .is_some_and(|log| log.epoch == epoch && log.permanently_lost())
 }
 
 fn now_ms() -> u64 {
@@ -358,14 +408,14 @@ pub(super) async fn flush_switch_fallback_mirror(
         })?
 }
 
-fn persist_fallback_now(worker: &Session) {
+fn persist_fallback_now(worker: &Session) -> bool {
     let context = worker.context.lock().clone();
     let Some(thread) = context.thread_id.as_deref() else {
-        return;
+        return true;
     };
     let shared = ChatBackendHistory::runtime_fallback_shared(&worker.provider, thread);
     let weak = Arc::downgrade(&shared);
-    {
+    let written = {
         let mut history = shared.lock();
         let rows = bounded_rows(worker.cache.lock().tail(REREADABLE_CACHE_ROWS));
         let current = !rows.is_empty() && {
@@ -375,13 +425,16 @@ fn persist_fallback_now(worker: &Session) {
         if current {
             worker
                 .transcript_io
-                .write_rows(&mut history, rows, &context.tab_id);
+                .write_rows(&mut history, rows, &context.tab_id)
+        } else {
+            rows.is_empty()
         }
-    }
+    };
     drop(shared);
     if session_unloaded(worker) {
         ChatBackendHistory::release_runtime_if_same(&worker.provider, thread, &weak);
     }
+    written
 }
 
 pub(crate) fn schedule_fallback_mirror(session: &Arc<Session>) {
@@ -392,19 +445,6 @@ pub(crate) fn schedule_fallback_mirror(session: &Arc<Session>) {
     drop(tokio::task::spawn_blocking(move || {
         persist_fallback_now(&worker)
     }));
-}
-
-async fn persist_fallback(session: &Arc<Session>) {
-    let worker = session.clone();
-    if let Err(error) = tokio::task::spawn_blocking(move || persist_fallback_now(&worker)).await {
-        let tab = session.context.lock().tab_id.clone();
-        warn_once(
-            &session.transcript_io.write_failed,
-            &tab,
-            "fallback mirror",
-            error,
-        );
-    }
 }
 
 /// The host's own durable transcript for one thread, when the runtime keeps it.
@@ -494,24 +534,37 @@ pub(super) fn older_thread_rows(
 
 /// Takes back a row shown for a message that never reached the agent, from the session log too.
 pub(super) fn withdraw(session: &Arc<Session>, id: &str) {
+    let epoch_log = epoch_log::current(session);
+    let keeps_archive = selected(session) || epoch_log.is_some();
     let row = {
         let mut cache = session.cache.lock();
         let row = cache.get(id).cloned();
         cache.withdraw(id);
+        if keeps_archive {
+            session
+                .transcript_io
+                .record_withdrawal(&cache, id, row.clone());
+        }
         row
     };
+    super::host_transcript::publish_retained(session);
+    if epoch_log.is_some() {
+        pressure::start_archive_worker(session);
+        return;
+    }
     let (thread, tab) = {
         let context = session.context.lock();
         (context.thread_id.clone(), context.tab_id.clone())
     };
-    let Some(thread) = thread.filter(|_| selected(session)) else {
+    let Some(thread) = thread.filter(|_| keeps_archive) else {
         return;
     };
     let worker = session.clone();
     let id = id.to_owned();
     drop(tokio::task::spawn_blocking(move || {
         let io = &worker.transcript_io;
-        if let Err(error) = io.withdraw(&retained_paths(&worker.provider, &thread), row, &id) {
+        let paths = retained_paths(&worker.provider, &thread);
+        if let Err(error) = io.withdraw(&paths, row, &id) {
             warn_once(&io.archive_failed, &tab, "withdrawal", error);
         }
         // A restart before the next settled turn reads the snapshot first.
@@ -525,38 +578,43 @@ pub(super) fn withdraw(session: &Arc<Session>, id: &str) {
     }));
 }
 
-fn archive_now(worker: &Session) {
+fn archive_now(worker: &Session) -> bool {
     let context = worker.context.lock().clone();
     let Some(thread) = context.thread_id.as_deref() else {
-        return;
+        return false;
     };
-    worker.transcript_io.append_archive(
-        &worker.cache,
-        &chatbackend_history::archive_path(&worker.provider, thread),
-        &chatbackend_history::archive_rotated_path(&worker.provider, thread),
-        chatbackend_history::ARCHIVE_ROTATE_BYTES,
-        &context.tab_id,
-    );
+    if let Some(log) = epoch_log::current(worker) {
+        let io = &worker.transcript_io;
+        let mut writer = io.archive.lock();
+        if let Err(error) = io.flush_epoch_archive(&mut writer, &worker.cache, &log) {
+            log.mark_write_failed(io, &worker.cache);
+            warn_once(&io.archive_failed, &context.tab_id, "epoch archive", error);
+            false
+        } else {
+            log.mark_recovered();
+            true
+        }
+    } else if !selected(worker) {
+        false
+    } else {
+        worker.transcript_io.append_archive(
+            &worker.cache,
+            &chatbackend_history::archive_path(&worker.provider, thread),
+            &chatbackend_history::archive_rotated_path(&worker.provider, thread),
+            chatbackend_history::ARCHIVE_ROTATE_BYTES,
+            &context.tab_id,
+        )
+    }
 }
 
 /// Flush the session log as the runtime stops. The restart snapshot stays as the
 /// last settled turn left it, so restore never sees a half-finished one.
 pub(crate) async fn archive(session: &Arc<Session>) {
-    if !selected(session) {
-        preserve_stored_handoff(session).await;
-        persist_fallback(session).await;
-        return;
-    }
-    let worker = session.clone();
-    if let Err(error) = tokio::task::spawn_blocking(move || archive_now(&worker)).await {
-        let tab = session.context.lock().tab_id.clone();
-        warn_once(
-            &session.transcript_io.archive_failed,
-            &tab,
-            "archive",
-            error,
-        );
-    }
+    session
+        .transcript_io
+        .archive_handoff_requested
+        .store(true, Ordering::Release);
+    pressure::flush_checkpoint(session).await;
 }
 
 fn archive_tick_due(last: &AtomicU64, now_ms: u64) -> bool {
@@ -569,13 +627,13 @@ fn archive_tick_due(last: &AtomicU64, now_ms: u64) -> bool {
 
 /// Mid-turn append, off the event loop and rate-limited before any other work.
 pub(crate) fn archive_tick(session: &Arc<Session>) {
-    if !archive_tick_due(&session.transcript_io.last_archive_tick_ms, now_ms())
-        || !selected(session)
+    let pressure = session.cache.lock().archive_pressure();
+    if (!pressure && !archive_tick_due(&session.transcript_io.last_archive_tick_ms, now_ms()))
+        || (!selected(session) && !has_epoch_log(session))
     {
         return;
     }
-    let worker = session.clone();
-    drop(tokio::task::spawn_blocking(move || archive_now(&worker)));
+    pressure::start_archive_worker(session);
 }
 
 pub(crate) async fn restore(session: &Arc<Session>) -> Result<(), RuntimeFailure> {
@@ -724,49 +782,43 @@ fn apply_restored_rows_at_with_provider(
 }
 
 pub(crate) async fn persist(session: &Arc<Session>) {
-    if !selected(session) {
-        preserve_stored_handoff(session).await;
-        persist_fallback(session).await;
-        return;
-    }
-    let worker = session.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        let context = worker.context.lock().clone();
-        let Some(thread) = context.thread_id.as_deref() else {
-            return;
-        };
-        let shared = ChatBackendHistory::runtime_shared(&worker.provider, thread);
-        let weak = Arc::downgrade(&shared);
-        let wrote = {
-            let mut history = shared.lock();
-            let rows = bounded_rows(worker.cache.lock().tail(REREADABLE_CACHE_ROWS));
-            let current = {
-                let current = worker.context.lock();
-                same_binding(&current, &context)
-            };
-            if current {
-                worker
-                    .transcript_io
-                    .write_rows(&mut history, rows, &context.tab_id);
-            }
-            current
-        };
-        drop(shared);
-        if session_unloaded(&worker) {
-            ChatBackendHistory::release_runtime_if_same(&worker.provider, thread, &weak);
-        }
-        if wrote {
-            archive_now(&worker);
-        }
-    })
-    .await;
-    if let Err(error) = result {
-        let tab = session.context.lock().tab_id.clone();
-        warn_once(&session.transcript_io.write_failed, &tab, "persist", error);
-    }
+    session
+        .transcript_io
+        .archive_persist_requested
+        .store(true, Ordering::Release);
+    pressure::flush_checkpoint(session).await;
 }
 
-async fn preserve_stored_handoff(session: &Arc<Session>) {
+fn persist_snapshot_now(worker: &Session) -> bool {
+    let context = worker.context.lock().clone();
+    let Some(thread) = context.thread_id.as_deref() else {
+        return true;
+    };
+    let shared = ChatBackendHistory::runtime_shared(&worker.provider, thread);
+    let weak = Arc::downgrade(&shared);
+    let written = {
+        let mut history = shared.lock();
+        let rows = bounded_rows(worker.cache.lock().tail(REREADABLE_CACHE_ROWS));
+        let current = {
+            let current = worker.context.lock();
+            same_binding(&current, &context)
+        };
+        if current {
+            worker
+                .transcript_io
+                .write_rows(&mut history, rows, &context.tab_id)
+        } else {
+            false
+        }
+    };
+    drop(shared);
+    if session_unloaded(worker) {
+        ChatBackendHistory::release_runtime_if_same(&worker.provider, thread, &weak);
+    }
+    written
+}
+
+fn preserve_stored_handoff_now(session: &Session) -> bool {
     if session.transcript_io.handoff_saved.load(Ordering::Relaxed)
         || !session
             .adapter
@@ -775,45 +827,39 @@ async fn preserve_stored_handoff(session: &Arc<Session>) {
             .and_then(|adapter| adapter.agent_runtime())
             .is_some_and(|capability| capability.stored_history)
     {
-        return;
+        return true;
     }
     let context = session.context.lock().clone();
     let Some(thread) = &context.thread_id else {
-        return;
+        return true;
     };
     let Some(origin) = session.cache.lock().handoff_origin() else {
-        return;
+        return true;
     };
     if !same_binding(&session.context.lock(), &context) {
-        return;
+        return false;
     }
-    let thread = thread.clone();
-    let worker = session.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        origin.save(&worker.provider, &thread)?;
-        if same_binding(&worker.context.lock(), &context) {
-            worker
-                .transcript_io
-                .handoff_saved
-                .store(true, Ordering::Relaxed);
+    match origin.save(&session.provider, thread) {
+        Ok(()) => {
+            if same_binding(&session.context.lock(), &context) {
+                session
+                    .transcript_io
+                    .handoff_saved
+                    .store(true, Ordering::Relaxed);
+                true
+            } else {
+                false
+            }
         }
-        Ok::<(), std::io::Error>(())
-    })
-    .await;
-    match result {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => warn_once(
-            &session.transcript_io.archive_failed,
-            &session.context.lock().tab_id,
-            "handoff archive",
-            error,
-        ),
-        Err(error) => warn_once(
-            &session.transcript_io.archive_failed,
-            &session.context.lock().tab_id,
-            "handoff archive",
-            error,
-        ),
+        Err(error) => {
+            warn_once(
+                &session.transcript_io.archive_failed,
+                &session.context.lock().tab_id,
+                "handoff archive",
+                error,
+            );
+            false
+        }
     }
 }
 

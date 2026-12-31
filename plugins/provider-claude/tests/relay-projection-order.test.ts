@@ -3,11 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { runtimeStoredRecords } from "../src/runtimeStoredHistory";
-import { createTranscriptState, projectTranscript, reduceTranscript } from "../../../packages/chat-core/src/transcript";
+import { beginHostAttach, createHostList, receiveHostChange, receiveHostPage } from "../../../packages/chat-core/src/hostTranscriptModel";
+import type { HostTranscriptRow } from "../../../packages/chat-core/src/hostTranscript";
 import type { NormalizedChatMessage } from "../../../packages/chat-core/src/types";
 
 const session = "fixture-session";
-const authority = { sourceSessionId: session, sessionBindingNonce: "fixture-binding" };
 const fixture = path.resolve("plugins/provider-claude/tests/fixtures/queued-mid-turn.jsonl");
 const records = fs.readFileSync(fixture, "utf8").trim().split("\n").map(line => JSON.parse(line));
 for (const record of records) {
@@ -30,19 +30,20 @@ test("real journal projection retains native starter UUID and queued source UUID
   assert.ok(rows.some(row => row.type === "tool_call"));
 });
 
-test("provider UUID evidence applied to the live starter keeps one row in the stored source slot", () => {
-  const rows = stored();
+test("host canonical starter replacement keeps one row in the stored source slot", () => {
+  const rows: HostTranscriptRow[] = stored().map((row, seq) => ({ ...row, seq }));
   const native = rows.find(row => row.id === "u-0001")!;
-  const live: NormalizedChatMessage = { id: "send-starter", type: "user", content: native.content,
-    timestamp: native.timestamp, inboundKind: "tab", toolFlowId: "opaque-host-flow", inputMidTurn: false };
-  let state = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: { start: 0, end: 100 }, rows: [] }).state;
-  state = reduceTranscript(state, { kind: "delta", authority, range: null, rows: [live] }).state;
-  state = reduceTranscript(state, { kind: "snapshot", authority, range: { start: 0, end: 200 }, rows }).state;
-  const before = projectTranscript(state).rows;
-  assert.ok(before.some(row => row.id === "u-0001"), "the byte snapshot still contains the real starter");
-  state = reduceTranscript(state, { kind: "delta", authority, range: null, rows: [{ ...live, runtimeSourceItemId: "u-0001" }] }).state;
-  const expected = rows.map(row => row.id === "u-0001" ? live.id : row.id);
-  assert.deepEqual(projectTranscript(state).rows.map(row => row.id), expected);
-  state = reduceTranscript(state, { kind: "snapshot", authority, range: { start: 0, end: 300 }, rows }).state;
-  assert.deepEqual(projectTranscript(state).rows.map(row => row.id), expected);
+  const attaching = beginHostAttach(createHostList());
+  let state = receiveHostPage(attaching, attaching.generation, {
+    epoch: session, revision: 1, rows, start: 0, end: rows.length, older: "complete",
+  });
+  assert.ok(state.rows.some(row => row.id === "u-0001"), "the snapshot contains the real starter");
+  const canonical: HostTranscriptRow = {
+    ...native, id: "send-starter", inboundKind: "tab", toolFlowId: "opaque-host-flow", inputMidTurn: false,
+  };
+  state = receiveHostChange(state, {
+    epoch: session, revision: 2, upserts: [canonical], removals: ["u-0001"], appends: [],
+  });
+  const expected = rows.map(row => row.id === "u-0001" ? canonical.id : row.id);
+  assert.deepEqual(state.rows.map(row => row.id), expected);
 });

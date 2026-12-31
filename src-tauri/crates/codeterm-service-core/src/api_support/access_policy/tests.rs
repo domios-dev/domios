@@ -296,11 +296,6 @@ fn read_grants_are_scoped_to_the_actual_operation() {
         "/api/tabs/owned/output"
     ));
     assert!(!check_access(
-        &tabs,
-        &Method::POST,
-        "/api/tabs/owned/chat-raw/history"
-    ));
-    assert!(check_access(
         &output,
         &Method::POST,
         "/api/tabs/owned/chat-raw/history"
@@ -308,6 +303,7 @@ fn read_grants_are_scoped_to_the_actual_operation() {
     for (method, action) in [
         (Method::POST, "chat-raw/start"),
         (Method::POST, "chat-raw/stop"),
+        (Method::POST, "chat-raw/page"),
         (Method::POST, "chat-raw/resume"),
         (Method::POST, "chat-send/admissions"),
         (Method::GET, "chat-send"),

@@ -2,14 +2,13 @@
 //! suffix that grew its `content` or `tool_result`, so a streaming answer costs O(length)
 //! on the wire. Any other change, or a row the tracker no longer holds, is sent in full.
 
-use super::sequence::Stream;
 use crate::agent::chat_types::ChatMsg;
 use codeterm_types::api_contracts::{ChatRowAppend, ChatRowAppendField};
-use parking_lot::Mutex;
-use std::collections::{HashMap, VecDeque};
-use std::sync::LazyLock;
+use std::collections::VecDeque;
 
 pub(super) const ROWS_PER_STREAM: usize = 8;
+const MAX_TRACKED_TEXT_BYTES: usize = 1024 * 1024;
+const MAX_TRACKED_BYTES: usize = 4 * 1024 * 1024;
 
 /// The shared live-row hash: two 32-bit lanes over UTF-16 code units, so a client can
 /// verify and extend it incrementally without re-encoding the text.
@@ -72,55 +71,94 @@ struct Sent {
     shape: ChatMsg,
     content: Field,
     tool_result: Option<Field>,
+    bytes: usize,
 }
 
-static STREAMS: LazyLock<Mutex<HashMap<Stream, VecDeque<Sent>>>> = LazyLock::new(Default::default);
+#[derive(Default)]
+pub(crate) struct RowAppendTracker {
+    rows: VecDeque<Sent>,
+    bytes: usize,
+}
 
-/// Records `row` (already sequenced) as this stream's latest emission and returns the
-/// append that turns the previous emission into it, or `None` when it must go out in full.
-pub(super) fn track(stream: Stream, row: &mut ChatMsg) -> Option<ChatRowAppend> {
-    let content = std::mem::take(&mut row.content);
-    let tool_result = row.tool_result.take();
-    let seq = std::mem::replace(&mut row.seq, 0);
-    let mut streams = STREAMS.lock();
-    if !streams.contains_key(&stream) {
-        streams.retain(|known, _| known.tab != stream.tab);
-    }
-    let rows = streams.entry(stream).or_default();
-    let index = rows.iter().position(|sent| sent.shape.id == row.id);
-    let append = index
-        .filter(|&index| row.kind != "user" && *row == rows[index].shape)
-        .and_then(|index| {
-            append_to(
-                &mut rows[index],
-                &row.id,
-                seq,
-                &content,
-                tool_result.as_deref(),
-            )
-        });
-    let latest = match (index, append.is_some()) {
-        (Some(index), true) => rows.remove(index),
-        (index, _) => {
-            if let Some(index) = index {
-                rows.remove(index);
-            }
-            Some(Sent {
+impl RowAppendTracker {
+    pub(crate) fn track(&mut self, row: &mut ChatMsg) -> Option<ChatRowAppend> {
+        let text_bytes = row
+            .content
+            .len()
+            .saturating_add(row.tool_result.as_ref().map_or(0, String::len));
+        if text_bytes > MAX_TRACKED_TEXT_BYTES {
+            self.remove(&row.id);
+            return None;
+        }
+        let content = std::mem::take(&mut row.content);
+        let tool_result = row.tool_result.take();
+        let seq = std::mem::replace(&mut row.seq, 0);
+        // Charge JSON shape allocations conservatively and allow doubled string capacity.
+        let bytes = super::super::host_page_edge::row_bytes(row)
+            .ok()
+            .map(|shape| {
+                shape
+                    .saturating_mul(32)
+                    .saturating_add(text_bytes.saturating_mul(2))
+                    .saturating_add(std::mem::size_of::<Sent>())
+            });
+        let Some(bytes) = bytes.filter(|bytes| *bytes <= MAX_TRACKED_BYTES) else {
+            row.content = content;
+            row.tool_result = tool_result;
+            row.seq = seq;
+            self.remove(&row.id);
+            return None;
+        };
+        let mut previous = self
+            .rows
+            .iter()
+            .position(|sent| sent.shape.id == row.id)
+            .and_then(|index| self.rows.remove(index));
+        self.bytes = self
+            .bytes
+            .saturating_sub(previous.as_ref().map_or(0, |sent| sent.bytes));
+        while self.rows.len() >= ROWS_PER_STREAM
+            || self.bytes.saturating_add(bytes) > MAX_TRACKED_BYTES
+        {
+            let Some(oldest) = self.rows.pop_front() else {
+                break;
+            };
+            self.bytes = self.bytes.saturating_sub(oldest.bytes);
+        }
+        let append = previous
+            .as_mut()
+            .filter(|sent| row.kind != "user" && *row == sent.shape)
+            .and_then(|sent| append_to(sent, &row.id, seq, &content, tool_result.as_deref()));
+        let mut latest = if append.is_some() {
+            previous.expect("an append has a retained base")
+        } else {
+            drop(previous);
+            Sent {
                 shape: row.clone(),
                 content: Field::new(&content),
                 tool_result: tool_result.as_deref().map(Field::new),
-            })
-        }
-    };
-    rows.extend(latest);
-    if rows.len() > ROWS_PER_STREAM {
-        rows.pop_front();
+                bytes,
+            }
+        };
+        latest.bytes = bytes;
+        self.rows.push_back(latest);
+        self.bytes += bytes;
+        row.content = content;
+        row.tool_result = tool_result;
+        row.seq = seq;
+        append
     }
-    drop(streams);
-    row.content = content;
-    row.tool_result = tool_result;
-    row.seq = seq;
-    append
+
+    pub(crate) fn remove(&mut self, id: &str) {
+        if let Some(sent) = self
+            .rows
+            .iter()
+            .position(|sent| sent.shape.id == id)
+            .and_then(|index| self.rows.remove(index))
+        {
+            self.bytes = self.bytes.saturating_sub(sent.bytes);
+        }
+    }
 }
 
 /// Only one growable field may change; an unchanged row is an empty content append.
@@ -162,22 +200,6 @@ fn append_to(
     };
     base.grow(suffix);
     Some(append)
-}
-
-/// A full row sent outside `track` leaves the client's copy unknown to the tracker.
-pub(super) fn forget(stream: &Stream, mut sent_untracked: impl FnMut(&str) -> bool) {
-    if let Some(sent) = STREAMS.lock().get_mut(stream) {
-        sent.retain(|sent| !sent_untracked(&sent.shape.id));
-    }
-}
-
-/// A snapshot replaces every row a client holds for this stream.
-pub(super) fn reset(stream: &Stream) {
-    STREAMS.lock().remove(stream);
-}
-
-pub(super) fn clear_tab(tab: &str) {
-    STREAMS.lock().retain(|stream, _| stream.tab != tab);
 }
 
 #[cfg(test)]

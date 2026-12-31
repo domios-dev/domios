@@ -75,7 +75,6 @@ function makeHarness(
       currentRecipient: props.currentRecipient,
       lastStopAt: props.lastStopAt,
       recoveryBlocksSend: () => false,
-      captureEchoBoundary: () => undefined,
       expandDeliveryTasks: (text) => ({ kind: "expanded", text }),
       observeChatSendStatus: observeDeliveryStatus,
       schedule: scheduler.schedule,

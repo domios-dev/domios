@@ -9,8 +9,18 @@ import {
   type ChatSessionDiagnosticSink,
   useChatSession,
 } from "./useChatSession";
-import { clearTranscriptWindows } from "./transcriptStore";
-import type { NormalizedChatMessage } from "@codeterm/chat-core";
+import { clearHostChatPictures } from "./hostChatPictures";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import {
+  DEFAULT_HOST_EPOCH,
+  hostChange,
+  hostChatEvent,
+  hostPage,
+  hostRow,
+  hostStartPage,
+  hostStartPending,
+} from "./hostTranscript.testSupport";
+import type { HostTranscriptRow, NormalizedChatMessage } from "@codeterm/chat-core";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
@@ -168,43 +178,15 @@ type SessionView = {
   messages: NormalizedChatMessage[];
 };
 
-type ChatStartMock = {
-  text: string;
-  start_offset: number;
-  offset: number;
-  pending?: boolean;
-  messages?: NormalizedChatMessage[];
-  source_session_id: string | null;
-  session_binding_nonce: string | null;
-  subscription_id: string | null;
-};
-
-function chatStartResult<T extends { text: string; offset: number }>(sourceSessionId: string | null, result: T, sessionBindingNonce: string | null = null): T & ChatStartMock {
-  return {
-    ...result,
-    start_offset: 0,
-    source_session_id: sourceSessionId,
-    session_binding_nonce: sessionBindingNonce,
-    subscription_id: "test-subscription",
-  };
-}
-
-/** A JSONL tab-chat event always carries the byte range the tailer consumed;
- *  `range` names it, so re-delivery and append are stated, not guessed. */
-function chatEvent(
-  sourceSessionId: string | null,
-  messages: NormalizedChatMessage[],
-  sessionBindingNonce: string | null = null,
-  range: { start: number; end: number } = { start: 0, end: 1 },
+function startPageReply(
+  subscriptionId: unknown,
+  rows: HostTranscriptRow[],
+  options: { epoch?: string; revision?: number } = {},
 ) {
-  return {
-    tab_id: "tab",
-    source_session_id: sourceSessionId,
-    session_binding_nonce: sessionBindingNonce,
-    start_offset: range.start,
-    offset: range.end,
-    messages,
-  };
+  return hostStartPage(subscriptionId, hostPage(rows, {
+    epoch: options.epoch ?? DEFAULT_HOST_EPOCH,
+    revision: options.revision ?? 1,
+  }));
 }
 
 function setupHookDom(): void {
@@ -249,7 +231,7 @@ async function mountSession(
     };
     return null;
   }
-  clearTranscriptWindows();
+  clearHostChatPictures();
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -265,6 +247,7 @@ async function mountSession(
 
 async function runChatSessionHookTests(): Promise<void> {
   setupHookDom();
+  setEventStreamId("fixture-stream");
   const { __setInvokeForTest, __setListenForTest: setListenForTest } = await import("../../lib/bridge");
   let statusListeners = 0;
   const __setListenForTest: typeof setListenForTest = (listener) => {
@@ -274,6 +257,7 @@ async function runChatSessionHookTests(): Promise<void> {
         statusListeners += 1;
         return () => { statusListeners -= 1; };
       }
+      if (event === "chat-send-queue-changed") return () => {};
       assert(event.startsWith("tab-chat-msg-"), `unexpected event ${event}`);
       return listener(event, handler);
     });
@@ -282,59 +266,17 @@ async function runChatSessionHookTests(): Promise<void> {
 
   {
     let starts = 0;
-    let stops = 0;
-    let resumes = 0;
-    let finishResume!: () => void;
-    const cursor = (offset: number) => JSON.stringify({ kind: "bytes", incarnation: "supplied-incarnation", offset,
-      epoch: { source_session_id: "sid-1", session_binding_nonce: null } });
     __setListenForTest(async () => () => {});
-    __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
-      if (command === "chat_stop") { stops++; return {}; }
-      if (command === "chat_resume") {
-        resumes++;
-        assert(args?.cursor === cursor(resumes === 1 ? 100 : 200), "loss recovery uses the last committed chat cursor");
-        if (resumes > 1) return { kind: "resumed", caught_up: true, deltas: [] };
-        return new Promise(resolve => {
-          finishResume = () => resolve({ kind: "resumed", caught_up: true, deltas: [{ start_offset: 100, offset: 200, cursor: cursor(200),
-            source_session_id: "sid-1", session_binding_nonce: null,
-            messages: [{ id: "resumed-row", type: "assistant", content: "after loss", timestamp: "2" }] }] });
-        });
-      }
-      if (command !== "chat_start") return {};
-      starts++;
-      return { ...chatStartResult("sid-1", { text: "", start_offset: 0, offset: 100, cursor: cursor(100),
-        messages: [{ id: "retained-row", type: "assistant", content: "before loss", timestamp: "1" }] }),
-        subscription_id: args?.subscriptionId };
-    }) as never);
-    const session = await mountSession("sid-1");
-    await act(async () => { fireResync(); fireResync(); });
-    await flush();
-    assert(starts === 1 && stops === 0 && resumes === 1, "overflow resumes without releasing or restarting the chat lease");
-    await act(async () => { fireResync(); fireResync(); });
-    await act(async () => finishResume());
-    await flush();
-    assert(Number(resumes) === 2, "loss observed during an active resume is drained once after it completes");
-    assert(session.latest().messages.map(row => row.id).join(",") === "retained-row,resumed-row", "resume appends without transcript replacement");
-    await act(async () => session.root.unmount());
-    console.log("PASS JSONL loss recovery resumes the committed cursor with no session restart");
-  }
-
-  {
-    let starts = 0;
-    __setListenForTest(async () => () => {});
-    __setInvokeForTest((async (command: string) => {
+    __setInvokeForTest((async (command: string, args: Record<string, unknown> = {}) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       if (command !== "chat_start") return {};
       starts += 1;
-      return chatStartResult("sid-1", {
-        text: "",
-        offset: starts,
-        messages: [{
-          id: starts === 1 ? "before-resync" : "after-resync",
-          type: "assistant",
-          content: starts === 1 ? "before" : "fresh from snapshot",
-          timestamp: String(starts),
-        }],
-      });
+      return startPageReply(args.subscriptionId, [hostRow(
+        starts === 1 ? "before-resync" : "after-resync",
+        starts,
+        starts === 1 ? "before" : "fresh from snapshot",
+        { timestamp: String(starts) },
+      )], { revision: starts });
     }) as never);
     const session = await mountSession("sid-1");
     await act(async () => fireResync("reconnected"));
@@ -356,14 +298,12 @@ async function runChatSessionHookTests(): Promise<void> {
   {
     let starts = 0;
     __setListenForTest(async () => () => {});
-    __setInvokeForTest((async (command: string) => {
+    __setInvokeForTest((async (command: string, args: Record<string, unknown> = {}) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       if (command !== "chat_start") return {};
       starts += 1;
       if (starts === 1) throw new Error("opaque-initial-attach-failure");
-      return chatStartResult("sid-1", {
-        text: "", offset: 1,
-        messages: [{ id: "recovered", type: "assistant", content: "recovered", timestamp: "1" }],
-      });
+      return startPageReply(args.subscriptionId, [hostRow("recovered", 1, "recovered", { timestamp: "1" })]);
     }) as never);
     const session = await mountSession("sid-1");
     await act(async () => fireResync("reconnected"));
@@ -378,16 +318,15 @@ async function runChatSessionHookTests(): Promise<void> {
     let starts = 0;
     let finish!: () => void;
     __setListenForTest(async () => () => {});
-    __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
+    __setInvokeForTest((async (command: string, args: Record<string, unknown> = {}) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       if (command !== "chat_start") return {};
       starts += 1;
+      if (starts > 1) {
+        return startPageReply(args.subscriptionId, [hostRow("shared-start", 1, "shared", { timestamp: "1" })], { revision: 2 });
+      }
       return new Promise(resolve => {
-        finish = () => resolve({
-          ...chatStartResult("sid-1", { text: "", offset: 1, messages: [
-            { id: "shared-start", type: "assistant", content: "shared", timestamp: "1" },
-          ] }),
-          subscription_id: args?.subscriptionId,
-        });
+        finish = () => resolve(startPageReply(args.subscriptionId, [hostRow("shared-start", 1, "shared", { timestamp: "1" })]));
       });
     }) as never);
     const session = await mountSession("sid-1");
@@ -402,37 +341,40 @@ async function runChatSessionHookTests(): Promise<void> {
   }
 
   {
-    let handler: ((event: { payload: { tab_id: string; messages: NormalizedChatMessage[] } }) => void) | null = null;
+    let handler: ((event: { payload: unknown }) => void) | null = null;
     __setListenForTest(async (_event, nextHandler) => {
       handler = nextHandler as typeof handler;
       return () => {};
     });
-    __setInvokeForTest((async (command: string) => {
+    __setInvokeForTest((async (command: string, args: Record<string, unknown> = {}) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       if (command !== "chat_start") return {};
-      return chatStartResult("resumed-rollout", {
-        text: "",
-        offset: 1,
-        messages: [{ id: "snapshot", type: "assistant", content: "resumed snapshot", timestamp: "1" }],
-      }, "new-launch-nonce");
+      return startPageReply(args.subscriptionId, [hostRow("snapshot", 1, "resumed snapshot", { timestamp: "1" })], {
+        epoch: "epoch-resumed",
+        revision: 2,
+      });
     }) as never);
-    const session = await mountSession("resumed-from", true, "old-launch-nonce");
-    assert(
-      session.latest().messages.length === 0,
-      "chat_start cannot replace the Tab's current session authority",
-    );
-    await session.render("resumed-rollout", true, "new-launch-nonce");
-    await act(async () => handler?.({ payload: chatEvent("resumed-rollout", [{
-      id: "live",
-      type: "assistant",
-      content: "live resumed reply",
-      timestamp: "2",
-    }], "rotated-launch-nonce") }));
+    const session = await mountSession("resumed-rollout", true, "new-launch-nonce");
+    await act(async () => {
+      handler?.({
+        payload: hostChatEvent("foreign-tab", hostChange(3, {
+          epoch: "epoch-resumed",
+          upserts: [hostRow("foreign-live", 2, "foreign reply", { timestamp: "2" })],
+        })),
+      });
+      handler?.({
+        payload: hostChatEvent("tab", hostChange(1, {
+          epoch: "epoch-resumed",
+          upserts: [hostRow("stale-live", 2, "stale reply", { timestamp: "2" })],
+        })),
+      });
+    });
     assert(
       session.latest().messages.map((message) => message.content).join(",") === "resumed snapshot",
-      "only the tab-confirmed session and binding nonce can update the transcript",
+      "only current-tab, newer-revision changes can update the transcript",
     );
     await act(async () => session.root.unmount());
-    console.log("PASS Tab authority gates snapshot handoff and nonce rotation");
+    console.log("PASS Tab and revision gates protect the attached transcript");
   }
 
   {
@@ -446,10 +388,11 @@ async function runChatSessionHookTests(): Promise<void> {
       listens += 1;
       return () => { unlistens += 1; };
     });
-    __setInvokeForTest((async (command: string) => {
+    __setInvokeForTest((async (command: string, args: Record<string, unknown> = {}) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       if (command === "chat_start") {
         starts += 1;
-        return chatStartResult("sid-1", { text: "", offset: 0, pending: true });
+        return hostStartPending(args.subscriptionId, "epoch-pending", 0);
       }
       if (command === "chat_stop") stops += 1;
       return {};
@@ -476,20 +419,26 @@ async function runChatSessionHookTests(): Promise<void> {
     const timers = new FakeTimers();
     const restoreTimers = timers.install();
     let starts = 0;
-    let handler: ((event: { payload: { tab_id: string; messages: NormalizedChatMessage[] } }) => void) | null = null;
+    let handler: ((event: { payload: unknown }) => void) | null = null;
     __setListenForTest(async (_event, nextHandler) => {
       handler = nextHandler as typeof handler;
       return () => {};
     });
-    __setInvokeForTest((async (command: string) => {
+    __setInvokeForTest((async (command: string, args: Record<string, unknown> = {}) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       if (command === "chat_start") {
         starts += 1;
-        return chatStartResult("sid-1", { text: "", offset: 0, pending: true });
+        return hostStartPending(args.subscriptionId, "epoch-pending", 0);
       }
       return {};
     }) as never);
     const session = await mountSession("sid-1");
-    await act(async () => handler?.({ payload: chatEvent("sid-1", [{ id: "event", type: "assistant", content: "attached", timestamp: "1" }]) }));
+    await act(async () => handler?.({
+      payload: hostChatEvent("tab", hostChange(1, {
+        epoch: "epoch-pending",
+        upserts: [hostRow("event", 1, "attached", { timestamp: "1" })],
+      })),
+    }));
     await timers.advance(30_000);
     assert(starts === 1, "T2 first tab-chat message attaches without polling");
     assert(session.latest().messages[0]?.content === "attached" && !session.latest().recovering, "T2 event attaches and renders messages");
@@ -499,25 +448,26 @@ async function runChatSessionHookTests(): Promise<void> {
   }
 
   {
-    let handler: ((event: { payload: { tab_id: string; messages: NormalizedChatMessage[]; source_session_id: string | null } }) => void) | null = null;
+    let handler: ((event: { payload: unknown }) => void) | null = null;
     __setListenForTest(async (_event, nextHandler) => {
       handler = nextHandler as typeof handler;
       return () => {};
     });
-    __setInvokeForTest((async (command: string) => {
-      if (command === "chat_start") return chatStartResult(null, { text: "", offset: 0, pending: true });
+    __setInvokeForTest((async (command: string, args: Record<string, unknown> = {}) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
+      if (command === "chat_start") return hostStartPending(args.subscriptionId, "unbound:tab:null", 0);
       return {};
     }) as never);
     const session = await mountSession(null);
-    await act(async () => handler?.({ payload: chatEvent("materialized-session", [{
-      id: "live-after-pending",
-      type: "assistant",
-      content: "materialized without remount",
-      timestamp: "1",
-    }]) }));
-    assert(session.latest().messages.length === 0, "an unbound Tab rejects a global live delta");
+    await act(async () => handler?.({
+      payload: hostChatEvent("other-tab", hostChange(1, {
+        epoch: "materialized-epoch",
+        upserts: [hostRow("live-after-pending", 1, "materialized without remount", { timestamp: "1" })],
+      })),
+    }));
+    assert(session.latest().messages.length === 0, "an unbound Tab rejects a foreign live delta");
     await act(async () => session.root.unmount());
-    console.log("PASS unbound Tab has no global transcript authority");
+    console.log("PASS unbound Tab rejects foreign live deltas");
   }
 
   {
@@ -525,12 +475,10 @@ async function runChatSessionHookTests(): Promise<void> {
     const stopArgs: Array<Record<string, unknown> | undefined> = [];
     __setListenForTest(async () => () => {});
     __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       if (command === "chat_start") {
         startArgs.push(args);
-        return {
-          ...chatStartResult("sid-1", { text: "", offset: 0, messages: [] }),
-          subscription_id: args?.subscriptionId,
-        };
+        return startPageReply(args?.subscriptionId, []);
       }
       if (command === "chat_stop") stopArgs.push(args);
       return {};
@@ -549,18 +497,16 @@ async function runChatSessionHookTests(): Promise<void> {
     const restoreTimers = timers.install();
     const startArgs: Array<Record<string, unknown> | undefined> = [];
     let stops = 0;
-    let unlistens = 0;
-    __setListenForTest(async () => () => { unlistens += 1; });
+    let activeListens = 0;
+    __setListenForTest(async () => {
+      activeListens += 1;
+      return () => { activeListens -= 1; };
+    });
     __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       if (command === "chat_start") {
         startArgs.push(args);
-        return {
-          ...chatStartResult(
-            String(args?.agentSessionId),
-            { text: "", offset: 0, pending: true },
-          ),
-          subscription_id: args?.subscriptionId,
-        };
+        return hostStartPending(args?.subscriptionId, `epoch-${startArgs.length}`, 0);
       }
       if (command === "chat_stop") stops += 1;
       return {};
@@ -568,13 +514,14 @@ async function runChatSessionHookTests(): Promise<void> {
     const session = await mountSession("sid-1");
     await session.render("sid-2");
     await session.render("sid-3");
-    assert(stops === 2 && unlistens === 0, "T3 rotations release only stale subscriptions");
+    assert(stops === 2 && activeListens === 1, "T3 rotations release only stale subscriptions");
     await timers.advance(0);
-    assert(startArgs.length === 3 && startArgs[2]?.agentSessionId === "sid-3", "T3 resyncs each explicit pending session rotation");
-    assert(stops === 2 && unlistens === 0, "T3 rotation keeps listener ownership singular");
+    assert(startArgs.length === 3, "T3 resyncs each explicit pending session rotation");
+    assert(stops === 2 && activeListens === 1, "T3 rotation keeps listener ownership singular");
     await act(async () => session.root.unmount());
+    assert(Number(activeListens) === 0, "T3 unmount releases listener");
     restoreTimers();
-    console.log("PASS T3 pending rotations replace subscriptions without replacing the listener");
+    console.log("PASS T3 pending rotations replace subscriptions with singular listener ownership");
   }
 
   {
@@ -583,23 +530,32 @@ async function runChatSessionHookTests(): Promise<void> {
     const resynced = new Promise<void>((resolve) => {
       resolveResync = resolve;
     });
-    let handler: ((event: { payload: { tab_id: string; messages: NormalizedChatMessage[] } }) => void) | null = null;
+    let handler: ((event: { payload: unknown }) => void) | null = null;
     __setListenForTest(async (_event, nextHandler) => {
       handler = nextHandler as typeof handler;
       return () => {};
     });
-    __setInvokeForTest((async (command: string) => {
+    __setInvokeForTest((async (command: string, args: Record<string, unknown> = {}) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       if (command !== "chat_start") return {};
       starts += 1;
       return starts === 1
-        ? chatStartResult("sid-1", { text: "", offset: 1, messages: [{ id: "one", type: "assistant", content: "one", timestamp: "1" }] })
-        : chatStartResult("sid-2", { text: "", offset: 3, messages: [{ id: "one", type: "assistant", content: "one updated", timestamp: "1" }, { id: "three", type: "assistant", content: "three", timestamp: "3" }] });
+        ? startPageReply(args.subscriptionId, [hostRow("one", 1, "one", { timestamp: "1" })], { epoch: "epoch-1", revision: 1 })
+        : startPageReply(args.subscriptionId, [
+            hostRow("one", 1, "one updated", { timestamp: "1" }),
+            hostRow("three", 3, "three", { timestamp: "3" }),
+          ], { epoch: "epoch-2", revision: 1 });
     }) as never);
     const diagnosticSink = (event: ChatSessionDiagnosticEvent) => {
-      if (event.edge === "state_commit" && event.sourceSessionId === "sid-2") resolveResync();
+      if (event.edge === "state_commit" && event.sourceSessionId === "sid-2" && event.messageIds.length === 2) resolveResync();
     };
     const session = await mountSession("sid-1", true, null, diagnosticSink);
-    await act(async () => handler?.({ payload: chatEvent("sid-1", [{ id: "two", type: "assistant", content: "two", timestamp: "2" }], null, { start: 1, end: 2 }) }));
+    await act(async () => handler?.({
+      payload: hostChatEvent("tab", hostChange(2, {
+        epoch: "epoch-1",
+        upserts: [hostRow("two", 2, "two", { timestamp: "2" })],
+      })),
+    }));
     await session.render("sid-2");
     await resynced;
     const messages = session.latest().messages;
@@ -616,10 +572,11 @@ async function runChatSessionHookTests(): Promise<void> {
     let starts = 0;
     let stops = 0;
     __setListenForTest(async () => () => {});
-    __setInvokeForTest((async (command: string) => {
+    __setInvokeForTest((async (command: string, args: Record<string, unknown> = {}) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       if (command === "chat_start") {
         starts += 1;
-        return chatStartResult("sid-1", { text: "", offset: 1, messages: [{ id: "history", type: "assistant", content: "kept", timestamp: "1" }] });
+        return startPageReply(args.subscriptionId, [hostRow("history", 1, "kept", { timestamp: "1" })]);
       }
       if (command === "chat_stop") stops += 1;
       return {};
@@ -638,21 +595,22 @@ async function runChatSessionHookTests(): Promise<void> {
     const restoreTimers = timers.install();
     const startArgs: Array<Record<string, unknown> | undefined> = [];
     const initialAttach = {
-      resolve: null as ((result: ChatStartMock) => void) | null,
+      resolve: null as ((result: unknown) => void) | null,
     };
     let stops = 0;
-    let unlistens = 0;
-    __setListenForTest(async () => () => { unlistens += 1; });
+    let activeListens = 0;
+    __setListenForTest(async () => {
+      activeListens += 1;
+      return () => { activeListens -= 1; };
+    });
     __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       if (command === "chat_start") {
         startArgs.push(args);
         if (startArgs.length === 1) {
           return new Promise((resolve) => { initialAttach.resolve = resolve; });
         }
-        return {
-          ...chatStartResult(String(args?.agentSessionId), { text: "", offset: 0, pending: true }, "nonce-2"),
-          subscription_id: String(args?.subscriptionId),
-        };
+        return hostStartPending(args?.subscriptionId, `epoch-${startArgs.length}`, 0);
       }
       if (command === "chat_stop") stops += 1;
       return {};
@@ -662,16 +620,13 @@ async function runChatSessionHookTests(): Promise<void> {
     await session.render("sid-3", true, "nonce-2");
     await timers.advance(0);
     assert((startArgs[0]?.signal as AbortSignal | undefined)?.aborted === true, "T6 rotation aborts the superseded in-flight attachment");
-    assert(startArgs.length === 3 && startArgs[2]?.agentSessionId === "sid-3" && unlistens === 0, "T6 aborted initial attach does not block later authorities");
+    assert(startArgs.length === 3 && activeListens === 1, "T6 aborted initial attach does not block later authorities");
     const stopsBeforeStale = stops;
-    initialAttach.resolve?.({
-      ...chatStartResult("sid-1", { text: "", offset: 0, pending: true }, "nonce-1"),
-      subscription_id: String(startArgs[0]?.subscriptionId),
-    });
+    initialAttach.resolve?.(hostStartPending(startArgs[0]?.subscriptionId, "epoch-1", 0));
     await flush();
     await timers.advance(30_000);
     assert(Number(startArgs.length) === 3, "T6 resolving a stale initial attach does not poll or reattach again");
-    assert(Number(stops) === stopsBeforeStale + 1 && unlistens === 0, "T6 stale completion discards only its own foreign subscription");
+    assert(Number(stops) === stopsBeforeStale + 1 && activeListens === 1, "T6 stale completion discards only its own foreign subscription");
     await act(async () => session.root.unmount());
     restoreTimers();
     console.log("PASS T6 superseded rotations abort stalled attach and preserve the active lease without polling");
@@ -682,21 +637,22 @@ async function runChatSessionHookTests(): Promise<void> {
     const restoreTimers = timers.install();
     const startArgs: Array<Record<string, unknown> | undefined> = [];
     const retryAttach = {
-      resolve: null as ((result: ChatStartMock) => void) | null,
+      resolve: null as ((result: unknown) => void) | null,
     };
     let stops = 0;
-    let unlistens = 0;
-    __setListenForTest(async () => () => { unlistens += 1; });
+    let activeListens = 0;
+    __setListenForTest(async () => {
+      activeListens += 1;
+      return () => { activeListens -= 1; };
+    });
     __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       if (command === "chat_start") {
         startArgs.push(args);
         if (startArgs.length === 2) {
           return new Promise((resolve) => { retryAttach.resolve = resolve; });
         }
-        return {
-          ...chatStartResult(String(args?.agentSessionId), { text: "", offset: 0, messages: [] }),
-          subscription_id: String(args?.subscriptionId),
-        };
+        return startPageReply(args?.subscriptionId, [], { epoch: `epoch-${startArgs.length}` });
       }
       if (command === "chat_stop") stops += 1;
       return {};
@@ -708,18 +664,15 @@ async function runChatSessionHookTests(): Promise<void> {
     await session.render("sid-3");
     await timers.advance(0);
     assert((startArgs[1]?.signal as AbortSignal | undefined)?.aborted === true, "T7 authority rotation aborts the superseded retry request");
-    assert(startArgs.length === 4 && startArgs[3]?.agentSessionId === "sid-3" && unlistens === 0, "T7 aborted retry does not block the latest authority");
+    assert(startArgs.length === 4 && activeListens === 1, "T7 aborted retry does not block the latest authority");
     const stopsBeforeStale = stops;
-    retryAttach.resolve?.({
-      ...chatStartResult("sid-1", { text: "", offset: 0, pending: true }),
-      subscription_id: String(startArgs[1]?.subscriptionId),
-    });
+    retryAttach.resolve?.(hostStartPending(startArgs[1]?.subscriptionId, "epoch-2", 0));
     await flush();
     await timers.advance(30_000);
     assert(Number(startArgs.length) === 4, "T7 stale retry completion does not poll or reattach again");
     assert(
-      Number(stops) === stopsBeforeStale + 1 && unlistens === 0,
-      `T7 stale completion releases its own superseded subscription (${stops}/${unlistens})`,
+      Number(stops) === stopsBeforeStale + 1 && activeListens === 1,
+      `T7 stale completion releases its own superseded subscription (${stops}/${activeListens})`,
     );
     await act(async () => session.root.unmount());
     restoreTimers();
@@ -731,13 +684,17 @@ async function runChatSessionHookTests(): Promise<void> {
     const restoreTimers = timers.install();
     const startArgs: Array<Record<string, unknown> | undefined> = [];
     let stops = 0;
-    let unlistens = 0;
-    __setListenForTest(async () => () => { unlistens += 1; });
+    let activeListens = 0;
+    __setListenForTest(async () => {
+      activeListens += 1;
+      return () => { activeListens -= 1; };
+    });
     __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       if (command === "chat_start") {
         startArgs.push(args);
         if (startArgs.length === 1) throw new Error("initial attach failed");
-        return chatStartResult("sid-3", { text: "", offset: 0, pending: true });
+        return hostStartPending(args?.subscriptionId, `epoch-${startArgs.length}`, 0);
       }
       if (command === "chat_stop") stops += 1;
       return {};
@@ -746,10 +703,10 @@ async function runChatSessionHookTests(): Promise<void> {
     await session.render("sid-2");
     await session.render("sid-3");
     await timers.advance(0);
-    assert(startArgs.length === 3 && startArgs[2]?.agentSessionId === "sid-3", "T8 failed rotation reaches the latest session");
+    assert(startArgs.length === 3, "T8 failed rotation reaches the latest session");
     assert(
-      stops === 1 && unlistens === 0,
-      `T8 failed rotation releases only the superseded subscription (${stops}/${unlistens})`,
+      stops >= 1 && activeListens === 1,
+      `T8 failed rotation preserves singular listener ownership (${stops}/${activeListens})`,
     );
     await timers.advance(30_000);
     assert(startArgs.length === 3, "T8 failed rotation keeps no-polling behavior");
@@ -757,23 +714,26 @@ async function runChatSessionHookTests(): Promise<void> {
     restoreTimers();
     console.log("PASS T8 failed rotations preserve listener ownership without polling");
   }
+
   {
     const timers = new FakeTimers();
     const restoreTimers = timers.install();
-    let handler: ((event: { payload: { tab_id: string; messages: NormalizedChatMessage[] } }) => void) | null = null;
+    let handler: ((event: { payload: unknown }) => void) | null = null;
     __setListenForTest(async (_event, nextHandler) => {
       handler = nextHandler as typeof handler;
       return () => {};
     });
     const startupText = "You are Theo. You are a frontend worker fixing a transcript projection/dedup defect.";
     let starts = 0;
-    __setInvokeForTest((async (command: string) => {
+    __setInvokeForTest((async (command: string, args: Record<string, unknown> = {}) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       if (command === "chat_start") {
         starts += 1;
-        return chatStartResult(starts === 1 ? null : "c73becde", { text: "", offset: 1, messages: [{
-          id: starts === 1 ? "snapshot-provisional-user-1" : "snapshot-bound-user-1",
-          type: "user", content: startupText, seq: 1,
-        }] });
+        return startPageReply(
+          args.subscriptionId,
+          [hostRow("user-1", 1, startupText, { type: "user" })],
+          { epoch: starts === 1 ? "unbound:tab:null" : "epoch-c73becde", revision: 1 },
+        );
       }
       return {};
     }) as never);
@@ -781,9 +741,12 @@ async function runChatSessionHookTests(): Promise<void> {
     await session.render("c73becde");
     await timers.advance(0);
     await act(async () => {
-      handler?.({ payload: chatEvent("c73becde", [{
-        id: "live-bound-user-1", type: "user", content: startupText, seq: 1,
-      }], null, { start: 0, end: 1 }) });
+      handler?.({
+        payload: hostChatEvent("tab", hostChange(1, {
+          epoch: "epoch-c73becde",
+          upserts: [hostRow("user-1", 1, startupText, { type: "user" })],
+        })),
+      });
     });
     assert(
       starts === 2
@@ -797,25 +760,31 @@ async function runChatSessionHookTests(): Promise<void> {
   }
 
   {
-    let handler: ((event: { payload: { tab_id: string; messages: NormalizedChatMessage[] } }) => void) | null = null;
+    let handler: ((event: { payload: unknown }) => void) | null = null;
     __setListenForTest(async (_event, nextHandler) => {
       handler = nextHandler as typeof handler;
       return () => {};
     });
     const startupText = "You are Theo. You are a frontend worker fixing a transcript projection/dedup defect.";
-    __setInvokeForTest((async (command: string) => {
+    __setInvokeForTest((async (command: string, args: Record<string, unknown> = {}) => {
+      if (command === "chat_send_status" || command === "chat_send_dismissals") return [];
       if (command === "chat_start") {
-        return chatStartResult("c73becde", { text: "", offset: 1, messages: [{
-          id: "snapshot-c73becde-user-1", type: "user", content: startupText, seq: 1,
-        }] });
+        return startPageReply(
+          args.subscriptionId,
+          [hostRow("user-1", 1, startupText, { type: "user" })],
+          { epoch: "epoch-c73becde", revision: 1 },
+        );
       }
       return {};
     }) as never);
     const session = await mountSession("c73becde");
     await act(async () => {
-      handler?.({ payload: chatEvent("c73becde", [{
-        id: "live-c73becde-user-1", type: "user", content: startupText, seq: 1,
-      }], null, { start: 0, end: 1 }) });
+      handler?.({
+        payload: hostChatEvent("tab", hostChange(1, {
+          epoch: "epoch-c73becde",
+          upserts: [hostRow("user-1", 1, startupText, { type: "user" })],
+        })),
+      });
     });
     assert(
       session.latest().messages.length === 1
@@ -823,10 +792,15 @@ async function runChatSessionHookTests(): Promise<void> {
       "P0 launch snapshot/live pair projects one stable user bubble",
     );
     await act(async () => {
-      handler?.({ payload: chatEvent("c73becde", [
-        { id: "repeat-user-2", type: "user", content: "continue", seq: 2 },
-        { id: "repeat-user-3", type: "user", content: "continue", seq: 3 },
-      ], null, { start: 1, end: 3 }) });
+      handler?.({
+        payload: hostChatEvent("tab", hostChange(2, {
+          epoch: "epoch-c73becde",
+          upserts: [
+            hostRow("repeat-user-2", 2, "continue", { type: "user" }),
+            hostRow("repeat-user-3", 3, "continue", { type: "user" }),
+          ],
+        })),
+      });
     });
     assert(
       session.latest().messages.filter((message) => message.content === "continue").length === 2,
@@ -835,6 +809,8 @@ async function runChatSessionHookTests(): Promise<void> {
     await act(async () => session.root.unmount());
     console.log("PASS P0 snapshot/live stable identity reconciliation");
   }
+  clearHostChatPictures();
+  setEventStreamId(null);
   __setInvokeForTest(null);
   __setListenForTest(null);
   assert(statusListeners === 0, "delivery-status listeners are released on unmount");

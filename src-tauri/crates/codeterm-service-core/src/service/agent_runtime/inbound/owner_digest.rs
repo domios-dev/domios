@@ -229,13 +229,12 @@ fn owner_segments(body: &str) -> Vec<MessageSegment> {
 }
 
 /// Counts media attachment markers per member matching `transport::turn_input`'s deduplication.
-fn member_attachment_counts(members: &[DigestMember]) -> Vec<usize> {
+fn member_attachment_counts<'a>(members: impl Iterator<Item = &'a str>) -> Vec<usize> {
     let mut seen_paths = HashSet::new();
     members
-        .iter()
-        .map(|member| {
+        .map(|body| {
             let mut count = 0;
-            for segment in parse_envelope_without_frames(&member.body) {
+            for segment in parse_envelope_without_frames(body) {
                 if let MessageSegment::Attachment { kind, path, .. } = segment {
                     if (kind == "image" || kind == "voice")
                         && !path.is_empty()
@@ -257,11 +256,24 @@ fn distribute_attachments(
     Vec<Option<Vec<ChatAttachment>>>,
     Option<Vec<ChatAttachment>>,
 ) {
-    let empty = || vec![None; members.len()];
+    distribute_input_attachments(
+        attachments,
+        members.iter().map(|member| member.body.as_str()),
+    )
+}
+
+pub(crate) fn distribute_input_attachments<'a>(
+    attachments: Option<Vec<ChatAttachment>>,
+    bodies: impl Iterator<Item = &'a str>,
+) -> (
+    Vec<Option<Vec<ChatAttachment>>>,
+    Option<Vec<ChatAttachment>>,
+) {
+    let counts = member_attachment_counts(bodies);
+    let empty = || vec![None; counts.len()];
     let Some(list) = attachments.filter(|items| !items.is_empty()) else {
         return (empty(), None);
     };
-    let counts = member_attachment_counts(members);
     let expected_total: usize = counts.iter().sum();
     if list.len() != expected_total {
         // Never guess which member owns an unmatched attachment block; surface once neutrally at batch end.
@@ -388,7 +400,7 @@ fn expand_rows_with_store(
                         tool_flow_id: row.tool_flow_id.clone(),
                         attachments: member_attachments,
                         runtime_source_item_id: (idx == 0).then(|| provider_id.clone()),
-                        source_record: (idx == 0).then(|| row.source_record.clone()).flatten(),
+                        source_record: row.source_record.clone(),
                         ..Default::default()
                     });
                 }
@@ -403,6 +415,7 @@ fn expand_rows_with_store(
                         timestamp: row.timestamp,
                         tool_flow_id: row.tool_flow_id,
                         attachments: Some(unassigned),
+                        source_record: row.source_record,
                         ..Default::default()
                     });
                 }
@@ -410,8 +423,21 @@ fn expand_rows_with_store(
         }
     }
     if expanded_any {
+        let mut ordinals = std::collections::HashMap::new();
         for (offset, row) in out.iter_mut().enumerate() {
             row.seq = first_seq + offset as i64;
+            if let Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
+                incarnation,
+                record_start,
+                record_row,
+            }) = &mut row.source_record
+            {
+                let next = ordinals
+                    .entry((incarnation.clone(), *record_start))
+                    .or_insert(*record_row);
+                *record_row = (*record_row).max(*next);
+                *next = record_row.saturating_add(1);
+            }
         }
     }
     out

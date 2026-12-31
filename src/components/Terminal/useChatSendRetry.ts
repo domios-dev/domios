@@ -30,7 +30,6 @@ interface UseChatSendRetryOptions {
   currentRecipient?: ExpectedChatRecipient;
   lastStopAt?: number;
   recoveryBlocksSend: () => boolean;
-  captureEchoBoundary: () => DeliverySend["echoBoundary"];
   expandDeliveryTasks: Parameters<typeof prepareChatDelivery>[2];
   observeChatSendStatus: (status: ChatSendStatus) => void;
   schedule?: AutoResendScheduler;
@@ -46,7 +45,6 @@ export function useChatSendRetry({
   currentRecipient,
   lastStopAt,
   recoveryBlocksSend,
-  captureEchoBoundary,
   expandDeliveryTasks,
   observeChatSendStatus,
   schedule = browserScheduler,
@@ -68,7 +66,6 @@ export function useChatSendRetry({
   ) => {
     if (recoveryBlocksSend() || inFlightRef.current.has(id)) return;
     const send = beginChatSendRetry(tabId, id, {
-      echoBoundary: captureEchoBoundary(),
       automatic: options?.automatic,
       ...(options?.retriedAtMs !== undefined ? { retriedAtMs: options.retriedAtMs } : {}),
       ...(options && "currentRecipient" in options ? { currentRecipient: options.currentRecipient } : {}),

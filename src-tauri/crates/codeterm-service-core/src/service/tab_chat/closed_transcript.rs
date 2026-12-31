@@ -118,13 +118,11 @@ pub fn snapshot(
         &record.session_id,
         current,
     );
+    let mut messages: Vec<_> = messages.into_iter().map(ChatMsg::with_segments).collect();
+    super::host_page_edge::project_accepted_rows(&mut messages)?;
     let count = messages.len();
     Ok(ClosedTranscriptSnapshot {
-        messages: messages
-            .into_iter()
-            .skip(since)
-            .map(ChatMsg::with_segments)
-            .collect(),
+        messages: messages.into_iter().skip(since).collect(),
         count,
         truncated,
     })

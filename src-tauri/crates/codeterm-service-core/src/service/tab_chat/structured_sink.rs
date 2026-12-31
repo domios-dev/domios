@@ -12,28 +12,36 @@ use crate::multiplexer::commands::MuxState;
 use crate::service::chat_send_transaction::{LiveProvenance, TurnPosition};
 use crate::session::lifecycle::TabLifecycleJournal;
 
-mod append;
+pub(crate) mod append;
+mod input_claims;
 mod sequence;
 
 /// Rows a client reads outside the live stream replace its copies, which may lag what the
 /// tracker last sent, so this stream's next live rows go out in full.
 pub fn seed_snapshot(tab: &str, session: Option<&str>, nonce: Option<&str>, rows: &[ChatMsg]) {
     sequence::seed_snapshot(tab, session, nonce, rows);
-    append::reset(&sequence::Stream::new(tab, session, nonce));
 }
 
 pub(super) fn clear_tab(tab: &str) {
     sequence::clear_tab(tab);
-    append::clear_tab(tab);
 }
 
 pub trait StructuredSink: Send + Sync {
     fn observe(&self, _tab: &str, _records: &[crate::agent::chat_types::RichMessage]) {}
     fn emit(&self, tab_id: &str, messages: Vec<ChatMsg>, cursor: Option<String>);
+    fn emit_from(
+        &self,
+        tab_id: &str,
+        messages: Vec<ChatMsg>,
+        _from: Option<String>,
+        cursor: Option<String>,
+    ) {
+        self.emit(tab_id, messages, cursor);
+    }
 }
 
+use codeterm_types::api_contracts::ChatMsgEvent;
 pub(crate) use codeterm_types::api_contracts::LiveRuntimeOrigin;
-use codeterm_types::api_contracts::{ChatMsgEvent, ChatRowAppend};
 
 pub(crate) fn live_runtime_origin(
     live: bool,
@@ -72,6 +80,16 @@ pub fn emit_chat_msgs(
     source_session_id: Option<&str>,
     session_binding_nonce: Option<&str>,
 ) {
+    if let Some(session) = runtime_owner(tab_id, source_session_id, session_binding_nonce) {
+        {
+            let mut cache = session.cache.lock();
+            for message in messages {
+                cache.reconcile(message.clone());
+            }
+        }
+        crate::service::agent_runtime::host_transcript::publish_to(ui, &session, None);
+        return;
+    }
     let mut messages: Vec<_> = messages
         .iter()
         .cloned()
@@ -83,18 +101,10 @@ pub fn emit_chat_msgs(
         session_binding_nonce,
         &mut messages,
     );
-    append::forget(
-        &sequence::Stream::new(tab_id, source_session_id, session_binding_nonce),
-        |id| messages.iter().any(|row| row.id == id),
-    );
     publish_chat_msgs(
         ui,
         tab_id,
-        ChatEmission {
-            traced: &messages,
-            messages: &messages,
-            appends: None,
-        },
+        &messages,
         cursor,
         source_session_id,
         session_binding_nonce,
@@ -102,56 +112,18 @@ pub fn emit_chat_msgs(
     );
 }
 
-/// For sources that re-send every revised row (chat backends, structured pollers): a row
-/// that only grew since this stream last sent it goes out as an append, like a live row.
-fn emit_tracked_chat_msgs(
+/// Flushes committed rows without reapplying a producer's potentially older copy.
+pub(crate) fn emit_cached_runtime_chat_msgs(
     ui: &dyn UiEvents,
     tab_id: &str,
-    mut rows: Vec<ChatMsg>,
-    cursor: Option<&str>,
+    _messages: &[ChatMsg],
+    _cursor: Option<&str>,
     source_session_id: Option<&str>,
     session_binding_nonce: Option<&str>,
 ) {
-    sequence::assign(tab_id, source_session_id, session_binding_nonce, &mut rows);
-    let stream = sequence::Stream::new(tab_id, source_session_id, session_binding_nonce);
-    // An append resolves against rows committed before its event, so a row repeated within
-    // one batch, or older than the tracker keeps, goes out in full.
-    let first_tracked = rows.len().saturating_sub(append::ROWS_PER_STREAM);
-    let repeated: std::collections::HashSet<String> = {
-        let mut seen = std::collections::HashSet::new();
-        rows.iter()
-            .filter(|row| !seen.insert(row.id.as_str()))
-            .map(|row| row.id.clone())
-            .collect()
-    };
-    append::forget(&stream, |id| {
-        repeated.contains(id) || rows[..first_tracked].iter().any(|row| row.id == id)
-    });
-    let mut full = Vec::new();
-    let mut appends = Vec::new();
-    for (index, row) in rows.iter_mut().enumerate() {
-        let tracked = index >= first_tracked && !repeated.contains(&row.id);
-        match tracked
-            .then(|| append::track(stream.clone(), &mut *row))
-            .flatten()
-        {
-            Some(append) => appends.push(append),
-            None => full.push(row.clone()),
-        }
+    if let Some(session) = runtime_owner(tab_id, source_session_id, session_binding_nonce) {
+        crate::service::agent_runtime::host_transcript::publish_to(ui, &session, None);
     }
-    publish_chat_msgs(
-        ui,
-        tab_id,
-        ChatEmission {
-            traced: &rows,
-            messages: &full,
-            appends: (!appends.is_empty()).then_some(appends.as_slice()),
-        },
-        cursor,
-        source_session_id,
-        session_binding_nonce,
-        None,
-    );
 }
 
 /// A live runtime row goes out in full the first time and after any change other than
@@ -159,58 +131,32 @@ fn emit_tracked_chat_msgs(
 pub(crate) fn emit_live_runtime_chat_msg(
     ui: &dyn UiEvents,
     tab_id: &str,
-    message: &ChatMsg,
-    cursor: Option<&str>,
+    _message: &ChatMsg,
+    _cursor: Option<&str>,
     source_session_id: Option<&str>,
     session_binding_nonce: Option<&str>,
     origin: Option<&LiveRuntimeOrigin>,
 ) {
-    let mut row = message.clone().with_segments();
-    sequence::assign(
-        tab_id,
-        source_session_id,
-        session_binding_nonce,
-        std::slice::from_mut(&mut row),
-    );
-    let append = append::track(
-        sequence::Stream::new(tab_id, source_session_id, session_binding_nonce),
-        &mut row,
-    );
-    let rows = std::slice::from_ref(&row);
-    let emission = match &append {
-        Some(append) => ChatEmission {
-            traced: rows,
-            messages: &[],
-            appends: Some(std::slice::from_ref(append)),
-        },
-        None => ChatEmission {
-            traced: rows,
-            messages: rows,
-            appends: None,
-        },
-    };
-    publish_chat_msgs(
-        ui,
-        tab_id,
-        emission,
-        cursor,
-        source_session_id,
-        session_binding_nonce,
-        origin,
-    );
+    if let Some(session) = runtime_owner(tab_id, source_session_id, session_binding_nonce) {
+        crate::service::agent_runtime::host_transcript::publish_to(ui, &session, origin);
+    }
 }
 
-struct ChatEmission<'a> {
-    /// The complete rows the event describes, for host diagnostics.
-    traced: &'a [ChatMsg],
-    messages: &'a [ChatMsg],
-    appends: Option<&'a [ChatRowAppend]>,
+fn runtime_owner(
+    tab: &str,
+    thread: Option<&str>,
+    nonce: Option<&str>,
+) -> Option<Arc<crate::service::agent_runtime::engine::Session>> {
+    crate::service::agent_runtime::engine::for_tab(tab).filter(|session| {
+        let context = session.context.lock();
+        context.thread_id.as_deref() == thread && Some(context.binding_nonce.as_str()) == nonce
+    })
 }
 
 fn publish_chat_msgs(
     ui: &dyn UiEvents,
     tab_id: &str,
-    emission: ChatEmission<'_>,
+    messages: &[ChatMsg],
     cursor: Option<&str>,
     source_session_id: Option<&str>,
     session_binding_nonce: Option<&str>,
@@ -226,16 +172,16 @@ fn publish_chat_msgs(
         diagnostic_epoch: trace.and_then(|trace| trace.epoch()),
         diagnostic_live: trace.and(origin),
         tab_id,
-        messages: emission.messages,
+        messages,
         cursor,
         start_offset: None,
         offset: None,
         source_session_id,
         session_binding_nonce,
-        appends: emission.appends,
+        appends: None,
     };
     if let Some(trace) = trace {
-        for row in emission.traced {
+        for row in messages {
             trace.row("host_emit_begin", row);
         }
     }
@@ -244,7 +190,7 @@ fn publish_chat_msgs(
         serde_json::to_value(&payload).unwrap_or(serde_json::Value::Null),
     );
     if let Some(trace) = trace {
-        for row in emission.traced {
+        for row in messages {
             trace.row("host_emit_end", row);
         }
     }
@@ -252,7 +198,6 @@ fn publish_chat_msgs(
 
 pub struct TauriStructuredSink {
     journal: Arc<TabLifecycleJournal>,
-    ui: Arc<dyn UiEvents>,
     service: std::sync::Weak<ServiceContext>,
     mux: MuxState,
     source_session_id: Option<String>,
@@ -272,7 +217,22 @@ impl StructuredSink for TauriStructuredSink {
     }
 
     fn emit(&self, tab_id: &str, messages: Vec<ChatMsg>, cursor: Option<String>) {
+        self.emit_from(tab_id, messages, None, cursor);
+    }
+
+    fn emit_from(
+        &self,
+        tab_id: &str,
+        messages: Vec<ChatMsg>,
+        from: Option<String>,
+        cursor: Option<String>,
+    ) {
         let messages: Vec<_> = messages.into_iter().map(ChatMsg::with_segments).collect();
+        let (Some(svc), Some(session)) =
+            (self.service.upgrade(), self.source_session_id.as_deref())
+        else {
+            return;
+        };
         if let (Some(session_id), Some(binding_nonce)) = (
             self.source_session_id.as_deref(),
             self.session_binding_nonce.as_deref(),
@@ -285,9 +245,8 @@ impl StructuredSink for TauriStructuredSink {
                 &messages,
             );
         }
-        reconcile_current_session_turns(
+        let statuses = reconcile_current_session_turns(
             &self.journal,
-            self.ui.as_ref(),
             &self.mux,
             self.send_ledger.as_deref(),
             tab_id,
@@ -296,6 +255,33 @@ impl StructuredSink for TauriStructuredSink {
             &messages,
             None,
         );
+        let published = input_claims::apply(session, messages, &statuses, |status| {
+            self.send_ledger
+                .as_ref()
+                .and_then(|ledger| ledger.claimed_input_content(status))
+        })
+        .and_then(|messages| {
+            super::host_pty_transcript::publish_structured(
+                &svc,
+                tab_id,
+                session,
+                self.session_binding_nonce.as_deref(),
+                &messages,
+                from.as_deref(),
+                cursor.as_deref(),
+            )
+        });
+        if let Err(error) = published {
+            super::host_pty_transcript::invalidate(
+                &svc,
+                tab_id,
+                session,
+                self.session_binding_nonce.as_deref(),
+            );
+            log::warn!("[chat-transcript] structured input batch not published: {error}");
+            return;
+        }
+        emit_delivery_statuses(&svc, statuses);
         let pty_id = self
             .mux
             .read()
@@ -304,14 +290,6 @@ impl StructuredSink for TauriStructuredSink {
         if let Some(pty_id) = pty_id {
             crate::service::pty_io::submit_transaction::wake_submit_cycle(&pty_id);
         }
-        emit_tracked_chat_msgs(
-            self.ui.as_ref(),
-            tab_id,
-            messages,
-            cursor.as_deref(),
-            self.source_session_id.as_deref(),
-            self.session_binding_nonce.as_deref(),
-        );
         if let Some(service) = self.service.upgrade() {
             service.run_watcher.check_pending_cron(&service, tab_id);
         }
@@ -328,7 +306,6 @@ pub fn make_sink(
 ) -> Arc<dyn StructuredSink> {
     Arc::new(TauriStructuredSink {
         journal,
-        ui: svc.ui.clone(),
         service: svc.weak_self(),
         mux,
         source_session_id,
@@ -359,6 +336,16 @@ impl ChatBackendStructuredSink {
 
 impl StructuredSink for ChatBackendStructuredSink {
     fn emit(&self, tab_id: &str, messages: Vec<ChatMsg>, cursor: Option<String>) {
+        self.emit_from(tab_id, messages, None, cursor);
+    }
+
+    fn emit_from(
+        &self,
+        tab_id: &str,
+        messages: Vec<ChatMsg>,
+        from: Option<String>,
+        cursor: Option<String>,
+    ) {
         let messages = drop_already_stored_inbound(messages);
         if messages.is_empty() {
             return;
@@ -367,7 +354,7 @@ impl StructuredSink for ChatBackendStructuredSink {
             log::warn!("[chatbackend] transcript not published: {error}");
             return;
         }
-        self.inner.emit(tab_id, messages, cursor);
+        self.inner.emit_from(tab_id, messages, from, cursor);
     }
 }
 
@@ -403,7 +390,6 @@ fn is_already_stored_inbound(msg: &ChatMsg) -> bool {
 /// codex) and sqlite providers (opencode) share one client rendering path.
 pub struct FlattenDeltaSink {
     journal: Arc<TabLifecycleJournal>,
-    ui: Arc<dyn UiEvents>,
     service: std::sync::Weak<ServiceContext>,
     mux: MuxState,
     source_session_id: Option<String>,
@@ -451,6 +437,30 @@ impl FlattenDeltaSink {
         source_range: Option<super::tailer::SourceRange>,
     ) {
         use std::sync::atomic::Ordering;
+        let (Some(svc), Some(session)) =
+            (self.service.upgrade(), self.source_session_id.as_deref())
+        else {
+            return;
+        };
+        let Some(range) = source_range
+            .as_ref()
+            .filter(|range| range.offset > range.start_offset)
+        else {
+            if let Err(error) = super::host_pty_transcript::publish_notices(
+                &svc,
+                tab_id,
+                session,
+                self.session_binding_nonce.as_deref(),
+                &messages,
+                start_offset,
+            ) {
+                log::warn!("[chat-transcript] source notice not published: {error}");
+            }
+            return;
+        };
+        let projected = super::host_pty_transcript::project_sourced_rows(
+            &svc, tab_id, session, &messages, range,
+        );
         if let (Some(session), Some(nonce), Some(svc)) = (
             self.source_session_id.as_deref(),
             self.session_binding_nonce.as_deref(),
@@ -495,17 +505,6 @@ impl FlattenDeltaSink {
                 &out,
             );
         }
-        let cursor = source_range.as_ref().and_then(|range| {
-            let incarnation = range.incarnation.as_ref()?;
-            super::resume::encode_cursor(
-                super::resume_cursor::ChatEpoch {
-                    source_session_id: self.source_session_id.clone()?,
-                    session_binding_nonce: self.session_binding_nonce.clone(),
-                },
-                incarnation,
-                offset,
-            )
-        });
         let provenance = source_range.map(|range| LiveProvenance {
             source_session_id: self.source_session_id.clone().unwrap_or_default(),
             source_binding_nonce: self.session_binding_nonce.clone(),
@@ -518,9 +517,8 @@ impl FlattenDeltaSink {
         {
             super::stamp_record_incarnation(&mut out, &incarnation.durable_id);
         }
-        reconcile_current_session_turns(
+        let statuses = reconcile_current_session_turns(
             &self.journal,
-            self.ui.as_ref(),
             &self.mux,
             self.send_ledger.as_deref(),
             tab_id,
@@ -529,23 +527,35 @@ impl FlattenDeltaSink {
             &out,
             provenance.as_ref(),
         );
-        let event = format!("tab-chat-msg-{}", tab_id);
-        let payload = ChatMsgEvent {
-            diagnostic_epoch: None,
-            diagnostic_live: None,
-            tab_id,
-            messages: &out,
-            cursor: cursor.as_deref(),
-            start_offset: (start_offset != offset).then_some(start_offset),
-            offset: (start_offset != offset).then_some(offset),
-            source_session_id: self.source_session_id.as_deref(),
-            session_binding_nonce: self.session_binding_nonce.as_deref(),
-            appends: None,
-        };
-        self.ui.emit(
-            &event,
-            serde_json::to_value(&payload).unwrap_or(serde_json::Value::Null),
-        );
+        let published = projected
+            .and_then(|rows| {
+                input_claims::apply(session, rows, &statuses, |status| {
+                    self.send_ledger
+                        .as_ref()
+                        .and_then(|ledger| ledger.claimed_input_content(status))
+                })
+            })
+            .and_then(|rows| {
+                super::host_pty_transcript::publish_sourced_rows(
+                    &svc,
+                    tab_id,
+                    session,
+                    self.session_binding_nonce.as_deref(),
+                    rows,
+                    &provenance.as_ref().expect("sourced file batch").range,
+                )
+            });
+        if let Err(error) = published {
+            super::host_pty_transcript::invalidate(
+                &svc,
+                tab_id,
+                session,
+                self.session_binding_nonce.as_deref(),
+            );
+            log::warn!("[chat-transcript] file input batch not published: {error}");
+            return;
+        }
+        emit_delivery_statuses(&svc, statuses);
     }
 }
 
@@ -560,7 +570,6 @@ pub fn make_flatten_sink(
 ) -> Arc<dyn super::tailer::DeltaSink> {
     Arc::new(FlattenDeltaSink {
         journal,
-        ui: svc.ui.clone(),
         service: svc.weak_self(),
         mux,
         source_session_id,
@@ -572,7 +581,6 @@ pub fn make_flatten_sink(
 
 fn reconcile_current_session_turns(
     journal: &TabLifecycleJournal,
-    ui: &dyn UiEvents,
     mux: &MuxState,
     ledger: Option<&crate::service::chat_send_transaction::ChatSendLedger>,
     tab_id: &str,
@@ -580,7 +588,7 @@ fn reconcile_current_session_turns(
     source_binding_nonce: Option<&str>,
     messages: &[ChatMsg],
     provenance: Option<&LiveProvenance>,
-) {
+) -> Vec<crate::service::chat_send_transaction::ChatSendStatus> {
     note_current_session_conversation(
         journal,
         mux,
@@ -590,7 +598,7 @@ fn reconcile_current_session_turns(
         source_binding_nonce,
         messages,
     );
-    for status in current_binding_turn_confirmations(
+    current_binding_turn_confirmations(
         mux,
         ledger,
         tab_id,
@@ -598,8 +606,15 @@ fn reconcile_current_session_turns(
         source_binding_nonce,
         messages,
         provenance,
-    ) {
-        ui.emit(
+    )
+}
+
+fn emit_delivery_statuses(
+    svc: &ServiceContext,
+    statuses: Vec<crate::service::chat_send_transaction::ChatSendStatus>,
+) {
+    for status in statuses {
+        svc.ui.emit(
             "chat-send-status",
             serde_json::to_value(status).unwrap_or_default(),
         );

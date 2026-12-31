@@ -2,9 +2,11 @@ import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  createTranscriptState,
-  reduceTranscript,
-  transcriptRows,
+  beginHostAttach,
+  createHostList,
+  receiveHostChange,
+  receiveHostPage,
+  type HostTranscriptRow,
   type NormalizedChatMessage,
 } from "@codeterm/chat-core";
 import { NeedsYouPanel } from "../Canvas/missionControl/BoardCards";
@@ -306,32 +308,34 @@ describe("Needs you notification rows", () => {
 });
 
 describe("transcript source identity", () => {
-  it("keeps emitted ids as render keys across byte windows", () => {
-    const authority = { sourceSessionId: "sid-1", sessionBindingNonce: "nonce-1" };
-    const row = (id: string, content: string, seq: number): NormalizedChatMessage => ({
+  it("keeps emitted ids as render keys across host pages and changes", () => {
+    const row = (id: string, content: string, seq: number): HostTranscriptRow => ({
       id,
       type: "assistant",
       content,
       seq,
-      sourceSessionId: authority.sourceSessionId,
+      sourceSessionId: "sid-1",
     });
-    const snapshot = reduceTranscript(createTranscriptState(), {
-      kind: "snapshot",
-      authority,
-      range: { start: 100, end: 200 },
+    const attaching = beginHostAttach(createHostList());
+    const attached = receiveHostPage(attaching, attaching.generation, {
+      epoch: "epoch-1",
+      revision: 1,
       rows: [row("uuid-a-0", "first", 0), row("uuid-b-0", "second", 1)],
+      start: 0,
+      end: 2,
+      older: "complete",
     });
-    expect(transcriptRows(snapshot.state).map((entry) => [entry.id, entry.sourceMessageId]))
+    expect(attached.rows.map((entry) => [entry.id, (entry as NormalizedChatMessage).sourceMessageId]))
       .toEqual([["uuid-a-0", undefined], ["uuid-b-0", undefined]]);
 
-    const delta = reduceTranscript(snapshot.state, {
-      kind: "delta",
-      authority,
-      range: { start: 200, end: 260 },
-      rows: [row("uuid-c-0", "third", 0)],
+    const next = receiveHostChange(attached, {
+      epoch: "epoch-1",
+      revision: 2,
+      upserts: [row("uuid-c-0", "third", 2)],
+      removals: [],
+      appends: [],
     });
-    const rows = transcriptRows(delta.state);
-    expect(rows[rows.length - 1]).toMatchObject({ id: "uuid-c-0" });
+    expect(next.rows[next.rows.length - 1]).toMatchObject({ id: "uuid-c-0" });
   });
 });
 

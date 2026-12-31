@@ -1,22 +1,65 @@
 use super::*;
-use crate::ports::host::UiEvents;
-use serde_json::Value;
 
-#[derive(Default)]
-struct Events(Mutex<Vec<Value>>);
-
-impl UiEvents for Events {
-    fn emit(&self, _: &str, payload: Value) {
-        self.0.lock().push(payload);
+#[test]
+fn oversized_text_rows_never_enter_the_append_tracker() {
+    let mut tracker = RowAppendTracker::default();
+    let mut row = assistant(&"x".repeat(16 * 1024 * 1024), 7);
+    for index in 0..ROWS_PER_STREAM {
+        row.id = format!("large-{index}");
+        assert!(tracker.track(&mut row).is_none());
+        assert_eq!(row.content.len(), 16 * 1024 * 1024);
+        assert_eq!(row.seq, 7);
+        assert!(tracker.rows.is_empty());
+        assert_eq!(tracker.bytes, 0);
     }
-
-    fn emit_to(&self, _: &str, event: &str, payload: Value) {
-        self.emit(event, payload);
-    }
+    row.content.clear();
+    row.tool_result = Some("x".repeat(MAX_TRACKED_TEXT_BYTES + 1));
+    assert!(tracker.track(&mut row).is_none());
+    assert_eq!(tracker.bytes, 0);
 }
 
-fn stream(tab: &str) -> Stream {
-    Stream::new(tab, Some("thread"), Some("nonce"))
+#[test]
+fn append_tracking_evicts_oldest_rows_by_bytes_and_retains_exact_bases() {
+    let mut tracker = RowAppendTracker::default();
+    for index in 0..8 {
+        let mut row = assistant(&"x".repeat(600 * 1024), 7);
+        row.id = format!("row-{index}");
+        assert!(tracker.track(&mut row).is_none());
+        assert!(tracker.bytes <= MAX_TRACKED_BYTES);
+    }
+    assert!(tracker.rows.len() < ROWS_PER_STREAM);
+    assert!(!tracker.rows.iter().any(|sent| sent.shape.id == "row-0"));
+    let mut newest = assistant(&format!("{}suffix", "x".repeat(600 * 1024)), 7);
+    newest.id = "row-7".into();
+    let append = tracker.track(&mut newest).unwrap();
+    assert_eq!(append.append, "suffix");
+    assert_eq!(append.base_len, 600 * 1024);
+    assert!(tracker.bytes <= MAX_TRACKED_BYTES);
+    let ids: Vec<_> = tracker
+        .rows
+        .iter()
+        .map(|sent| sent.shape.id.clone())
+        .collect();
+    for id in ids {
+        tracker.remove(&id);
+    }
+    assert!(tracker.rows.is_empty());
+    assert_eq!(tracker.bytes, 0);
+}
+
+#[test]
+fn oversized_shape_is_refused_before_any_tracker_body_clone() {
+    let mut tracker = RowAppendTracker::default();
+    let mut row = assistant("small", 7);
+    row.tool_input = Some(serde_json::Value::String("x".repeat(5 * 1024 * 1024)));
+    assert!(tracker.track(&mut row).is_none());
+    assert_eq!(row.content, "small");
+    assert_eq!(
+        row.tool_input.as_ref().unwrap().as_str().unwrap().len(),
+        5 * 1024 * 1024
+    );
+    assert!(tracker.rows.is_empty());
+    assert_eq!(tracker.bytes, 0);
 }
 
 fn assistant(content: &str, seq: i64) -> ChatMsg {
@@ -59,13 +102,13 @@ fn live_row_hash_matches_the_shared_vectors() {
 
 #[test]
 fn a_growing_row_is_full_once_then_appends_with_its_exact_base() {
-    let tab = "append-growth";
+    let mut tracker = RowAppendTracker::default();
     let mut first = assistant("hello", 1);
-    assert_eq!(track(stream(tab), &mut first), None);
+    assert_eq!(tracker.track(&mut first), None);
     assert_eq!(first, assistant("hello", 1), "tracking restores the row");
 
     let mut second = assistant("hello 雪🙂", 2);
-    let append = track(stream(tab), &mut second).expect("growth is an append");
+    let append = tracker.track(&mut second).expect("growth is an append");
     assert_eq!(
         append,
         ChatRowAppend {
@@ -77,149 +120,70 @@ fn a_growing_row_is_full_once_then_appends_with_its_exact_base() {
             append: " 雪🙂".into(),
         }
     );
-    let third = track(stream(tab), &mut assistant("hello 雪🙂!", 3)).expect("append");
+    let third = tracker
+        .track(&mut assistant("hello 雪🙂!", 3))
+        .expect("append");
     assert_eq!(third.base_len, 9, "UTF-16 units of the previous emission");
     assert_eq!(third.base_hash, LiveRowHash::of("hello 雪🙂").hex());
     assert_eq!(third.append, "!");
-    let same = track(stream(tab), &mut assistant("hello 雪🙂!", 4)).expect("unchanged");
+    let same = tracker
+        .track(&mut assistant("hello 雪🙂!", 4))
+        .expect("unchanged");
     assert_eq!((same.base_len, same.append.as_str()), (10, ""));
 }
 
 #[test]
 fn any_change_besides_growth_goes_out_in_full() {
-    let tab = "append-full";
-    assert_eq!(track(stream(tab), &mut assistant("draft", 1)), None);
-    assert_eq!(track(stream(tab), &mut assistant("rewritten", 2)), None);
+    let mut tracker = RowAppendTracker::default();
+    assert_eq!(tracker.track(&mut assistant("draft", 1)), None);
+    assert_eq!(tracker.track(&mut assistant("rewritten", 2)), None);
     let mut stamped = assistant("rewritten more", 3);
     stamped.timestamp = Some("2026-01-01T00:00:00Z".into());
-    assert_eq!(
-        track(stream(tab), &mut stamped),
-        None,
-        "a shape change is full"
-    );
+    assert_eq!(tracker.track(&mut stamped), None, "a shape change is full");
     let mut user = ChatMsg {
         kind: "user".into(),
         ..assistant("hi", 4)
     };
-    assert_eq!(track(stream(tab), &mut user), None);
+    assert_eq!(tracker.track(&mut user), None);
     user.content.push_str(" there");
-    assert_eq!(
-        track(stream(tab), &mut user),
-        None,
-        "user rows are always full"
-    );
+    assert_eq!(tracker.track(&mut user), None, "user rows are always full");
 }
 
 #[test]
 fn a_running_tool_result_appends_but_two_growing_fields_do_not() {
-    let tab = "append-tool";
-    assert_eq!(track(stream(tab), &mut tool("line 1", 1)), None);
-    let append = track(stream(tab), &mut tool("line 1\nline 2", 2)).expect("append");
+    let mut tracker = RowAppendTracker::default();
+    assert_eq!(tracker.track(&mut tool("line 1", 1)), None);
+    let append = tracker
+        .track(&mut tool("line 1\nline 2", 2))
+        .expect("append");
     assert_eq!(append.field, ChatRowAppendField::ToolResult);
     assert_eq!((append.base_len, append.append.as_str()), (6, "\nline 2"));
     let mut both = tool("line 1\nline 2\nline 3", 3);
     both.content = "summary".into();
-    assert_eq!(track(stream(tab), &mut both), None);
+    assert_eq!(tracker.track(&mut both), None);
     let mut finished = tool("line 1\nline 2\nline 3", 4);
     finished.content = "summary".into();
     finished.tool_status = Some("completed".into());
-    assert_eq!(
-        track(stream(tab), &mut finished),
-        None,
-        "completion is full"
-    );
+    assert_eq!(tracker.track(&mut finished), None, "completion is full");
 }
 
 #[test]
-fn forgotten_evicted_and_rebound_rows_restart_in_full() {
-    let tab = "append-reset";
-    assert_eq!(track(stream(tab), &mut assistant("a", 1)), None);
-    forget(&stream(tab), |id| id == "item");
-    assert_eq!(track(stream(tab), &mut assistant("ab", 2)), None);
+fn removed_evicted_and_reset_rows_restart_in_full() {
+    let mut tracker = RowAppendTracker::default();
+    assert_eq!(tracker.track(&mut assistant("a", 1)), None);
+    tracker.remove("item");
+    assert_eq!(tracker.track(&mut assistant("ab", 2)), None);
 
     for ordinal in 0..ROWS_PER_STREAM {
         let mut other = ChatMsg {
             id: format!("other-{ordinal}"),
             ..assistant("x", 3 + ordinal as i64)
         };
-        track(stream(tab), &mut other);
+        tracker.track(&mut other);
     }
-    assert_eq!(
-        track(stream(tab), &mut assistant("abc", 20)),
-        None,
-        "evicted"
-    );
+    assert_eq!(tracker.track(&mut assistant("abc", 20)), None, "evicted");
 
-    let rebound = Stream::new(tab, Some("thread"), Some("next"));
-    assert_eq!(track(rebound.clone(), &mut assistant("abcd", 21)), None);
-    assert!(track(rebound, &mut assistant("abcde", 22)).is_some());
-    assert_eq!(
-        track(stream(tab), &mut assistant("abcdef", 23)),
-        None,
-        "old binding dropped"
-    );
-    clear_tab(tab);
-    assert_eq!(track(stream(tab), &mut assistant("abcdefg", 24)), None);
-}
-
-#[test]
-fn a_snapshot_makes_the_next_live_row_full() {
-    let tab = "append-snapshot";
-    assert_eq!(track(stream(tab), &mut assistant("a", 1)), None);
-    assert!(track(stream(tab), &mut assistant("ab", 2)).is_some());
-    super::super::seed_snapshot(tab, Some("thread"), Some("nonce"), &[assistant("a", 1)]);
-    assert_eq!(track(stream(tab), &mut assistant("abc", 3)), None);
-    assert!(track(stream(tab), &mut assistant("abcd", 4)).is_some());
-}
-
-#[test]
-fn live_runtime_events_carry_one_full_row_then_appends_only() {
-    let tab = "append-emit";
-    let ui = Events::default();
-    for content in ["Hel", "Hello", "Hello!"] {
-        super::super::emit_live_runtime_chat_msg(
-            &ui,
-            tab,
-            &assistant(content, 0),
-            None,
-            Some("thread"),
-            Some("nonce"),
-            None,
-        );
-    }
-    let events = ui.0.lock();
-    assert_eq!(events[0]["messages"][0]["content"], "Hel");
-    assert!(events[0].get("appends").is_none());
-    let seq = events[0]["messages"][0]["seq"].as_i64().unwrap();
-    for (event, (base_len, append)) in events[1..].iter().zip([(3, "lo"), (5, "!")]) {
-        assert_eq!(event["messages"], serde_json::json!([]));
-        assert_eq!(event["appends"][0]["field"], "content");
-        assert_eq!(event["appends"][0]["base_len"], base_len);
-        assert_eq!(event["appends"][0]["append"], append);
-    }
-    assert_eq!(events[2]["appends"][0]["seq"].as_i64(), Some(seq + 2));
-    drop(events);
-    let ui = Events::default();
-    super::super::emit_chat_msgs(
-        &ui,
-        tab,
-        &[assistant("Hello!", 0)],
-        None,
-        Some("thread"),
-        Some("nonce"),
-    );
-    super::super::emit_live_runtime_chat_msg(
-        &ui,
-        tab,
-        &assistant("Hello!!", 0),
-        None,
-        Some("thread"),
-        Some("nonce"),
-        None,
-    );
-    assert_eq!(
-        ui.0.lock()[1]["messages"][0]["content"],
-        "Hello!!",
-        "generic full emit resets"
-    );
+    let mut fresh = RowAppendTracker::default();
+    assert_eq!(fresh.track(&mut assistant("abcd", 21)), None);
+    assert!(fresh.track(&mut assistant("abcde", 22)).is_some());
 }

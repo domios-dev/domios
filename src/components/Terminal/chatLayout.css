@@ -45,7 +45,7 @@
 .ct-chat-surface .ct-chat-message-row--agent { margin-bottom: 16px; }
 .ct-chat-surface .ct-chat-thought { margin-block: 16px; }
 .ct-chat-surface [data-chat-window-row]:has(.ct-communication, .ct-edit-summary) + [data-chat-window-row]:not(:has(.ct-communication, .ct-edit-summary)) { padding-top: 12px; }
-.ct-chat-surface [data-chat-window-row]:not(:has(.ct-communication, .ct-edit-summary)):has(+ [data-chat-window-row]:has(.ct-communication, .ct-edit-summary)) { padding-bottom: 12px; }
+.ct-chat-surface [data-chat-window-row][data-card-before]:not(:has(.ct-communication, .ct-edit-summary)) { padding-top: 12px; }
 .ct-chat-time-measure { visibility: hidden; width: max-content; }
 .ct-chat-surface[data-time-gutter="false"] .ct-chat-message-time { display: none; }
 :where(.ct-chat-surface) :where(div, pre, blockquote, button, a, figure, details, header) {

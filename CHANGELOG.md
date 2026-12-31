@@ -7,6 +7,32 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.25.6]
+
+### Changed
+
+- Messages that simply wait for a busy agent no longer look like a warning. Your own waiting messages are a little calmer, and several waiting messages share one small grey dot. Yellow now only means that delivery is not confirmed, red that a message was not sent, blue that your answer is needed.
+- A running command shows its time and no extra mark.
+
+### Fixed
+
+- A chat is now one ordered list kept by Domios itself, and the window only shows it. Messages no longer collect at the end, change places or flicker when you open a chat, and each message shows once.
+- A command that finished no longer stays "running" in the chat.
+- After a restart a chat opens at the place where you were reading. If you scroll up right after you open a chat, it stays there while its agent starts.
+- After you switch an agent to another provider and back, its chat starts and you can scroll up to the first message.
+- An agent starts again even if its session was used in a plain terminal earlier. If its older messages cannot be prepared, the agent still starts and the chat says what is missing.
+- New session, New terminal and a new team open on the computer you chose, never on this one by mistake.
+- If the other computer runs an older version, its chat says that Domios must be updated there.
+- The model button shows the model's name, such as Opus 5.6, instead of an internal label.
+- The chat of an agent you started by hand in a terminal shows new messages and pictures as they arrive.
+- If older messages or a linked message cannot be read for a moment, you can try again instead of being told that they are gone.
+- Messages that could not be delivered keep their text and the reason. "Remove all" in the menu of their line clears them, and empty leftovers from earlier versions go away by themselves.
+- If Windows gets in the way while a chat goes to sleep, the chat can be started again with a message or Restart. Before, only restarting Domios helped.
+- A chat that could close with an error while many messages arrived stays open.
+- Long chats stay smooth while an agent writes.
+- Text next to a card keeps its distance while you scroll.
+- If a chat cannot be shown, the log also notes what the chat was updating just before, without message text.
+
 ## [1.25.5]
 
 ### Highlights

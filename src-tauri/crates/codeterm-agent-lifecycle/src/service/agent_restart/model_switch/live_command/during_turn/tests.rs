@@ -59,7 +59,7 @@ fn picker_checks_current_confirmation_before_waiting_for_another_frame() {
     let terminal_label =
         crate::agent::provider::AgentProvider::model_switch_terminal_label(&provider, "sonnet")
             .unwrap();
-    assert_eq!(terminal_label, "Sonnet (CLI alias)");
+    assert_eq!(terminal_label, "Sonnet");
     let (mut picker, mut prompt) = declarations();
     let (_, foreign_prompt) = declarations_for_model("opus", "Opus 5.5");
     let picker_screen = fixture("tests/fixtures/model-switch/live-2.1.327-picker.txt");

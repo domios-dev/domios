@@ -59,8 +59,8 @@ fn read_post(path: &str) -> bool {
             "preview/read"
                 | "preview/check"
                 | "chat-raw/start"
-                | "chat-raw/history"
                 | "chat-raw/backfill"
+                | "chat-raw/page"
                 | "chat-raw/resume"
         )
 }

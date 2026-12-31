@@ -12,6 +12,8 @@ use codeterm_types::pty::BootStage;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+mod structured_cuts;
+
 struct RemoveOnDrop(PathBuf);
 
 impl Drop for RemoveOnDrop {

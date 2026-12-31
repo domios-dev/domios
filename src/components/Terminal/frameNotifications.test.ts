@@ -326,4 +326,62 @@ assert.equal(events.length, 4);
   runInputStream(1000 / 60, 16, "60 Hz fast typing / keydown+beforeinput storm");
 }
 
+// Next-frame priority (used for unmatched user-row handoff) bypasses prose cooldown and typing yield
+// so it delivers on the very first rAF, while keeping another tab's prose paced and respecting hidden hold.
+{
+  let clock = 5000;
+  let hidden = false;
+  const f = new Map<number, () => void>();
+  const timers = new Map<number, { at: number; cb: () => void }>();
+  let fId = 0;
+  let tId = 0;
+  const fired: string[] = [];
+  const paced = frameNotifications((key) => {
+    fired.push(key);
+    if (key === "prose-slow") clock += 180;
+  }, {
+    request(cb) { f.set(++fId, cb); return fId; },
+    cancel(id) { f.delete(id); },
+    setTimer(cb, delay) { timers.set(++tId, { at: clock + delay, cb }); return tId; },
+    clearTimer(id) { timers.delete(id); },
+    scheduleMicrotask(cb) { cb(); },
+    now: () => clock,
+    isHidden: () => hidden,
+    holdWhenHidden: true,
+  });
+
+  // Trigger a 180ms slow prose commit so nextAllowedAt is 180ms ahead, then queue another prose tab.
+  paced.enqueue("prose-slow");
+  for (const cb of [...f.values()]) { f.clear(); cb(); }
+  paced.enqueue("prose-other");
+  assert.equal(f.size, 0, "ordinary prose waits on cooldown timer");
+  assert.equal(timers.size, 1);
+
+  // User types AND an unmatched user row arrives: cooldown timer is replaced by an immediate rAF.
+  paced.deferForInteraction();
+  paced.enqueueNextFrame("user-handoff");
+  assert.equal(timers.size, 0, "next-frame handoff cancels prose cooldown timer");
+  assert.equal(f.size, 1, "next-frame handoff schedules the very next rAF");
+
+  // Even with another typing event right before the frame, the very first rAF delivers user-handoff
+  // while leaving prose-other paced on its cooldown timer.
+  paced.deferForInteraction();
+  fired.length = 0;
+  for (const cb of [...f.values()]) { f.clear(); cb(); }
+  assert.deepEqual(fired, ["user-handoff"]);
+  assert.equal(timers.size, 1, "prose-other stays paced on its cooldown timer");
+
+  // Hidden document still holds next-frame handoffs with 0 rAF and delivers on flushAll().
+  hidden = true;
+  fired.length = 0;
+  paced.pause();
+  paced.enqueueNextFrame("user-hidden");
+  assert.equal(f.size, 0);
+  assert.equal(timers.size, 0);
+  assert.equal(fired.length, 0);
+  hidden = false;
+  paced.flushAll();
+  assert.ok(fired.includes("user-hidden"));
+}
+
 console.log("Frame notifications coalesce, pace adaptively, yield to input, and flush on hidden/urgent");

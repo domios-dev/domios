@@ -1,9 +1,39 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatSendDismissalIdentity, chatSendDismissalMatchesIdentity, decodeChatSend, durableRecordByteLength,
-  encodeChatSend, encodeChatSendDismissalMarker, isSettledSendExpired, mergeChatSendDismissalMarker,
+  encodeChatSend, encodeChatSendForStorage, encodeChatSendDismissalMarker, isSettledSendExpired, mergeChatSendDismissalMarker,
   mergeChatSendRecord, orderChatSendRecords, retainChatSends, sameDurableSend, SETTLED_SEND_MAX_AGE_MS } from "./chatSendDurableModel";
 import type { DeliverySend } from "./chatDeliveryModel";
+
+test("read discards only empty damaged inbound envelopes, preserving personal text", () => {
+  const damaged: DeliverySend = { id: "broken", correlationId: "runtime-envelope:inbound-broken", content: "", sentAtMs: 100 };
+  assert.equal(decodeChatSend(encodeChatSend("tab", damaged)), null);
+  assert.equal(decodeChatSend(encodeChatSend("tab", { ...damaged, content: "person text" }))?.content, "person text");
+  assert.ok(decodeChatSend(encodeChatSend("tab", { ...damaged, correlationId: "personal" })));
+});
+
+test("a dismissed uncertain choice retains only bounded answer evidence instead of reopening the question", () => {
+  const send: DeliverySend = {
+    id: "local-choice", correlationId: "local-choice", content: "private answer payload", sentAtMs: 100,
+    dismissed: true, requestUncertain: true, settledAtMs: 120,
+    choiceReply: { questionId: "question", key: "exact-question-source", label: "Accept" },
+    echo: { content: "private echo", timestampMs: 101 },
+    status: { tab_id: "tab", send_id: "native-choice", state: "submit_unconfirmed", error: null,
+      ledger_id: "ledger", sequence: 1, retained_from: 1,
+      system_send: { content: "private host payload", sent_at_ms: 100 } },
+  };
+  const record = encodeChatSendForStorage("tab", send);
+  const restored = decodeChatSend(record)!;
+  assert.deepEqual(restored.choiceReply, send.choiceReply);
+  assert.equal(restored.requestUncertain, true);
+  assert.equal(restored.status?.state, "submit_unconfirmed");
+  assert.equal(restored.status?.send_id, "native-choice");
+  assert.equal(restored.dismissed, true);
+  assert.deepEqual(record.bodies, [""]);
+  assert.equal(restored.echo, undefined); assert.equal(restored.status?.system_send, undefined);
+  assert.equal(isSettledSendExpired(restored, 120 + SETTLED_SEND_MAX_AGE_MS - 1), false);
+  assert.equal(isSettledSendExpired(restored, 120 + SETTLED_SEND_MAX_AGE_MS), true);
+});
 
 test("a send that was held keeps its place behind the turn across a reload", () => {
   const send: DeliverySend = { id: "held-once", correlationId: "held-once", content: "opaque", sentAtMs: 1, wasHeld: true };
@@ -225,7 +255,7 @@ test("synthetic multi-tab records serialize a changed send independently", (t) =
   t.diagnostic(`synthetic records: global collection bytes=${globalCollectionBytes}; one changed record bytes=${durableRecordByteLength(changed)}`);
 });
 
-test("settled local sends are pruned by age while active and recent sends survive", () => {
+test("settled outcomes are bounded to seven days while waiting and recent sends survive", () => {
   const now = 1_800_000_000_000;
   const expiredAt = now - SETTLED_SEND_MAX_AGE_MS;
   const freshAt = now - SETTLED_SEND_MAX_AGE_MS + 1;
@@ -269,7 +299,7 @@ test("settled local sends are pruned by age while active and recent sends surviv
   assert.equal(isSettledSendExpired(oldFailed, now), true);
   assert.equal(isSettledSendExpired(legacyExpired, now), true);
   assert.equal(isSettledSendExpired(legacyRetriedFresh, now), false);
-  assert.equal(isSettledSendExpired(oldActiveUnconfirmed, now), false);
+  assert.equal(isSettledSendExpired(oldActiveUnconfirmed, now), true);
   assert.equal(isSettledSendExpired(oldActiveHeld, now), false);
 
   const retained = retainChatSends([
@@ -277,11 +307,11 @@ test("settled local sends are pruned by age while active and recent sends surviv
   ], now);
   assert.deepEqual(
     retained.map((send) => send.id),
-    ["fresh-delivered", "legacy-retried-fresh", "old-uncertain", "old-held"],
+    ["fresh-delivered", "legacy-retried-fresh", "old-held"],
   );
   assert.equal(decodeChatSend(encodeChatSend("tab", freshDelivered))?.settledAtMs, freshAt);
 
-  // Once a submit_unconfirmed send reconciles to a transcript echo, it becomes settled and expires normally.
+  // A local echo is no delivery verdict; the same seven-day outcome bound applies without it.
   const reconciledUnconfirmed: DeliverySend = {
     ...oldActiveUnconfirmed,
     id: "reconciled-uncertain",
@@ -289,4 +319,7 @@ test("settled local sends are pruned by age while active and recent sends surviv
   };
   assert.equal(isSettledSendExpired(reconciledUnconfirmed, now), true);
   assert.deepEqual(retainChatSends([reconciledUnconfirmed], now), []);
+  const delivered = { ...reconciledUnconfirmed, status: makeStatus("old-uncertain", "delivered") };
+  assert.equal(isSettledSendExpired(delivered, now), true);
+  assert.deepEqual(retainChatSends([delivered], now), []);
 });

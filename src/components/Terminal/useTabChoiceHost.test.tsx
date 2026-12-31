@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createTranscriptState, reduceTranscript, projectTranscript, envelopeRows, formatAttachmentMarker, type MessageSegment, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { envelopeRows, formatAttachmentMarker, type MessageSegment, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { ChatBlockHostProvider, MessageBubble, type ChoiceBlockHost } from "@codeterm/chat-ui";
 import fixtures from "../../../tests/fixtures/message-envelope.json";
 import { useTabChoiceHost } from "./useTabChoiceHost";
@@ -16,7 +16,7 @@ import { resetChatRowUiState } from "../../../packages/chat-ui/src/chatRowUiStat
 import * as rowUi from "../../../packages/chat-ui/src/chatRowUiState";
 import * as choiceDelivery from "./choiceDeliveryState";
 import { ChoiceTranscriptInputs } from "./choiceTranscriptInputs";
-import { clearTranscriptWindows } from "./transcriptStore";
+import { clearHostChatPictures } from "./hostChatPictures";
 
 const io = vi.hoisted(() => ({ store: vi.fn(), send: vi.fn(), realSend: false, optimistic: vi.fn(), follow: vi.fn(), relay: vi.fn(), transfer: vi.fn() }));
 vi.mock("./voice/audio", () => ({ storeBlob: io.store }));
@@ -47,7 +47,7 @@ beforeEach(() => {
   document.body.append(element);
   root = createRoot(element);
 });
-afterEach(async () => { await act(async () => root.unmount()); element.remove(); __setInvokeForTest(null); __setListenForTest(null); clearTranscriptWindows(); });
+afterEach(async () => { await act(async () => root.unmount()); element.remove(); __setInvokeForTest(null); __setListenForTest(null); clearHostChatPictures(); });
 
 function Chat({ messages, tabId = "choice-tab", capabilities }: { messages: NormalizedChatMessage[]; tabId?: string; capabilities?: ProviderAttachmentCapabilities }) {
   const sends = useChatSends(tabId);
@@ -189,7 +189,7 @@ it.each(["assistant", "incoming", "first-run"] as const)("keeps %s choices bound
     const sends = useChatSends(tabId);
     const questions = newest ? [first, second, third] : later ? [first, second] : [first];
     const messages: NormalizedChatMessage[] = [...questions, ...sends.filter(send => !send.dismissed).map(send => ({
-      id: send.id, correlationId: send.correlationId, type: "user" as const, content: send.content, timestamp: new Date(send.sentAtMs).toISOString(),
+      id: send.status?.send_id ?? send.id, correlationId: send.correlationId, type: "user" as const, content: send.content, timestamp: new Date(send.sentAtMs).toISOString(),
     }))];
     const bound = useTabChoiceHost(tabId, { messages, sends, addOptimistic: content => {
       const id = `choice-opt-${variant}-${++sendCount}`;
@@ -241,7 +241,8 @@ it.each(["assistant", "incoming", "first-run"] as const)("keeps %s choices bound
   await assertFailed();
   for (const send of [...readChatSends(tabId)]) await act(async () => persistLocalChatSendDismissal(tabId, send));
   await reload();
-  expect(readChatSends(tabId)).toHaveLength(0);
+  expect(readChatSends(tabId).filter(send => !send.dismissed)).toHaveLength(0);
+  expect(readChatSends(tabId).every(send => send.choiceReply && send.content === "")).toBe(true);
   await assertFailed();
 
   nextState = "held";
@@ -302,8 +303,8 @@ it.each([
   const earlier = question("earlier");
   const first = question("A");
   const second = question("B");
-  const typed: NormalizedChatMessage = { id: "typed-answer", correlationId: "typed-answer", type: "user", content: "Opaque typed answer" };
-  addChatSend(tabId, { id: typed.id, correlationId: typed.id, content: typed.content, sentAtMs: Date.now(),
+  const typed: NormalizedChatMessage = { id: "typed-native", correlationId: "typed-answer", type: "user", content: "Opaque typed answer" };
+  addChatSend(tabId, { id: "typed-answer", correlationId: "typed-answer", content: typed.content, sentAtMs: Date.now(),
     status: { tab_id: tabId, send_id: "typed-native", correlationId: typed.id, state, error: state === "failed" ? "launch_degraded_before_write" : null, ledger_id: "typed-ledger", sequence: 1, retained_from: 0 } });
   resetChatRowUiState();
   forgetChatSendsInMemory();
@@ -331,17 +332,14 @@ it.each([
 });
 
 it("does no historical choice work or storage reads for a streaming tail in a 1000-row chat", async () => {
-  const authority = { sourceSessionId: "long-history", sessionBindingNonce: "long-binding" };
   const history: NormalizedChatMessage[] = Array.from({ length: 999 }, (_, index) => ({
     id: `old-${index}`, type: index % 2 ? "assistant" : "user", content: `Opaque history ${index}`, timestamp: String(1700000000000 + index),
   }));
   let tail: NormalizedChatMessage = { id: "streaming-tail", type: "assistant", content: "Opaque tail", seq: 1000, timestamp: "1700000001000" };
-  let transcript = reduceTranscript(createTranscriptState(), { kind: "snapshot", authority, range: null, rows: [...history, tail] }, 2000).state;
-  let messages = projectTranscript(transcript, []).rows;
+  let messages = [...history, tail];
   expect(messages).toHaveLength(1000);
   const selector = new ChoiceTranscriptInputs();
-  const dependencies: readonly unknown[] = [];
-  selector.project(messages, transcript, dependencies);
+  selector.projectRows(messages);
   const sends: ReturnType<typeof readChatSends> = [];
   let firstRun = false;
   function StreamingChat() {
@@ -356,10 +354,9 @@ it("does no historical choice work or storage reads for a streaming tail in a 10
   const reads = vi.spyOn(rowUi, "readChatRowUiValue");
   try {
     async function append(delta: string) {
-      tail = { ...tail, seq: tail.seq! + 1, content: tail.content + delta };
-      transcript = reduceTranscript(transcript, { kind: "delta", authority, range: null, rows: [tail] }, 2000).state;
-      messages = projectTranscript(transcript, []).rows;
-      selector.project(messages, transcript, dependencies);
+      tail = { ...tail, content: tail.content + delta };
+      messages = [...history, tail];
+      selector.projectRows(messages);
       await act(async () => root.render(<StreamingChat />));
       expect(element.textContent).toBe(tail.content);
     }
@@ -373,9 +370,8 @@ it("does no historical choice work or storage reads for a streaming tail in a 10
     expect(firstRun).toBe(true);
     expect(rebuild).toHaveBeenCalledTimes(1);
     expect(reset).not.toHaveBeenCalled();
-    transcript = reduceTranscript(transcript, { kind: "delta", authority, range: null, rows: [{ id: "typed-answer", type: "user", content: "Accept", timestamp: "1700000001001" }] }, 2000).state;
-    messages = projectTranscript(transcript, []).rows;
-    selector.project(messages, transcript, dependencies);
+    messages = [...messages, { id: "typed-answer", type: "user", content: "Accept", timestamp: "1700000001001" }];
+    selector.projectRows(messages);
     await act(async () => root.render(<StreamingChat />));
     expect(firstRun).toBe(false);
     expect(choice.binding.read("streaming-tail")?.reply).toBe("Accept");
