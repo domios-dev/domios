@@ -40,8 +40,8 @@ pub trait StructuredSink: Send + Sync {
     }
 }
 
-pub(crate) use codeterm_types::api_contracts::LiveRuntimeOrigin;
 use codeterm_types::api_contracts::ChatMsgEvent;
+pub(crate) use codeterm_types::api_contracts::LiveRuntimeOrigin;
 
 pub(crate) fn live_runtime_origin(
     live: bool,

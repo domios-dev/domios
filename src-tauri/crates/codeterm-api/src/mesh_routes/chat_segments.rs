@@ -16,10 +16,7 @@ pub(crate) fn is_chat_messages_path(path: &str) -> bool {
     !tab_id.is_empty()
         && matches!(
             tail,
-            "chat-raw/start"
-                | "chat-raw/backfill"
-                | "chat-raw/resume"
-                | "chat-raw/page"
+            "chat-raw/start" | "chat-raw/backfill" | "chat-raw/resume" | "chat-raw/page"
         )
 }
 
