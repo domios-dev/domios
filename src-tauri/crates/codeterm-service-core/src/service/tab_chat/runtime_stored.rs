@@ -608,9 +608,13 @@ fn read_stored_window(
 
 fn stamp_stored_item_cursors(messages: &mut [ChatMsg]) {
     for row in messages {
-        if row.source_record.is_none() && row.runtime_source_item_id.is_none() && !row.id.is_empty()
-        {
-            row.runtime_source_item_id = Some(row.id.clone());
+        if row.runtime_source_item_id.is_none() && !row.id.is_empty() {
+            row.runtime_source_item_id = Some(match row.source_record.as_ref() {
+                Some(codeterm_types::agent::delivery::SourceRecord::Structured {
+                    item_id, ..
+                }) => item_id.clone(),
+                _ => row.id.clone(),
+            });
         }
     }
 }

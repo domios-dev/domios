@@ -137,6 +137,10 @@ fn attempt(
 ) -> (Result<bool, String>, bool) {
     match select(svc, session, from_read) {
         Ok(operation) => {
+            #[cfg(test)]
+            if let Some(probe) = svc.try_ext::<SelectedProbe>() {
+                let _ = probe.0.send(Arc::as_ptr(&operation) as usize);
+            }
             let result = operation
                 .result
                 .get_or_init(|| {
@@ -166,7 +170,6 @@ fn select(
 ) -> Result<Arc<Preparation>, String> {
     let key = Key::capture(session);
     key.validate(svc, session)?;
-    let retry_history = from_read && history_failure(session).is_some();
     let operation = {
         let mut slot = session.transcript_io.prefix_preparation.lock();
         if key != Key::capture(session) {
@@ -175,7 +178,10 @@ fn select(
         if slot.as_ref().is_none_or(|operation| {
             operation.key != key
                 || operation.result.get().is_some_and(Result::is_err)
-                || retry_history
+                || (from_read
+                    && operation.result.get().is_some()
+                    && super::current(session)
+                        .is_some_and(|prefix| prefix.history_error().is_some()))
         }) {
             let prior = slot.as_ref().filter(|operation| operation.key == key);
             let reset_epoch = prior.map_or(slot.is_some(), |operation| operation.reset_epoch);
@@ -198,6 +204,8 @@ fn select(
 
 #[cfg(test)]
 pub(in crate::service::agent_runtime) struct Probe(pub Mutex<Option<Box<dyn FnOnce() + Send>>>);
+#[cfg(test)]
+pub(in crate::service::agent_runtime) struct SelectedProbe(pub std::sync::mpsc::Sender<usize>);
 #[cfg(test)]
 pub(super) fn after_open(svc: &ServiceContext) {
     if let Some(probe) = svc.try_ext::<Probe>() {

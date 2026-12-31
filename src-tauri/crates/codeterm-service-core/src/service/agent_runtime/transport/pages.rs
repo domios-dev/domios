@@ -69,15 +69,16 @@ pub fn host_read_with_pending(
     let unloaded = !session
         .thread_loaded
         .load(std::sync::atomic::Ordering::Acquire);
-    let preparation_error =
-        if unloaded || super::super::host_prefix::history_failure(&session).is_some() {
-            // chat_start runs on a blocking worker, as does engine prefix preparation.
-            // Both callers join the same operation without retaining source/state guards.
-            super::super::host_prefix::prepare_for_read(svc, &session).err()
-        } else {
-            None
-        }
-        .or_else(|| super::super::host_prefix::history_failure(&session));
+    let failed_history = super::super::host_prefix::history_failure(&session);
+    let retry_empty = failed_history.is_some() && session.cache.lock().rows().next().is_none();
+    let preparation_error = if unloaded || retry_empty {
+        // chat_start runs on a blocking worker, as does engine prefix preparation.
+        // Both callers join the same operation without retaining source/state guards.
+        super::super::host_prefix::prepare_for_read(svc, &session).err()
+    } else {
+        None
+    }
+    .or_else(|| super::super::host_prefix::history_failure(&session));
     if !engine::for_tab(tab).is_some_and(|owner| Arc::ptr_eq(&owner, &session)) {
         return Err("Runtime transcript owner changed during attachment".into());
     }
@@ -96,7 +97,20 @@ pub fn host_read_with_pending(
         .load(std::sync::atomic::Ordering::Acquire)
         && matches!(state.phase, RuntimePhase::Loading);
     drop(state);
-    if cache.rows().next().is_none() {
+    if cache.rows().next().is_none() && loading && preparation_error.is_some() {
+        return Ok(attachment_page(
+            HostTranscriptPage {
+                epoch: cache.counting_epoch().into(),
+                revision: cache.revision(),
+                rows: Vec::new(),
+                start: 0,
+                end: 0,
+                older: HostTranscriptOlder::Complete,
+            },
+            true,
+        ));
+    }
+    if cache.rows().next().is_none() && !loading {
         if let Some(reason) = preparation_error.as_ref() {
             return Ok((
                 HostTranscriptRead::Unavailable {
@@ -107,9 +121,7 @@ pub fn host_read_with_pending(
             ));
         }
     }
-    if let Some(changes) = known
-        .filter(|_| !unprepared)
-        .and_then(|cut| cache.transcript_changes(&cut.epoch, cut.revision))
+    if let Some(changes) = known.and_then(|cut| cache.transcript_changes(&cut.epoch, cut.revision))
     {
         if cache.rows().next().is_some() {
             return Ok((
@@ -128,7 +140,7 @@ pub fn host_read_with_pending(
     let skipped = cache.rows().len().saturating_sub(INITIAL_PAGE_ROWS);
     let rows: Vec<_> = cache.rows().skip(skipped).cloned().collect();
     let resident_unprepared = unprepared && !rows.is_empty();
-    if rows.is_empty() && visit_older {
+    if rows.is_empty() && visit_older && !unprepared {
         let cut = HostTranscriptCut {
             epoch: cache.counting_epoch().into(),
             revision: cache.revision(),

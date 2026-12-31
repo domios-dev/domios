@@ -438,15 +438,15 @@ fn page_scoped(
                 codeterm_types::agent::delivery::SourceRecord::Jsonl {
                     incarnation,
                     record_start,
-                    record_row,
+                    ..
                 } => {
-                    let lower = (*record_start, *record_row);
+                    let lower = *record_start;
                     messages.retain(|row| match &row.source_record {
                         Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
                             incarnation: found,
                             record_start,
-                            record_row,
-                        }) => found == incarnation && (*record_start, *record_row) > lower,
+                            ..
+                        }) => found == incarnation && *record_start > lower,
                         _ => false,
                     });
                     has_earlier = start_offset > *record_start;

@@ -97,7 +97,7 @@ fn install_visit(fixture: &ServiceFixture, tab: &str, archive: ContextEpochArchi
 
 #[test]
 fn terminal_origin_jsonl_visit_without_end_offset_starts_with_every_current_stored_row() {
-    for windows in [1, 8] {
+    for (windows, tool) in [(1, false), (1, true), (8, false), (8, true)] {
         let (root, fixture, tab, file) = source(false);
         let cwd = root.path().to_str().unwrap();
         let old = append_visit(
@@ -106,6 +106,16 @@ fn terminal_origin_jsonl_visit_without_end_offset_starts_with_every_current_stor
             &uuid::Uuid::new_v4().to_string(),
             None,
         );
+        let last_old = uuid::Uuid::new_v4().to_string();
+        let blocks = if tool {
+            serde_json::json!([{"type":"text","text":"old final answer"}, {"type":"tool_use","id":"old-final-tool","name":"Read","input":{"file_path":"opaque"}}])
+        } else {
+            serde_json::json!([{"type":"thinking","thinking":"old final thought"}, {"type":"text","text":"old final answer"}])
+        };
+        writeln!(std::fs::OpenOptions::new().append(true).open(&file).unwrap(), "{}", serde_json::json!({
+            "type":"assistant", "uuid":last_old, "parentUuid":old.last(), "sessionId":"opening-session",
+            "message":{"id":"last-old-message", "role":"assistant", "model":"fixture-model", "content":blocks,"stop_reason":"end_turn"}
+        })).unwrap();
         let archive = terminal_visit(&fixture, &tab, cwd);
         let provider = archive.provider.clone();
         let SourceRecord::Jsonl {
@@ -116,7 +126,16 @@ fn terminal_origin_jsonl_visit_without_end_offset_starts_with_every_current_stor
             unreachable!()
         };
         let lower = *lower;
-        let mut last = old.last().cloned();
+        let (terminal_rows, _) =
+            tab_chat::session_chat_window(&fixture.service, &provider, cwd, "opening-session")
+                .unwrap();
+        let terminal_members: Vec<_> = terminal_rows.into_iter().filter(|row| matches!(row.source_record.as_ref(),Some(SourceRecord::Jsonl { record_start,.. }) if *record_start == lower)).collect();
+        assert_eq!(terminal_members.len(), 2);
+        assert!(terminal_members.iter().all(|row| matches!(
+            row.source_record.as_ref(),
+            Some(SourceRecord::Jsonl { record_row: 0, .. })
+        )));
+        let mut last = Some(last_old);
         for _ in 0..windows {
             last = append_visit(
                 &file,
@@ -136,6 +155,13 @@ fn terminal_origin_jsonl_visit_without_end_offset_starts_with_every_current_stor
         )
         .unwrap();
         assert!(projected.iter().all(|row| matches!(row.source_record.as_ref(), Some(SourceRecord::Jsonl { incarnation, .. }) if !incarnation.is_empty())));
+        let old_members: Vec<_> = projected.iter().filter(|row| matches!(row.source_record.as_ref(), Some(SourceRecord::Jsonl { record_start, .. }) if *record_start == lower)).map(|row| row.id.clone()).collect();
+        assert_eq!(old_members.len(), 2);
+        let archived =
+            tab_chat::session_segments::archived_session_messages(&fixture.service, &archive);
+        for member in &terminal_members {
+            assert_eq!(archived.iter().filter(|row| row.id == member.id).count(), 1);
+        }
         let expected: Vec<_> = projected.into_iter().filter(|row| matches!(row.source_record.as_ref(), Some(SourceRecord::Jsonl { record_start, .. }) if *record_start > lower)).map(|row| row.id).collect();
         assert_eq!(expected.len(), ROWS * windows);
         install_visit(&fixture, &tab, archive);
@@ -186,6 +212,7 @@ fn terminal_origin_jsonl_visit_without_end_offset_starts_with_every_current_stor
             expected
         );
         assert!(rows.windows(2).all(|pair| pair[0].seq < pair[1].seq));
+        assert!(rows.iter().all(|row| !old_members.contains(&row.id)));
         assert!(host_prefix::history_failure(&session).is_none());
         let boundary = host_prefix::current(&session)
             .unwrap()
@@ -225,6 +252,8 @@ fn an_unplaced_overlap_is_unreadable_not_a_successful_empty_prefix() {
     ));
     let prefix = host_prefix::current(&session).unwrap();
     assert!(prefix.has_older());
+    session.thread_loaded.store(true, Ordering::Release);
+    session.state.lock().phase = RuntimePhase::Ready;
     let (read, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
     assert!(!pending);
     assert!(matches!(
@@ -235,6 +264,60 @@ fn an_unplaced_overlap_is_unreadable_not_a_successful_empty_prefix() {
         }
     ));
     assert!(session.cache.lock().snapshot().is_empty());
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(provider_with_records(root.path(), true)));
+    *session.adapter.lock() = fixture.service.agent_registry.provider_arc(
+        fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&tab)
+            .unwrap()
+            .agent_type
+            .as_deref()
+            .unwrap(),
+    );
+    let (selected, selections) = mpsc::channel();
+    fixture
+        .service
+        .ext_or_init(|| host_prefix::SelectedPreparationProbe(selected));
+    let (entered, reached) = mpsc::channel();
+    let (release, proceed) = mpsc::channel();
+    fixture.service.ext_or_init(|| {
+        host_prefix::PreparationProbe(parking_lot::Mutex::new(Some(Box::new(move || {
+            entered.send(()).unwrap();
+            proceed.recv_timeout(Duration::from_secs(10)).unwrap();
+        }))))
+    });
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| host_read(&fixture.service, &tab, None));
+        let first_operation = selections.recv_timeout(Duration::from_secs(10)).unwrap();
+        reached.recv_timeout(Duration::from_secs(10)).unwrap();
+        let second = scope.spawn(|| host_read(&fixture.service, &tab, None));
+        let second_operation = selections.recv_timeout(Duration::from_secs(10)).unwrap();
+        release.send(()).unwrap();
+        assert_eq!(
+            first_operation, second_operation,
+            "readers join the in-flight retry"
+        );
+        assert!(!rows_of(first.join().unwrap().unwrap()).rows.is_empty());
+        assert!(!rows_of(second.join().unwrap().unwrap()).rows.is_empty());
+    });
+    assert!(host_prefix::history_failure(&session).is_none());
+    assert!(!rows_of(host_read(&fixture.service, &tab, None).unwrap())
+        .rows
+        .is_empty());
+    for _ in 0..3 {
+        assert!(!rows_of(host_read(&fixture.service, &tab, None).unwrap())
+            .rows
+            .is_empty());
+    }
+    assert!(matches!(
+        selections.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
 }
 
 #[test]
@@ -277,12 +360,11 @@ fn unavailable_prior_history_does_not_veto_current_launch_or_live_rows() {
             }
             "removed_during_read" => {
                 let path = file.clone();
-                assert!(fixture
-                    .service
-                    .set_ext(host_prefix::PreparationProbe(parking_lot::Mutex::new(
-                        Some(Box::new(move || std::fs::remove_file(path).unwrap()))
-                    )))
-                    .is_ok());
+                fixture.service.ext_or_init(|| {
+                    host_prefix::PreparationProbe(parking_lot::Mutex::new(Some(Box::new(
+                        move || std::fs::remove_file(path).unwrap(),
+                    ))))
+                });
             }
             _ => unreachable!(),
         }
@@ -294,6 +376,8 @@ fn unavailable_prior_history_does_not_veto_current_launch_or_live_rows() {
             "{failure}: {prepared:?}"
         );
         engine::validate_binding(&fixture.service, &session).unwrap();
+        session.thread_loaded.store(true, Ordering::Release);
+        session.state.lock().phase = RuntimePhase::Ready;
         let (read, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
         assert!(!pending);
         assert!(
@@ -316,6 +400,31 @@ fn unavailable_prior_history_does_not_veto_current_launch_or_live_rows() {
         let page = rows_of(host_read(&fixture.service, &tab, None).unwrap());
         assert_eq!(page.rows, vec![live]);
         assert_eq!(page.older, HostTranscriptOlder::Available);
+        let cut = codeterm_types::host_transcript::HostTranscriptCut {
+            epoch: page.epoch,
+            revision: page.revision,
+        };
+        let (selected, selections) = mpsc::channel();
+        fixture
+            .service
+            .ext_or_init(|| host_prefix::SelectedPreparationProbe(selected));
+        for _ in 0..3 {
+            let HostTranscriptRead::Changes {
+                epoch,
+                revision,
+                changes,
+            } = host_read(&fixture.service, &tab, Some(&cut)).unwrap()
+            else {
+                panic!("retained live rows must replay even when historical reading failed");
+            };
+            assert_eq!(epoch, cut.epoch);
+            assert_eq!(revision, cut.revision);
+            assert!(changes.is_empty());
+        }
+        assert!(matches!(
+            selections.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
         let events = fixture.ui.0.lock();
         assert!(events
             .iter()
@@ -334,42 +443,39 @@ fn current_binding_changes_during_history_io_still_refuse_launch() {
         let service = fixture.service.clone();
         let target = tab.clone();
         let runtime = session.clone();
-        assert!(fixture
-            .service
-            .set_ext(host_prefix::PreparationProbe(parking_lot::Mutex::new(
-                Some(Box::new(move || {
-                    match field {
-                        "nonce" => {
-                            service
-                                .mux
-                                .write()
-                                .get_tab_mut(&target)
-                                .unwrap()
-                                .session_binding_nonce = Some("replacement".into())
-                        }
-                        "session" => {
-                            service
-                                .mux
-                                .write()
-                                .get_tab_mut(&target)
-                                .unwrap()
-                                .agent_session_id = Some("replacement".into())
-                        }
-                        "epoch" => runtime.context.lock().epoch += 1,
-                        "store" => {
-                            service
-                                .mux
-                                .write()
-                                .get_tab_mut(&target)
-                                .unwrap()
-                                .restorable_launch
-                                .account_namespace = Some("replacement".into())
-                        }
-                        _ => unreachable!(),
+        fixture.service.ext_or_init(|| {
+            host_prefix::PreparationProbe(parking_lot::Mutex::new(Some(Box::new(
+                move || match field {
+                    "nonce" => {
+                        service
+                            .mux
+                            .write()
+                            .get_tab_mut(&target)
+                            .unwrap()
+                            .session_binding_nonce = Some("replacement".into())
                     }
-                }))
-            )))
-            .is_ok());
+                    "session" => {
+                        service
+                            .mux
+                            .write()
+                            .get_tab_mut(&target)
+                            .unwrap()
+                            .agent_session_id = Some("replacement".into())
+                    }
+                    "epoch" => runtime.context.lock().epoch += 1,
+                    "store" => {
+                        service
+                            .mux
+                            .write()
+                            .get_tab_mut(&target)
+                            .unwrap()
+                            .restorable_launch
+                            .account_namespace = Some("replacement".into())
+                    }
+                    _ => unreachable!(),
+                },
+            ))))
+        });
         assert!(
             host_prefix::prepare_for_launch(&fixture.service, &session).is_err(),
             "{field}"

@@ -90,6 +90,59 @@ fn quiet_binding_and_ready_transitions_request_attach_without_a_row() {
 }
 
 #[test]
+fn a_nonempty_attached_chat_keeps_replay_across_ready_and_failed_announcements() {
+    use crate::service::agent_runtime::{model::RuntimePhase, transport::host_read};
+    use codeterm_types::host_transcript::{HostTranscriptCut, HostTranscriptRead};
+    for failed in [false, true] {
+        let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
+        let session = engine::for_tab(&tab).unwrap();
+        session
+            .thread_loaded
+            .store(false, std::sync::atomic::Ordering::Release);
+        session.state.lock().phase = RuntimePhase::Loading;
+        session
+            .cache
+            .lock()
+            .reconcile(row("already-visible", "opaque"));
+        let HostTranscriptRead::Page { page } = host_read(&fixture.service, &tab, None).unwrap()
+        else {
+            panic!("initial page");
+        };
+        let cut = HostTranscriptCut {
+            epoch: page.epoch,
+            revision: page.revision,
+        };
+        if failed {
+            session.state.lock().phase = RuntimePhase::Degraded {
+                reason: "fixture failure".into(),
+            };
+        } else {
+            session
+                .thread_loaded
+                .store(true, std::sync::atomic::Ordering::Release);
+            session.state.lock().phase = RuntimePhase::Ready;
+        }
+        announce_binding(&fixture.service, &session);
+        assert!(
+            super::super::host_prefix::history_failure(&session).is_none(),
+            "a non-stored runtime is not failed history"
+        );
+        assert_eq!(session.cache.lock().revision(), cut.revision);
+        let HostTranscriptRead::Changes {
+            epoch,
+            revision,
+            changes,
+        } = host_read(&fixture.service, &tab, Some(&cut)).unwrap()
+        else {
+            panic!("announcement must preserve replay");
+        };
+        assert_eq!(epoch, cut.epoch);
+        assert_eq!(revision, cut.revision);
+        assert!(changes.is_empty());
+    }
+}
+
+#[test]
 fn runtime_stream_uses_cache_identity_and_revision_and_publishes_removal_once() {
     let (_fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
     let session = engine::for_tab(&tab).unwrap();

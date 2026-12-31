@@ -23,10 +23,12 @@ mod state;
 #[cfg(test)]
 pub(super) use preparation::prepare;
 #[cfg(test)]
+pub(super) use preparation::LaunchPreparation;
+#[cfg(test)]
 pub(super) use preparation::Probe as PreparationProbe;
-pub(super) use preparation::{
-    history_failure, prepare_for_launch, prepare_for_read, LaunchPreparation, Preparation,
-};
+#[cfg(test)]
+pub(super) use preparation::SelectedProbe as SelectedPreparationProbe;
+pub(super) use preparation::{history_failure, prepare_for_launch, prepare_for_read, Preparation};
 
 pub(super) struct Prefix {
     epoch: String,
@@ -42,11 +44,12 @@ pub(super) struct Prefix {
     state: Mutex<State>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Location {
     start: u64,
     end: u64,
     seq: i64,
+    record: Option<codeterm_types::agent::delivery::SourceRecord>,
 }
 
 #[derive(Default)]
@@ -271,6 +274,13 @@ impl Prefix {
             Ok(())
         })?;
         state.incomplete |= projection.incomplete;
+        {
+            let mut cache = session.cache.lock();
+            if cache.counting_epoch() != self.epoch {
+                return Err("Provider prefix epoch changed during its page read".into());
+            }
+            published |= cache.retain_prefix_positions(&rows);
+        }
         drop(state);
         if published {
             super::host_transcript::publish_retained(session);
@@ -295,9 +305,9 @@ impl Prefix {
             if id.is_some_and(|id| state.removed.contains(id)) {
                 return Err("Provider prefix target was removed".into());
             }
-            id.and_then(|id| state.locations.get(id).copied())
+            id.and_then(|id| state.locations.get(id).cloned())
         };
-        let window = match location {
+        let window = match location.as_ref() {
             Some(location) => source.range(self.provider.as_ref(), location.start, location.end)?,
             None if id.is_none() => {
                 let (start, end) = self

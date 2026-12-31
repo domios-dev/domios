@@ -10526,6 +10526,10 @@
     {
       "file": "src-tauri/crates/codeterm-service-core/src/service/agent_runtime/transport/pages/tests/visit_scope.rs",
       "reason": "Test-only visit fixtures that run the shipped Claude plugin over its own transcript files; no runtime provider dispatch."
+    },
+    {
+      "file": "src-tauri/crates/codeterm-agent-lifecycle/src/service/agent_restart/provider_switch/retained_visit_tests/structured_cuts.rs",
+      "reason": "Provider-owned bundled Claude fixture for physical provenance and persisted Structured visit capture; no runtime provider dispatch."
     }
   ]
 }
