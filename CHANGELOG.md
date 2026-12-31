@@ -16,7 +16,14 @@ lives in `git log` with no aggregated narrative.
 
 ### Fixed
 
-- Older messages from other agents no longer collect at the end of a chat, below the newest answer or a running command. A message whose place in the history is not loaded yet appears there once it is, and each message shows once.
+- A chat is now one ordered list kept by Domios itself, and the window only shows it. Messages no longer collect at the end, change places or flicker when you open a chat, and each message shows once.
+- A command that finished no longer stays "running" in the chat.
+- After a restart a chat opens at the place where you were reading.
+- After you switch an agent to another provider and back, its chat starts and you can scroll up to the first message.
+- The chat of an agent you started by hand in a terminal shows new messages and pictures as they arrive.
+- If older messages or a linked message cannot be read for a moment, you can try again instead of being told that they are gone.
+- A chat that could close with an error while many messages arrived stays open.
+- Long chats stay smooth while an agent writes.
 - Text next to a card keeps its distance while you scroll.
 - If a chat cannot be shown, the log also notes what the chat was updating just before, without message text.
 
