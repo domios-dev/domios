@@ -308,7 +308,12 @@ async fn terminal_turn_outcomes_settle_the_transcript_live_row() {
             .iter()
             .rev()
             .filter(|(name, _)| name == &format!("tab-chat-msg-{tab}"))
-            .flat_map(|(_, payload)| payload["messages"].as_array().unwrap())
+            .flat_map(|(_, payload)| {
+                payload["transcript_change"]["upserts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+            })
             .find(|row| row["id"] == "command")
             .unwrap();
         assert_eq!(settled["toolStatus"], "interrupted");

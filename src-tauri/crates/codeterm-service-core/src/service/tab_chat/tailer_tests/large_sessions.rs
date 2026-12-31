@@ -11,6 +11,7 @@ struct StreamBatch {
     rows: Vec<crate::agent::chat_types::ChatMsg>,
     start: u64,
     end: u64,
+    incarnation: Option<super::super::registry::SourceIncarnation>,
 }
 
 // Silent byte progress belongs to the tailer; the window receives canonical row changes only.
@@ -20,14 +21,8 @@ struct StreamCollector {
 }
 
 impl DeltaSink for StreamCollector {
-    fn emit(&self, tab: &str, messages: Vec<RichMessage>, start: u64, end: u64) {
-        let batch = StreamBatch {
-            rows: super::super::rich_rows_to_chat_msgs(&messages, start),
-            start,
-            end,
-        };
-        self.sink.emit(tab, messages, start, end);
-        let _ = self.batches.send(batch);
+    fn emit(&self, _: &str, _: Vec<RichMessage>, _: u64, _: u64) {
+        panic!("the sourced production tailer must retain its incarnation");
     }
 
     fn emit_sourced(
@@ -40,6 +35,7 @@ impl DeltaSink for StreamCollector {
             rows: super::super::rich_rows_to_chat_msgs(&messages, range.start_offset),
             start: range.start_offset,
             end: range.offset,
+            incarnation: range.incarnation.clone(),
         };
         self.sink.emit_sourced(tab, messages, range);
         let _ = self.batches.send(batch);
@@ -87,22 +83,41 @@ fn provider_at(path: &std::path::Path) -> crate::plugin::js_runtime::JsProvider 
 fn assert_published(
     fixture: &crate::service::test_fixture::ServiceFixture,
     tab: &str,
-    content: &str,
+    epoch: &str,
+    expected: &[(&str, i64, &str)],
 ) {
     let Some(HostTranscriptRead::Page { page }) =
         host_pty_transcript::read(&fixture.service, tab, None, None)
     else {
         panic!("the live row must have an authoritative owner")
     };
-    assert!(page.rows.iter().any(|row| row.content == content));
+    assert_eq!(page.epoch, epoch);
+    assert_eq!(
+        page.rows
+            .iter()
+            .map(|row| (row.id.as_str(), row.seq, row.content.as_str()))
+            .collect::<Vec<_>>()
+            .as_slice(),
+        expected,
+        "every canonical row keeps its exact identity, physical sequence and order"
+    );
+    let (id, seq, content) = expected.last().unwrap();
     let event_name = format!("tab-chat-msg-{tab}");
     let events = fixture.ui.0.lock();
-    assert!(events.iter().any(|(name, value)| name == &event_name
-        && value["transcript_change"]["upserts"]
-            .as_array()
-            .is_some_and(|rows| rows
-                .iter()
-                .any(|row| row["content"].as_str() == Some(content)))));
+    let published: Vec<_> = events
+        .iter()
+        .filter(|(name, _)| name == &event_name)
+        .flat_map(|(_, value)| {
+            value["transcript_change"]["upserts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+        })
+        .filter(|row| row["id"].as_str() == Some(*id))
+        .collect();
+    assert_eq!(published.len(), 1, "a live row is published exactly once");
+    assert_eq!(published[0]["seq"].as_i64(), Some(*seq));
+    assert_eq!(published[0]["content"].as_str(), Some(*content));
     assert!(events
         .iter()
         .filter(|(name, _)| name == &event_name)
@@ -196,6 +211,18 @@ fn session_streams_silent_ranges_and_rows_after_reload(large: bool) {
         panic!("the initial current transcript must attach")
     };
     assert!(initial.rows.iter().any(|row| row.content == "snapshot row"));
+    let history_seq = (blob.len() * history_blobs * 1024) as i64;
+    assert_eq!(initial.rows.len(), 1);
+    assert_eq!(initial.rows[0].id, "history-0");
+    assert_eq!(initial.rows[0].seq, history_seq);
+    let event_name = format!("tab-chat-msg-{tab}");
+    let initial_events = fixture
+        .ui
+        .0
+        .lock()
+        .iter()
+        .filter(|(name, _)| name == &event_name)
+        .count();
     let (sent, received) = mpsc::channel();
     let sink = Arc::new(StreamCollector {
         sink: structured_sink::make_flatten_sink(
@@ -247,17 +274,45 @@ fn session_streams_silent_ranges_and_rows_after_reload(large: bool) {
         let event = received.recv_timeout(Duration::from_secs(30)).unwrap();
         assert_eq!(event.start, committed);
         assert!(event.rows.is_empty());
+        assert!(event.incarnation.is_some());
         let next = event.end;
         assert!(next > committed && next <= silent_end);
         committed = next;
     }
+    assert_eq!(chats.current_offset(&tab), Some(silent_end));
+    assert_eq!(
+        host_pty_transcript::cut(&fixture.service, &tab).through,
+        silent_end
+    );
+    let HostTranscriptRead::Page { page: after_silent } =
+        host_pty_transcript::read(&fixture.service, &tab, None, None).unwrap()
+    else {
+        panic!("silent records must preserve the authoritative page")
+    };
+    assert_eq!(after_silent.epoch, initial.epoch);
+    assert_eq!(after_silent.revision, initial.revision);
+    assert_eq!(after_silent.rows, initial.rows);
+    assert_eq!(
+        fixture
+            .ui
+            .0
+            .lock()
+            .iter()
+            .filter(|(name, _)| name == &event_name)
+            .count(),
+        initial_events
+    );
     let reply = b"{\"type\":\"assistant\",\"uuid\":\"reply\",\"message\":{\"role\":\"assistant\",\"content\":\"live reply\"}}\n";
     let reply_end = append(&path, reply);
     let event = received.recv_timeout(Duration::from_secs(30)).unwrap();
     assert_eq!(event.start, silent_end);
     assert_eq!(event.end, reply_end);
     assert_eq!(event.rows[0].content, "live reply");
-    assert_published(&fixture, &tab, "live reply");
+    let mut expected = vec![
+        ("history-0", history_seq, "snapshot row"),
+        ("reply-0", (silent_end * 1024) as i64, "live reply"),
+    ];
+    assert_published(&fixture, &tab, &initial.epoch, &expected);
 
     chats.stop(&tab, "first");
     let detached = b"{\"type\":\"user\",\"uuid\":\"detached\",\"message\":{\"role\":\"user\",\"content\":\"while detached\"}}\n";
@@ -266,7 +321,8 @@ fn session_streams_silent_ranges_and_rows_after_reload(large: bool) {
     assert_eq!(event.start, reply_end);
     assert_eq!(event.end, detached_end);
     assert_eq!(event.rows[0].content, "while detached");
-    assert_published(&fixture, &tab, "while detached");
+    expected.push(("detached-0", (reply_end * 1024) as i64, "while detached"));
+    assert_published(&fixture, &tab, &initial.epoch, &expected);
     let reload = session_window::try_snapshot(&registry, PROVIDER_ID, &path).unwrap();
     assert_eq!(reload.end_offset, detached_end);
     assert!(reload
@@ -290,7 +346,12 @@ fn session_streams_silent_ranges_and_rows_after_reload(large: bool) {
     assert_eq!(event.start, detached_end);
     assert_eq!(event.end, next_end);
     assert_eq!(event.rows[0].content, "after reload");
-    assert_published(&fixture, &tab, "after reload");
+    expected.push((
+        "after-reload-0",
+        (detached_end * 1024) as i64,
+        "after reload",
+    ));
+    assert_published(&fixture, &tab, &initial.epoch, &expected);
     chats.shutdown_tab(&tab);
 }
 
