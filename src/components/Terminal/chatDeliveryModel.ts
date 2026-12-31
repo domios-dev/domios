@@ -309,7 +309,7 @@ export function reconcileDeliverySnapshot(send: DeliverySend, statuses: readonly
     return { ...(writtenAtMs === undefined ? send : unstamped),
       status: { ...send.status, state: "submit_unconfirmed", pending_reason: undefined } };
   }
-  return send.status.state === "failed" ? { ...send, status: undefined } : send;
+  return send;
 }
 
 export function deliverySendForRow(sends: readonly DeliverySend[], row: NormalizedChatMessage): DeliverySend | undefined {

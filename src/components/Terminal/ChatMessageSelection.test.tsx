@@ -62,7 +62,7 @@ function Harness({ tabId, rows, onCopyError, history = [] }: { tabId: string; ro
     onContentLayout: noop, resolveTabName: () => undefined, resolvePeerName: () => undefined,
     onOpenPlan: noop, resolvePlanRef: () => ({ title: "", planTitle: "", state: "loading", rawLabel: "", fullRef: "" }),
     onRerunShellCommand: noop, onStopReminder: noop, onOpenJobs: noop, onFocusTab: noop,
-    onJumpToMessage: noop, onAnswerAsk: noop, deleteSend: noop, retrySend: noop, forkFrom: noop, revertTo: noop,
+    onJumpToMessage: noop, onAnswerAsk: noop, deleteSend: deleteOutcome, retrySend: noop, forkFrom: noop, revertTo: noop,
   };
   return (
     <div ref={surfaceRef} role="log" onKeyDown={selection.onKeyDown}>
@@ -89,6 +89,7 @@ let clipboard: Record<string, string>[] = [];
 let calls: { command: string; args: Record<string, unknown> }[] = [];
 let execCommandDescriptor: PropertyDescriptor | undefined;
 const copyError = vi.fn();
+const deleteOutcome = vi.fn();
 
 function resetSharedState() {
   __setInvokeForTest(null); __setListenForTest(null);
@@ -531,6 +532,25 @@ it("materializes only the targeted part in the quote file", async () => {
   expect(replyBlock()?.textContent).toContain("First paragraph.");
   expect(await stored.blobs[0].text).toBe("Fermi:\n> First paragraph.");
   expect(sends()).toEqual([]);
+});
+
+it("the closed mixed outcome group removes only settled entries through the existing action", async () => {
+  deleteOutcome.mockClear();
+  const history: DeliverySend[] = ["failed", "submit_unconfirmed", "held"].map((state, index) => ({
+    id: `outcome-${index}`, content: `body ${index}`, sentAtMs: Date.now(),
+    status: { tab_id: "remove-group", send_id: `native-${index}`, state: state as "failed" | "submit_unconfirmed" | "held",
+      error: state === "failed" ? "launch_degraded_before_write" : null, ledger_id: "ledger", sequence: index + 1, retained_from: 1 },
+  }));
+  await render("remove-group", [], history);
+  const system = { ...history[0], content: "", status: { ...history[0].status!,
+    system_send: { content: "retained system body", sent_at_ms: Date.now() } } };
+  expect(undeliveredHistoryEntries([system])[0].entry.msg.content).toBe("retained system body");
+  const group = host!.querySelector<HTMLElement>('[data-testid="chat-unresolved-sends"]')!;
+  await act(async () => group.querySelector<HTMLButtonElement>('button[aria-label="Message actions"]')!.click());
+  const remove = [...document.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')].find(button => button.textContent?.includes("Remove all"))!;
+  expect(remove).toBeTruthy();
+  await act(async () => remove.click());
+  expect(deleteOutcome.mock.calls.map(args => args[0])).toEqual(["outcome-0", "outcome-1"]);
 });
 
 for (const touch of [false, true]) it(`selects, copies and quotes an expanded unresolved receipt with touch=${touch}`, async () => {

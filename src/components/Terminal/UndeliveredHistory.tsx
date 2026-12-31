@@ -6,6 +6,7 @@ import { ChatColumn } from "./ChatColumn";
 import { ChatTranscriptRow, type ChatTranscriptRowContext } from "./ChatTranscriptRow";
 import { deliveryPresentation, deliveryState, hostReceiptSegments, type DeliverySend } from "./chatDeliveryModel";
 import { enrichSingleUserItem, type EnrichedChatEntry } from "./chatEnrichment";
+import { canDismissSettledChatSend } from "./chatDeliveryModel";
 
 export interface UndeliveredHistoryEntry { entry: EnrichedChatEntry; send: DeliverySend }
 const cache = new WeakMap<DeliverySend, readonly UndeliveredHistoryEntry[]>();
@@ -13,7 +14,7 @@ export function undeliveredHistoryEntries(sends: readonly DeliverySend[]): reado
   return sends.flatMap(send => {
     const previous = cache.get(send);
     if (previous) return [...previous];
-    const message: NormalizedChatMessage = { id: send.status?.send_id ?? send.id, type: "user", content: send.content,
+    const message: NormalizedChatMessage = { id: send.status?.send_id ?? send.id, type: "user", content: send.status?.system_send?.content ?? send.content,
       sourceMessageId: send.status?.send_id ?? send.id, segments: hostReceiptSegments(send), timestamp: String(send.sentAtMs) };
     const entries = enrichSingleUserItem(message, { kind: "message", message }).map(entry => ({ entry, send }));
     cache.set(send, entries);
@@ -51,6 +52,11 @@ export function UndeliveredHistory({ sends, context, expanded: controlled, onTog
       : sends.every(send => deliveryState(send) === "delivered") ? t("Delivered") : t("Messages");
   return <ChatColumn data-testid="chat-unresolved-sends">
     <CommunicationRow name={title} label={`${title} · ${count}`} preview={count} expanded={expanded}
+      menu={[{ label: t("Remove all"), onSelect: () => {
+        for (const send of sends) {
+          if (canDismissSettledChatSend(send) || (!send.dismissed && deliveryState(send) === "delivered")) context.deleteSend(send.id);
+        }
+      } }]}
       onToggle={onToggle ?? (() => setExpanded(value => !value))}>
       {entries.map(({ entry, send }) => <ChatTranscriptRow key={JSON.stringify([send.id, entry.msg.id])}
         entry={entry} reports={[]} asks={[]} deliverySend={send} deliveryView={deliveryPresentation(send)} historyOutcome

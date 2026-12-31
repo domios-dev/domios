@@ -379,6 +379,8 @@ export function decodeChatSend(record: ChatSendDurableRecord): DeliverySend | nu
     const content = readBody(record, value.content);
     if (content === null || value.id !== record.sendId || typeof value.sentAtMs !== "number") return null;
     const status = value.status ? decodeStatus(record.tabId, record, value.status) : undefined;
+    if (!status && !content && !value.draft && !value.echo
+      && value.correlationId?.startsWith("runtime-envelope:inbound-")) return null;
     const matchedRow = value.matchedRowInStatus ? status?.matched_row : value.matchedRow;
     const draftText = value.draft ? readBody(record, value.draft.text) : null;
     if (value.draft && draftText === null) return null;

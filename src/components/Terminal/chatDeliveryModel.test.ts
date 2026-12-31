@@ -11,6 +11,19 @@ const status = (state: ChatSendStatus["state"], sequence: number): ChatSendStatu
   retained_from: 1, error: null, correlationId: "token",
 });
 
+test("ledger eviction preserves a proven system failure and its removable body", () => {
+  const failed: DeliverySend = { ...send(), content: "", status: { ...status("failed", 1),
+    error: "launch_degraded_before_write", system_send: { content: "opaque agent message", sent_at_ms: 1000 } } };
+  const reconciled = reconcileDeliverySnapshot(failed, []);
+  assert.equal(reconciled, failed);
+  assert.equal(deliveryState(reconciled), "failed");
+  assert.equal(deliveryError(reconciled), "launch_degraded_before_write");
+  assert.equal(reconciled.status?.system_send?.content, "opaque agent message");
+  assert.equal(canDeleteChatSend(reconciled), true);
+  assert.equal(canRetryChatSend(reconciled), false);
+  assert.equal(decodeChatSend(encodeChatSend("tab", reconciled))?.status?.system_send?.content, "opaque agent message");
+});
+
 test("settled tokenless and system sends have an exit while active host writes cannot be hidden locally", () => {
   for (const state of ["held", "written", "submit_unconfirmed", "failed", "delivered"] as const) {
     const tracked = applyDeliveryStatus(send(), status(state, 1));

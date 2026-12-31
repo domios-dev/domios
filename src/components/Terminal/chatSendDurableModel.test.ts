@@ -5,6 +5,13 @@ import { chatSendDismissalIdentity, chatSendDismissalMatchesIdentity, decodeChat
   mergeChatSendRecord, orderChatSendRecords, retainChatSends, sameDurableSend, SETTLED_SEND_MAX_AGE_MS } from "./chatSendDurableModel";
 import type { DeliverySend } from "./chatDeliveryModel";
 
+test("read discards only empty damaged inbound envelopes, preserving personal text", () => {
+  const damaged: DeliverySend = { id: "broken", correlationId: "runtime-envelope:inbound-broken", content: "", sentAtMs: 100 };
+  assert.equal(decodeChatSend(encodeChatSend("tab", damaged)), null);
+  assert.equal(decodeChatSend(encodeChatSend("tab", { ...damaged, content: "person text" }))?.content, "person text");
+  assert.ok(decodeChatSend(encodeChatSend("tab", { ...damaged, correlationId: "personal" })));
+});
+
 test("a dismissed uncertain choice retains only bounded answer evidence instead of reopening the question", () => {
   const send: DeliverySend = {
     id: "local-choice", correlationId: "local-choice", content: "private answer payload", sentAtMs: 100,
