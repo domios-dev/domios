@@ -84,7 +84,7 @@ fn terminal_visit(fixture: &ServiceFixture, tab: &str, cwd: &str) -> ContextEpoc
     }
 }
 
-fn install_visit(fixture: &ServiceFixture, tab: &str, archive: ContextEpochArchive) {
+pub(super) fn install_visit(fixture: &ServiceFixture, tab: &str, archive: ContextEpochArchive) {
     fixture
         .service
         .mux
