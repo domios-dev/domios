@@ -37,7 +37,56 @@ fn returning_to_a_filters_the_first_visit_by_exact_source_boundary_only() {
 
 #[test]
 fn an_unanchored_projection_requires_a_window_already_after_the_validated_lower_cut() {
-    assert!(filter_validated(&previous(), vec![row("unknown-position", None)], 0).is_err());
+    assert!(
+        filter_validated(&previous(), vec![row("unknown-position", None)], 0)
+            .unwrap()
+            .is_empty()
+    );
     let rows = filter_validated(&previous(), vec![row("after-cut", None)], 20).unwrap();
     assert_eq!(rows[0].id, "after-cut");
+}
+
+#[test]
+fn a_record_boundary_without_an_end_offset_admits_a_later_complete_window() {
+    let mut previous = previous();
+    previous.visit.as_mut().unwrap().end_offset = None;
+    for kind in ["user", "assistant", "thinking", "tool_call", "system"] {
+        let mut unanchored = row("tail", None);
+        unanchored.kind = kind.into();
+        let rows = filter_validated(&previous, vec![unanchored.clone()], 30).unwrap();
+        assert_eq!(rows, vec![unanchored]);
+    }
+    let rows = filter_validated(
+        &previous,
+        vec![
+            row("old", Some(10)),
+            row("unplaced", None),
+            row("new", Some(30)),
+        ],
+        0,
+    )
+    .unwrap();
+    assert_eq!(rows, vec![row("new", Some(30))]);
+    assert!(
+        filter_validated(&previous, vec![row("same-record-unplaced", None)], 10)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn an_offset_only_boundary_omits_unplaceable_rows_without_leaking_old_rows() {
+    let mut previous = previous();
+    previous.visit.as_mut().unwrap().end_at = None;
+    let rows = filter_validated(
+        &previous,
+        vec![
+            row("old", Some(10)),
+            row("unplaced", None),
+            row("new", Some(30)),
+        ],
+        0,
+    )
+    .unwrap();
+    assert_eq!(rows, vec![row("new", Some(30))]);
 }

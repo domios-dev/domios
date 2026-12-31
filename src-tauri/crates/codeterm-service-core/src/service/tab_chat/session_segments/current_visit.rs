@@ -94,28 +94,16 @@ fn filter_validated(
         .visit
         .as_ref()
         .ok_or("Current visit has no recorded boundary")?;
-    let beyond = visit.end_offset.is_some_and(|end| window_start >= end);
+    let beyond = visit.end_offset.is_some_and(|end| window_start >= end)
+        || matches!(visit.end_at.as_ref(), Some(SourceRecord::Jsonl { record_start, .. }) if window_start > *record_start);
     if visit.end_at.is_none() && !beyond {
         let end = visit
             .end_offset
             .ok_or("Current visit has no exact recorded lower boundary")?;
-        if rows.iter().any(|row| {
-            row.timeline_marker.is_none()
-                && !matches!(row.source_record.as_ref(), Some(SourceRecord::Jsonl { .. }))
-        }) {
-            return Err(
-                "Current visit row has no exact source position before its lower cut".into(),
-            );
-        }
         rows.retain(|row| matches!(row.source_record.as_ref(), Some(SourceRecord::Jsonl { record_start, .. }) if *record_start >= end));
     }
-    if !beyond
-        && matches!(visit.end_at.as_ref(), Some(SourceRecord::Jsonl { .. }))
-        && rows
-            .iter()
-            .any(|row| row.timeline_marker.is_none() && row.source_record.is_none())
-    {
-        return Err("Current visit row has no exact source position before its lower cut".into());
+    if !beyond && matches!(visit.end_at.as_ref(), Some(SourceRecord::Jsonl { .. })) {
+        rows.retain(|row| matches!(row.source_record.as_ref(), Some(SourceRecord::Jsonl { .. })));
     }
     rows = rows_after_visit_at(previous, rows, Some(window_start))?;
     rows.retain(|row| {
