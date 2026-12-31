@@ -3,7 +3,7 @@ use super::*;
 type Completion = tokio::sync::watch::Receiver<Option<Result<(), String>>>;
 static OWNERS: LazyLock<Mutex<HashMap<usize, Completion>>> = LazyLock::new(Default::default);
 
-pub(super) fn retire(
+pub(in crate::service::agent_runtime::engine) fn retire(
     svc: ServiceContext,
     tab: String,
     session: Arc<Session>,
