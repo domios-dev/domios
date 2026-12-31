@@ -25,6 +25,7 @@ import {
   hostStartPage,
 } from "./hostTranscript.testSupport";
 import { HostDeliveryProjection } from "./hostDeliveryRows";
+import { ChatHistoryTopSentinel } from "./ChatHistoryTopSentinel";
 import {
   awaitsTranscriptEcho,
   canDeleteChatSend,
@@ -660,7 +661,7 @@ test("hostChatPictures cache pressure protects retained tabs and evicts released
   }
 });
 
-test("useHostChatWindowView enriches deferred rows when viewport moves onto them and offers retry after an interrupted older-page read", async () => {
+for (const outcome of ["interrupted", "refused", "lost"] as const) test(`useHostChatWindowView enriches deferred rows and handles ${outcome} older history`, async () => {
   await withDom(async (browser) => {
     browser.requestAnimationFrame = (() => 1) as unknown as Window["requestAnimationFrame"];
     browser.cancelAnimationFrame = () => {};
@@ -668,16 +669,27 @@ test("useHostChatWindowView enriches deferred rows when viewport moves onto them
     const initialRows = Array.from({ length: 120 }, (_, i) => hostRow(`row-${i + 100}`, i + 100, `opaque-${i + 100}`, { type: "user" }));
     const olderRows = Array.from({ length: 100 }, (_, i) => hostRow(`row-${i}`, i, `opaque-${i}`, { type: "user" }));
     let backfillCalls = 0;
+    let aroundCalls = 0;
+    let startCalls = 0;
     __setListenForTest(async () => () => {});
     __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
       if (command === "chat_send_status") return [];
       if (command === "chat_start") {
+        startCalls++;
         return hostStartPage(args?.subscriptionId, hostPage(initialRows, { start: 100, end: 220, older: "available" }));
       }
       if (command === "chat_page") {
+        if ((args?.target as { kind?: string })?.kind === "around") {
+          aroundCalls++;
+          return aroundCalls === 1 ? { transcript: { kind: "unavailable", reason: "history_unavailable" } }
+            : hostPageResult(hostPage([hostRow("jump-40", 40, "opaque-jump", { type: "user" })], { start: 40, end: 41, older: "complete" }));
+        }
         backfillCalls++;
-        if (backfillCalls === 1) throw new Error("temporary backfill failure");
-        return hostPageResult(hostPage(olderRows, { start: 0, end: 100, older: "complete" }));
+        if (backfillCalls === 1) {
+          if (outcome === "interrupted") throw new Error("temporary backfill failure");
+          if (outcome === "refused") return { transcript: { kind: "unavailable", reason: "history_unavailable" } };
+        }
+        return hostPageResult(hostPage(olderRows, { start: 0, end: 100, older: outcome === "lost" ? "lost" : "complete" }));
       }
       return [];
     }) as Parameters<typeof __setInvokeForTest>[0]);
@@ -691,12 +703,21 @@ test("useHostChatWindowView enriches deferred rows when viewport moves onto them
       const [, setTick] = useState(0);
       rerender = () => setTick((value) => value + 1);
       const followTailRef = useRef(true);
+      const scrollRef = useRef<HTMLDivElement>(null);
       mounted = useRef<MountedEnrichRange | null>(null);
-      session = useChatSession({
+      const view = useChatSession({
         tabId, agentSessionId: "vp-sess", sessionBindingNonce: "vp-nonce",
         followTailRef, mountedRangeKeysRef: mounted, onError: (error) => errors.push(error),
       });
-      return null;
+      session = view;
+      return createElement("div", { ref: scrollRef }, createElement(ChatHistoryTopSentinel, {
+        scrollRef, active: true, railsVisible: true, hasMore: view.canBackfillOlder,
+        loading: view.backfillLoading, stalled: false, resting: view.olderResting,
+        beginning: view.backfillNotice === "exhausted", olderLost: view.backfillNotice === "lost",
+        olderMessageLabel: view.olderMessageLabel, sessionKey: view.displaySessionKey,
+        onLoadOlder: () => view.loadOlder(false),
+        createObserver: () => ({ observe() {}, disconnect() {} }),
+      }));
     }
     const host = document.createElement("main");
     document.body.append(host);
@@ -718,20 +739,43 @@ test("useHostChatWindowView enriches deferred rows when viewport moves onto them
       assert.equal(entryOf("row-130")?.msg.parsePending, undefined, "moving onto deferred rows enriches them");
       assert.equal(entryOf("row-139")?.msg.parsePending, undefined);
 
-      // Failed older page reports interrupted + olderResting without losing loaded rows; resumeOlder retries to exhausted.
       await act(async () => { session!.loadOlder(false); });
       assert.equal(backfillCalls, 1);
-      assert.equal(session!.backfillNotice, "interrupted");
+      if (outcome === "lost") {
+        assert.equal(session!.backfillNotice, "lost");
+        assert.equal(session!.canBackfillOlder, false);
+        assert.match(host.textContent ?? "", /Older messages are no longer available/);
+        assert.equal(host.querySelector("[data-testid='chat-load-older']"), null);
+        await act(async () => { assert.equal(session!.resumeOlder(), false); });
+        assert.equal(backfillCalls, 1);
+        return;
+      }
+      assert.equal(session!.backfillNotice, outcome === "refused" ? "stalled_cursor" : "interrupted");
       assert.equal(session!.olderResting, true);
       assert.equal(session!.allMessages.length, 120);
-      assert.equal(errors.length, 1);
+      assert.equal(errors.length, outcome === "interrupted" ? 1 : 0);
+      assert.equal(session!.canBackfillOlder, true);
+      await act(async () => { assert.equal(session!.loadOlder(true), false); rerender(); });
+      assert.equal(backfillCalls, 1, "a refused or interrupted page never automatically repeats");
+      assert.equal(startCalls, 1, "a refusal does not reattach the unchanged source epoch");
+      const retry = host.querySelector<HTMLButtonElement>("[data-testid='chat-load-older']");
+      assert.ok(retry);
+      assert.match(retry.textContent ?? "", /Load previous messages/);
 
-      await act(async () => { session!.resumeOlder(); });
+      await act(async () => { retry.click(); });
       assert.equal(backfillCalls, 2);
       assert.equal(session!.backfillNotice, "exhausted");
       assert.equal(session!.olderResting, false);
       assert.equal(session!.allMessages[0].id, "row-0");
       assert.equal(session!.allMessages.length, 220);
+      if (outcome === "refused") {
+        await act(async () => { assert.equal(await session!.prepareMessage("jump-40"), false); });
+        assert.equal(aroundCalls, 1);
+        assert.equal(session!.backfillNotice, "exhausted", "a refused jump does not declare history lost");
+        await act(async () => { assert.equal(await session!.prepareMessage("jump-40"), true); });
+        assert.equal(aroundCalls, 2);
+        assert.ok(session!.allMessages.some(row => row.id === "jump-40"));
+      }
     } finally {
       await act(async () => { root.unmount(); });
       host.remove();

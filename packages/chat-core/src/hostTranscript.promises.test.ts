@@ -276,7 +276,7 @@ test("fork/epoch replacement swaps inherited history atomically and rejects stal
   }
 });
 
-test("empty history pages, transient backfill failure with retry, history_unavailable -> lost, and epoch_changed recovery", async () => {
+test("empty history pages, refused reads with retry, host-declared lost history, and epoch_changed recovery", async () => {
   let backfillAttempt = 0;
   const port: HostTranscriptPort = {
     around: unavailableAround,
@@ -298,7 +298,9 @@ test("empty history pages, transient backfill failure with retry, history_unavai
         assert.equal(before, 200);
         return page([row("mid-150", 150)], 1, { start: 100, end: 200, older: "available" });
       }
-      throw new HostTranscriptUnavailableError("history_unavailable");
+      if (backfillAttempt === 4) throw new HostTranscriptUnavailableError("history_unavailable");
+      assert.equal(before, 100);
+      return page([row("old-50", 50)], 1, { start: 50, end: 100, older: "lost" });
     },
     async newer() { return page([], 1); },
   };
@@ -319,8 +321,17 @@ test("empty history pages, transient backfill failure with retry, history_unavai
     assert.deepEqual(reader.snapshot().rows.map((item) => item.id), ["mid-150", "tail-300", "tail-301"]);
 
     await reader.older();
-    assert.equal(reader.snapshot().older, "lost");
+    assert.equal(backfillAttempt, 4);
+    assert.equal(reader.snapshot().older, "available");
+    assert.equal(reader.snapshot().backfills.size, 0);
     assert.deepEqual(reader.snapshot().rows.map((item) => item.id), ["mid-150", "tail-300", "tail-301"]);
+
+    await reader.older();
+    assert.equal(backfillAttempt, 5);
+    assert.equal(reader.snapshot().older, "lost");
+    assert.deepEqual(reader.snapshot().rows.map((item) => item.id), ["old-50", "mid-150", "tail-300", "tail-301"]);
+    await reader.older();
+    assert.equal(backfillAttempt, 5);
   } finally {
     reader.close();
   }
