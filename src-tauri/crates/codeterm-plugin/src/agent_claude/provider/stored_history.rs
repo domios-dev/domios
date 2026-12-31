@@ -207,11 +207,85 @@ fn interrupted_row(
     }
 }
 
+#[derive(Default)]
+struct PositionedRows {
+    rows: Vec<ChatMsg>,
+    offset: Option<u64>,
+    ordinal: u32,
+    beginnings: HashMap<String, codeterm_types::agent::delivery::SourceRecord>,
+}
+impl std::ops::Deref for PositionedRows {
+    type Target = Vec<ChatMsg>;
+    fn deref(&self) -> &Self::Target {
+        &self.rows
+    }
+}
+impl std::ops::DerefMut for PositionedRows {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.rows
+    }
+}
+impl PositionedRows {
+    fn push(&mut self, mut row: ChatMsg) {
+        if let Some(offset) = self.offset {
+            let ordinal = self.ordinal;
+            self.ordinal += 1;
+            row.source_record = self.beginnings.get(&row.id).cloned().or_else(|| {
+                Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
+                    incarnation: String::new(),
+                    record_start: offset,
+                    record_row: ordinal,
+                })
+            });
+        }
+        if let Some(source) = &row.source_record {
+            self.beginnings.insert(row.id.clone(), source.clone());
+        }
+        self.rows.push(row);
+    }
+}
+
+pub(super) fn runtime_stored_records(
+    session: &str,
+    window: &crate::jsonl_window::records::RecordWindow,
+) -> Result<Vec<ChatMsg>, String> {
+    project(
+        session,
+        window.records.iter().map(|record| {
+            let mut value = record.value.clone();
+            if record.oversized
+                && value.get("message").is_none()
+                && value.get("attachment").is_none()
+            {
+                value["type"] = json!("oversized_record");
+                if value.get("uuid").is_none() {
+                    value["uuid"] = json!(format!("oversized-{}", record.offset));
+                }
+            }
+            (record.row, Some(record.offset), value)
+        }),
+    )
+}
+
 pub(super) fn runtime_stored_history(
     session_id: &str,
     records: &str,
 ) -> Result<Vec<ChatMsg>, String> {
-    let mut rows: Vec<ChatMsg> = Vec::new();
+    project(
+        session_id,
+        records.lines().enumerate().filter_map(|(idx, line)| {
+            serde_json::from_str::<Value>(line.trim())
+                .ok()
+                .map(|raw| (idx, None, raw))
+        }),
+    )
+}
+
+fn project(
+    session_id: &str,
+    records: impl IntoIterator<Item = (usize, Option<u64>, Value)>,
+) -> Result<Vec<ChatMsg>, String> {
+    let mut rows = PositionedRows::default();
     let mut tool_index_by_id: HashMap<String, usize> = HashMap::new();
     let mut block_cursor_by_msg: HashMap<String, usize> = HashMap::new();
     let mut seen_uuid_block_by_msg: HashMap<(String, String), usize> = HashMap::new();
@@ -219,14 +293,9 @@ pub(super) fn runtime_stored_history(
     let mut child_ordinal: u64 = 0;
     let mut unanswered = UnansweredTurnReplies::default();
 
-    for (idx, line) in records.lines().enumerate() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Ok(raw) = serde_json::from_str::<Value>(trimmed) else {
-            continue;
-        };
+    for (idx, offset, raw) in records {
+        rows.offset = offset;
+        rows.ordinal = 0;
         // A prompt queued during a turn is a person's text, whatever it says.
         let written = raw["type"] == "user";
         let raw = with_queued_prompt(raw);
@@ -621,5 +690,5 @@ pub(super) fn runtime_stored_history(
         }
     }
 
-    Ok(rows)
+    Ok(rows.rows)
 }
