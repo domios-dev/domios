@@ -27,6 +27,7 @@ lives in `git log` with no aggregated narrative.
 - The chat of an agent you started by hand in a terminal shows new messages and pictures as they arrive.
 - If older messages or a linked message cannot be read for a moment, you can try again instead of being told that they are gone.
 - Messages that could not be delivered keep their text and the reason. "Remove all" in the menu of their line clears them, and empty leftovers from earlier versions go away by themselves.
+- If Windows gets in the way while a chat goes to sleep, the chat can be started again with a message or Restart. Before, only restarting Domios helped.
 - A chat that could close with an error while many messages arrived stays open.
 - Long chats stay smooth while an agent writes.
 - Text next to a card keeps its distance while you scroll.
