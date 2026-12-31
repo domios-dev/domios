@@ -359,6 +359,60 @@ test("empty history pages, refused reads with retry, host-declared lost history,
   }
 });
 
+for (const arrival of ["changes-first", "page-first"] as const) for (const boundary of ["complete-page", "empty-complete", "unchanged-complete"] as const) {
+  test(`archived history ends at its canonical boundary with opaque cursors: ${arrival}, ${boundary}`, async () => {
+    const firstSeq = -(2 ** 40) - 41;
+    const history = Array.from({ length: 41 }, (_, index) => row(`archived-${index}`, firstSeq + index));
+    const tail = Array.from({ length: 4 }, (_, index) => row(`current-${index}`, index));
+    const archivedStart = Number.MAX_SAFE_INTEGER + firstSeq;
+    let emit!: (value: HostTranscriptChange) => void;
+    let reads = 0, starts = 0;
+    const publishHistory = () => history.forEach((value, index) => emit(change(11 + index, { upserts: [value] })));
+    const reader = new HostTranscriptReader({
+      async subscribe(receive) { emit = receive; return () => {}; },
+      async page() {
+        starts++;
+        return { kind: "page", page: page(tail, 10, { start: 0, end: 4, older: "available" }) };
+      },
+      async backfill(_before, epoch, _signal, beforeId) {
+        reads++;
+        assert.equal(epoch, EPOCH);
+        if (reads === 1) {
+          assert.equal(beforeId, tail[0].id);
+          if (arrival === "changes-first") publishHistory();
+          return page(history, 51, { start: archivedStart, end: archivedStart + history.length,
+            older: boundary === "complete-page" ? "complete" : "available" });
+        }
+        assert.equal(reads, 2);
+        assert.equal(beforeId, history[0].id);
+        return page(boundary === "empty-complete" ? [] : history, 51,
+          { start: archivedStart, end: boundary === "empty-complete" ? archivedStart : archivedStart + history.length, older: "complete" });
+      },
+      async newer() { throw new Error("unexpected forward read"); },
+      around: unavailableAround,
+    });
+    try {
+      await reader.attach();
+      await reader.older();
+      if (arrival === "page-first") publishHistory();
+      const expected = [...history, ...tail];
+      assert.equal(reader.snapshot().revision, 51);
+      assert.deepEqual(reader.snapshot().rows.map(value => [value.id, value.seq]), expected.map(value => [value.id, value.seq]));
+      if (boundary !== "complete-page") {
+        assert.equal(reader.snapshot().older, "available");
+        await reader.older();
+      }
+      assert.equal(reader.snapshot().older, "complete");
+      assert.equal(reader.snapshot().phase, "attached");
+      assert.equal(reader.snapshot().backfills.size, 0);
+      assert.deepEqual(reader.snapshot().rows.map(value => [value.id, value.seq]), expected.map(value => [value.id, value.seq]));
+      await reader.older();
+      assert.equal(reads, boundary === "complete-page" ? 1 : 2);
+      assert.equal(starts, 1);
+    } finally { reader.close(); }
+  });
+}
+
 test("long live session evicts beyond HOST_LOADED_ROW_LIMIT, walks back to row zero within bounded memory, and returns to the live tail", async () => {
   const total = 1200;
   const all = Array.from({ length: total }, (_, seq) => row(`row-${seq}`, seq, `turn-${seq}`, { type: seq % 2 === 0 ? "user" : "assistant" }));

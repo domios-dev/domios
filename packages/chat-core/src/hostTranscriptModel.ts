@@ -272,12 +272,14 @@ function receiveHistoryPage(state: HostListState, token: HostBackfillToken, page
     : page.revision <= state.revision && state.latestSeq != null && incomingLatest <= state.latestSeq && (rows[rows.length - 1]?.seq ?? -Infinity) >= state.latestSeq;
   if (emptyTail) { latestSeq = rows[rows.length - 1].seq; latestRevision = page.revision; }
   const replacesLowerCursor = token.direction === "older" && state.beforeId != null;
+  const coversLowerEdge = rows.length === 0 || page.rows.some(row => row.seq <= rows[0].seq)
+    || (page.rows.length === 0 && token.direction === "older" && token.beforeId === rows[0].id);
   return retainHostList({ ...released, rows, versions: entries.map(value => value.version), index: new Map(rows.map((row, index) => [row.id, index])),
     pageCuts: rememberHostPageCut(state.pageCuts, cut, state.revision), latestSeq, latestRevision,
     beforeId: token.direction === "older" ? null : state.beforeId,
     afterId: token.direction === "newer" ? atTail ? null : rows[rows.length - 1]?.id ?? state.afterId : state.afterId,
-    start: replacesLowerCursor ? page.start : Math.min(state.start, page.start), end: Math.max(state.end, page.end),
-    older: replacesLowerCursor || page.start <= state.start ? page.older : state.older });
+    start: replacesLowerCursor || coversLowerEdge ? page.start : state.start, end: Math.max(state.end, page.end),
+    older: replacesLowerCursor || coversLowerEdge ? page.older : state.older });
 }
 
 export function cancelHostBackfill(state: HostListState, token: HostBackfillToken): HostListState {

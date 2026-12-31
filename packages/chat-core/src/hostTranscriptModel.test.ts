@@ -132,10 +132,10 @@ test("concurrent older pages use their own cut, and a lost oldest page never bec
   const first = beginHostBackfill(attached([row("tail", 15)]));
   const second = beginHostBackfill(first.state);
   assert.ok(first.token); assert.ok(second.token);
-  const oldest = receiveHostBackfill(second.state, second.token, { ...page([row("oldest", 1)], 1, "epoch-A", 0, 10), older: "lost" });
+  const oldest = receiveHostBackfill(second.state, second.token, { ...page([row("oldest", 1)], 1, "epoch-A", 9000, 9010), older: "lost" });
   const next = receiveHostBackfill(oldest, first.token, page([row("middle", 6)], 1, "epoch-A", 5, 10));
   assert.deepEqual(next.rows.map(value => value.id), ["oldest", "middle", "tail"]);
-  assert.equal(next.older, "lost"); assert.equal(next.start, 0); assert.equal(next.phase, "attached");
+  assert.equal(next.older, "lost"); assert.equal(next.start, 9000); assert.equal(next.phase, "attached");
   let saturated = attached([row("tail", 15)]);
   for (let index = 0; index < 64; index++) saturated = beginHostBackfill(saturated).state;
   const extra = beginHostBackfill(saturated);
