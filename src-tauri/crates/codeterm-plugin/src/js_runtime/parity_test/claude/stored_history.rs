@@ -184,3 +184,67 @@ fn a_call_the_cli_marks_as_cut_off_reads_as_interrupted_natively_and_in_js() {
         .collect();
     assert_eq!(statuses, ["interrupted", "interrupted", "error"]);
 }
+#[test]
+fn stored_positions_match_js_for_whole_files_and_absolute_windows() {
+    if require_plugins().is_none() {
+        return;
+    }
+    let (native, js) = pair();
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            workspace_plugins_root().join("provider-shared/tests/fixtures/stored-positions.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let session = fixture["session"].as_str().unwrap();
+    let records = fixture["claude"]["records"].as_array().unwrap();
+    let input = records
+        .iter()
+        .map(|record| format!("{record}\n"))
+        .collect::<String>();
+    let source = js.record_source("storedHistory").unwrap();
+    for base in [0, 137] {
+        let whole = crate::jsonl_window::records::parse_records_with_limit(
+            input.as_bytes(),
+            base,
+            source,
+            Some(session),
+            1024 * 1024,
+        );
+        for from in [0, 1] {
+            let start = whole.records[from].offset;
+            let window = crate::jsonl_window::records::parse_records_with_limit(
+                &input.as_bytes()[(start - base) as usize..],
+                start,
+                source,
+                Some(session),
+                1024 * 1024,
+            );
+            let actual = native.runtime_stored_records(session, &window).unwrap();
+            let projected = js.runtime_stored_records(session, &window).unwrap();
+            assert_eq!(
+                serde_json::to_value(&actual).unwrap(),
+                serde_json::to_value(projected).unwrap()
+            );
+            let expected = fixture["claude"]["expected"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|entry| entry[1].as_u64().unwrap() >= from as u64)
+                .collect::<Vec<_>>();
+            assert_eq!(actual.len(), expected.len());
+            for (row, expected) in actual.iter().zip(expected) {
+                assert_eq!(row.id, expected[0].as_str().unwrap());
+                assert_eq!(
+                    row.source_record,
+                    Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
+                        incarnation: String::new(),
+                        record_start: whole.records[expected[1].as_u64().unwrap() as usize].offset,
+                        record_row: expected[2].as_u64().unwrap() as u32,
+                    })
+                );
+            }
+        }
+    }
+}

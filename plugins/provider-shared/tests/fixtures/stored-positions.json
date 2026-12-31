@@ -1,0 +1,242 @@
+{
+  "session": "position-session",
+  "claude": {
+    "records": [
+      {
+        "type": "user",
+        "uuid": "u",
+        "sessionId": "position-session",
+        "message": {
+          "content": "question \u0394"
+        }
+      },
+      {
+        "type": "assistant",
+        "uuid": "a",
+        "sessionId": "position-session",
+        "message": {
+          "id": "m",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "think"
+            },
+            {
+              "type": "text",
+              "text": "answer"
+            },
+            {
+              "type": "tool_use",
+              "id": "c",
+              "name": "Bash",
+              "input": {
+                "command": "echo ok"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "type": "user",
+        "uuid": "result",
+        "sessionId": "position-session",
+        "message": {
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "c",
+              "content": "ok"
+            }
+          ]
+        }
+      },
+      {
+        "type": "system",
+        "uuid": "b",
+        "sessionId": "position-session",
+        "subtype": "compact_boundary",
+        "content": "boundary"
+      },
+      {
+        "type": "user",
+        "uuid": "s",
+        "sessionId": "position-session",
+        "isCompactSummary": true,
+        "message": {
+          "content": "summary"
+        }
+      }
+    ],
+    "expected": [
+      [
+        "u",
+        0,
+        0
+      ],
+      [
+        "m:thinking:0",
+        1,
+        0
+      ],
+      [
+        "m:text:1",
+        1,
+        1
+      ],
+      [
+        "c",
+        1,
+        2
+      ],
+      [
+        "b",
+        3,
+        0
+      ],
+      [
+        "s",
+        4,
+        0
+      ]
+    ]
+  },
+  "codex": {
+    "records": [
+      {
+        "type": "session_meta",
+        "payload": {
+          "id": "position-session"
+        }
+      },
+      {
+        "type": "event_msg",
+        "payload": {
+          "type": "item_completed",
+          "thread_id": "position-session",
+          "turn_id": "turn",
+          "item": {
+            "id": "u",
+            "type": "UserMessage",
+            "content": [
+              {
+                "type": "Text",
+                "text": "question \u0394"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "type": "event_msg",
+        "payload": {
+          "type": "item_completed",
+          "thread_id": "position-session",
+          "turn_id": "turn",
+          "item": {
+            "id": "r",
+            "type": "Reasoning",
+            "summary": [
+              "think"
+            ],
+            "content": []
+          }
+        }
+      },
+      {
+        "type": "event_msg",
+        "payload": {
+          "type": "item_completed",
+          "thread_id": "position-session",
+          "turn_id": "turn",
+          "item": {
+            "id": "c",
+            "type": "CommandExecution",
+            "command": "echo ok",
+            "status": "completed",
+            "aggregated_output": "first"
+          }
+        }
+      },
+      {
+        "type": "event_msg",
+        "payload": {
+          "type": "item_completed",
+          "thread_id": "position-session",
+          "turn_id": "turn",
+          "item": {
+            "id": "a",
+            "type": "AgentMessage",
+            "text": "answer"
+          }
+        }
+      },
+      {
+        "type": "event_msg",
+        "payload": {
+          "type": "item_completed",
+          "thread_id": "position-session",
+          "turn_id": "turn",
+          "item": {
+            "id": "c",
+            "type": "CommandExecution",
+            "command": "echo ok",
+            "status": "completed",
+            "aggregated_output": "later"
+          }
+        }
+      },
+      {
+        "type": "event_msg",
+        "payload": {
+          "type": "item_completed",
+          "thread_id": "position-session",
+          "turn_id": "turn",
+          "item": {
+            "id": "b",
+            "type": "ContextCompaction"
+          }
+        }
+      },
+      {
+        "type": "event_msg",
+        "payload": {
+          "type": "turn_aborted",
+          "turn_id": "turn",
+          "reason": "interrupted"
+        }
+      }
+    ],
+    "expected": [
+      [
+        "u",
+        1,
+        0
+      ],
+      [
+        "r",
+        2,
+        0
+      ],
+      [
+        "c",
+        3,
+        0
+      ],
+      [
+        "a",
+        4,
+        0
+      ],
+      [
+        "b",
+        6,
+        0
+      ],
+      [
+        "turn-interrupted:turn",
+        7,
+        0
+      ]
+    ]
+  }
+}

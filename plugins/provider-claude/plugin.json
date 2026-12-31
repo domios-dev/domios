@@ -1,6 +1,6 @@
 {
   "id": "claude",
-  "version": "1.15.13",
+  "version": "1.15.14",
   "minCodeterm": "1.25.5",
   "hostApi": 2,
   "accounts": {
@@ -282,10 +282,42 @@
     "authority": "authoritative",
     "harnessDefault": true,
     "identityFamilies": [
-      { "alias": "opus", "idPrefix": "claude-opus-", "displayName": "Opus", "legacyDisplayNames": ["Claude Opus"], "undatedAcceptsDated": true },
-      { "alias": "sonnet", "idPrefix": "claude-sonnet-", "displayName": "Sonnet", "legacyDisplayNames": ["Claude Sonnet"], "undatedAcceptsDated": true },
-      { "alias": "haiku", "idPrefix": "claude-haiku-", "displayName": "Haiku", "legacyDisplayNames": ["Claude Haiku"], "undatedAcceptsDated": true },
-      { "alias": "fable", "idPrefix": "claude-fable-", "displayName": "Fable", "legacyDisplayNames": ["Claude Fable"], "undatedAcceptsDated": true }
+      {
+        "alias": "opus",
+        "idPrefix": "claude-opus-",
+        "displayName": "Opus",
+        "legacyDisplayNames": [
+          "Claude Opus"
+        ],
+        "undatedAcceptsDated": true
+      },
+      {
+        "alias": "sonnet",
+        "idPrefix": "claude-sonnet-",
+        "displayName": "Sonnet",
+        "legacyDisplayNames": [
+          "Claude Sonnet"
+        ],
+        "undatedAcceptsDated": true
+      },
+      {
+        "alias": "haiku",
+        "idPrefix": "claude-haiku-",
+        "displayName": "Haiku",
+        "legacyDisplayNames": [
+          "Claude Haiku"
+        ],
+        "undatedAcceptsDated": true
+      },
+      {
+        "alias": "fable",
+        "idPrefix": "claude-fable-",
+        "displayName": "Fable",
+        "legacyDisplayNames": [
+          "Claude Fable"
+        ],
+        "undatedAcceptsDated": true
+      }
     ]
   },
   "reasoningEfforts": [
