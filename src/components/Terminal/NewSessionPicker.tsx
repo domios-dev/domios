@@ -40,6 +40,7 @@ import { X } from "lucide-react";
 import { FolderPaneState } from "../shared/FolderPaneState";
 import { createPortal } from "react-dom";
 import { isFreeLimitRefusal } from "../billing/freeLimitModel";
+import { generalSessionRefusalDetail } from "../../lib/generalSession";
 import { accountRefusalDetail } from "../../lib/accountRefusal";
 import {remoteProvider, remoteSpawnSelection, type ExecutionLocation} from "../../lib/remoteExecution";
 import {ExecutionLocationPicker} from "./ExecutionLocationPicker";
@@ -356,7 +357,7 @@ export function NewSessionPicker({
       createNoticePublisher({ upsertToast })({ kind: "toast", tabId: null,
         workspaceId: workspaceId,
         title: t("Session could not start"),
-        detail: accountRefusalDetail(e) ?? (e instanceof Error ? e.message : String(e)),
+        detail: generalSessionRefusalDetail(e) ?? accountRefusalDetail(e) ?? (e instanceof Error ? e.message : String(e)),
         severity: "Error" });
     } finally {
       setBusy(false);

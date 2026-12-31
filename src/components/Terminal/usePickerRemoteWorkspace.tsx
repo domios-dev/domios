@@ -21,7 +21,8 @@ export function usePickerRemoteWorkspace(peerId: string | undefined, initialPeer
     return () => controller.abort();
   }, [peerId, exact, machine]);
   const current = inventory?.peerId === peerId ? inventory : null;
-  const selected = selection?.peerId === peerId ? current?.rows.find(row => row.id === selection.id) : undefined;
+  const selectedId = selection?.peerId === peerId ? selection?.id : undefined;
+  const selected = current?.rows.find(row => row.id === selectedId);
   const workspaceId = exact ?? selected?.id;
   const control = peerId && !exact ? <div className="flex flex-col gap-2">
     <DropdownSelect aria-label={t("Workspace")} disabled={disabled || !current || Boolean(current.error)}

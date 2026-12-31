@@ -1044,6 +1044,11 @@ it.each([false, true])("refuses remote package creation without local fallback (
   if (selected) await choose("Workspace", "Peer Project");
   await click(button("Team"));
   await chooseResearchDesk();
+  expect(dialog().querySelector('[data-testid="template-review-consent"]')).not.toBeNull();
+  await click(button("Use template"));
+  const form = dialog().querySelector('[data-testid="template-start-form"]');
+  expect(form).not.toBeNull();
+  await type(form!.querySelector<HTMLTextAreaElement>('textarea[placeholder="The market question to research"]')!, "Opaque fixture input");
   expect(dialog().textContent).toContain("Starting a Team package on the selected remote machine is unavailable.");
   expect(start().disabled).toBe(true);
   await click(start());
