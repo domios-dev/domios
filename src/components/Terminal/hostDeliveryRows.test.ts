@@ -183,7 +183,7 @@ test("painted ownership follows the local receipt when the first status adopts a
         kind: "structured" as const, thread_id: "own", item_id: "provider-P",
       }) }), ordinal: 1 }),
       system_send: Object.freeze({ content: "opaque", sent_at_ms: 1, runtime_source_item_id: "runtime-R",
-        placement: Object.freeze({ sourceSessionId: "own" }) }),
+        placement: Object.freeze({ sourceSessionId: "own", toolFlowId: "", inputMidTurn: false }) }),
     });
     const named = Object.freeze(applyDeliveryStatus(delivered, namedStatus));
     const namedKeys = hostReceiptIdentity(named);
