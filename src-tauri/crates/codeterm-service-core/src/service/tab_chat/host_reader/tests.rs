@@ -47,6 +47,17 @@ fn a_binding_replacement_rejects_an_old_exact_target_instead_of_reusing_its_posi
         panic!("expected replacement page")
     };
     assert_ne!(old.epoch, current.epoch);
+    assert!(!host::reader::invalidate_at_epoch(
+        &fixture.service,
+        &tab,
+        "",
+        Some("replacement"),
+        &old.epoch,
+    ));
+    assert!(matches!(
+        read(&fixture.service, &tab, "replacement-reader", false, None).unwrap(),
+        HostTranscriptRead::Page { page } if page.epoch == current.epoch
+    ));
     assert!(matches!(
         page(
             &fixture.service,

@@ -57,6 +57,33 @@ pub fn current_cut(
     })
 }
 
+pub(crate) fn invalidate_at_epoch(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &str,
+    nonce: Option<&str>,
+    expected_epoch: &str,
+) -> bool {
+    let mux = svc.mux.read();
+    if validate_binding(mux.get_tab(tab), session, nonce).is_err() {
+        return false;
+    }
+    let slot = slot(svc, tab);
+    let mut owner = slot.lock();
+    if !owner
+        .as_ref()
+        .is_some_and(|source| owns(source, session, nonce) && source.epoch == expected_epoch)
+    {
+        return false;
+    }
+    let retired = owner.take();
+    drop(owner);
+    drop(mux);
+    drop(retired);
+    super::emit_epoch_replacement(svc, tab);
+    true
+}
+
 pub fn read(
     svc: &ServiceContext,
     tab: &str,

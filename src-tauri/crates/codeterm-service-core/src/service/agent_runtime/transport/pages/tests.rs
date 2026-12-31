@@ -13,6 +13,7 @@ use codeterm_plugin::agent_runtime::AgentRuntimeCapability;
 use serde_json::Value;
 use std::{collections::HashSet, time::Duration};
 
+mod late_visit;
 mod visit_scope;
 
 fn msg(id: &str, content: &str) -> ChatMsg {

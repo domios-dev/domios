@@ -720,7 +720,24 @@ pub fn page(
             })
         }
     };
-    scope.run(|| page_bound(svc, tab, epoch, target, binding))
+    let result = scope.run(|| page_bound(svc, tab, epoch, target, binding))?;
+    if matches!(
+        result,
+        HostTranscriptPageResult::Unavailable {
+            reason: HostTranscriptUnavailable::EpochChanged
+        }
+    ) {
+        let current = Target::capture(svc, tab).ok().and_then(|current| {
+            if current.runtime {
+                if let Some(cut) = transport::host_current_cut(svc, tab) {
+                    return Some(cut);
+                }
+            }
+            host::reader::current_cut(svc, tab, &current.session, current.nonce.as_deref())
+        });
+        return Ok(super::host_visits::changed_scope(epoch, current.as_ref()));
+    }
+    Ok(result)
 }
 
 fn page_bound(
@@ -860,6 +877,13 @@ fn page_bound(
                 restart: false,
             } = observed
             else {
+                host::reader::invalidate_at_epoch(
+                    svc,
+                    tab,
+                    &binding.session,
+                    binding.nonce.as_deref(),
+                    epoch,
+                );
                 return Ok(HostTranscriptPageResult::Unavailable {
                     reason: HostTranscriptUnavailable::EpochChanged,
                 });
@@ -871,6 +895,13 @@ fn page_bound(
                 binding.nonce.as_deref(),
                 incarnation,
             ) {
+                host::reader::invalidate_at_epoch(
+                    svc,
+                    tab,
+                    &binding.session,
+                    binding.nonce.as_deref(),
+                    epoch,
+                );
                 return Ok(HostTranscriptPageResult::Unavailable {
                     reason: HostTranscriptUnavailable::EpochChanged,
                 });
