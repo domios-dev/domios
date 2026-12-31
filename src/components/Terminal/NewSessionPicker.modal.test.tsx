@@ -78,6 +78,7 @@ import { TransportError } from "../../lib/transportClient";
 import { invoke } from "../../lib/bridge";
 import { probeProviderInstallMap } from "../../lib/providerInstallStatus";
 import { NewSessionPicker } from "./NewSessionPicker";
+import * as orchestrationTransport from "../../lib/transport/orchestration";
 import { remoteWorkspaceManagementPort } from "../Sidebar/remoteWorkspaceManagement";
 import { cloudExecution } from "./cloudExecution";
 
@@ -851,4 +852,30 @@ it("reports a remote workspace read failure and never falls back to local creati
   expect(dialog().querySelector<HTMLButtonElement>('[data-testid="picker-confirm"]')!.disabled).toBe(true);
   expect(fixture.actions.createTab).not.toHaveBeenCalled();
   expect(fixture.actions.spawnAgentTab).not.toHaveBeenCalled();
+  await act(async () => buttonNamed("Team")!.click());
+  expect(dialog().querySelector<HTMLButtonElement>('[data-testid="picker-confirm"]')!.disabled).toBe(true);
+  expect(fixture.actions.createOrchestrationPair).not.toHaveBeenCalled();
+});
+
+
+it("Agent to Team keeps the selected peer and cannot start without its workspace", async () => {
+  vi.mocked(invoke).mockImplementation(async command => command === "mesh_list_peers" ? {
+    local_instance_name: "LOCAL", paired: [{ instance_id: "machine-x", instance_name: "BLACKSTAR", online: true,
+      access_level: "full", relay_protocol_version: RELAY_PROTOCOL_VERSION }],
+  } as never : command === "mesh_peer_workspaces_list" ? [{ id: "peer-project", name: "Peer Project" }] as never : undefined as never);
+  const remoteCreate = vi.fn(async (_input: unknown) => ({ orchestrator_tab_id: "remote-lead" }));
+  vi.spyOn(orchestrationTransport, "createOrchestrationTransport").mockReturnValue({ mux_create_orchestration_pair: remoteCreate } as unknown as ReturnType<typeof orchestrationTransport.createOrchestrationTransport>);
+  await renderPicker();
+  await choose("Where it runs", "BLACKSTAR");
+  await act(async () => buttonNamed("Team")!.click());
+  const confirm = dialog().querySelector<HTMLButtonElement>('[data-testid="picker-confirm"]')!;
+  expect(confirm.disabled).toBe(true);
+  await act(async () => confirm.click());
+  expect(fixture.actions.createOrchestrationPair).not.toHaveBeenCalled();
+  expect(remoteCreate).not.toHaveBeenCalled();
+  await choose("Workspace", "Peer Project");
+  expect(confirm.disabled).toBe(false);
+  await act(async () => confirm.click());
+  expect(remoteCreate).toHaveBeenCalledExactlyOnceWith({ params: expect.objectContaining({ workspace_id: "peer-project" }) });
+  expect(fixture.actions.createOrchestrationPair).not.toHaveBeenCalled();
 });
