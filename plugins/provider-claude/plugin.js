@@ -1432,6 +1432,22 @@ function withQueuedPrompt(entry) {
     message: { role: "user", content: prompt }
   };
 }
+function userMessageUuids(record5) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const add = (value) => {
+    if (typeof value !== "string") return;
+    const trimmed = value.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    out.push(trimmed);
+  };
+  if (Array.isArray(record5?.mergedSendUuids)) {
+    for (const id of record5.mergedSendUuids) add(id);
+  }
+  add(record5?.uuid);
+  return out;
+}
 function splitMergedUserBlocks(raw, baseId, parts) {
   if (!Array.isArray(raw?.mergedSendUuids) || raw.mergedSendUuids.length === 0) return null;
   const ids = [];
@@ -3273,9 +3289,19 @@ function projectClaudeRecords(sessionId, records) {
       const textParts = [];
       const attachments = [];
       const userParts = [];
+      const userOrdinals = [];
+      let userOrdinal;
+      const reserveUser = () => {
+        userOrdinal ?? (userOrdinal = ordinal);
+        userOrdinals.push(ordinal++);
+      };
       let imageIndex = 0;
       for (const [index, entry] of msg.content.entries()) {
-        if (index === notice.skipIndex) continue;
+        ordinal = index;
+        if (index === notice.skipIndex) {
+          ordinal++;
+          continue;
+        }
         const block = asObject3(entry);
         if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
           let target = toolRowsById.get(block.tool_use_id);
@@ -3289,16 +3315,24 @@ function projectClaudeRecords(sessionId, records) {
               ...timestamp2 ? { timestamp: timestamp2 } : {}
             };
             append(target);
+            delete target.sourceRecord;
+            beginnings.delete(target.id);
+          } else {
+            ordinal++;
           }
           Object.assign(target, toolResultOutcome(raw, block, extractToolResultText(block.content)));
           continue;
         }
         if (block.type === "text" && typeof block.text === "string") {
           if (!isImageDisplayMetadata(toClaudeEntry(raw, block.text))) {
+            reserveUser();
             textParts.push(block.text);
             userParts.push({ kind: "text", text: block.text });
+          } else {
+            ordinal++;
           }
         } else if (block.type === "image") {
+          reserveUser();
           imageIndex++;
           const source = asObject3(block.source);
           const mimeType = typeof source.media_type === "string" ? source.media_type : "image/png";
@@ -3308,6 +3342,7 @@ function projectClaudeRecords(sessionId, records) {
           });
           userParts.push({ kind: "attachment", tag: "img", mimeType });
         } else if (block.type === "document") {
+          reserveUser();
           imageIndex++;
           const source = asObject3(block.source);
           const mimeType = typeof source.media_type === "string" ? source.media_type : "application/pdf";
@@ -3316,11 +3351,23 @@ function projectClaudeRecords(sessionId, records) {
             mimeType
           });
           userParts.push({ kind: "attachment", tag: "doc", mimeType });
+        } else {
+          ordinal++;
         }
       }
+      const nextOrdinal = msg.content.length;
+      ordinal = userOrdinal ?? ordinal;
       const splitRows = splitMergedUserBlocks(raw, baseId, userParts);
       if (splitRows) {
+        const starts = [];
+        let bucket = 0;
+        for (const [index, part] of userParts.entries()) {
+          starts[bucket] ?? (starts[bucket] = userOrdinals[index]);
+          if (part.kind === "text") bucket++;
+        }
+        const slots = new Map(userMessageUuids({ ...raw, uuid: baseId }).map((id, index) => [id, starts[index]]));
         for (const entry of splitRows) {
+          ordinal = slots.get(entry.id) ?? nextOrdinal;
           append({
             id: entry.id,
             seq: ++seq,
@@ -3343,6 +3390,7 @@ function projectClaudeRecords(sessionId, records) {
           });
         }
       }
+      ordinal = Math.max(ordinal, nextOrdinal);
       if (notice.after) append({ ...notice.after, seq: ++seq });
       continue;
     }
@@ -3385,6 +3433,7 @@ function projectClaudeRecords(sessionId, records) {
         }
       }
       for (let b = 0; b < msg.content.length; b++) {
+        ordinal = b;
         const block = asObject3(msg.content[b]);
         const blockIdx = singleBlockIdx !== void 0 ? singleBlockIdx : b;
         if (block.type === "thinking") {
