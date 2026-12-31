@@ -96,6 +96,16 @@ fn filter_validated(
         .ok_or("Current visit has no recorded boundary")?;
     let beyond = visit.end_offset.is_some_and(|end| window_start >= end)
         || matches!(visit.end_at.as_ref(), Some(SourceRecord::Jsonl { record_start, .. }) if window_start > *record_start);
+    let unplaced = if !beyond
+        && (visit.end_at.is_none()
+            || matches!(visit.end_at.as_ref(), Some(SourceRecord::Jsonl { .. })))
+    {
+        rows.iter()
+            .filter(|row| !matches!(row.source_record.as_ref(), Some(SourceRecord::Jsonl { .. })))
+            .count()
+    } else {
+        0
+    };
     if visit.end_at.is_none() && !beyond {
         let end = visit
             .end_offset
@@ -104,6 +114,9 @@ fn filter_validated(
     }
     if !beyond && matches!(visit.end_at.as_ref(), Some(SourceRecord::Jsonl { .. })) {
         rows.retain(|row| matches!(row.source_record.as_ref(), Some(SourceRecord::Jsonl { .. })));
+    }
+    if unplaced > 0 {
+        log::warn!("[transcript] current visit omitted {unplaced} unplaceable rows in an overlapping source window");
     }
     rows = rows_after_visit_at(previous, rows, Some(window_start))?;
     rows.retain(|row| {
