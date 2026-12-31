@@ -439,7 +439,7 @@ function TabSessionChatBody({
     [committedRows, deliverySends, hostAccountRows]);
   const mountedWindow = useMountedChatWindow({ rows: renderedEnrichedMessages, scrollRef: sharedScrollRef,
     sourceRevision: mountedSourceRevision,
-    active: transcriptMounted && scrollRestore.ready, followTailRef: chatFollowTailRef, sessionKey: scrollRestore.sessionKey, scrollMemoryKey: scrollRestore.memoryKey, prependVersion,
+    active: transcriptMounted && scrollRestore.ready, followTailRef: chatFollowTailRef, sessionKey: scrollRestore.sessionKey, scrollMemoryKey: scrollRestore.memoryKey, initialPosition: scrollRestore.initialPosition, prependVersion,
     userScrollingRef: chatUserScrollingRef, mountedRangeKeysRef });
   const mountedContentVersion = useMemo(() => ({ enrichedMessages, start: mountedWindow.range.start,
     end: mountedWindow.range.end, revision: mountedWindow.revision }),
@@ -468,7 +468,7 @@ function TabSessionChatBody({
       showLatest();
       mountedWindow.jumpToTail();
     },
-    sessionKey: scrollRestore.sessionKey, scrollMemoryKey: scrollRestore.memoryKey, active: isActive && scrollRestore.ready, loading: (loading && renderedEnrichedMessages.length === 0) || !scrollRestore.ready,
+    sessionKey: scrollRestore.sessionKey, scrollMemoryKey: scrollRestore.memoryKey, initialPosition: scrollRestore.initialPosition, active: isActive && scrollRestore.ready, loading: (loading && renderedEnrichedMessages.length === 0) || !scrollRestore.ready,
     messageCount: enrichedMessages.length,
     contentVersion: mountedContentVersion,
     prependVersion,

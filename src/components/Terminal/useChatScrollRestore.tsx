@@ -90,7 +90,7 @@ export function useChatScrollRestore<Row extends ScrollRow>({ tabId, sessionId, 
 
   const loader = !visible ? <DeferredLoader state="present" className="absolute inset-0 pointer-events-none"
     aria-label={t("Loading earlier messages")} /> : null;
-  return { memoryKey, capturePositionRef, ready: visible, holding: held != null, rows: held?.rows ?? rows,
+  return { memoryKey, capturePositionRef, initialPosition: position ?? undefined, ready: visible, holding: held != null, rows: held?.rows ?? rows,
     sessionKey: held?.sessionKey ?? sessionKey, epoch: held?.epoch ?? epoch, loader,
     onModeChange: (mode: "pinned" | "detached") => { if (mode === "pinned" && waiting) update(); } };
 }

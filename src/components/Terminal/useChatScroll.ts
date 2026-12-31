@@ -72,6 +72,7 @@ export interface UseChatScrollOptions {
   contentRef?: RefObject<HTMLDivElement | null>;
   sessionKey: string;
   scrollMemoryKey?: string;
+  initialPosition?: ChatScrollState | null;
   capturePositionRef?: MutableRefObject<ChatPositionCapture | null>;
   active: boolean;
   loading: boolean;
@@ -120,6 +121,7 @@ export function useChatScroll({
   contentRef,
   sessionKey,
   scrollMemoryKey = sessionKey,
+  initialPosition,
   capturePositionRef,
   active,
   loading,
@@ -146,7 +148,7 @@ export function useChatScroll({
   const sessionKeyRef = useRef(sessionKey);
   const memoryKeyRef = useRef(scrollMemoryKey);
   const restoredKeyRef = useRef("");
-  const persisted = getPersistedChatScrollState(scrollMemoryKey);
+  const persisted = initialPosition ?? getPersistedChatScrollState(scrollMemoryKey);
   const initial = initialChatScrollAnchor(persisted);
   const modeRef = useRef<ChatViewportMode>(initial.pinned ? "pinned" : "detached");
   const repairedRef = useRef<{ prependVersion: unknown; scrollHeight: number } | null>(null);
@@ -260,7 +262,7 @@ export function useChatScroll({
   if (sessionKeyRef.current !== sessionKey || memoryKeyRef.current !== scrollMemoryKey || (active && !wasActiveRef.current)) {
     sessionKeyRef.current = sessionKey;
     memoryKeyRef.current = scrollMemoryKey;
-    const next = getPersistedChatScrollState(scrollMemoryKey);
+    const next = initialPosition ?? getPersistedChatScrollState(scrollMemoryKey);
     const initial = initialChatScrollAnchor(next);
     modeRef.current = initial.pinned ? "pinned" : "detached";
     lastViewportRef.current = { scrollTop: initial.top, scrollHeight: 0, clientHeight: 0 };

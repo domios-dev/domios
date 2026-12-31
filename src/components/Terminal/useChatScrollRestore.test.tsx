@@ -59,11 +59,11 @@ function Harness({ handover }: { handover?: Handover }) {
     active: true, rows: handover ? session.enrichedMessages.filter(({ msg }) => msg.seq! >= handover.start) : session.enrichedMessages,
     sessionKey: handover ? JSON.stringify([TAB, handover.epoch]) : session.displaySessionKey, prepareMessage: handover?.prepareMessage ?? session.prepareMessage });
   const mounted = useMountedChatWindow({ rows: restore.rows, sourceRevision: session.committedRows, scrollRef: ref,
-    active: restore.ready, sessionKey: restore.sessionKey, scrollMemoryKey: restore.memoryKey, followTailRef: follow, userScrollingRef: userScrolling });
+    active: restore.ready, sessionKey: restore.sessionKey, scrollMemoryKey: restore.memoryKey, initialPosition: restore.initialPosition, followTailRef: follow, userScrollingRef: userScrolling });
   const version = useMemo(() => ({ rows: restore.rows, range: mounted.range, revision: mounted.revision }),
     [restore.rows, mounted.range.start, mounted.range.end, mounted.revision]);
   scroll = useChatScroll({ scrollRef: ref, contentRef: mounted.contentRef, sessionKey: restore.sessionKey,
-    scrollMemoryKey: restore.memoryKey, active: restore.ready, loading: (session.loading && restore.rows.length === 0) || !restore.ready,
+    scrollMemoryKey: restore.memoryKey, initialPosition: restore.initialPosition, active: restore.ready, loading: (session.loading && restore.rows.length === 0) || !restore.ready,
     messageCount: restore.rows.length, contentVersion: version, prependVersion: restore.rows[0]?.msg.id,
     followTailRef: follow, userScrollingRef: userScrolling, capturePositionRef: restore.capturePositionRef, onViewportChange: mounted.syncViewport, readMountedAnchor: mounted.readContentAnchor,
     reconcileDetachedLayout: mounted.reconcileDetachedLayout, applyViewportIntent: mounted.applyViewportIntent,
@@ -483,11 +483,12 @@ it("does not consume a suspended handover and captures the continued wheel at it
     viewport().scrollTop += 1000;
   });
   expect(row("row-40"), "continued wheel stays inside the committed mounted picture").not.toBeNull();
+  expect(row("row-41")).toBeNull();
   expect(offset(row("row-40")!) - viewport().scrollTop).toBe(-17);
   await open(handover);
-  expect(prepared).toEqual(["row-41"]);
-  expect(getPersistedChatScrollState(MEMORY)?.anchor?.id).toBe("row-41");
-  expect(getPersistedChatScrollState(MEMORY)?.anchor?.offset).toBe(83);
+  expect(prepared).toEqual(["row-40"]);
+  expect(getPersistedChatScrollState(MEMORY)?.anchor?.id).toBe("row-40");
+  expect(getPersistedChatScrollState(MEMORY)?.anchor?.offset).toBe(-17);
   expect(offset(row("row-40")!) - viewport().scrollTop).toBe(-17);
 });
 it("keeps a short stationary touch pinned when content grows before handover", async () => {
