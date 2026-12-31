@@ -15,6 +15,9 @@ import {
 } from "../../store/multiplexer/context";
 import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import type { ExtendedState } from "../../store/multiplexer/tree";
+import { setEventStreamId } from "../../lib/eventStreamReady";
+import { clearHostChatPictures } from "./hostChatPictures";
+import { hostPage, hostStartPage } from "./hostTranscript.testSupport";
 
 function assert(condition: unknown, label: string): asserts condition {
   if (!condition) throw new Error(label);
@@ -179,21 +182,13 @@ class FakeBridge {
         this.starts.push(args);
         const subscriptionId = String(args.subscriptionId);
         this.subscribers.add(subscriptionId);
-        return {
-          text: "",
-          start_offset: 0,
-          offset: 1,
-          pending: false,
-          messages: [{
-            id: "history",
-            type: "assistant",
-            content: "pre-existing transcript",
-            timestamp: "1",
-          }],
-          source_session_id: "sid-live",
-          session_binding_nonce: "nonce-live",
-          subscription_id: subscriptionId,
-        };
+        return hostStartPage(subscriptionId, hostPage([{
+          id: "history",
+          seq: 1,
+          type: "assistant",
+          content: "pre-existing transcript",
+          timestamp: "1",
+        }], { epoch: "epoch-live" }));
       }
       if (command === "chat_stop") {
         const subscriptionId = String(args.subscriptionId);
@@ -240,6 +235,7 @@ async function settleUntil(done: () => boolean, label: string): Promise<void> {
 
 async function main(): Promise<void> {
   const hookWindow = setupDom();
+  setEventStreamId("fixture-stream");
   const bridgeModule = await import("../../lib/bridge");
   const { setAgentDescriptors } = await import("../../lib/agentDescriptorCache");
   const { __resetPluginSnapshotStoreForTest } = await import("../../lib/pluginSnapshotStore");
@@ -327,7 +323,7 @@ async function main(): Promise<void> {
     "chat-capable Tab did not start in Chat",
   );
   assert(server.starts.length === 1, `default Chat started ${server.starts.length} snapshots`);
-  assert(server.starts[0]?.agentSessionId === "sid-live", "default Chat lost the tab-owned session id");
+  assert(server.starts[0]?.tabId === "tab-live", "default Chat lost its tab target");
   assert(Number(server.subscribers.size) === 1, "default Chat did not own one subscription");
 
   state = stateFor({ ...boundTab() }, 2);
@@ -341,8 +337,8 @@ async function main(): Promise<void> {
   );
   assert(Number(server.starts.length) === 1, "same-authority refresh restarted Chat");
   assert(
-    server.starts[0]?.agentSessionId === "sid-live",
-    "same-authority refresh lost the tab-owned session id",
+    server.starts[0]?.tabId === "tab-live",
+    "same-authority refresh lost its tab target",
   );
   assert(Number(server.subscribers.size) === 1, "same-authority refresh duplicated the subscription");
   const rows = host.querySelectorAll('[data-testid="chat-message"]');
@@ -392,6 +388,8 @@ async function main(): Promise<void> {
   await flush();
   bridgeModule.__setInvokeForTest(null);
   bridgeModule.__setListenForTest(null);
+  clearHostChatPictures();
+  setEventStreamId(null);
   globalThis.fetch = originalFetch;
   await hookWindow.happyDOM.abort();
   hookWindow.close();

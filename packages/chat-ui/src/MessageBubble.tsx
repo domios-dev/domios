@@ -1,3 +1,5 @@
+import { omittedImageBytes } from "@codeterm/chat-core";
+import { OmittedImage } from "./OmittedImage";
 import React, { useState, useMemo, useCallback, useContext, useEffect, useLayoutEffect, useRef } from "react";
 import { describeTurnStop, isBareTurnError, isOwnerTurnStop } from "./turnStopCopy";
 import "./turnStop.css";
@@ -268,6 +270,8 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   }
 
   if (message.type === "image") {
+    const omitted = omittedImageBytes(message.imageData);
+    if (omitted != null) return <div className="mb-1.5 w-full min-w-0"><OmittedImage bytes={omitted} /></div>;
     if (message.imageData && message.imageMimeType) {
       return (
         <div className="mb-1.5 w-full min-w-0">
@@ -1093,7 +1097,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
 
 export const MessageBubble = React.memo(function MessageBubble(props: MessageBubbleProps) {
   const dsScope = useContext(DsRenderContext);
-  const rowKey = `${dsScope.authority}:${props.message.sourceSessionId ?? ""}:${props.message.sourceMessageId ?? props.message.id}:${props.message.contextEpoch ?? 0}`;
+  const rowKey = `${dsScope.authority}:${props.message.presentationKey ?? `${props.message.sourceSessionId ?? ""}:${props.message.sourceMessageId ?? props.message.id}`}:${props.message.contextEpoch ?? 0}`;
   const time = messageRowTime(props.message, props.item, props.origin);
   const message = useMemo(() => {
     const answer = props.message.type === "user" ? sentAnswerText(props.message.content) : undefined;

@@ -1,4 +1,5 @@
 export { DsText } from "./blocks/DsText";
+export { CommunicationRow } from "./codeterm/CommunicationRow";
 export { formatAgentWorkingLine, AGENT_WORKING_LINE_SEP } from "./formatAgentWorkingLine";
 export { MessageBubble } from "./MessageBubble";
 export { isOwnerTurnStop, normalizeRuntimeFailureReason, ownerStopEchoIds } from "./turnStopCopy";

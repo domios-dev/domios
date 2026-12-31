@@ -91,11 +91,30 @@ it("sends a tab rename as the title field the daemon requires", async () => {
   expect(calls[0]).toMatchObject({ method: "POST", path: "/api/workspaces/ws/tabs/tab/rename", body: { title: "Renamed" } });
 });
 
-it("carries the client's known window to chat attach", async () => {
+it("carries the client's exact host cut to chat attach", async () => {
   const { transport, calls } = fixture();
-  const knownWindow = { source_session_id: "own", session_binding_nonce: "nonce", end_offset: 123, file_length: 125, cursor: "opaque" };
-  await transport.chat_start({ tabId: "tab", subscriptionId: "sub", knownWindow });
-  expect(calls[0].body).toEqual({ subscriptionId: "sub", knownWindow });
+  const knownCut = { epoch: "own/visit", revision: 123 };
+  await transport.chat_start({ tabId: "tab", subscriptionId: "sub", knownCut });
+  expect(calls[0].body).toEqual({ host_transcript: true, subscriptionId: "sub", known_cut: knownCut });
+});
+
+it.each(["before", "after", "around"])("keeps exact-ID %s page results and failures through local and remote reads", async kind => {
+  const epoch = "owner/visit", target = { kind, id: "record/id" };
+  const page = { transcript: { kind: "page", page: { epoch, revision: 13, rows: [], start: 5, end: 5, older: "complete" } } };
+  const unavailable = { transcript: { kind: "unavailable", reason: "not_found" } };
+  const failure = Object.assign(new Error("unreachable"), { status: 503 });
+  const signal = new AbortController().signal;
+  const { transport, calls } = fixture([page, unavailable, failure, ...[page, unavailable].map(data => ({ ok: true, data })), failure]);
+  const args = { tabId: "tab/id", epoch, target, signal };
+  expect(await transport.chat_page(args)).toBe(page);
+  expect(await transport.chat_page(args)).toBe(unavailable);
+  await expect(transport.chat_page(args)).rejects.toBe(failure);
+  const remote = { ...remoteTransportCall("chat_page", { ...args, tabId: "mesh:peer/tab" })!, signal };
+  expect(await transport.mesh_remote_tab_action(remote)).toBe(page);
+  expect(await transport.mesh_remote_tab_action(remote)).toBe(unavailable);
+  await expect(transport.mesh_remote_tab_action(remote)).rejects.toBe(failure);
+  expect(calls[0]).toMatchObject({ method: "POST", path: "/api/tabs/tab%2Fid/chat-raw/page", body: { host_transcript: true, epoch, target }, opts: { signal, timeoutMs: REST_READ_TIMEOUT_MS } });
+  expect(calls[3]).toMatchObject({ body: { target_instance_id: "peer", method: "POST", path: "/api/tabs/tab/chat-raw/page", body: { host_transcript: true, epoch, target } }, opts: { signal, timeoutMs: REST_READ_TIMEOUT_MS } });
 });
 
 it("relays General creation to the exact peer with a peer-default request", async () => {
@@ -438,11 +457,11 @@ describe("tab command HTTP contract", () => {
     await transport.chat_backfill({ tabId:"tab", beforeOffset:4096, offsetKind:"bytes", signal });
     await transport.chat_backfill({ tabId:"tab", beforeOffset:200, offsetKind:"items" });
     expect(calls.map(call => call.body)).toEqual([
-      {before_offset:4096, offset_kind:"bytes"},
-      {before_offset:200, offset_kind:"items"},
+      {host_transcript:true, before_offset:4096, offset_kind:"bytes"},
+      {host_transcript:true, before_offset:200, offset_kind:"items"},
     ]);
     expect(calls[0].opts).toMatchObject({ signal, timeoutMs: REST_READ_TIMEOUT_MS });
-    await transport.chat_history_page({ tabId: "tab", source: "backend_log", sessionId: "thread", beforeOffset: 4096, signal });
+    await transport.chat_page({ tabId: "tab", epoch: "thread/visit", target: { kind: "before", id: "own-row" }, signal });
     expect(calls[2].opts).toMatchObject({ signal, timeoutMs: REST_READ_TIMEOUT_MS });
   });
 
@@ -502,7 +521,7 @@ describe("tab command HTTP contract", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("passes cancellation and read timeout through chat_start, chat_resume, and remote chat reads", async () => {
+  it("passes cancellation and read timeout through chat_start, chat_page, and remote chat reads", async () => {
     const controller = new AbortController();
     const failure = new DOMException("cancelled", "AbortError");
     controller.abort(failure);
@@ -512,11 +531,12 @@ describe("tab command HTTP contract", () => {
 
     const liveController = new AbortController();
     const { transport: liveTransport, calls: liveCalls } = fixture([
-      { kind: "resumed", deltas: [], caught_up: true },
+      { transcript: { kind: "page", page: { epoch: "ep-1", revision: 1, rows: [], start: 0, end: 0, older: "complete" } } },
       { ok: true, status: 200, data: { messages: [] } },
-      { ok: true, status: 200, data: { kind: "resumed", deltas: [], caught_up: true } },
+      { ok: true, status: 200, data: { transcript: { kind: "page", page: { epoch: "ep-1", revision: 1, rows: [], start: 0, end: 0, older: "complete" } } } },
     ]);
-    await liveTransport.chat_resume({ tabId: "tab", cursor: "cur-1", signal: liveController.signal });
+    await liveTransport.chat_page({ tabId: "tab", epoch: "ep-1", target: { kind: "before", id: "r1" }, signal: liveController.signal });
+    expect(liveCalls[0].body).toMatchObject({ host_transcript: true, epoch: "ep-1", target: { kind: "before", id: "r1" } });
     expect(liveCalls[0].opts).toMatchObject({ signal: liveController.signal, timeoutMs: REST_READ_TIMEOUT_MS });
 
     await liveTransport.mesh_remote_tab_action({
@@ -526,7 +546,7 @@ describe("tab command HTTP contract", () => {
     expect(liveCalls[1].opts).toMatchObject({ signal: liveController.signal, timeoutMs: REST_READ_TIMEOUT_MS });
 
     await liveTransport.mesh_remote_tab_action({
-      ...remoteTransportCall("chat_resume", { tabId: "mesh:peer/tab", cursor: "cur-1" })!,
+      ...remoteTransportCall("chat_page", { tabId: "mesh:peer/tab", epoch: "ep-1", target: { kind: "before", id: "r1" } })!,
       signal: liveController.signal,
     });
     expect(liveCalls[2].opts).toMatchObject({ signal: liveController.signal, timeoutMs: REST_READ_TIMEOUT_MS });
@@ -549,27 +569,24 @@ describe("tab command HTTP contract", () => {
 
   it("preserves B's recovery results and projects a Chat send receipt once", async () => {
     const tabId = "mesh:peer/tab";
-    const resume = { kind: "resumed", deltas: [{
-      cursor: "B-next", source_session_id: "B-session", session_binding_nonce: "B-nonce",
-      start_offset: 7, offset: 9, messages: [],
-    }], caught_up: true };
+    const page = { transcript: { kind: "page", page: { epoch: "B-epoch", revision: 2, rows: [], start: 0, end: 0, older: "complete" } } };
     const admissions = [{ correlationId: "original-token", evidence: "present" }];
     const status = { tab_id: "tab", send_id: "same-B-send", correlationId: "original-token",
       ledger_id: "B-ledger", sequence: 3, state: "written" };
     const { transport, calls } = fixture([
-      ...[resume, admissions, [status]].map(data => ({ ok: true, status: 200, data })),
+      ...[page, admissions, [status]].map(data => ({ ok: true, status: 200, data })),
       { ok: false, status: 503, error: "proof unavailable", data: { error: { code: "admission_proof_unavailable" } } },
     ]);
     const dispatch = (command: string, args = {}) =>
       transport.mesh_remote_tab_action({ ...remoteTransportCall(command, { tabId, ...args })! });
-    expect(await dispatch("chat_resume", { cursor: "B-current" })).toEqual(resume);
+    expect(await dispatch("chat_page", { epoch: "B-epoch", target: { kind: "before", id: "r1" } })).toEqual(page);
     expect(await dispatch("chat_send_admissions", { clientTokens: ["original-token"] })).toEqual(admissions);
     expect(await dispatch("chat_send_status")).toEqual([{ ...status, tab_id: tabId }]);
     await expect(dispatch("chat_send_admissions", { clientTokens: ["original-token"] })).rejects.toMatchObject({
       status: 503, code: "admission_proof_unavailable", message: "proof unavailable",
     });
     expect(calls.map(call => call.body)).toEqual([
-      { target_instance_id: "peer", method: "POST", path: "/api/tabs/tab/chat-raw/resume", body: { cursor: "B-current" } },
+      { target_instance_id: "peer", method: "POST", path: "/api/tabs/tab/chat-raw/page", body: { host_transcript: true, epoch: "B-epoch", target: { kind: "before", id: "r1" } } },
       { target_instance_id: "peer", method: "POST", path: "/api/tabs/tab/chat-send/admissions", body: { clientTokens: ["original-token"] } },
       { target_instance_id: "peer", method: "GET", path: "/api/tabs/tab/chat-send", body: null },
       { target_instance_id: "peer", method: "POST", path: "/api/tabs/tab/chat-send/admissions", body: { clientTokens: ["original-token"] } },

@@ -1403,6 +1403,7 @@
     "Could not reach the plugin channel. Check your connection and try again.": "Не удалось подключиться к каналу плагинов. Проверьте соединение и повторите попытку.",
     "Could not reach {label}": "Не удалось связаться с {label}",
     "Could not read the saved checklist.": "Не удалось прочитать сохранённый чек-лист.",
+    "Could not read workspaces on {machine}.": "Не удалось получить рабочие пространства на {machine}.",
     "Could not reconnect MCP server. Refresh to check current status.": "Не удалось переподключить сервер MCP. Обновите список, чтобы проверить текущее состояние.",
     "Could not reload MCP servers. Check the agent's settings file, then refresh.": "Не удалось перезагрузить серверы MCP. Проверьте файл настроек агента и обновите список.",
     "Could not rename team.": "Не удалось переименовать команду.",
@@ -2328,6 +2329,7 @@
     "Image gallery": "Галерея изображений",
     "Image gallery preview": "Предпросмотр галереи изображений",
     "Image not available": "Изображение недоступно",
+    "Image is too large to show here": "Изображение слишком большое для просмотра здесь",
     "Image unavailable": "Изображение недоступно",
     "Image {name}": "Изображение {name}",
     "Images": "Изображения",
@@ -4188,6 +4190,7 @@
     "Remote workspace": "Удалённое пространство",
     "Removal request pending. Escape will not cancel the server request.": "Запрос на удаление отправлен. Нажатие Esc не отменит запрос на сервере.",
     "Remove": "Удалить",
+    "Remove all": "Убрать все",
     "Remove attachment {name}": "Удалить вложение {name}",
     "Remove channel": "Удалить канал",
     "Remove connection": "Удалить подключение",
@@ -5127,6 +5130,7 @@
     "Started. Waiting for {name} to answer.": "Запущено. Ожидание ответа от {name}.",
     "Starting": "Запуск",
     "Starting CLI update…": "Запуск обновления CLI…",
+    "Starting a Team package on the selected remote machine is unavailable.": "Пакет команды нельзя запустить на выбранном удалённом компьютере.",
     "Starting Domios": "Запуск Domios",
     "Starting background services": "Запуск фоновых сервисов",
     "Starting dictation": "Запуск диктовки",
@@ -5722,6 +5726,7 @@
     "This comes with the project. It runs on this computer, in {folder}:": "Входит в проект. Запустится на этом компьютере в папке {folder}:",
     "This compare was refused": "Сравнение отклонено",
     "This comparison is not available.": "Это сравнение недоступно.",
+    "This computer already has a General agent.": "На этом компьютере уже есть Главный агент.",
     "This computer's browser": "Браузер этого компьютера",
     "This concierge can't answer with your personal subscription": "Этот помощник не может отвечать за счёт вашей личной подписки",
     "This concierge can't answer with your personal {provider} subscription": "Этот помощник не может отвечать по вашей личной подписке {provider}",
@@ -9490,5 +9495,9 @@
       "many": "Показать ещё {count} изображений",
       "other": "Показать ещё {count} изображения"
     }
-  }
+  },
+  "This computer already has a General agent.": "На этом компьютере уже есть главный агент.",
+  "Could not read workspaces on {machine}.": "Не удалось прочитать рабочие пространства на {machine}.",
+  "Starting a Team package on the selected remote machine is unavailable.": "Запуск пакета команды на выбранном удалённом компьютере недоступен.",
+  "Always uses the latest version": "Всегда выбирает новейшую версию"
 }

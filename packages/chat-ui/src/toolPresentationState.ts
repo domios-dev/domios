@@ -6,7 +6,7 @@ const RETAINED_COMMAND_LIMIT = 4096;
 const retainedCommands = new Map<string, true>();
 
 export function toolPresentationKey(message: NormalizedChatMessage, item?: TimelineItem): string {
-  if (item?.kind !== "tool") return message.id;
+  if (item?.kind !== "tool") return message.presentationKey ?? message.id;
   const session = message.sourceSessionId ?? "";
   if (item.event.stream) return `stream:${session}:${item.event.stream.flowId}`;
   if (item.event.toolRun) {

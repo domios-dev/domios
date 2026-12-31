@@ -36,6 +36,7 @@ async fn publish(scene: &fixtures::Scene, events: Vec<AgentRuntimeEvent>, at: u6
 }
 
 fn assert_idle(scene: &fixtures::Scene) {
+    assert!(scene.session.state.lock().active_turn_flow_id.is_none());
     assert!(scene.session.context.lock().active_turn_id.is_none());
     assert!(scene.session.context.lock().active_turns.is_empty());
     assert!(scene
@@ -51,6 +52,7 @@ fn assert_idle(scene: &fixtures::Scene) {
     assert_eq!(live.state, TimelineState::Idle);
     assert!(live.status_line.is_none());
     assert!(target.agent_runtime_state.as_ref().unwrap()["active_turn_started_at_ms"].is_null());
+    assert!(target.agent_runtime_state.as_ref().unwrap()["active_turn_flow_id"].is_null());
 }
 
 #[tokio::test]
@@ -95,6 +97,20 @@ async fn runtime_turn_start_and_completion_publish_tab_status() {
             .expect("tab status listener stays connected");
         assert_eq!(published, format!("{expected:?}"));
         let mux = svc.mux.read();
+        let expected_flow = if expected == TabStatus::Working {
+            Some("first")
+        } else {
+            None
+        };
+        assert_eq!(
+            mux.get_tab(&tab_id)
+                .unwrap()
+                .agent_runtime_state
+                .as_ref()
+                .unwrap()["active_turn_flow_id"]
+                .as_str(),
+            expected_flow
+        );
         assert_eq!(
             svc.resolved_tab_status(mux.get_tab(&tab_id).unwrap()),
             Some(expected)
@@ -252,12 +268,23 @@ async fn status_without_a_turn_preserves_live_identity_and_cannot_restart_idle()
 
 #[tokio::test]
 async fn terminal_turn_outcomes_settle_the_transcript_live_row() {
+    use crate::service::agent_runtime::transport::host_read;
+    use codeterm_types::host_transcript::{HostTranscriptCut, HostTranscriptRead};
+
     for detail in [
         None,
         Some(RuntimeTurnDetail::Interrupted),
         Some(RuntimeTurnDetail::Failed),
     ] {
         let scene = fixtures::scene();
+        let _registered = engine::test_support::register_session(scene.session.clone());
+        let tab = scene.session.context.lock().tab_id.clone();
+        let HostTranscriptRead::Page { page: initial } =
+            host_read(&scene.fixture.service, &tab, None).unwrap()
+        else {
+            panic!("the attached reader must receive its initial page")
+        };
+        assert!(initial.rows.is_empty());
         publish(
             &scene,
             vec![
@@ -267,6 +294,19 @@ async fn terminal_turn_outcomes_settle_the_transcript_live_row() {
             10,
         )
         .await;
+        let HostTranscriptRead::Page { page: running } =
+            host_read(&scene.fixture.service, &tab, None).unwrap()
+        else {
+            panic!("the running command must be readable")
+        };
+        assert_eq!(running.epoch, initial.epoch);
+        assert_eq!(running.rows.len(), 1);
+        assert_eq!(running.rows[0].id, "command");
+        assert_eq!(running.rows[0].tool_status.as_deref(), Some("running"));
+        let running_cut = HostTranscriptCut {
+            epoch: running.epoch.clone(),
+            revision: running.revision,
+        };
         let mut completed = turn(Some("first"), RuntimeTurnState::Idle);
         if let AgentRuntimeEvent::TurnState {
             detail: outcome, ..
@@ -286,16 +326,94 @@ async fn terminal_turn_outcomes_settle_the_transcript_live_row() {
             .unwrap();
         assert_eq!(row.tool_status.as_deref(), Some("interrupted"));
         assert_eq!(row.tool_completed_at_ms, Some(20));
-        let events = scene.fixture.ui.0.lock();
-        let tab = scene.session.context.lock().tab_id.clone();
-        let settled = events
+        let changes: Vec<_> = scene
+            .fixture
+            .ui
+            .0
+            .lock()
             .iter()
-            .rev()
             .filter(|(name, _)| name == &format!("tab-chat-msg-{tab}"))
-            .flat_map(|(_, payload)| payload["messages"].as_array().unwrap())
-            .find(|row| row["id"] == "command")
-            .unwrap();
+            .map(|(_, payload)| payload["transcript_change"].clone())
+            .collect();
+        let running_wire = changes
+            .iter()
+            .flat_map(|change| change["upserts"].as_array().unwrap())
+            .find(|row| row["id"] == "command" && row["toolStatus"] == "running")
+            .expect("an attached window receives the running command");
+        assert_eq!(
+            running_wire,
+            &serde_json::to_value(&running.rows[0]).unwrap()
+        );
+        let settled_changes: Vec<_> = changes
+            .into_iter()
+            .filter(|change| change["revision"].as_u64().unwrap() > running_cut.revision)
+            .collect();
+        let settled_rows: Vec<_> = settled_changes
+            .iter()
+            .flat_map(|change| change["upserts"].as_array().unwrap())
+            .filter(|row| row["id"] == "command")
+            .collect();
+        assert_eq!(
+            settled_rows.len(),
+            1,
+            "each outcome publishes one settlement"
+        );
+        let settled = settled_rows[0];
         assert_eq!(settled["toolStatus"], "interrupted");
+        assert_eq!(settled, &serde_json::to_value(&row).unwrap());
+        let HostTranscriptRead::Page { page } =
+            host_read(&scene.fixture.service, &tab, None).unwrap()
+        else {
+            panic!("the settled command must remain readable")
+        };
+        assert_eq!(page.epoch, initial.epoch);
+        let mut expected = vec![row];
+        if detail == Some(RuntimeTurnDetail::Interrupted) {
+            expected.push(ChatMsg {
+                id: "turn-interrupted:first".into(),
+                kind: "system".into(),
+                seq: 1,
+                timestamp: Some(
+                    chrono::DateTime::from_timestamp_millis(20)
+                        .unwrap()
+                        .to_rfc3339(),
+                ),
+                tool_flow_id: Some("first".into()),
+                system_subtype: Some("turn_interrupted".into()),
+                ..Default::default()
+            });
+        } else if detail == Some(RuntimeTurnDetail::Failed) {
+            use crate::service::agent_runtime::capacity_retry::{RecoveryLine, StopCause};
+            let mut notice = RecoveryLine::Stopped {
+                cause: StopCause::Unreported,
+            }
+            .chat_item("first", 20);
+            notice.seq = 1;
+            expected.push(notice);
+        }
+        assert_eq!(page.rows, expected);
+        let published: Vec<_> = settled_changes
+            .iter()
+            .flat_map(|change| change["upserts"].as_array().unwrap().iter().cloned())
+            .collect();
+        assert_eq!(
+            serde_json::to_value(published).unwrap(),
+            serde_json::to_value(&expected).unwrap()
+        );
+        let HostTranscriptRead::Changes {
+            epoch,
+            revision,
+            changes: replay,
+        } = host_read(&scene.fixture.service, &tab, Some(&running_cut)).unwrap()
+        else {
+            panic!("the attached running cut must replay its settlement")
+        };
+        assert_eq!(epoch, page.epoch);
+        assert_eq!(revision, page.revision);
+        assert_eq!(
+            serde_json::to_value(replay).unwrap(),
+            serde_json::to_value(settled_changes).unwrap()
+        );
     }
 }
 

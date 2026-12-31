@@ -24,6 +24,8 @@ use std::{
 use tokio::{sync::watch, task::JoinHandle};
 use tower::ServiceExt;
 
+mod chat_projection;
+
 struct Dispatcher(Weak<ServiceContext>);
 pub fn dispatcher(service: &ServiceState) -> Arc<dyn ReverseDispatcher> {
     Arc::new(Dispatcher(Arc::downgrade(service)))
@@ -192,6 +194,8 @@ impl ReverseDispatcher for Dispatcher {
             if request.route == OUTER_RELAY_ROUTE && is_relayed_notification(&request.body) {
                 return Err(IngressError::Rejected);
             }
+            let chat_reply =
+                request.route == OUTER_RELAY_ROUTE && chat_projection::is_chat_read(&request.body);
             let router = service
                 .try_ext::<LocalApiRouter>()
                 .ok_or(IngressError::Unavailable)?
@@ -212,13 +216,25 @@ impl ReverseDispatcher for Dispatcher {
             if !response.status().is_success() {
                 return Err(IngressError::Rejected);
             }
-            let body = to_bytes(
-                response.into_body(),
-                DedupeLimits::default().max_reply_bytes,
-            )
-            .await
-            .map_err(|_| IngressError::InvalidFrame)?;
-            Ok((!body.is_empty()).then(|| body.to_vec()))
+            let reply_limit = DedupeLimits::default().max_reply_bytes;
+            let collection_limit = if chat_reply {
+                codeterm_plugin::jsonl_window::MAX_RECORD_BYTES as usize + reply_limit
+            } else {
+                reply_limit
+            };
+            let body = to_bytes(response.into_body(), collection_limit)
+                .await
+                .map_err(|_| IngressError::InvalidFrame)?;
+            if chat_reply && body.len() > reply_limit {
+                let projected = tokio::task::spawn_blocking(move || {
+                    chat_projection::project(&body, reply_limit)
+                })
+                .await
+                .map_err(|_| IngressError::InvalidFrame)??;
+                Ok(Some(projected))
+            } else {
+                Ok((!body.is_empty()).then(|| body.to_vec()))
+            }
         })
     }
 }

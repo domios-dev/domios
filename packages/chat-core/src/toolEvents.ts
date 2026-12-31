@@ -1,6 +1,5 @@
 import { agentActivityOf, buildAgentTree, isAgentActivityMessage, type AgentActivityTree, type AgentNode } from "./agentActivity";
 import { groupCommandBatches } from "./commandBatches";
-import { isStoredOpenCall } from "./merge";
 import { groupEditRuns, isTurnDiff, reconcileTurnDiffs } from "./editRuns";
 import { groupToolRuns, type ToolRunGroup } from "./toolRuns";
 import { wellFormedFileDiffs } from "./fileDiffs";
@@ -10,6 +9,18 @@ import { askedQuestionLabel } from "./questionCalls";
 import { assignedCommand, toolCommand, unwrapShellLauncher } from "./shellComposition";
 import { normalizeToolRichResult, toolImageResult } from "./toolRichResult";
 import type { AgentActivity, FileDiff, NormalizedChatMessage, ToolEdit, ToolEventKind, ToolLocation, ToolRichResult } from "./types";
+
+/** A session file holds a call before its result and says nothing in between, whatever status its reader gave it. */
+function isStoredOpenCall(row: NormalizedChatMessage): boolean {
+  return row.type === "tool_call"
+    && row.toolStatus === "completed"
+    && row.runtimeSourceItemId === row.id
+    && row.toolResult == null
+    && row.toolError == null
+    && row.toolPairing == null
+    && row.toolExitCode == null
+    && row.toolCompletedAtMs == null;
+}
 
 export type StreamEntry =
   | { kind: "action"; event: ToolEvent }

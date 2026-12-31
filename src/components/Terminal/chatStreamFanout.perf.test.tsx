@@ -22,7 +22,7 @@ import type { ExtendedState } from "../../store/multiplexer/tree";
 import { installRegistrationLedger, ledgerGrowth } from "../../test/registrationLedger";
 import { WorkspaceAppView } from "../Apps/WorkspaceAppView";
 import { TabContent } from "./TabContent";
-import { clearTranscriptWindows } from "./transcriptStore";
+import { clearHostChatPictures } from "./hostChatPictures";
 
 vi.mock("../../hooks/useAgentProviders", () => ({ useAgentProviders: () => ({ providers: [], loading: false, error: null }) }));
 vi.mock("../../hooks/terminal/useXterm", () => ({ useXterm: () => ({
@@ -188,7 +188,7 @@ it.runIf(OUT)("streams five chat tabs, types and cycles a Workspace App while co
   } finally {
     ledger.restore();
     await act(async () => root.unmount()); host.remove();
-    clearTranscriptWindows(); setAgentDescriptors([], false);
+    clearHostChatPictures(); setAgentDescriptors([], false);
     __setInvokeForTest(null); __setListenForTest(null);
     vi.unstubAllGlobals();
   }

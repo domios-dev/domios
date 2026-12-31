@@ -32,6 +32,5 @@
 .ct-communication[data-communication-kind="sent"] { --ct-communication-tone: var(--ct-green); }
 .ct-communication[data-communication-kind="report"] { --ct-communication-tone: var(--ct-magenta); }
 .ct-communication[data-tool-status="error"] { --ct-communication-tone: var(--ct-red); }
-.ct-communication[data-tool-status="pending"],
 .ct-communication[data-tool-status="unresolved"],
 .ct-communication[data-tool-status="interrupted"] { --ct-communication-tone: var(--ct-yellow); }

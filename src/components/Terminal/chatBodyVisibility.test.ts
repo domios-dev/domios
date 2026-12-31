@@ -2,8 +2,9 @@
 
 import { describe, expect, finish, it } from "../../test/standaloneTest";
 import { firstTurnLocalSends, isLocalSendRow } from "./firstTurnLocalRows";
-import { createTranscriptState, projectTranscript, reduceTranscript, sendRow, type NormalizedChatMessage } from "@codeterm/chat-core";
-import { canDeleteChatSend, canRetryChatSend, deliveryProjectionSends, sendForRow, undeliveredSends } from "./chatDeliveryModel";
+import type { HostTranscriptRow, NormalizedChatMessage } from "@codeterm/chat-core";
+import { canDeleteChatSend, canRetryChatSend, deliverySendForRow, undeliveredSends, type DeliverySend } from "./chatDeliveryModel";
+import { HostDeliveryProjection } from "./hostDeliveryRows";
 import { chatSetupView } from "./chatSetupModel";
 import {
   chatBodyView,
@@ -20,6 +21,10 @@ import {
 
 const at = (ms: number | null) => ({ at: ms });
 const timeOf = (m: { at: number | null }) => m.at;
+const sendRow = (send: DeliverySend & { flowAtMs?: number }): NormalizedChatMessage => ({
+  id: send.status?.send_id ?? send.id, type: "user", content: send.content,
+  correlationId: send.correlationId, timestamp: String(send.flowAtMs ?? send.sentAtMs),
+});
 
 const THREE_REPORTS = [1_000, 2_000, 3_000];
 const TWO_ASKS = [1_500, 2_500];
@@ -59,7 +64,6 @@ describe("chat body authority", () => {
     expect(firstTurnLocalSends([{ ...send, restored: true }], "own-pty", "own-nonce").length).toBe(1);
     expect(isLocalSendRow(sendRow(send), own)).toBe(true);
     expect(isLocalSendRow({ ...sendRow(send), sourceSessionId: "foreign-session" }, own)).toBe(false);
-    expect(isLocalSendRow({ ...sendRow(send), content: "cached-content" }, own)).toBe(false);
     expect(isLocalSendRow({ ...sendRow(send), id: "cached-row" }, own)).toBe(false);
   });
   it("a pre-snapshot send keeps the unbound body open", () => {
@@ -275,7 +279,7 @@ describe("chat loader terminal state", () => {
     const view = chatBodyView({
       hasTranscript: true,
       chatLoading: false,
-      unavailable: "no_transcript_source",
+      unavailable: null,
       bootView: { kind: "none" },
     });
     expect(view.kind).toBe("none");
@@ -320,10 +324,9 @@ describe("chatRowVisible", () => {
       id: `send-${index}`, correlationId: `correlation-${index}`, content: `question ${index}`,
       sentAtMs: 1_700_000_000_000 + 2 * index, restored: true,
     }));
-    const cold = createTranscriptState();
-    const delivery = deliveryProjectionSends(sends);
-    const ledgerProjection = projectTranscript(cold, delivery);
-    expect(ledgerProjection.rows.map(row => row.type)).toEqual(sends.map(() => "user"));
+    const projection = new HostDeliveryProjection();
+    const attachingList = { phase: "attaching" as const, epoch: null, rows: [] as HostTranscriptRow[] };
+    const ledgerProjection = projection.project(attachingList, sends).tail.map(sendRow);
     const preSnapshotSends = preSnapshotDeliverySends({
       ...attaching, undelivered: undeliveredSends(sends),
     });
@@ -334,19 +337,15 @@ describe("chatRowVisible", () => {
     const before = { snapshotReady: false, hasHeldWindow: false, setupView: loadingView,
       attachmentState: "attaching" as const, preSnapshotSends };
     expect(loadingView.kind).toBe("starting");
-    expect(ledgerProjection.rows.filter(row => chatRowVisible(row, before))).toEqual([]);
-    expect(ledgerProjection.rows.filter(row => chatRowVisible(row, { ...before, setupView: none }))).toEqual([]);
+    expect(ledgerProjection.filter(row => chatRowVisible(row, before))).toEqual([]);
+    expect(ledgerProjection.filter(row => chatRowVisible(row, { ...before, setupView: none }))).toEqual([]);
 
-    const rows = sends.flatMap((send, index): NormalizedChatMessage[] => [
-      { ...sendRow(send), sourceSessionId: sessionId },
-      { id: `answer-${index}`, type: "assistant", content: `answer ${index}`,
+    const rows: HostTranscriptRow[] = sends.flatMap((send, index): HostTranscriptRow[] => [
+      { ...(sendRow(send) as HostTranscriptRow), seq: 2 * index, sourceSessionId: sessionId },
+      { id: `answer-${index}`, type: "assistant", content: `answer ${index}`, seq: 2 * index + 1,
         timestamp: String(send.sentAtMs + 1), sourceSessionId: sessionId },
     ]);
-    const { state } = reduceTranscript(cold, {
-      kind: "snapshot", authority: { sourceSessionId: sessionId, sessionBindingNonce: "binding" },
-      range: { start: 0, end: 128 * 1024, unit: "bytes" }, rows,
-    });
-    const full = projectTranscript(state, delivery).rows;
+    const full = projection.project({ phase: "attached", epoch: "epoch-1", rows }, sends).rows.map(entry => entry.row as NormalizedChatMessage);
     const after = { ...before, snapshotReady: true, setupView: none, attachmentState: "attached" as const };
     expect(full.filter(row => chatRowVisible(row, after)).map(row => row.id)).toEqual(rows.map(row => row.id));
     expect(full.filter(row => chatRowVisible(row, { ...before, setupView: none, hasHeldWindow: true })))
@@ -400,7 +399,10 @@ describe("chatRowVisible", () => {
       state: "held" as const, tab_id: "tab", send_id: "tx-held", correlationId: "live-queued-tok",
       pending_reason: "held_active_turn", error: null, ledger_id: "ledger", sequence: 1, retained_from: 1,
     } };
-    const delivered = { ...priorAttemptSend, restored: true, echo: { content: priorAttemptSend.content, timestampMs: 500 } };
+    const delivered = { ...priorAttemptSend, restored: true, status: {
+      state: "delivered" as const, tab_id: "tab", send_id: priorAttemptSend.id, correlationId: priorAttemptSend.correlationId,
+      error: null, ledger_id: "ledger", sequence: 2, retained_from: 1,
+    } };
     const sends = [oldFailed, freshFailed, queued, delivered];
     const hostStatuses = new Map([["tx-held", { state: "held" as const }]]);
 
@@ -418,7 +420,7 @@ describe("chatRowVisible", () => {
       expect(chatRowVisible(sendRow(delivered), facts)).toBe(false);
       expect(chatRowVisible(sendRow(freshFailed), facts)).toBe(true);
       expect(chatRowVisible(sendRow(queued), facts)).toBe(true);
-      const actionSend = sendForRow(preSnapshotSends, sendRow(freshFailed));
+      const actionSend = deliverySendForRow(preSnapshotSends, sendRow(freshFailed));
       expect(actionSend != null && canRetryChatSend(actionSend) && canDeleteChatSend(actionSend)).toBe(true);
     }
 

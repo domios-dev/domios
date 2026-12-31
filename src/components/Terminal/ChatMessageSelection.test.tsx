@@ -1,4 +1,4 @@
-import { act, useRef } from "react";
+import { act, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DOMIOS_TEXT_MIME, formatAttachmentMarker, materializeToolEvent, type NormalizedChatMessage } from "@codeterm/chat-core";
@@ -15,6 +15,9 @@ import { composerInsertionStore } from "./composerInsertion";
 import { composerReplyStore } from "./composerReply";
 import { MessageSelectionBar } from "./MessageSelectionBar";
 import { useChatMessageSelection, type SelectableRow } from "./useChatMessageSelection";
+import { UndeliveredHistory, undeliveredHistoryEntries } from "./UndeliveredHistory";
+import type { ChatTranscriptRowContext } from "./ChatTranscriptRow";
+import type { DeliverySend } from "./chatDeliveryModel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -47,9 +50,20 @@ const muxState = (tabId: string): ExtendedState => ({
   tabStatuses: {}, toasts: [], activeTabIds: { "ws-1": tabId }, generation: 1, pendingCloses: [], selectionOrigin: "user", selectionSeq: 1,
 });
 
-function Harness({ tabId, rows, onCopyError }: { tabId: string; rows: SelectableRow[]; onCopyError: (message: string) => void }) {
+function Harness({ tabId, rows, onCopyError, history = [] }: { tabId: string; rows: SelectableRow[]; onCopyError: (message: string) => void; history?: readonly DeliverySend[] }) {
   const surfaceRef = useRef<HTMLDivElement>(null);
-  const selection = useChatMessageSelection({ tabId, rows, agent: "Fermi", surfaceRef, onCopyError });
+  const [expanded, setExpanded] = useState(false);
+  const entries = useMemo(() => expanded ? undeliveredHistoryEntries(history) : [], [expanded, history]);
+  const indexed = useMemo(() => [...rows, ...entries.map(value => value.entry)], [rows, entries]);
+  const selection = useChatMessageSelection({ tabId, rows: indexed, agent: "Fermi", surfaceRef, onCopyError });
+  const noop = () => {};
+  const context: ChatTranscriptRowContext = {
+    tabId, promptAnswers: false, answeredInteractiveIds: new Set(), agentName: "Fermi", handlers: selection.rowHandlers,
+    onContentLayout: noop, resolveTabName: () => undefined, resolvePeerName: () => undefined,
+    onOpenPlan: noop, resolvePlanRef: () => ({ title: "", planTitle: "", state: "loading", rawLabel: "", fullRef: "" }),
+    onRerunShellCommand: noop, onStopReminder: noop, onOpenJobs: noop, onFocusTab: noop,
+    onJumpToMessage: noop, onAnswerAsk: noop, deleteSend: deleteOutcome, retrySend: noop, forkFrom: noop, revertTo: noop,
+  };
   return (
     <div ref={surfaceRef} role="log" onKeyDown={selection.onKeyDown}>
       {rows.map(({ msg }, index) => (
@@ -62,6 +76,8 @@ function Harness({ tabId, rows, onCopyError }: { tabId: string; rows: Selectable
           {msg.type === "assistant" ? <RichMarkdown text={msg.content} /> : <p>{msg.content}</p>}
         </ChatMessageRow>
       ))}
+      {history.length > 0 && <UndeliveredHistory sends={history} context={context} expanded={expanded}
+        onToggle={() => setExpanded(value => !value)} entries={entries} selecting={selection.active} />}
       <MessageSelectionBar count={selection.count} onCopy={selection.copySelection} onQuote={selection.quoteSelection} onAsk={selection.askSelection} onClear={selection.clear} />
     </div>
   );
@@ -73,6 +89,7 @@ let clipboard: Record<string, string>[] = [];
 let calls: { command: string; args: Record<string, unknown> }[] = [];
 let execCommandDescriptor: PropertyDescriptor | undefined;
 const copyError = vi.fn();
+const deleteOutcome = vi.fn();
 
 function resetSharedState() {
   __setInvokeForTest(null); __setListenForTest(null);
@@ -108,7 +125,7 @@ afterEach(async () => {
   else Reflect.deleteProperty(document, "execCommand");
 });
 
-async function render(tabId: string, rows = ROWS) {
+async function render(tabId: string, rows = ROWS, history?: readonly DeliverySend[]) {
   __setInvokeForTest((async (command: string, args: Record<string, unknown> = {}) => {
     calls.push({ command, args });
     return command === "delayed_send_list" ? [] : {};
@@ -117,7 +134,7 @@ async function render(tabId: string, rows = ROWS) {
   host = document.createElement("div"); document.body.append(host);
   root = createRoot(host);
   await act(async () => root?.render(<MuxStateStoreContext.Provider value={createMuxStateStore(() => muxState(tabId))}>
-    <Harness tabId={tabId} rows={rows} onCopyError={copyError} />
+    <Harness tabId={tabId} rows={rows} onCopyError={copyError} history={history} />
     <ChatComposer tabId={tabId} tabProvider={null} pendingPrompt={null} attachments={[]} addAttachments={() => {}}
       removeAttachment={() => {}} clearAttachments={() => {}} handlePasteEvent={() => {}} onWillSendMessage={() => {}}
       addOptimistic={() => "optimistic"} updateOptimistic={() => {}} observeChatSendStatus={() => {}} showComposerError={() => {}} />
@@ -514,6 +531,54 @@ it("materializes only the targeted part in the quote file", async () => {
   await act(async () => item("parts", "Reply")!.click());
   expect(replyBlock()?.textContent).toContain("First paragraph.");
   expect(await stored.blobs[0].text).toBe("Fermi:\n> First paragraph.");
+  expect(sends()).toEqual([]);
+});
+
+it("the closed mixed outcome group removes only settled entries through the existing action", async () => {
+  deleteOutcome.mockClear();
+  const history: DeliverySend[] = ["failed", "submit_unconfirmed", "held"].map((state, index) => ({
+    id: `outcome-${index}`, content: `body ${index}`, sentAtMs: Date.now(),
+    status: { tab_id: "remove-group", send_id: `native-${index}`, state: state as "failed" | "submit_unconfirmed" | "held",
+      error: state === "failed" ? "launch_degraded_before_write" : null, ledger_id: "ledger", sequence: index + 1, retained_from: 1 },
+  }));
+  await render("remove-group", [], history);
+  const system = { ...history[0], content: "", status: { ...history[0].status!,
+    system_send: { content: "retained system body", sent_at_ms: Date.now() } } };
+  expect(undeliveredHistoryEntries([system])[0].entry.msg.content).toBe("retained system body");
+  const group = host!.querySelector<HTMLElement>('[data-testid="chat-unresolved-sends"]')!;
+  await act(async () => group.querySelector<HTMLButtonElement>('button[aria-label="Message actions"]')!.click());
+  const remove = [...document.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')].find(button => button.textContent?.includes("Remove all"))!;
+  expect(remove).toBeTruthy();
+  await act(async () => remove.click());
+  expect(deleteOutcome.mock.calls.map(args => args[0])).toEqual(["outcome-0", "outcome-1"]);
+});
+
+for (const touch of [false, true]) it(`selects, copies and quotes an expanded unresolved receipt with touch=${touch}`, async () => {
+  const history: DeliverySend[] = ["failed", "submit_unconfirmed"].map((state, index) => ({
+    id: `local-${index}`, correlationId: `local-${index}`, content: `retained outcome ${index}`, sentAtMs: Date.now(),
+    status: { tab_id: "history-selection", send_id: `native-${index}`, state: state as "failed" | "submit_unconfirmed",
+      error: null, ledger_id: "ledger", sequence: index + 1, retained_from: 1 },
+  }));
+  await render("history-selection", [], history);
+  await act(async () => host!.querySelector<HTMLElement>('[data-testid="chat-unresolved-sends"] summary[aria-expanded]')!.click());
+  if (touch) {
+    vi.useFakeTimers();
+    const text = row("native-0").querySelector("p, pre")!;
+    const pointer = (type: string) => text.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true,
+      pointerType: "touch", pointerId: 1, isPrimary: true, clientX: 20, clientY: 20 }));
+    await act(async () => { pointer("pointerdown"); });
+    await act(async () => vi.advanceTimersByTime(450));
+    await act(async () => { pointer("pointerup"); });
+    expect(menu("native-0")).not.toBeNull();
+    vi.useRealTimers();
+  } else await openMenu("native-0");
+  await act(async () => item("native-0", "Select")!.click());
+  expect(bar()?.textContent).toContain("1 message");
+  await act(async () => barButton("Copy").click());
+  expect(clipboard[clipboard.length - 1]?.["text/plain"]).toContain("retained outcome 0");
+  await act(async () => barButton("Ask about these").click());
+  await settle();
+  expect(replyBlock()?.textContent).toContain("retained outcome 0");
   expect(sends()).toEqual([]);
 });
 

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
-import {createTranscriptState,reduceTranscript,projectTranscript} from "../../../packages/chat-core/src/transcript";
+import { beginHostAttach, createHostList, receiveHostPage } from "../../../packages/chat-core/src/hostTranscriptModel";
+import { HostDeliveryProjection } from "../../../src/components/Terminal/hostDeliveryRows";
 import { runtimeJson } from "./runtimeJson";
 import { foldRow } from "./runtimeRows";
 import { assertRuntimeOperation, assertRuntimePlan, assertRuntimeReduction } from "./runtimeAuthority";
@@ -255,18 +256,23 @@ function replayFixture(name:string, splitFrames=false):AgentEvent[] {
     const rows=new Map<string,ChatMsg>();
     for (const event of events) foldRow(rows,event);
     assert.deepEqual([...rows.values()].map(row=>row.content),["first","one","second","two","third","three"]);
-    const authority={sourceSessionId:"session-fixture",sessionBindingNonce:"restored-launch"};
-    const restored=reduceTranscript(createTranscriptState(),{kind:"delta",authority,range:null,
-      rows:[...rows.values()].map((row,seq)=>({id:row.id,type:row.type === "user" ? "user" as const : "assistant" as const,content:row.content,seq,sourceSessionId:"session-fixture"})),
-    }).state;
-    const sends=events.filter(event=>event.kind === "sendEvidence").map((event,index)=>({
-      id:event.sendId,content:["first","second","third"][index],sentAtMs:index+1,
-      matchedRow:{ordinal:1,source:{source_session_id:"session-fixture",record:{kind:"structured" as const,thread_id:"session-fixture",item_id:event.itemId!}}},
+    const hostRows = [...rows.values()].map((row, seq) => ({
+      id: row.id, type: row.type === "user" ? "user" as const : "assistant" as const,
+      content: row.content, seq, sourceSessionId: "session-fixture",
     }));
-    const projected=projectTranscript(restored,sends);
-    assert.equal(projected.pending.length,0,"confirmed local sends stay reconciled after restore");
-    assert.equal(projected.rows.length,6,"one row per user send across restart");
-    assert.equal(projected.echoes.size,3);
+    const attaching = beginHostAttach(createHostList());
+    const restored = receiveHostPage(attaching, attaching.generation, {
+      epoch: "epoch-1", revision: 1, rows: hostRows, start: 0, end: hostRows.length, older: "complete",
+    });
+    const sends = events.filter(event => event.kind === "sendEvidence").map((event, index) => ({
+      id: event.sendId, content: ["first", "second", "third"][index], sentAtMs: index + 1,
+      status: { tab_id: "tab", send_id: event.itemId!, correlationId: event.sendId, state: "delivered" as const, error: null, ledger_id: "ledger", sequence: index + 1, retained_from: 1 },
+      matchedRow: { ordinal: 1, source: { source_session_id: "session-fixture", record: { kind: "structured" as const, thread_id: "session-fixture", item_id: event.itemId! } } },
+    }));
+    const projected = new HostDeliveryProjection().project(restored, sends);
+    assert.equal(projected.tail.length, 0, "confirmed local sends stay reconciled after restore");
+    assert.equal(projected.rows.length, 6, "one row per user send across restart");
+    assert.equal(projected.rows.filter(entry => entry.receipt != null).length, 3);
   }
   console.log(`✓ ACP ${name}`);
   return events;

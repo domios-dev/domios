@@ -12,9 +12,9 @@ const rows = [
 ];
 const listed = [
   { id: "claude-opus-5-6", display_name: "Opus 5.6", description: null, effort_levels: ["low", "max"] },
-  { id: "opus", display_name: "Opus (CLI alias)", description: null, effort_levels: ["low", "max"] },
+  { id: "opus", display_name: "Opus", description: null, effort_levels: ["low", "max"] },
   { id: "claude-haiku-4-5-20251001", display_name: "Haiku 4.5", description: null, effort_levels: [] },
-  { id: "haiku", display_name: "Haiku (CLI alias)", description: null, effort_levels: [] },
+  { id: "haiku", display_name: "Haiku", description: null, effort_levels: [] },
 ];
 assert.deepEqual(readLiveModels(rows), listed);
 assert.equal(readLiveModels([{ value: "claude-opus-5-5" }])![0].effort_levels, null, "an older Claude says nothing about effort");
@@ -31,9 +31,9 @@ const resolved = readLiveModels([
 ]);
 assert.deepEqual(resolved?.map(({ id, display_name }) => ({ id, display_name })), [
   { id: "claude-opus-5-6", display_name: "Opus 5.6" },
-  { id: "opus", display_name: "Opus (CLI alias)" },
+  { id: "opus", display_name: "Opus" },
   { id: "claude-sonnet-6-1", display_name: "Sonnet 6.1" },
-  { id: "sonnet", display_name: "Sonnet (CLI alias)" },
+  { id: "sonnet", display_name: "Sonnet" },
 ]);
 for (const alias of ["opus", "sonnet[1m]", "best", "opusplan"]) {
   assert.ok(!modelDisplayName(alias, "Opus 5.6").includes("5.6"), `${alias} never claims a pinned version`);

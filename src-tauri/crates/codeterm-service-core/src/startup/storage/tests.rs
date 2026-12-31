@@ -33,6 +33,15 @@ fn startup_refuses_a_second_owner_for_the_same_root() {
     let first = open_instance_storage_at(root.path());
     assert!(first.storage().is_some());
     assert!(Storage::open(root.path(), StorageConfig::default()).is_err());
+    let epoch = root.path().join("runtime-epoch-transcripts/active");
+    std::fs::create_dir_all(&epoch).unwrap();
+    std::fs::write(epoch.join("archive.jsonl"), b"active canonical rows").unwrap();
+    let second = open_instance_storage_at(root.path());
+    assert!(super::super::cleanup_runtime_transcripts(&second).is_err());
+    assert_eq!(
+        std::fs::read(epoch.join("archive.jsonl")).unwrap(),
+        b"active canonical rows"
+    );
     close(first);
 }
 

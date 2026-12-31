@@ -2,7 +2,7 @@ import { chatAnchorIdentities, type ChatAnchorIdentity, type ChatContentAnchor }
 import { IndexedChatRowGeometry } from "./chatRowGeometry";
 import { CHAT_ROW_ESTIMATE } from "./chatMountedWindow";
 
-type Message = { id: string; sourceMessageId?: string; aliases?: readonly string[]; estimatedHeight?: number };
+type Message = { id: string; sourceMessageId?: string; presentationKey?: string; aliases?: readonly string[]; estimatedHeight?: number };
 
 export interface ChatTranscriptIndex {
   messages: readonly Message[];
@@ -11,6 +11,7 @@ export interface ChatTranscriptIndex {
   byId: Map<string, number>;
   bySource: Map<string, number>;
   byAnchor: Map<string, Map<number, number>>;
+  duplicateIdCount: number;
 }
 
 export function indexChatTranscript(messages: readonly Message[], heights: ReadonlyMap<string, number>, previous?: ChatTranscriptIndex): ChatTranscriptIndex {
@@ -21,7 +22,14 @@ export function indexChatTranscript(messages: readonly Message[], heights: Reado
     geometry.append(heights.get(messages[index].id) ?? messages[index].estimatedHeight ?? CHAT_ROW_ESTIMATE);
   }
   const identities = chatAnchorIdentities(messages);
-  const byId = new Map(identities.map((identity, index) => [identity.id, index]));
+  const byId = new Map<string, number>();
+  const duplicateIds = new Set<string>();
+  identities.forEach((identity, index) => {
+    if (byId.has(identity.id)) duplicateIds.add(identity.id);
+    else byId.set(identity.id, index);
+  });
+  // Ambiguous measurements must not overwrite one geometry slot with two different heights.
+  for (const id of duplicateIds) byId.delete(id);
   const bySource = new Map<string, number>();
   const byAnchor = new Map<string, Map<number, number>>();
   for (let index = 0; index < identities.length; index++) {
@@ -33,12 +41,12 @@ export function indexChatTranscript(messages: readonly Message[], heights: Reado
   }
   messages.forEach((message, index) => {
     for (const alias of message.aliases ?? []) {
-      if (!byId.has(alias)) byId.set(alias, index);
+      if (!duplicateIds.has(alias) && !byId.has(alias)) byId.set(alias, index);
       if (!bySource.has(alias)) bySource.set(alias, index);
       if (!byAnchor.has(alias)) byAnchor.set(alias, new Map([[0, index]]));
     }
   });
-  return { messages, geometry, identities, byId, bySource, byAnchor };
+  return { messages, geometry, identities, byId, bySource, byAnchor, duplicateIdCount: duplicateIds.size };
 }
 
 export function indexedChatAnchor(index: ChatTranscriptIndex, anchor: ChatContentAnchor): number {

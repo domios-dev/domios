@@ -520,8 +520,12 @@ impl ServiceContext {
         self.chat_registry.shutdown_tab(&tab_id);
 
         if is_runtime {
+            let recovery = super::agent_runtime::engine::SleepRecovery::capture(self, &tab_id);
             if let Err(reason) = self.shutdown_tab_agent_runtime(&tab_id) {
                 claim.finish(Err(reason.clone()));
+                if let Some(recovery) = recovery {
+                    recovery.after_error(self.clone());
+                }
                 return Err(TabSleepError::Internal(reason));
             }
             if let Some((plugin_id, session_id)) = chat_backing.as_ref() {
@@ -569,8 +573,12 @@ impl ServiceContext {
         .map_err(|error| TabSleepError::Internal(error.to_string()))?;
 
         if is_runtime {
+            let recovery = super::agent_runtime::engine::SleepRecovery::capture(self, &tab_id);
             if let Err(reason) = self.shutdown_tab_agent_runtime_async(&tab_id).await {
                 claim.finish(Err(reason.clone()));
+                if let Some(recovery) = recovery {
+                    recovery.after_error(self.clone());
+                }
                 return Err(TabSleepError::Internal(reason));
             }
             if let Some((plugin_id, session_id)) = chat_backing {

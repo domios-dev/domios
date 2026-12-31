@@ -7,13 +7,13 @@
     {
       "id": "claude",
       "path": "provider-claude",
-      "version": "1.15.13",
+      "version": "1.15.15",
       "minCodeterm": "1.25.5"
     },
     {
       "id": "codex",
       "path": "provider-codex",
-      "version": "1.14.96",
+      "version": "1.14.97",
       "minCodeterm": "1.25.4"
     },
     {

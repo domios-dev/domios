@@ -16,7 +16,7 @@ pub(crate) fn is_chat_messages_path(path: &str) -> bool {
     !tab_id.is_empty()
         && matches!(
             tail,
-            "chat-raw/start" | "chat-raw/backfill" | "chat-raw/history" | "chat-raw/resume"
+            "chat-raw/start" | "chat-raw/backfill" | "chat-raw/resume" | "chat-raw/page"
         )
 }
 
@@ -38,6 +38,12 @@ fn needs_hydration(row: &serde_json::Map<String, Value>, content: &str) -> bool 
 }
 
 pub(crate) fn hydrate_relayed_chat_segments(resp: &mut RelayResponse) {
+    if resp.data.as_ref().is_some_and(|data| {
+        data.get("transcript").is_some_and(Value::is_object)
+            || data.get("transcript_change").is_some_and(Value::is_object)
+    }) {
+        return;
+    }
     let Some(messages) = resp
         .data
         .as_mut()

@@ -18,6 +18,7 @@ use std::{
 
 pub(crate) mod bootstrap_origin;
 pub(crate) mod compact_origin;
+pub(crate) mod frozen;
 pub(crate) mod handoff_origin;
 pub(super) mod history_window;
 mod projection;
@@ -116,7 +117,7 @@ fn start_runtime(svc: &ServiceContext, tab: &str, nonce: Option<&str>) {
                     }
                     let context = session.context.lock().clone();
                     let rows = session.cache.lock().tail(200);
-                    super::structured_sink::emit_chat_msgs(
+                    super::structured_sink::emit_cached_runtime_chat_msgs(
                         svc.ui.as_ref(),
                         &starting.key.0,
                         &rows,
@@ -360,29 +361,6 @@ pub(crate) fn stores_more_than(
     })
 }
 
-/// Whether a chat attach of this tab can page `session` from disk. A bounded live cache
-/// relies on it: rows the cache leaves out stay reachable only through those pages.
-pub(crate) fn readable(
-    svc: &ServiceContext,
-    tab_id: &str,
-    provider: &dyn AgentProvider,
-    cwd: &str,
-    session: &str,
-) -> bool {
-    let Some(tab) = svc.mux.read().get_tab(tab_id).cloned() else {
-        return false;
-    };
-    let store_env = store_environment(svc, &tab, provider.id());
-    codeterm_plugin::provider_account::with_context(None, || {
-        codeterm_plugin::provider_account::with_store_environment(store_env, || {
-            provider.runtime_stored_history_available(cwd, session)
-                && provider
-                    .session_file_path_checked(cwd, session)
-                    .is_ok_and(|path| path.is_some_and(|path| path.is_file()))
-        })
-    })
-}
-
 fn read_with_budgets(
     svc: &ServiceContext,
     tab_id: &str,
@@ -466,6 +444,7 @@ fn read(svc: &ServiceContext, tab_id: &str, before: Option<u64>) -> Result<Optio
 
 fn project_stored_input(
     provider: &dyn AgentProvider,
+    path: &Path,
     session: &str,
     input: StoredInput,
     started: std::time::Instant,
@@ -497,6 +476,16 @@ fn project_stored_input(
             (messages, start, end)
         }
     };
+    if messages.iter().any(|row| {
+        matches!(
+            row.source_record,
+            Some(codeterm_types::agent::delivery::SourceRecord::Jsonl { .. })
+        )
+    }) {
+        let identity =
+            super::registry::durable_file_identity(path).map_err(|error| error.to_string())?;
+        super::stamp_record_incarnation(&mut messages, &identity);
+    }
     stamp_stored_item_cursors(&mut messages);
     for row in &mut messages {
         bootstrap_origin::clear(row);
@@ -547,7 +536,7 @@ fn read_stored_window_at_path(
         StoredInput::Text(records, start, end)
     };
     let read_us = reading.elapsed().as_micros();
-    project_stored_input(provider, session, input, started, read_us)
+    project_stored_input(provider, path, session, input, started, read_us)
 }
 
 fn read_stored_delta(
@@ -570,7 +559,7 @@ fn read_stored_delta(
         StoredInput::Text(records, start, end)
     };
     let read_us = reading.elapsed().as_micros();
-    project_stored_input(provider, session, input, started, read_us)
+    project_stored_input(provider, path, session, input, started, read_us)
 }
 
 #[cfg(test)]
@@ -619,9 +608,13 @@ fn read_stored_window(
 
 fn stamp_stored_item_cursors(messages: &mut [ChatMsg]) {
     for row in messages {
-        if row.source_record.is_none() && row.runtime_source_item_id.is_none() && !row.id.is_empty()
-        {
-            row.runtime_source_item_id = Some(row.id.clone());
+        if row.runtime_source_item_id.is_none() && !row.id.is_empty() {
+            row.runtime_source_item_id = Some(match row.source_record.as_ref() {
+                Some(codeterm_types::agent::delivery::SourceRecord::Structured {
+                    item_id, ..
+                }) => item_id.clone(),
+                _ => row.id.clone(),
+            });
         }
     }
 }
@@ -1090,6 +1083,7 @@ pub fn start_with_known(
         start_runtime(svc, tab_id, nonce.as_deref());
     }
     Ok(Some(ChatStartResult {
+        transcript: None,
         kind,
         file_length: Some(file_length),
         text: String::new(),
@@ -1120,6 +1114,7 @@ pub fn backfill(
         1,
     )?
     .map(|window| ChatBackfillResult {
+        transcript: None,
         text: String::new(),
         offset_kind: ChatOffsetKind::Bytes,
         start_offset: window.start,

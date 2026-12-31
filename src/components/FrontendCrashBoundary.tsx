@@ -8,6 +8,7 @@ import { clearStateSnapshot } from "../lib/stateCache";
 import { clearRelayTarget } from "../lib/webApi";
 import { t, msg } from "../i18n";
 import { recordRenderCrash } from "../lib/renderCrashJournal";
+import { ChatStateJournalScope } from "../lib/chatStateJournal";
 
 export const SAFE_START_KEY = "codeterm:crash-safe-start";
 
@@ -128,7 +129,7 @@ export class FrontendCrashBoundary extends Component<Props, State> {
       );
     }
 
-    if (!this.state.error) return this.props.children;
+    if (!this.state.error) return <ChatStateJournalScope.Provider value={this.props.scope === "chat" ? this.props.tabId : undefined}>{this.props.children}</ChatStateJournalScope.Provider>;
 
     if (this.props.scope === "chat") return <section role="alert" className="h-full">
       <PaneState error={{ code: "chat_crash", raw: this.state.error.message }}

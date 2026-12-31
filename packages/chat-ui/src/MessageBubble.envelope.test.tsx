@@ -2,8 +2,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, test, vi } from "vitest";
 import type { MessageSegment, NormalizedChatMessage } from "@codeterm/chat-core";
-import { formatAttachmentMarker, projectTranscriptParts } from "@codeterm/chat-core";
-import { deliveryProjectionSends, type DeliverySend } from "../../../src/components/Terminal/chatDeliveryModel";
+import { formatAttachmentMarker } from "@codeterm/chat-core";
 import { enrichTimelineItems } from "../../../src/components/Terminal/chatEnrichment";
 import { MessageBubble } from "./MessageBubble";
 import { LocalArtifactScope } from "./LocalArtifactScope";
@@ -52,12 +51,7 @@ for (const kind of ["tab"] as const) {
     let focused = false;
     try {
       for (const state of ["held", "delivered"] as const) {
-        const send: DeliverySend = { id: "host", correlationId: "token", content: wire, sentAtMs: 1000,
-          status: { tab_id: "target", send_id: "host", correlationId: "token", state, ledger_id: "ledger", sequence: 1,
-            retained_from: 1, error: null, system_send: { content: wire, sent_at_ms: 1000, segments, segments_version: 2 } } };
-        const sends = deliveryProjectionSends([send]);
-        const messages = state === "held" ? [{ id: "host", type: "user" as const, content: wire, segments: sends[0].segments }]
-          : projectTranscriptParts([{ id: "echo", type: "user", content: wire, correlationId: "token", segments: [{ type: "text", text: wire }] }], sends);
+        const messages: NormalizedChatMessage[] = [{ id: state === "held" ? "host" : "echo", type: "user", content: wire, segments }];
         const [entry] = enrichTimelineItems(messages.map(message => ({ kind: "message" as const, message })), new WeakMap());
         await act(async () => root.render(<MessageBubble key={state} message={entry.msg} origin={entry.origin} onOriginClick={() => { focused = true; }} />));
         const card = host.querySelector<HTMLElement>('[data-testid="chat-inbound-message"]');

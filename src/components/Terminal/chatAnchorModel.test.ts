@@ -5,6 +5,13 @@ import { captureChatAnchor, chatAnchorIdentities, chatRevealIndex, resolveChatAn
 import { captureChatContentAnchor } from "./chatScrollAnchor";
 
 describe("chat anchor identity and pixels", () => {
+  it("keeps the same content anchor through an exact receipt-to-provider presentation handoff", () => {
+    const [before] = chatAnchorIdentities([{ id: "native-segment-0", sourceMessageId: "native", presentationKey: "painted-receipt" }]);
+    const anchor = { ...before, offset: 7 };
+    const [after] = chatAnchorIdentities([{ id: "provider-segment-0", sourceMessageId: "provider", presentationKey: "painted-receipt" }]);
+    expect(resolveChatAnchorIndex([after], anchor)).toBe(0);
+    expect(resolveChatAnchorTop([{ ...after, top: 100 }], anchor)).toBe(93);
+  });
   it("measures the anchor offset from the message body when a day separator precedes it", () => {
     const scroll = document.createElement("div");
     scroll.scrollTop = 500;

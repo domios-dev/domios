@@ -23,6 +23,7 @@ export function PtyModelChip({ tabId, provider, onError }: {
   const models = provider.available_models;
   const picker = composerPickerState(provider.model_switch, provider.supports_permission_bypass);
   const model = tab.agent_provider_resolved_model ?? tab.agent_session_model;
+  const reportedModel = tab.agent_session_model ?? model ?? tab.agent_requested_model;
   const efforts = reasoningEffortsForModel(provider, model ?? undefined);
   const requested = tab.reasoning_effort_identity?.resolved ?? tab.reasoning_effort_identity?.requested;
   const effort = requested ?? undefined;
@@ -37,7 +38,7 @@ export function PtyModelChip({ tabId, provider, onError }: {
   return <div className="relative inline-flex text-xs">
     <button ref={triggerRef} type="button" aria-label="Model and traits" aria-expanded={open} aria-haspopup="dialog"
       className="rounded-full border px-3 py-1" onClick={toggle}>
-      {findCatalogueModel(models, model)?.display_name ?? model ?? t("Model unknown")}{effort ? ` · ${effort}` : ""}
+      {findCatalogueModel(models, reportedModel)?.display_name ?? reportedModel ?? t("Model unknown")}{effort ? ` · ${effort}` : ""}
     </button>
     <AnchoredPopover open={open} anchor={triggerRef} placement="top-start" onClose={close}>
     <div ref={popoverRef} role="dialog" aria-label="Model and traits" className="ct-menu"

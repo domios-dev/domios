@@ -39,62 +39,68 @@ pub fn spawn_structured_poller(
     let off = offset.clone();
     let (wake, events) = mpsc::sync_channel(1);
     let thread_wake = wake.clone();
+    let scope = super::reader_scope::ReaderScope::current();
     let join = thread::Builder::new()
         .name(format!("chat-structured-{}", cfg.tab_id))
         .spawn(move || {
-            let _sqlite_lease = codeterm_plugin::js_runtime::lease_plugin_sqlite(&cfg.provider_id);
-            log::info!(
-                "[structured-poller] started tab={} provider={} sid={} cursor={:?}",
-                cfg.tab_id,
-                cfg.provider_id,
-                cfg.session_id,
-                cfg.start_cursor
-            );
-            let mut cursor = cfg.start_cursor.clone();
-            let mut last_emit_cursor: Option<String> = None;
-            let signal = registry
-                .with_provider(&cfg.provider_id, |p| {
-                    p.session_store_signal(&cfg.session_id)
-                })
-                .flatten();
-            let mut subscription = None;
-            while !stop.load(Ordering::Acquire) {
-                if subscription.is_none() {
-                    subscription = signal
-                        .as_ref()
-                        .and_then(|signal| store_signal::subscribe(signal, thread_wake.clone()));
-                }
-                let delta = registry
+            scope.run(|| {
+                let _sqlite_lease =
+                    codeterm_plugin::js_runtime::lease_plugin_sqlite(&cfg.provider_id);
+                log::info!(
+                    "[structured-poller] started tab={} provider={} sid={} cursor={:?}",
+                    cfg.tab_id,
+                    cfg.provider_id,
+                    cfg.session_id,
+                    cfg.start_cursor
+                );
+                let mut cursor = cfg.start_cursor.clone();
+                let signal = registry
                     .with_provider(&cfg.provider_id, |p| {
-                        p.read_structured_chat(&cfg.cwd, &cfg.session_id, cursor.as_deref())
+                        p.session_store_signal(&cfg.session_id)
                     })
-                    .unwrap_or_default();
-                sink.observe(&cfg.tab_id, &delta.observations);
-                // boundary message every tick.
-                if !delta.messages.is_empty() && delta.cursor != last_emit_cursor {
-                    log::debug!(
-                        "[structured-poller] tab={} emit {} msg(s) cursor={:?}",
-                        cfg.tab_id,
-                        delta.messages.len(),
-                        delta.cursor
-                    );
-                    last_emit_cursor = delta.cursor.clone();
-                    sink.emit(&cfg.tab_id, delta.messages, delta.cursor.clone());
-                }
-                if let Some(c) = delta.cursor {
-                    if let Ok(n) = c.parse::<u64>() {
-                        off.store(n, Ordering::Release);
+                    .flatten();
+                let mut subscription = None;
+                while !stop.load(Ordering::Acquire) {
+                    if subscription.is_none() {
+                        subscription = signal.as_ref().and_then(|signal| {
+                            store_signal::subscribe(signal, thread_wake.clone())
+                        });
                     }
-                    cursor = Some(c);
+                    let from = cursor.clone();
+                    let delta = registry
+                        .with_provider(&cfg.provider_id, |p| {
+                            p.read_structured_chat(&cfg.cwd, &cfg.session_id, from.as_deref())
+                        })
+                        .unwrap_or_default();
+                    sink.observe(&cfg.tab_id, &delta.observations);
+                    let publish = !delta.messages.is_empty()
+                        || (delta.cursor.is_some() && delta.cursor != from);
+                    if publish {
+                        log::debug!(
+                            "[structured-poller] tab={} emit {} msg(s) cursor={:?}",
+                            cfg.tab_id,
+                            delta.messages.len(),
+                            delta.cursor
+                        );
+                        sink.emit_from(&cfg.tab_id, delta.messages, from, delta.cursor.clone());
+                    }
+                    if let Some(c) = delta.cursor {
+                        if let Ok(n) = c.parse::<u64>() {
+                            off.store(n, Ordering::Release);
+                        }
+                        cursor = Some(c);
+                    } else if publish {
+                        cursor = None;
+                    }
+                    if subscription.is_none() {
+                        let _ = events.recv_timeout(cfg.poll_interval);
+                    } else if events.recv_timeout(WATCHED_STORE_FALLBACK).is_ok() {
+                        // Rate bound: a streaming writer notifies far faster than a read is worth.
+                        thread::sleep(cfg.poll_interval);
+                        let _ = events.try_recv();
+                    }
                 }
-                if subscription.is_none() {
-                    let _ = events.recv_timeout(cfg.poll_interval);
-                } else if events.recv_timeout(WATCHED_STORE_FALLBACK).is_ok() {
-                    // Rate bound: a streaming writer notifies far faster than a read is worth.
-                    thread::sleep(cfg.poll_interval);
-                    let _ = events.try_recv();
-                }
-            }
+            })
         })
         .expect("chat worker thread could not start");
 

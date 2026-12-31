@@ -83,7 +83,7 @@ test("runtime publications do not read ordinary local or remote queues; queue ch
 
 test("a quiet composite Chat recovers its one send from B across remount and rail overflow", async () => {
   const tabId = "mesh:peer-b/tab-1";
-  const bubble = { id: "bubble", correlationId: "original-token", content: "opaque", sentAtMs: 1 };
+  const bubble = { id: "bubble", correlationId: "original-token", content: "opaque", sentAtMs: Date.now() };
   const written: ChatSendStatus = { ...heldStatus(), tab_id: tabId, correlationId: bubble.correlationId, state: "written" };
   const delivered: ChatSendStatus = { ...written, sequence: 2, state: "delivered" };
   const connections: Parameters<TransportClient["subscribe"]>[] = [];
@@ -214,7 +214,7 @@ test("hydrated tokenless input is uncertain and removable across restart without
   const tabId = "tokenless-settled";
   const repository = new MemoryChatSendRepository();
   repository.records.set(JSON.stringify([tabId, "tokenless"]), encodeChatSend(tabId, {
-    id: "tokenless", content: "opaque", sentAtMs: 1,
+    id: "tokenless", content: "opaque", sentAtMs: Date.now(),
   }));
   __setChatSendRepositoryForTest(repository);
   await ensureChatSendTabHydrated(tabId);
@@ -233,24 +233,35 @@ test("hydrated tokenless input is uncertain and removable across restart without
 
 test("local dismissal refuses active tokenless and system sends and persists settled system uncertainty", async () => {
   const tabId = "local-dismissal-authority";
+  const repository = new MemoryChatSendRepository();
+  __setChatSendRepositoryForTest(repository);
   await ensureChatSendTabHydrated(tabId);
   let calls = 0;
   __setInvokeForTest(async <T,>() => { calls++; return [] as T; });
   for (const state of ["held", "written", "submit_unconfirmed"] as const) {
     const id = `system-${state}`;
     const status: ChatSendStatus = { tab_id: tabId, send_id: id, correlationId: id, state, sequence: 1,
-      ledger_id: "ledger", retained_from: 1, error: null, system_send: { content: "opaque", sent_at_ms: 1 } };
+      ledger_id: "ledger", retained_from: 1, error: null, system_send: { content: "opaque", sent_at_ms: Date.now() } };
     await observeDeliveryStatus(status);
     await deleteTrackedChatMessage(tabId, id);
-    assert.equal(Boolean(readChatSends(tabId).find(send => send.id === id)?.dismissed), state === "submit_unconfirmed");
-    addChatSend(tabId, { id: `tokenless-${state}`, content: "opaque", sentAtMs: 1,
+    const system = readChatSends(tabId).find(send => send.id === id);
+    if (state === "submit_unconfirmed") {
+      assert.ok(!system || system.dismissed);
+      assert.ok(await repository.readDismissal(tabId, id));
+    } else assert.ok(system && !system.dismissed);
+    addChatSend(tabId, { id: `tokenless-${state}`, content: "opaque", sentAtMs: Date.now(),
       status: { ...status, system_send: undefined, correlationId: undefined } });
     await deleteTrackedChatMessage(tabId, `tokenless-${state}`);
-    assert.equal(Boolean(readChatSends(tabId).find(send => send.id === `tokenless-${state}`)?.dismissed), state === "submit_unconfirmed");
+    const tokenless = readChatSends(tabId).find(send => send.id === `tokenless-${state}`);
+    if (state === "submit_unconfirmed") {
+      assert.ok(!tokenless || tokenless.dismissed);
+      assert.ok(await repository.readDismissal(tabId, `tokenless-${state}`));
+    } else assert.ok(tokenless && !tokenless.dismissed);
   }
   forgetChatSendsInMemory();
   await ensureChatSendTabHydrated(tabId);
-  assert.equal(readChatSends(tabId).find(send => send.id === "system-submit_unconfirmed")?.dismissed, true);
+  assert.ok(readChatSends(tabId).every(send => send.id !== "system-submit_unconfirmed" || send.dismissed));
+  assert.ok(await repository.readDismissal(tabId, "system-submit_unconfirmed"));
   assert.equal(calls, 0);
 });
 

@@ -22,6 +22,9 @@ pub fn polite_stop_all_for_server_exit(
     if sessions.is_empty() {
         return sessions;
     }
+    for (_, session) in &sessions {
+        transcript::mark_final_flush_pending(session);
+    }
     let run_polite = || {
         crate::async_runtime::block_on(polite_stop_sessions(svc, &sessions, polite_timeout));
     };
@@ -62,8 +65,8 @@ async fn polite_stop_sessions(
         persisted_flags.push((session.clone(), persisted.clone()));
         tasks.spawn(async move {
             polite_stop_one(&svc, &tab, &session, rpc_deadline).await;
-            transcript::persist(&session).await;
-            persisted.store(true, Ordering::Release);
+            let committed = transcript::persist_final(&session, total_deadline).await;
+            persisted.store(committed, Ordering::Release);
         });
     }
     let _ = tokio::time::timeout_at(total_deadline, async {
@@ -74,10 +77,11 @@ async fn polite_stop_sessions(
 
     // Flush any session whose polite RPC ran out of time before reaching `transcript::persist`.
     let mut fallback_flushes = tokio::task::JoinSet::new();
+    let fallback_deadline = tokio::time::Instant::now() + Duration::from_secs(1);
     for (session, persisted) in persisted_flags {
         if !persisted.load(Ordering::Acquire) {
             fallback_flushes.spawn(async move {
-                transcript::persist(&session).await;
+                transcript::persist_final(&session, fallback_deadline).await;
             });
         }
     }
@@ -262,7 +266,12 @@ impl PendingAgentShutdown {
             }
         };
         let mut leftovers = leftovers;
-        for (tab, _) in revokes {
+        for (tab, session) in revokes {
+            if transcript::final_flush_uncommitted(&session) {
+                leftovers.push(format!(
+                    "Runtime transcript for tab {tab} was not durably flushed before shutdown"
+                ));
+            }
             if let Err(error) = cli_exception::revoke(&tab) {
                 leftovers.push(format!(
                     "CLI policy cleanup for tab {tab} failed during shutdown: {error}"
@@ -426,6 +435,7 @@ mod tests {
             completions: Mutex::new(Default::default()),
             state: TimedMutex::new("session.state", state),
             cache: Mutex::new(cache),
+            host_publisher: Default::default(),
             auth: Mutex::new(RuntimeAuthState::SignedIn),
             login: TimedMutex::new("session.login", Default::default()),
             credential_stamp: Mutex::new(None),

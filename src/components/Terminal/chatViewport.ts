@@ -118,6 +118,10 @@ export function chatNativeScrollTop(el: HTMLElement, top = el.scrollTop): number
   return top - (scrollCorrections.get(el)?.delta ?? 0);
 }
 
+export function peekChatNativeScrollTop(el: HTMLElement, top = el.scrollTop): number {
+  return top - (scrollCorrections.get(el)?.delta ?? 0);
+}
+
 export type ChatViewportMode = "pinned" | "detached";
 
 export function isChatViewportAtBottom(viewport: ChatViewportGeometry): boolean {

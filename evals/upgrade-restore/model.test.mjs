@@ -167,42 +167,66 @@ test('ordinary plugin chat requires exact host evidence and replays long history
     assert.throws(() => open(populated), /already activated/);
     assert.throws(() => plugin.sendMessage(), /refuses input/);
     const shape = prepared.histories.find(row => row.tab_id === populated.tab_id).shape;
-    const marker = (session_id, cursor) => ({timelineMarker: {kind: 'history_gap', source: 'backend_log',
-      session_id, cursor, before_offset: 0}});
-    const snapshot = ({activated_session: session}) => {
-      const {messages} = plugin.poll(session, null);
-      assert.ok(Buffer.byteLength(JSON.stringify(messages)) < 256 * 1024);
-      const rows = messages.length ? [marker(session, null), ...messages] : [];
-      return {messages: rows.map((row, seq) => ({...row, seq})), count: rows.length, pending: false};
+    const hostFor = ({activated_session: session}) => {
+      const epoch = `epoch:${session}`;
+      const {messages: tail} = plugin.poll(session, null);
+      assert.ok(Buffer.byteLength(JSON.stringify(tail)) < 256 * 1024);
+      const olderPages = new Map();
+      let beforeId = tail[0]?.id ?? null;
+      let cursor = null;
+      if (tail.length > 0 && tail[0].seq > 1) {
+        do {
+          const page = plugin.historyPage(session, cursor, 100);
+          assert.ok(Buffer.byteLength(JSON.stringify(page)) < 512 * 1024);
+          olderPages.set(beforeId, {
+            epoch, revision: 1, rows: page.messages,
+            start: page.messages[0]?.seq ?? 0, end: page.messages.at(-1)?.seq ?? 0,
+            older: page.cursor ? 'available' : 'complete',
+          });
+          beforeId = page.messages[0]?.id ?? null;
+          cursor = page.cursor;
+        } while (cursor !== null);
+      }
+      const startReply = {
+        pending: false,
+        transcript: {
+          kind: 'page',
+          page: {
+            epoch, revision: 1, rows: tail,
+            start: tail[0]?.seq ?? 0, end: tail.at(-1)?.seq ?? 0,
+            older: olderPages.size ? 'available' : 'complete',
+          },
+        },
+      };
+      const beforePage = (requestedEpoch, id) => {
+        if (requestedEpoch !== epoch || !olderPages.has(id)) return {transcript: {kind: 'unavailable', reason: 'not_found'}};
+        return {transcript: {kind: 'page', page: olderPages.get(id)}};
+      };
+      return {startReply, beforePage};
     };
-    const older = (session, cursor) => {
-      const page = plugin.historyPage(session, cursor, 100);
-      assert.ok(Buffer.byteLength(JSON.stringify(page)) < 512 * 1024);
-      return {messages: page.cursor ? [marker(session, page.cursor), ...page.messages] : page.messages};
-    };
-    const populatedChat = snapshot(populated);
-    const emptyChat = snapshot(empty);
+    const populatedHost = hostFor(populated);
+    const emptyHost = hostFor(empty);
     assert.deepEqual(shape, document.histories.find(row => row.tab_id === populated.tab_id).shape);
     assert.ok(shape.reduce((bytes, row) => bytes + row.bytes, 0) > 28 * 1024 * 1024);
-    const proof = await verifyPluginChatHistory(populated, shape, populatedChat, older);
+    const proof = await verifyPluginChatHistory(populated, shape, populatedHost.startReply, populatedHost.beforePage);
     assert.deepEqual(proof, {history_items: 163, snapshot_items: 1, backend_pages: 80});
-    const wrongSequence = structuredClone(populatedChat);
-    wrongSequence.messages[1].seq = shape.length;
-    await assert.rejects(verifyPluginChatHistory(populated, shape, wrongSequence, older), /ordered own-session page/);
-    assert.deepEqual(await verifyPluginChatHistory(empty, [], emptyChat, older),
-      {history_items: 0, snapshot_items: 0, backend_pages: 1});
+    const wrongSequence = structuredClone(populatedHost.startReply);
+    wrongSequence.transcript.page.rows[0].seq = 0;
+    await assert.rejects(verifyPluginChatHistory(populated, shape, wrongSequence, populatedHost.beforePage), /ordered own-session page/);
+    assert.deepEqual(await verifyPluginChatHistory(empty, [], emptyHost.startReply, emptyHost.beforePage),
+      {history_items: 0, snapshot_items: 0, backend_pages: 0});
     const foreignCursor = plugin.historyPage(populated.activated_session, null, 100).cursor;
     assert.throws(() => plugin.historyPage(empty.activated_session, foreignCursor, 100), /Foreign fixture cursor/);
     assert.equal(plugin.poll(populated.activated_session, 'complete').messages.length, 0);
-    await assert.rejects(verifyPluginChatHistory(populated, shape, populatedChat,
-      () => ({messages: []})), /continuation/);
-    await assert.rejects(verifyPluginChatHistory(populated, shape, populatedChat, (session, cursor) => {
-      const page = older(session, cursor);
-      const [gap, ...rows] = page.messages;
-      return {messages: [gap, ...rows.reverse()]};
+    await assert.rejects(verifyPluginChatHistory(populated, shape, populatedHost.startReply,
+      () => ({transcript: {kind: 'page', page: {epoch: populatedHost.startReply.transcript.page.epoch, revision: 1, rows: [], start: 0, end: 0, older: 'complete'}}})), /continuation/);
+    await assert.rejects(verifyPluginChatHistory(populated, shape, populatedHost.startReply, (epoch, id) => {
+      const reply = populatedHost.beforePage(epoch, id);
+      if (reply.transcript.kind !== 'page') return reply;
+      return {transcript: {kind: 'page', page: {...reply.transcript.page, rows: [...reply.transcript.page.rows].reverse()}}};
     }), /ordered own-session page/);
-    await assert.rejects(verifyPluginChatHistory(populated, shape, populatedChat,
-      (session, cursor) => older(empty.activated_session, cursor)), /continuation/);
+    await assert.rejects(verifyPluginChatHistory(populated, shape, populatedHost.startReply,
+      (epoch, id) => emptyHost.beforePage(epoch, id)), /continuation/);
     prepared.replay_plugin_chat[0].original_session = 'other-session';
     assert.throws(() => requireBackings(prepared), /fixture binding changed/);
   } finally {

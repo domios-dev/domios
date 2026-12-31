@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { ChatStateWriter, recordChatStateWrite } from "../../lib/chatStateJournal";
 import type { ChatSend, NormalizedChatMessage, SendEcho } from "@codeterm/chat-core";
 import { applyDeliveryStatus, canAutoResend, canRetryChatSend, canDeleteChatSend, canDismissSettledChatSend, chatSendFailureReason, deliveryState, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, unownedHeldSends, type AdmissionEvidence, type DeliveryDraft, type DeliverySend } from "./chatDeliveryModel";
 import type { ChatSendStatus } from "./chatSendStatus";
@@ -476,7 +477,9 @@ function updateHostStatus(status: ChatSendStatus): void {
   const prior = current?.get(status.send_id);
   if (prior && prior.ledger_id === status.ledger_id && prior.sequence > status.sequence) return;
   if (prior?.state === "delivered" && status.state !== "delivered") return;
-  if (sameDeliveryStatus(prior, status)) return;
+  const changed = !sameDeliveryStatus(prior, status);
+  recordChatStateWrite(status.tab_id, ChatStateWriter.SendsStatus, changed);
+  if (!changed) return;
   hostStatusesByTab.set(status.tab_id, new Map(current).set(status.send_id, status));
 }
 
@@ -585,7 +588,9 @@ function keepRefused(sends: readonly DeliverySend[], refusals: readonly ChatSend
   });
 }
 
-export function observeDeliveryStatus(status: ChatSendStatus): void | Promise<void> {
+export function observeDeliveryStatus(status: ChatSendStatus): void | Promise<void> { return observeStatus(status); }
+
+function observeStatus(status: ChatSendStatus, restored = false): void | Promise<void> {
   if (status.state === "failed" && isProvenPrewriteAuthRefusal(status.error)) {
     updateHostStatus(status);
     const current = readChatSends(status.tab_id);
@@ -597,7 +602,7 @@ export function observeDeliveryStatus(status: ChatSendStatus): void | Promise<vo
     return;
   }
   if (status.system_send && status.correlationId && !readChatSends(status.tab_id)
-    .some(send => send.id === status.send_id || send.correlationId === status.correlationId)) return restoreSystemChatSend(status);
+    .some(send => send.id === status.send_id || send.correlationId === status.correlationId)) return restoreSystemChatSend(status, restored);
   updateHostStatus(status);
   const current = readChatSends(status.tab_id);
   const observedAtMs = nowMs();
@@ -607,7 +612,7 @@ export function observeDeliveryStatus(status: ChatSendStatus): void | Promise<vo
   notifyHostSendEvidence(status.tab_id, { kind: "status", status });
 }
 
-async function restoreSystemChatSend(status: ChatSendStatus): Promise<void> {
+async function restoreSystemChatSend(status: ChatSendStatus, restored = false): Promise<void> {
   const sourceRepository = activeRepository;
   await ensureTabHydrated(status.tab_id);
   if (sourceRepository !== activeRepository) return;
@@ -624,7 +629,7 @@ async function restoreSystemChatSend(status: ChatSendStatus): Promise<void> {
   const next = existing
     ? current.map((send) => applyDeliveryStatus(send, status))
     : [...current, applyDeliveryStatus({
-        id: status.send_id, correlationId: status.correlationId,
+        id: status.send_id, correlationId: status.correlationId, restored,
         content: status.system_send!.content, sentAtMs: status.system_send!.sent_at_ms,
       }, status)];
   if (!existing || next.some((send, index) => send !== current[index])) publish(status.tab_id, next);
@@ -697,7 +702,7 @@ export function reconcileDeliveryStatuses(
   requestedHost = readHostChatSendStatuses(tabId), readSeq?: number,
 ): void {
   for (const status of statuses) {
-    if (status.system_send && status.correlationId) observeDeliveryStatus(status);
+    if (status.system_send && status.correlationId) observeStatus(status, true);
   }
   const prewriteRefusals = statuses.filter(
     (status) => status.state === "failed" && isProvenPrewriteAuthRefusal(status.error),
@@ -818,12 +823,15 @@ export function updateChatSendContent(tabId: string, id: string, content: string
 /** An echo identity is recorded once; later passes never re-pair a reconciled send. */
 export function recordChatSendEchoes(tabId: string, echoes: ReadonlyMap<string, SendEcho>): void {
   const current = readChatSends(tabId);
-  if (!current.some((send) => send.echo == null && echoes.has(send.id) && deliveryState(send) !== "failed")) return;
+  if (!current.some((send) => send.echo == null && echoes.has(send.id) && deliveryState(send) !== "failed")) {
+    recordChatStateWrite(tabId, ChatStateWriter.SendsEcho, false);
+    return;
+  }
   publish(tabId, current.map((send) => {
     const echo = echoes.get(send.id);
     if (send.echo != null || echo == null || deliveryState(send) === "failed") return send;
     return send.requestUncertain ? { ...send, echo, requestUncertain: false } : { ...send, echo };
-  }));
+  }), ChatStateWriter.SendsEcho);
 }
 
 export function chatSendAt(tabId: string, id: string | undefined): number | null {
@@ -852,7 +860,7 @@ export function forgetChatSendsInMemory(): void {
   for (const set of listeners.values()) for (const listener of set) listener();
 }
 
-function publish(tabId: string, next: readonly DeliverySend[]): void {
+function publish(tabId: string, next: readonly DeliverySend[], writer = ChatStateWriter.SendsStatus): void {
   const previous = sendsByTab.get(tabId) ?? EMPTY;
   const currentNow = nowMs();
   const stamped = stampSettledSends(previous, next, currentNow);
@@ -864,7 +872,9 @@ function publish(tabId: string, next: readonly DeliverySend[]): void {
   }
   rememberDismissedSends(tabId, stamped);
   const retained = retainTabSends(stamped, currentNow);
-  if (sameList(previous, retained)) return;
+  const changed = !sameList(previous, retained);
+  recordChatStateWrite(tabId, writer, changed, retained.length);
+  if (!changed) return;
   setTab(tabId, retained);
   persistDiff(tabId, previous, retained, stamped);
   if (stamped.some((send) => isSettledSendExpired(send, currentNow))) {
@@ -955,8 +965,8 @@ export function beginChatSendDeletion(tabId: string, id: string): DeliverySend |
   return send;
 }
 
-export async function persistLocalChatSendDismissal(tabId: string, send: DeliverySend): Promise<void> {
-  if (!canDismissSettledChatSend(send)) return;
+export async function persistLocalChatSendDismissal(tabId: string, send: DeliverySend, options?: { deliveredHistory: true }): Promise<void> {
+  if (!canDismissSettledChatSend(send) && !(options?.deliveredHistory && !send.dismissed && deliveryState(send) === "delivered")) return;
   const dismissed = { ...send, dismissed: true };
   await activeRepository.persistDismissal(tabId, dismissed);
   if (activeRepository.state() !== "ready") throw new Error("Message could not be removed. Try again.");

@@ -1,3 +1,5 @@
+import { omittedImageBytes } from "@codeterm/chat-core";
+import { OmittedImage } from "../OmittedImage";
 import { useCallback, useId, useMemo, useRef, useState, type CSSProperties } from "react";
 import { t } from "@codeterm/chat-core";
 import {
@@ -96,12 +98,14 @@ function AreaScreenshotThumbnail({
 }) {
   const [open, setOpen] = useState<FullscreenImage | null>(null);
   const anchorRef = useRef<HTMLDivElement>(null);
+  const omitted = omittedImageBytes(attachment?.data) ?? omittedImageBytes(attachment?.url);
   const inline = attachment ? inlineAttachmentSrc(attachment) : null;
-  const local = useLocalImage(inline ? undefined : path || undefined);
+  const local = useLocalImage(inline || omitted != null ? undefined : path || undefined);
   const src = inline ?? local.src;
   const name = `${appTitle} area`;
   const close = useCallback(() => setOpen(null), []);
   const [loaded, setLoaded] = useState(false);
+  if (omitted != null) return <div className="mt-2.5"><OmittedImage bytes={omitted} /></div>;
 
   return (
     <div ref={anchorRef} className="mt-2.5">

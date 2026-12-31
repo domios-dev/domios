@@ -11,6 +11,171 @@ use crate::service::{ServiceContext, ServiceState};
 
 pub const RESUME_PAGE_BYTES: u64 = 1024 * 1024;
 
+#[allow(clippy::too_many_arguments)]
+pub fn host_page(
+    svc: &ServiceContext,
+    tab: &str,
+    provider: &str,
+    session: &str,
+    nonce: Option<&str>,
+    path: &Path,
+    anchor: Option<(&str, i64, &super::host_pty_transcript::ReadCut)>,
+) -> Result<codeterm_types::host_transcript::HostTranscriptPage, String> {
+    use super::{host_pty_transcript as host, tailer::SourceRange};
+    use codeterm_types::host_transcript::HostTranscriptOlder;
+    let source = svc.chat_registry.jsonl_source(tab);
+    for attempt in 0..3 {
+        let (cut, before_seq) = match anchor {
+            Some((_, seq, cut)) if attempt == 0 => (cut.clone(), Some(seq)),
+            Some((id, _, _)) => {
+                let (cut, seq) = host::reader::boundary_cut(svc, tab, session, nonce, Some(id))
+                    .ok_or("Transcript owner changed during older read")?;
+                (
+                    cut,
+                    Some(seq.ok_or("Transcript anchor changed during older read")?),
+                )
+            }
+            None => (host::cut(svc, tab), None),
+        };
+        let expected_epoch = anchor.and_then(|(_, _, cut)| cut.epoch.as_deref());
+        if anchor.is_some() && cut.epoch.as_deref() != expected_epoch {
+            return Err("Transcript epoch changed before its older-page read".into());
+        }
+        let SourceObservation::Present {
+            incarnation: Some(incarnation),
+            ..
+        } = source.observe(session, path, None, 0)
+        else {
+            return Err("Transcript source is unavailable".into());
+        };
+        let total = std::fs::metadata(path)
+            .map_err(|error| error.to_string())?
+            .len();
+        let before = match before_seq {
+            Some(seq) if seq >= 0 => {
+                let start = seq as u64 / 1024;
+                if seq % 1024 == 0 {
+                    start.min(total)
+                } else {
+                    record_end(path, start, cut.through)?
+                }
+            }
+            Some(_) => return Err("Transcript anchor is not at a complete record boundary".into()),
+            None => total,
+        };
+        let page = svc
+            .agent_registry
+            .with_provider(provider, |provider| {
+                super::jsonl_kernel::pty_page(provider, path, before)
+            })
+            .ok_or("Transcript provider is unavailable")??;
+        if !matches!(source.observe(session, path, Some(&incarnation), page.end), SourceObservation::Present {
+            incarnation: Some(ref current), restart: false,
+        } if *current == incarnation)
+        {
+            continue;
+        }
+        let range = SourceRange {
+            start_offset: page.start,
+            offset: page.end,
+            incarnation: Some(incarnation),
+        };
+        let target = svc
+            .mux
+            .read()
+            .get_tab(tab)
+            .cloned()
+            .ok_or("Transcript tab has closed")?;
+        let lower = if target.context_epoch_archives.is_empty() {
+            None
+        } else {
+            super::session_segments::current_visit_boundary(svc, &target)?
+        };
+        let reached_visit = lower.as_ref().is_some_and(|cut| {
+            cut.end_offset.is_some_and(|end| page.start <= end)
+                || matches!(&cut.after, Some(codeterm_types::agent::delivery::SourceRecord::Jsonl { record_start, .. }) if page.start <= *record_start)
+        });
+        let older = if page.start == 0 || reached_visit {
+            HostTranscriptOlder::Complete
+        } else {
+            HostTranscriptOlder::Available
+        };
+        if let Some(epoch) = expected_epoch {
+            match host::backfill_sourced_at_cut(
+                svc,
+                tab,
+                session,
+                nonce,
+                epoch,
+                &page.messages,
+                &range,
+                older,
+                &cut,
+                before_seq,
+            ) {
+                Ok(page) => return Ok(page),
+                Err(error) => {
+                    if host::is_canonical_call_unavailable(&error)
+                        || host::cut(svc, tab).epoch != cut.epoch
+                        || attempt == 2
+                    {
+                        return Err(error);
+                    }
+                    continue;
+                }
+            }
+        }
+        match host::seed_sourced(
+            svc,
+            tab,
+            session,
+            nonce,
+            &page.messages,
+            &range,
+            older,
+            &cut,
+        ) {
+            Ok(page) => return Ok(page),
+            Err(error) => {
+                let current = host::cut(svc, tab);
+                if current.epoch == cut.epoch && current.first == cut.first {
+                    return Err(error);
+                }
+            }
+        }
+    }
+    Err("Transcript source changed during three bounded reads; attach again".into())
+}
+
+fn record_end(path: &Path, start: u64, through: u64) -> Result<u64, String> {
+    use std::io::{BufRead, BufReader};
+    let remaining = through
+        .checked_sub(start)
+        .ok_or("Transcript record lies beyond its captured source cut")?;
+    let mut file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    file.seek(SeekFrom::Start(start))
+        .map_err(|error| error.to_string())?;
+    let mut reader = BufReader::with_capacity(
+        64 * 1024,
+        file.take(remaining.min(codeterm_plugin::jsonl_window::MAX_RECORD_BYTES)),
+    );
+    let mut end = start;
+    loop {
+        let bytes = reader.fill_buf().map_err(|error| error.to_string())?;
+        if bytes.is_empty() {
+            return Err(
+                "Transcript record has no complete end within its captured source cut".into(),
+            );
+        }
+        if let Some(newline) = bytes.iter().position(|byte| *byte == b'\n') {
+            return Ok(end + newline as u64 + 1);
+        }
+        let count = bytes.len();
+        end += count as u64;
+        reader.consume(count);
+    }
+}
+
 pub use codeterm_types::api_contracts::ResumeDelta;
 
 pub use codeterm_types::api_contracts::ChatResumeResult;

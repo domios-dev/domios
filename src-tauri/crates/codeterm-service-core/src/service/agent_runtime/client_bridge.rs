@@ -986,6 +986,7 @@ fn publish_terminal_output(
         let cursor = cache.items_cursor_for(&item);
         (item, cursor)
     };
+    drop(maps);
     if public {
         crate::service::tab_chat::structured_sink::emit_live_runtime_chat_msg(
             svc.ui.as_ref(),
@@ -997,7 +998,6 @@ fn publish_terminal_output(
             None,
         );
     }
-    drop(maps);
     if finished && item.tool_status.as_deref() != Some("running") {
         let session = session.clone();
         crate::async_runtime::spawn(async move { super::transcript::archive(&session).await });

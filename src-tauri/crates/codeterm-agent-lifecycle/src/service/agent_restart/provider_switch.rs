@@ -867,13 +867,11 @@ impl ProviderSwitchExt for ServiceContext {
                 );
                 Ok::<_, String>((rows, end_offset, identity, final_identity))
             })?;
-        let end_at = rows.iter().rev().find(|row| row.kind != "system")
-            .map(|row| row.source_record.clone().or_else(|| row.runtime_source_item_id.as_ref().map(|item| {
-                codeterm_types::agent::delivery::SourceRecord::Structured {
-                    thread_id: session_id.clone(), item_id: item.clone(),
-                }
-            })).ok_or("provider_switch_history_unverified: source has no stable transcript cursor"))
-            .transpose()?;
+        let end_at = crate::service::tab_chat::session_segments::visit_end_cursor(
+            &rows,
+            &session_id,
+            transport,
+        )?;
         let source_identity = match &end_at {
             Some(codeterm_types::agent::delivery::SourceRecord::Structured {
                 thread_id, ..
@@ -917,7 +915,6 @@ impl ProviderSwitchExt for ServiceContext {
         let previous_archive = source.context_epoch_archives.iter().rev().find(|archive| {
             archive.provider == provider
                 && archive.session_id == session_id
-                && archive.transport == transport
                 && archive.cwd == source.cwd.as_deref().unwrap_or_default()
                 && archive.visit.as_ref().is_some_and(|visit| {
                     visit.tab_id == source.id

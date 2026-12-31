@@ -4,6 +4,7 @@ use super::super::super::engine::test_support::{
 use super::super::super::events::StopAdmissions;
 use super::*;
 use crate::service::messenger::WorkOrigin;
+use codeterm_types::host_transcript::{HostTranscriptCut, HostTranscriptRead};
 use codeterm_wire::envelope::ENVELOPE_GRAMMAR_VERSION;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -110,7 +111,7 @@ fn live_echo(
     }
 }
 
-fn emitted_chat_rows(
+fn emitted_chat_changes(
     fixture: &crate::service::test_fixture::ServiceFixture,
     tab: &str,
 ) -> Vec<Value> {
@@ -121,12 +122,13 @@ fn emitted_chat_rows(
         .lock()
         .iter()
         .filter(|(event, _)| event == &topic)
-        .flat_map(|(_, payload)| {
+        .map(|(_, payload)| {
+            assert!(payload.get("messages").is_none());
+            assert!(payload.get("start_offset").is_none());
             payload
-                .get("messages")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
+                .get("transcript_change")
+                .expect("an owning change envelope")
+                .clone()
         })
         .collect()
 }
@@ -164,6 +166,16 @@ fn run_case(trigger: FlushTrigger, ordering: EchoOrdering) {
     let session = engine::for_tab(&tab).unwrap();
     let context = session.context.lock().clone();
     let thread = context.thread_id.clone().unwrap();
+    let HostTranscriptRead::Page { page: initial } =
+        super::super::super::transport::host_read(svc, &tab, None).unwrap()
+    else {
+        panic!("the live digest reader must attach before the first publication")
+    };
+    assert!(initial.rows.is_empty());
+    let cut = HostTranscriptCut {
+        epoch: initial.epoch,
+        revision: initial.revision,
+    };
 
     // Start an active turn so A, B, and C hold in the queue until the flush trigger fires.
     crate::async_runtime::block_on(subscriber::publish_live_events(
@@ -394,14 +406,84 @@ fn run_case(trigger: FlushTrigger, ordering: EchoOrdering) {
         }
     }
 
-    let emitted = emitted_chat_rows(&fixture, &tab);
+    let changes = emitted_chat_changes(&fixture, &tab);
+    let emitted: Vec<_> = changes
+        .iter()
+        .flat_map(|change| {
+            change["upserts"]
+                .as_array()
+                .expect("owning upserts")
+                .iter()
+                .cloned()
+        })
+        .collect();
     assert!(
         !emitted.is_empty(),
         "expected emitted tab-chat-msg payloads"
     );
     assert_no_raw_owner_digest(&emitted, "emitted");
 
+    let HostTranscriptRead::Page { page } =
+        super::super::super::transport::host_read(svc, &tab, None).unwrap()
+    else {
+        panic!("all digest members must be canonically readable")
+    };
+    assert_eq!(page.epoch, cut.epoch);
+    let HostTranscriptRead::Changes {
+        epoch,
+        revision,
+        changes: replay,
+    } = super::super::super::transport::host_read(svc, &tab, Some(&cut)).unwrap()
+    else {
+        panic!("an attached reader must replay the complete live digest")
+    };
+    assert_eq!(epoch, page.epoch);
+    assert_eq!(revision, page.revision);
+    assert_eq!(
+        serde_json::to_value(replay).unwrap(),
+        serde_json::to_value(&changes).unwrap()
+    );
+
+    let mut painted = std::collections::BTreeMap::new();
+    let mut previous = cut.revision;
+    for change in &changes {
+        assert_eq!(change["epoch"], cut.epoch);
+        assert_eq!(
+            change["revision"],
+            previous + 1,
+            "no read-replacement gap in this small digest"
+        );
+        previous += 1;
+        assert!(
+            change["appends"].as_array().unwrap().is_empty(),
+            "owner input members are full upserts"
+        );
+        for id in change["removals"].as_array().unwrap() {
+            painted.remove(id.as_str().unwrap());
+        }
+        for row in change["upserts"].as_array().unwrap() {
+            if row["type"] == "user" {
+                assert!(
+                    [a.send_id.as_str(), b.send_id.as_str(), c.send_id.as_str()]
+                        .contains(&row["id"].as_str().unwrap()),
+                    "no stray provider input is painted"
+                );
+            }
+            painted.insert(row["id"].as_str().unwrap().to_owned(), row.clone());
+        }
+    }
+    let mut painted: Vec<_> = painted.into_values().collect();
+    painted.sort_by_key(|row| row["seq"].as_i64().unwrap());
+    assert_eq!(
+        serde_json::to_value(&page.rows).unwrap(),
+        serde_json::to_value(painted).unwrap()
+    );
+
     let cached_rows = session.cache.lock().snapshot();
+    assert_eq!(
+        page.rows, cached_rows,
+        "the attached window and canonical cache agree"
+    );
     let cached_user_values: Vec<Value> = cached_rows
         .iter()
         .filter(|row| row.kind == "user")

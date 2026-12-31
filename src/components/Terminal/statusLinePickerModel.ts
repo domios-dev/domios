@@ -248,10 +248,10 @@ export function pickerModelGroups(
     unavailable: isUnavailable(model),
   });
   const declared = groupOptionsByLabel(models);
-  if (declared) return declared.map((group) => ({ label: group.label, rows: group.options.map(toRow) }));
+  if (declared) return declared.map((group) => ({ label: t(group.label), rows: group.options.map(toRow) }));
   const routed = groupOptionsByLabel(models.map((model) => ({ model, group: prefixGroupLabel(descriptor, model) })));
   if (routed) {
-    return routed.map((group) => ({ label: group.label, rows: group.options.map((entry) => toRow(entry.model)) }));
+    return routed.map((group) => ({ label: t(group.label), rows: group.options.map((entry) => toRow(entry.model)) }));
   }
   const featured = models.filter((model) => model.featured === true);
   const rest = models.filter((model) => model.featured !== true);

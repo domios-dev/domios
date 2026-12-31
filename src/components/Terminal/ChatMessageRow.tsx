@@ -1,4 +1,5 @@
-import { memo, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { memo, useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { ChatStateJournalScope, ChatStateWriter, recordChatStateWrite } from "../../lib/chatStateJournal";
 import { createRowMenuOwner, MessageMarkerErrorContext, MessageMarkerFactsContext, mergeMessageMenu, mergeMessageMarkers, MessageMenuBridgeProvider, MessagePartsContext, useChatBlockHost, useLiveBinding, type ChatCardMenuItem, type MessageMenuBridge, type MessageMarkerState, type MessagePart, messageTimeLabels } from "@codeterm/chat-ui";
 import { chatMessageAccessibleName } from "./chatMessageAccessibleName";
 import type { ClipMessage } from "@codeterm/chat-core";
@@ -44,7 +45,7 @@ function Gutter({ side, children }: { side: DotSide; children?: ReactNode }) {
 }
 
 export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, deliveryState, marker: sourceMarker, markerActions = [], sourceOrdinal, ariaLabel, selected, joinNext, selecting, cursor, handlers, onDelete, onForkFromHere, onRevertToHere, children }: {
-  msg: { id: string; type: string; content?: string; sourceMessageId?: string; toolFlowId?: string | null };
+  msg: { id: string; type: string; content?: string; sourceMessageId?: string; presentationKey?: string; toolFlowId?: string | null };
   timestamp?: number;
   deliveryState?: string;
   marker?: MessageMarkerState;
@@ -64,6 +65,11 @@ export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, del
   const rowRef = useRef<HTMLDivElement>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [contentMarker, setContentMarker] = useState<MessageMarkerState>();
+  const journalTabId = useContext(ChatStateJournalScope);
+  const publishContentMarker = useCallback((next: MessageMarkerState | undefined) => setContentMarker(previous => {
+    recordChatStateWrite(journalTabId, ChatStateWriter.Marker, !Object.is(previous, next));
+    return next;
+  }), [journalTabId]);
   const marker = mergeMessageMarkers(mergeMessageMarkers(sourceMarker, contentMarker), localError ? { state: "failed", label: localError } : undefined);
   const rowLabel = useMessageRowLabel(msg.type, msg.content ?? "", ariaLabel);
   const [hot, setHot] = useState(false);
@@ -134,6 +140,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, del
       data-message-role={msg.type}
       data-message-id={msg.id}
       data-source-message-id={msg.sourceMessageId ?? msg.id}
+      data-presentation-key={msg.presentationKey}
       data-source-message-ordinal={sourceOrdinal}
       data-selected={selected || undefined}
       data-join-next={(selected && joinNext) || undefined}
@@ -141,6 +148,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, del
       data-has-parts={parts.length > 1 || undefined}
       data-actions-open={menuOpen || undefined}
       data-marker-state={msg.type === "assistant" ? undefined : marker?.state}
+      data-normal-waiting={marker?.state === "waiting" || undefined}
       data-preview-whole={menuOpen && (whole || parts.length <= 1) || undefined}
       role="article"
       aria-label={rowLabel}
@@ -191,7 +199,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, del
         {selecting && parts.length <= 1 && <span aria-hidden="true" className="ct-msg-bead" data-selected={selected || undefined} />}
         {selecting && parts.length <= 1 && selected && joinNext && <span aria-hidden="true" className="ct-msg-thread" />}
       </Gutter>
-      <MessagePartsContext.Provider value={partsContext}><MessageMenuBridgeProvider value={menuBridge}><MessageMarkerErrorContext.Provider value={setLocalError}><MessageMarkerFactsContext.Provider value={setContentMarker}>{children}</MessageMarkerFactsContext.Provider></MessageMarkerErrorContext.Provider></MessageMenuBridgeProvider></MessagePartsContext.Provider>
+      <MessagePartsContext.Provider value={partsContext}><MessageMenuBridgeProvider value={menuBridge}><MessageMarkerErrorContext.Provider value={setLocalError}><MessageMarkerFactsContext.Provider value={publishContentMarker}>{children}</MessageMarkerFactsContext.Provider></MessageMarkerErrorContext.Provider></MessageMenuBridgeProvider></MessagePartsContext.Provider>
     </div>
   );
 });

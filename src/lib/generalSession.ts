@@ -1,4 +1,6 @@
 import { invoke } from "./bridge";
+import { reportedErrorReason } from "./describeError";
+import { t } from "../i18n";
 import type { AtomicSpawn } from "./types";
 
 export type SessionLaunchIntent = "fresh_general";
@@ -39,4 +41,11 @@ export function spawnFreshGeneralSession(
   return request<AtomicSpawn>("spawn_general_agent_session", {
     params: freshGeneralSessionRequest(workspaceId, providerId, selection),
   });
+}
+
+export function generalSessionRefusalDetail(error: unknown): string | null {
+  const failure = error && typeof error === "object" ? error as { code?: unknown; body?: unknown } : null;
+  const reason = reportedErrorReason(typeof failure?.body === "string" ? failure.body : error);
+  return failure?.code === "second_general_refused" || reason?.startsWith("second_general_refused:")
+    ? t("This computer already has a General agent.") : null;
 }

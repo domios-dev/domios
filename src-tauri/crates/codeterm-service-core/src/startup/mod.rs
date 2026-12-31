@@ -60,6 +60,13 @@ pub use progress::Boundary;
 pub use rest_api::listeners::additional_bind as rest_api_additional_bind;
 pub use storage::{open_instance_storage, open_instance_storage_for_restore};
 
+pub fn cleanup_runtime_transcripts(authority: &storage::StorageAuthority) -> std::io::Result<()> {
+    authority.storage().ok_or_else(|| {
+        std::io::Error::other("Epoch transcript cleanup requires exclusive storage authority")
+    })?;
+    crate::service::agent_runtime::transcript::cleanup_epoch_logs()
+}
+
 #[cfg(debug_assertions)]
 pub mod runtime_diagnostics;
 

@@ -116,7 +116,7 @@ describe("webEvents per-stream chat interest", () => {
     expect(jsonCalls[0]).toEqual({
       method: "POST",
       path: "/api/tabs/tab-b/chat-raw/start",
-      body: { subscriptionId: "sub-b" },
+      body: { host_transcript: true, subscriptionId: "sub-b" },
     });
 
     // Stream becomes ready -> sends ONE best-effort narrow with both open tabs; zero second attach, zero resync.
@@ -134,7 +134,7 @@ describe("webEvents per-stream chat interest", () => {
     unlistenB();
   });
 
-  it("carries inline interest on chat_start (including followTail: false) and chat_resume even while narrow is still in flight or fails", async () => {
+  it("carries inline interest on chat_start (including knownCut) even while narrow is still in flight or fails", async () => {
     const unlistenA = webListen("tab-chat-msg-tab-a", () => {});
     let rejectNarrow!: (err: unknown) => void;
     jsonHandler = call => {
@@ -151,12 +151,12 @@ describe("webEvents per-stream chat interest", () => {
       body: { tabIds: ["tab-a"] },
     });
 
-    // Between ready and narrow settling: switch from tab-a to scrolled-up tab-b, then resume tab-b.
+    // Between ready and narrow settling: switch from tab-a to tab-b, then re-attach with knownCut.
     const tabs = createTabsTransport(client);
     unlistenA();
     const unlistenB = webListen("tab-chat-msg-tab-b", () => {});
-    await tabs.chat_start({ tabId: "tab-b", subscriptionId: "sub-b", followTail: false });
-    await tabs.chat_resume({ tabId: "tab-b", cursor: "cur-1" });
+    await tabs.chat_start({ tabId: "tab-b", subscriptionId: "sub-b" });
+    await tabs.chat_start({ tabId: "tab-b", subscriptionId: "sub-b-2", knownCut: { epoch: "ep-1", revision: 2 } });
 
     // Even if narrow fails with 503, nothing breaks and filtering stays enabled.
     rejectNarrow(new TransportError(503, "/api/events/stream/s-1/chat-tabs/narrow", "Unavailable"));
@@ -177,8 +177,8 @@ describe("webEvents per-stream chat interest", () => {
         method: "POST",
         path: "/api/tabs/tab-b/chat-raw/start",
         body: {
+          host_transcript: true,
           subscriptionId: "sub-b",
-          followTail: false,
           eventStreamId: "s-1",
           chatTabGeneration: 1,
           chatTabs: ["tab-b"],
@@ -186,9 +186,11 @@ describe("webEvents per-stream chat interest", () => {
       },
       {
         method: "POST",
-        path: "/api/tabs/tab-b/chat-raw/resume",
+        path: "/api/tabs/tab-b/chat-raw/start",
         body: {
-          cursor: "cur-1",
+          host_transcript: true,
+          subscriptionId: "sub-b-2",
+          known_cut: { epoch: "ep-1", revision: 2 },
           eventStreamId: "s-1",
           chatTabGeneration: 2,
           chatTabs: ["tab-b"],
@@ -269,6 +271,7 @@ describe("webEvents per-stream chat interest", () => {
     await tabs.chat_start({ tabId: "tab-b", subscriptionId: "sub-b-2" });
     const starts = jsonCalls.filter(call => call.path.endsWith("/chat-raw/start"));
     expect(starts[1]!.body).toEqual({
+      host_transcript: true,
       subscriptionId: "sub-b-2",
       eventStreamId: "s-1",
       chatTabGeneration: 2,

@@ -66,7 +66,7 @@ const FULL: Required<Omit<AgentRuntimeState, "reason" | "restoreState" | "storeM
   loginCodeInput: true, codeSubmission: { status: "accepted", loginId: "l" }, preferredLoginMethod: { apiKey: false },
   loginChoices: [{ id: "a", label: "A" }], loginMethods: ["browser"], loginProviderName: "P", loginTerminal: true,
   login: { status: "completed" }, state: "loaded", epoch: 1, failureCode: "deadline", unavailableModels: ["m"],
-  active_turn_started_at_ms: 5, last_turn_duration_ms: 6, history: "complete", historyPages: 2, historyError: "none",
+  active_turn_started_at_ms: 5, active_turn_flow_id: "opaque-flow", last_turn_duration_ms: 6, history: "complete", historyPages: 2, historyError: "none",
   sessionCapabilities: { fork: true }, pendingPromptDetail: DETAILS.question, compaction: null,
 };
 

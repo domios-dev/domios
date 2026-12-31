@@ -311,6 +311,7 @@ pub(super) fn read_stored_tail_at_path_with_priority(
         .map_err(|error| StoredHistoryFailure::Corrupt.error(error))?;
         let window = project_stored_input(
             provider,
+            path,
             session,
             StoredInput::Records(record_window),
             started,

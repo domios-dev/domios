@@ -5,8 +5,8 @@ fn during_turn_command_capability_native_js_parity() {
     assert!(require_plugins().is_some(), "bundled plugin is required");
     let (native, js) = pair();
     for (model, label) in [
-        ("sonnet", Some("Sonnet (CLI alias)")),
-        ("haiku", Some("Haiku (CLI alias)")),
+        ("sonnet", Some("Sonnet")),
+        ("haiku", Some("Haiku")),
         ("claude-opus-5-6", Some("Opus 5.6")),
         ("unknown", None),
     ] {

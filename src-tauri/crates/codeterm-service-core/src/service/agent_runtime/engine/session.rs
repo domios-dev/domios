@@ -31,6 +31,8 @@ pub struct Session {
         Mutex<super::super::completions::Completions>,
     pub state: TimedMutex<RuntimeState>,
     pub cache: Mutex<ItemCache>,
+    pub(in crate::service::agent_runtime) host_publisher:
+        Mutex<super::super::host_transcript::Publisher>,
     pub auth: Mutex<RuntimeAuthState>,
     pub(in crate::service::agent_runtime) credential_stamp:
         Mutex<Option<super::credential_stamp::CredentialStamp>>,
@@ -116,6 +118,7 @@ impl Session {
             ),
             state: TimedMutex::new("session.state", state),
             cache: Mutex::new(ItemCache::default()),
+            host_publisher: Default::default(),
             auth: Mutex::new(RuntimeAuthState::Unknown),
             login: TimedMutex::new("session.login", Default::default()),
             credential_stamp: Mutex::new(None),

@@ -90,20 +90,20 @@ export function runtimeStoredHistory(sessionId: string, records: string): ChatMs
   return projectStoredRecords(sessionId, textRecords(records), true);
 }
 
-function* textRecords(records: string): Generator<unknown> {
+function* textRecords(records: string): Generator<{value: unknown; offset?: number}> {
   for (const line of records.split("\n")) {
     if (!line.trim()) continue;
     const type = storedRecordType(line);
     if (type !== undefined && type !== "event_msg" && type !== "session_meta" && type !== "response_item") continue;
-    yield JSON.parse(line);
+    yield {value: JSON.parse(line)};
   }
 }
 
 export function runtimeStoredRecords(sessionId: string, records: readonly ParsedSessionRecord[]): ChatMsg[] {
   return projectStoredRecords(sessionId, records.map(record => {
-    if (!record.oversized) return record.value;
+    if (!record.oversized) return {value: record.value, offset: record.offset};
     const value = object(record.value), payload = object(value.payload);
-    return {...value,payload:{...payload,historyTruncated:true,item:{...object(payload.item),historyTruncated:true}}};
+    return {offset:record.offset,value:{...value,payload:{...payload,historyTruncated:true,item:{...object(payload.item),historyTruncated:true}}}};
   }), records[0]?.offset === 0);
 }
 
@@ -112,18 +112,24 @@ function unreadableNotice(sessionId: string, turn: string): ChatMsg {
     content:`Some messages here were saved by Codex in a form Domios cannot show. They are still in the chat's file. To read them, run "codex resume ${sessionId}" in a terminal.`};
 }
 
-function projectStoredRecords(sessionId: string, records: Iterable<unknown>, fromStart: boolean): ChatMsg[] {
+function projectStoredRecords(sessionId: string, records: Iterable<{value: unknown; offset?: number}>, fromStart: boolean): ChatMsg[] {
   const rows = new Map<string, ChatMsg>();
   let review: Record<string, unknown> | undefined;
   let turn: string | undefined, started: {turn: string; rows: number} | undefined, unreadable = false, storeShellWarned = false, first = fromStart;
+  let offset: number | undefined, ordinal = 0;
   const add = (projected: ChatMsg[]) => {
     for (const row of projected) {
-      row.seq = rows.get(row.id)?.seq ?? rows.size;
+      const previous = rows.get(row.id);
+      if (previous?.sourceRecord) row.sourceRecord = previous.sourceRecord;
+      else if (offset !== undefined) row.sourceRecord = {kind:"jsonl",incarnation:"",record_start:offset,record_row:ordinal};
+      ordinal++;
+      row.seq = previous?.seq ?? rows.size;
       rows.set(row.id, row);
     }
   };
-  for (const raw of records) {
-    const record = object(raw), payload = object(record.payload), legacy = isLegacyRecord(record);
+  for (const entry of records) {
+    offset = entry.offset; ordinal = 0;
+    const record = object(entry.value), payload = object(record.payload), legacy = isLegacyRecord(record);
     // The file's first record names its chat; a legacy fork also keeps its parent's header further on.
     if (record.type === "session_meta" && (first || !legacy) && text(payload.id) !== sessionId) throw new Error("Stored session identity differs");
     first = false;

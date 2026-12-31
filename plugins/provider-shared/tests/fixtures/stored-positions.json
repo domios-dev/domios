@@ -1,0 +1,407 @@
+{
+  "session": "position-session",
+  "claude": {
+    "records": [
+      {
+        "type": "user",
+        "uuid": "u",
+        "sessionId": "position-session",
+        "message": {
+          "content": "question \u0394"
+        }
+      },
+      {
+        "type": "assistant",
+        "uuid": "a",
+        "sessionId": "position-session",
+        "message": {
+          "id": "m",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "think"
+            },
+            {
+              "type": "unknown"
+            },
+            {
+              "type": "thinking",
+              "thinking": ""
+            },
+            {
+              "type": "text",
+              "text": "answer"
+            },
+            {
+              "type": "tool_use",
+              "id": "c",
+              "name": "Bash",
+              "input": {
+                "command": "echo ok"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "type": "user",
+        "uuid": "result",
+        "sessionId": "position-session",
+        "message": {
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "c",
+              "content": "ok"
+            },
+            {
+              "type": "text",
+              "text": "after result"
+            },
+            {
+              "type": "image",
+              "source": {
+                "media_type": "image/png"
+              }
+            },
+            {
+              "type": "document",
+              "source": {
+                "media_type": "application/pdf"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "type": "system",
+        "uuid": "b",
+        "sessionId": "position-session",
+        "subtype": "compact_boundary",
+        "content": "boundary"
+      },
+      {
+        "type": "user",
+        "uuid": "s",
+        "sessionId": "position-session",
+        "isCompactSummary": true,
+        "message": {
+          "content": "summary"
+        }
+      },
+      {
+        "type": "user",
+        "uuid": "filtered-user",
+        "sessionId": "position-session",
+        "message": {
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": ""
+            },
+            {
+              "type": "unknown"
+            },
+            {
+              "type": "text",
+              "text": "visible"
+            }
+          ]
+        }
+      },
+      {
+        "type": "user",
+        "uuid": "notice",
+        "sessionId": "position-session",
+        "message": {
+          "content": [
+            {
+              "type": "text",
+              "text": "[Request interrupted by user]"
+            }
+          ]
+        }
+      },
+      {
+        "type": "user",
+        "uuid": "image-geometry",
+        "sessionId": "position-session",
+        "isMeta": true,
+        "message": {
+          "content": "[Image: original 10x10, displayed at 5x5. Multiply coordinates by 2.00 to map to original image.]"
+        }
+      }
+    ],
+    "expected": [
+      [
+        "u",
+        0,
+        0
+      ],
+      [
+        "m:thinking:0",
+        1,
+        0
+      ],
+      [
+        "m:text:3",
+        1,
+        3
+      ],
+      [
+        "c",
+        1,
+        4
+      ],
+      [
+        "result",
+        2,
+        1
+      ],
+      [
+        "b",
+        3,
+        0
+      ],
+      [
+        "s",
+        4,
+        0
+      ],
+      [
+        "filtered-user",
+        5,
+        2
+      ],
+      [
+        "notice",
+        6,
+        0
+      ]
+    ]
+  },
+  "codex": {
+    "records": [
+      {
+        "type": "session_meta",
+        "payload": {
+          "id": "position-session"
+        }
+      },
+      {
+        "type": "event_msg",
+        "payload": {
+          "type": "item_completed",
+          "thread_id": "position-session",
+          "turn_id": "turn",
+          "item": {
+            "id": "u",
+            "type": "UserMessage",
+            "content": [
+              {
+                "type": "Text",
+                "text": "question \u0394"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "type": "event_msg",
+        "payload": {
+          "type": "item_completed",
+          "thread_id": "position-session",
+          "turn_id": "turn",
+          "item": {
+            "id": "r",
+            "type": "Reasoning",
+            "summary": [
+              "think"
+            ],
+            "content": []
+          }
+        }
+      },
+      {
+        "type": "event_msg",
+        "payload": {
+          "type": "item_completed",
+          "thread_id": "position-session",
+          "turn_id": "turn",
+          "item": {
+            "id": "c",
+            "type": "CommandExecution",
+            "command": "echo ok",
+            "status": "completed",
+            "aggregated_output": "first"
+          }
+        }
+      },
+      {
+        "type": "event_msg",
+        "payload": {
+          "type": "item_completed",
+          "thread_id": "position-session",
+          "turn_id": "turn",
+          "item": {
+            "id": "a",
+            "type": "AgentMessage",
+            "text": "answer"
+          }
+        }
+      },
+      {
+        "type": "event_msg",
+        "payload": {
+          "type": "item_completed",
+          "thread_id": "position-session",
+          "turn_id": "turn",
+          "item": {
+            "id": "c",
+            "type": "CommandExecution",
+            "command": "echo ok",
+            "status": "completed",
+            "aggregated_output": "later"
+          }
+        }
+      },
+      {
+        "type": "event_msg",
+        "payload": {
+          "type": "item_completed",
+          "thread_id": "position-session",
+          "turn_id": "turn",
+          "item": {
+            "id": "b",
+            "type": "ContextCompaction"
+          }
+        }
+      },
+      {
+        "type": "event_msg",
+        "payload": {
+          "type": "turn_aborted",
+          "turn_id": "turn",
+          "reason": "interrupted"
+        }
+      },
+      {
+        "type": "event_msg",
+        "payload": {
+          "type": "item_completed",
+          "thread_id": "position-session",
+          "turn_id": "turn-agents",
+          "item": {
+            "id": "agents",
+            "type": "CollabAgentToolCall",
+            "tool": "spawnAgent",
+            "sender_thread_id": "position-session",
+            "receiver_thread_ids": [
+              "x"
+            ],
+            "agents_states": {
+              "x": {
+                "status": "completed"
+              }
+            }
+          }
+        }
+      },
+      {
+        "type": "event_msg",
+        "payload": {
+          "type": "item_completed",
+          "thread_id": "position-session",
+          "turn_id": "turn-agents",
+          "item": {
+            "id": "agents",
+            "type": "CollabAgentToolCall",
+            "tool": "spawnAgent",
+            "sender_thread_id": "position-session",
+            "receiver_thread_ids": [
+              "x",
+              "y"
+            ],
+            "agents_states": {
+              "x": {
+                "status": "completed"
+              },
+              "y": {
+                "status": "completed"
+              }
+            }
+          }
+        }
+      },
+      {
+        "type": "response_item",
+        "payload": {
+          "type": "function_call",
+          "call_id": "legacy",
+          "name": "exec_command",
+          "arguments": "{\"cmd\":\"echo ok\"}"
+        }
+      },
+      {
+        "type": "response_item",
+        "payload": {
+          "type": "function_call_output",
+          "call_id": "legacy",
+          "output": "ok"
+        }
+      }
+    ],
+    "expected": [
+      [
+        "u",
+        1,
+        0
+      ],
+      [
+        "r",
+        2,
+        0
+      ],
+      [
+        "c",
+        3,
+        0
+      ],
+      [
+        "a",
+        4,
+        0
+      ],
+      [
+        "b",
+        6,
+        0
+      ],
+      [
+        "turn-interrupted:turn",
+        7,
+        0
+      ],
+      [
+        "agents:x",
+        8,
+        0
+      ],
+      [
+        "agents:y",
+        9,
+        1
+      ],
+      [
+        "legacy",
+        10,
+        0
+      ],
+      [
+        "legacy:output",
+        11,
+        0
+      ]
+    ]
+  }
+}
