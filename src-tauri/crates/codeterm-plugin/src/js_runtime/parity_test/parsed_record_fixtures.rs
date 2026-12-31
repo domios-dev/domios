@@ -139,7 +139,29 @@ fn bundled_captured_runtime_records_match_text_sibling_after_host_filter() {
                 1024 * 1024,
             );
             let expected = text.runtime_stored_history(session, &input).unwrap();
-            let actual = kernel.runtime_stored_records(session, &window).unwrap();
+            assert!(expected.iter().all(|row| row.source_record.is_none()));
+            let mut actual = kernel.runtime_stored_records(session, &window).unwrap();
+            for row in &actual {
+                if row.kind == "tool_result" && row.source_record.is_none() {
+                    continue;
+                }
+                let Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
+                    incarnation,
+                    record_start,
+                    ..
+                }) = &row.source_record
+                else {
+                    panic!("Stored row {} has no physical position", row.id);
+                };
+                assert!(incarnation.is_empty());
+                assert!(window
+                    .records
+                    .iter()
+                    .any(|record| record.offset == *record_start));
+            }
+            for row in &mut actual {
+                row.source_record = None;
+            }
             assert_eq!(
                 serde_json::to_value(actual).unwrap(),
                 serde_json::to_value(expected).unwrap()

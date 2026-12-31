@@ -184,3 +184,111 @@ fn a_call_the_cli_marks_as_cut_off_reads_as_interrupted_natively_and_in_js() {
         .collect();
     assert_eq!(statuses, ["interrupted", "interrupted", "error"]);
 }
+#[test]
+fn stored_positions_match_js_for_whole_files_and_absolute_windows() {
+    if require_plugins().is_none() {
+        return;
+    }
+    let (native, js) = pair();
+    let fixture: Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            workspace_plugins_root().join("provider-shared/tests/fixtures/stored-positions.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let session = fixture["session"].as_str().unwrap();
+    let records = fixture["claude"]["records"].as_array().unwrap();
+    let input = records
+        .iter()
+        .map(|record| format!("{record}\n"))
+        .collect::<String>();
+    let source = js.record_source("storedHistory").unwrap();
+    for base in [0, 137] {
+        let whole = crate::jsonl_window::records::parse_records_with_limit(
+            input.as_bytes(),
+            base,
+            source,
+            Some(session),
+            1024 * 1024,
+        );
+        for from in 0..whole.records.len() {
+            let start = whole.records[from].offset;
+            let window = crate::jsonl_window::records::parse_records_with_limit(
+                &input.as_bytes()[(start - base) as usize..],
+                start,
+                source,
+                Some(session),
+                1024 * 1024,
+            );
+            let actual = native.runtime_stored_records(session, &window).unwrap();
+            let projected = js.runtime_stored_records(session, &window).unwrap();
+            assert_eq!(
+                serde_json::to_value(&actual).unwrap(),
+                serde_json::to_value(projected).unwrap()
+            );
+            let expected = fixture["claude"]["expected"].as_array().unwrap();
+            if from == 0 {
+                assert_eq!(
+                    actual.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+                    expected
+                        .iter()
+                        .map(|entry| entry[0].as_str().unwrap())
+                        .collect::<Vec<_>>()
+                );
+            }
+            let text = records[from..]
+                .iter()
+                .map(|record| format!("{record}\n"))
+                .collect::<String>();
+            let mut content = actual.clone();
+            for row in &mut content {
+                row.source_record = None;
+            }
+            assert_eq!(
+                serde_json::to_value(&content).unwrap(),
+                serde_json::to_value(js.runtime_stored_history(session, &text).unwrap()).unwrap()
+            );
+            assert_eq!(
+                serde_json::to_value(content).unwrap(),
+                serde_json::to_value(native.runtime_stored_history(session, &text).unwrap())
+                    .unwrap()
+            );
+            for entry in expected
+                .iter()
+                .filter(|entry| entry[1].as_u64().unwrap() >= from as u64)
+            {
+                assert!(actual
+                    .iter()
+                    .any(|row| row.id == entry[0].as_str().unwrap()));
+            }
+            for row in &actual {
+                let Some(entry) = expected
+                    .iter()
+                    .find(|entry| row.id == entry[0].as_str().unwrap())
+                else {
+                    assert_eq!(row.kind, "tool_result");
+                    assert!(row.source_record.is_none());
+                    continue;
+                };
+                let begin = entry[1].as_u64().unwrap() as usize;
+                if begin >= from {
+                    assert_eq!(
+                        row.source_record,
+                        Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
+                            incarnation: String::new(),
+                            record_start: whole.records[begin].offset,
+                            record_row: entry[2].as_u64().unwrap() as u32,
+                        })
+                    );
+                } else if let Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
+                    record_start,
+                    ..
+                }) = &row.source_record
+                {
+                    assert!(*record_start >= whole.records[begin].offset);
+                }
+            }
+        }
+    }
+}

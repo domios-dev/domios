@@ -6,8 +6,13 @@ use crate::{
 
 mod archive_pages;
 mod current_visit;
+mod cursors;
 use current_visit::previous_current_visit;
-pub use current_visit::{current_visit_boundary, current_visit_prefix, CurrentVisitBoundary};
+pub use current_visit::{
+    current_visit_boundary, current_visit_prefix, current_visit_projection, CurrentVisitBoundary,
+    UNPLACED_VISIT_ROWS,
+};
+pub use cursors::{visit_end_cursor, visit_row_cursor};
 mod missing_cache;
 mod visit_validation;
 pub use archive_pages::{
@@ -854,10 +859,11 @@ pub(super) fn rows_after_visit_at(
     if let codeterm_types::agent::delivery::SourceRecord::Jsonl {
         incarnation,
         record_start,
-        record_row,
+        record_row: _,
     } = start_after
     {
-        let lower = (*record_start, *record_row);
+        // A retired source was read as complete records; its cut includes every member of R.
+        let lower = *record_start;
         let mut result = Vec::new();
         for row in rows {
             if let Some(crate::agent::chat_types::ChatTimelineMarker::HistoryGap {
@@ -865,7 +871,7 @@ pub(super) fn rows_after_visit_at(
                 ..
             }) = &row.timeline_marker
             {
-                if lower.0 < *before_offset
+                if lower < *before_offset
                     && visit
                         .end_offset
                         .is_none_or(|prior_end| *before_offset > prior_end)
@@ -878,12 +884,12 @@ pub(super) fn rows_after_visit_at(
                 Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
                     incarnation: found,
                     record_start,
-                    record_row,
+                    record_row: _,
                 }) => {
                     if found != incarnation {
                         return Err("visit transcript incarnation changed".into());
                     }
-                    if (*record_start, *record_row) > lower {
+                    if *record_start > lower {
                         result.push(row);
                     }
                 }
@@ -892,16 +898,7 @@ pub(super) fn rows_after_visit_at(
         }
         return Ok(result);
     }
-    let source = |row: &ChatMsg| {
-        row.source_record.clone().or_else(|| {
-            row.runtime_source_item_id.as_ref().map(|item| {
-                codeterm_types::agent::delivery::SourceRecord::Structured {
-                    thread_id: previous.session_id.clone(),
-                    item_id: item.clone(),
-                }
-            })
-        })
-    };
+    let source = |row: &ChatMsg| cursors::for_boundary(row, start_after, &previous.session_id);
     let start_visible = rows
         .iter()
         .any(|row| source(row).as_ref() == Some(start_after));
@@ -960,24 +957,32 @@ pub(super) fn visit_messages(
     if visit.start_after.as_ref() == Some(end) {
         return Ok(Vec::new());
     }
+    if let Some(lower) = visit.start_after.as_ref() {
+        if std::mem::discriminant(lower) != std::mem::discriminant(end) {
+            return cursors::mixed_visit(archive, rows, lower, end);
+        }
+    }
     if let codeterm_types::agent::delivery::SourceRecord::Jsonl {
         incarnation,
         record_start,
-        record_row,
+        record_row: _,
     } = end
     {
-        let upper = (*record_start, *record_row);
+        let upper = *record_start;
         let lower = match &visit.start_after {
             None => None,
             Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
                 incarnation: prior,
                 record_start,
-                record_row,
-            }) if prior == incarnation => Some((*record_start, *record_row)),
+                record_row: _,
+            }) if prior == incarnation => Some(*record_start),
             Some(_) => {
                 return Err("visit cursor belongs to a different transcript incarnation".into())
             }
         };
+        if lower == Some(upper) {
+            return Ok(Vec::new());
+        }
         let mut saw_end = false;
         let mut result = Vec::new();
         for row in rows {
@@ -986,7 +991,7 @@ pub(super) fn visit_messages(
                 ..
             }) = &row.timeline_marker
             {
-                if lower.is_none_or(|(start, _)| start < *before_offset) {
+                if lower.is_none_or(|start| start < *before_offset) {
                     result.push(row);
                 }
                 continue;
@@ -994,7 +999,7 @@ pub(super) fn visit_messages(
             let Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
                 incarnation: found,
                 record_start,
-                record_row,
+                record_row: _,
             }) = &row.source_record
             else {
                 continue;
@@ -1002,7 +1007,7 @@ pub(super) fn visit_messages(
             if found != incarnation {
                 return Err("visit transcript incarnation changed".into());
             }
-            let position = (*record_start, *record_row);
+            let position = *record_start;
             if position == upper {
                 saw_end = true;
             }
@@ -1016,16 +1021,7 @@ pub(super) fn visit_messages(
             Err("visit end cursor is unavailable".into())
         };
     }
-    let source = |row: &ChatMsg| {
-        row.source_record.clone().or_else(|| {
-            row.runtime_source_item_id.as_ref().map(|item| {
-                codeterm_types::agent::delivery::SourceRecord::Structured {
-                    thread_id: archive.session_id.clone(),
-                    item_id: item.clone(),
-                }
-            })
-        })
-    };
+    let source = |row: &ChatMsg| cursors::for_boundary(row, end, &archive.session_id);
     let start_visible = rows
         .iter()
         .any(|row| source(row).as_ref() == visit.start_after.as_ref());

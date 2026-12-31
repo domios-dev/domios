@@ -1,3 +1,4 @@
+import { storedContent } from "../../provider-shared/tests/storedPositions";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import type { ChatMsg, JsonValue, RuntimeContext } from "@codeterm/plugin-sdk";
@@ -30,7 +31,7 @@ const lines = (records: unknown[]) => records.map(entry => JSON.stringify(entry)
 const bundle = loadRecordPlugin(fileURLToPath(new URL("..", import.meta.url)));
 const project = (records: unknown[], session = "own") => {
   const input = recordInput(lines(records)), rows = runtimeStoredHistory(session,lines(records));
-  assert.deepEqual(plain(bundle.runtimeStoredRecords!(session,input.records,input.meta)),plain(rows));
+  assert.deepEqual(plain(storedContent(bundle.runtimeStoredRecords!(session,input.records,input.meta))),plain(rows));
   return rows;
 };
 

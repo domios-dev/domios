@@ -32,7 +32,7 @@ pub(in crate::service::agent_runtime) fn announce_binding(svc: &ServiceContext, 
     {
         return;
     }
-    bind(svc, session);
+    bind_owner(svc, session, false);
     let loading = matches!(
         session.state.lock().phase,
         super::model::RuntimePhase::Loading
@@ -53,7 +53,9 @@ pub(in crate::service::agent_runtime) fn announce_binding(svc: &ServiceContext, 
         if publisher.announcement.as_ref() == Some(&announcement) {
             return;
         }
-        cache.publication_gap();
+        if cache.rows().next().is_none() {
+            cache.publication_gap();
+        }
         publisher.announcement = Some(announcement);
     }
     publisher.flush(svc.ui.as_ref(), session, &context, None);
@@ -86,10 +88,18 @@ struct ChangeEvent<'a> {
 }
 
 pub(in crate::service::agent_runtime) fn bind(svc: &ServiceContext, session: &Session) {
+    bind_owner(svc, session, true);
+}
+
+fn bind_owner(svc: &ServiceContext, session: &Session, snapshot: bool) {
     let context = session.context.lock().clone();
     if svc.require_public_transcript_tab(&context.tab_id).is_err() {
         return;
     }
+    let loading = matches!(
+        session.state.lock().phase,
+        super::model::RuntimePhase::Loading
+    );
     let mut publisher = session.host_publisher.lock();
     publisher.owner = Some(Owner {
         ui: svc.ui.clone(),
@@ -97,6 +107,21 @@ pub(in crate::service::agent_runtime) fn bind(svc: &ServiceContext, session: &Se
         thread: context.thread_id.clone(),
         nonce: context.binding_nonce.clone(),
     });
+    if snapshot && publisher.announcement.is_none() {
+        let cache = session.cache.lock();
+        publisher.epoch = cache.counting_epoch().into();
+        publisher.revision = cache.revision();
+        publisher.announcement = Some(Announcement {
+            launch: context.epoch,
+            nonce: context.binding_nonce,
+            thread: context.thread_id,
+            loaded: session
+                .thread_loaded
+                .load(std::sync::atomic::Ordering::Acquire),
+            loading,
+            epoch: cache.counting_epoch().into(),
+        });
+    }
 }
 
 pub(crate) fn publish_to(

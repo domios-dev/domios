@@ -2,6 +2,9 @@ use super::*;
 use crate::service::agent_runtime::host_prefix;
 use std::sync::{atomic::Ordering, mpsc};
 
+mod returning;
+mod structured;
+
 fn source(rows: bool) -> (tempfile::TempDir, ServiceFixture, String, PathBuf) {
     let root = tempfile::tempdir().unwrap();
     let provider = provider_at(root.path());
@@ -313,17 +316,16 @@ fn a_failed_attempt_is_replaceable_on_the_same_key_without_resetting_live_rows()
             }
             if read_first {
                 let (read, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
-                let page = rows_of(read);
                 assert_eq!(pending, !resident);
-                assert_eq!(page.rows.len(), usize::from(resident));
-                assert_eq!(
-                    page.older,
-                    if resident {
-                        HostTranscriptOlder::Available
-                    } else {
-                        HostTranscriptOlder::Complete
-                    }
-                );
+                if resident {
+                    let page = rows_of(read);
+                    assert_eq!(page.rows.len(), 1);
+                    assert_eq!(page.older, HostTranscriptOlder::Available);
+                } else {
+                    let page = rows_of(read);
+                    assert!(page.rows.is_empty());
+                    assert_eq!(page.older, HostTranscriptOlder::Complete);
+                }
             } else {
                 assert!(host_prefix::prepare(&fixture.service, &session).is_err());
             }
@@ -393,11 +395,9 @@ fn a_failed_attempt_is_replaceable_on_the_same_key_without_resetting_live_rows()
                     .set_len(codeterm_plugin::jsonl_window::MAX_RECORD_BYTES + 1)
                     .unwrap();
                 drop(broken);
-                assert!(
-                    host_read_with_pending(&fixture.service, &tab, None)
-                        .unwrap()
-                        .1
-                );
+                let (read, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
+                assert!(pending);
+                assert!(rows_of(read).rows.is_empty());
                 let epoch = session.cache.lock().counting_epoch().to_owned();
                 session.cache.lock().reconcile(ChatMsg {
                     id: "live-in-next-launch".into(),

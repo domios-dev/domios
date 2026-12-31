@@ -10412,6 +10412,10 @@
   ],
   "providerOwned": [
     {
+      "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/claude/stored_history.rs",
+      "reason": "Provider-owned native/JavaScript parity on shared Claude stored-history physical record fixtures; no core dispatch policy."
+    },
+    {
       "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/agent_tasks.rs",
       "reason": "Test-only native/JavaScript parity and bundled provider capability declarations; no core dispatch policy."
     },
@@ -10522,6 +10526,10 @@
     {
       "file": "src-tauri/crates/codeterm-service-core/src/service/agent_runtime/transport/pages/tests/visit_scope.rs",
       "reason": "Test-only visit fixtures that run the shipped Claude plugin over its own transcript files; no runtime provider dispatch."
+    },
+    {
+      "file": "src-tauri/crates/codeterm-agent-lifecycle/src/service/agent_restart/provider_switch/retained_visit_tests/structured_cuts.rs",
+      "reason": "Provider-owned bundled Claude fixture for physical provenance and persisted Structured visit capture; no runtime provider dispatch."
     }
   ]
 }

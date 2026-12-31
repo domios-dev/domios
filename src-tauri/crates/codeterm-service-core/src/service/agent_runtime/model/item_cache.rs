@@ -638,6 +638,10 @@ impl ItemCache {
         }
         if let Some(index) = self.index(&item.id) {
             let previous = &self.items[index];
+            crate::service::tab_chat::host_page_edge::keep_earliest_position(
+                &mut item,
+                previous.source_record.as_ref(),
+            );
             if item.kind == "user"
                 && previous.kind == "user"
                 && item.input_mid_turn.is_none()

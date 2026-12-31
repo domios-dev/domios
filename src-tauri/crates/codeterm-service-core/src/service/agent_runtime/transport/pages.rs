@@ -20,7 +20,8 @@ use crate::service::{
 };
 use codeterm_types::host_transcript::{
     HostTranscriptCut, HostTranscriptOlder, HostTranscriptPage, HostTranscriptPageResult,
-    HostTranscriptRead, HostTranscriptTarget, HostTranscriptUnavailable,
+    HostTranscriptRead, HostTranscriptSourceUnavailable, HostTranscriptTarget,
+    HostTranscriptUnavailable,
 };
 use std::sync::Arc;
 
@@ -68,13 +69,16 @@ pub fn host_read_with_pending(
     let unloaded = !session
         .thread_loaded
         .load(std::sync::atomic::Ordering::Acquire);
-    let preparation_error = if unloaded {
+    let failed_history = super::super::host_prefix::history_failure(&session);
+    let retry_empty = failed_history.is_some() && session.cache.lock().rows().next().is_none();
+    let preparation_error = if unloaded || retry_empty {
         // chat_start runs on a blocking worker, as does engine prefix preparation.
         // Both callers join the same operation without retaining source/state guards.
         super::super::host_prefix::prepare_for_read(svc, &session).err()
     } else {
         None
-    };
+    }
+    .or_else(|| super::super::host_prefix::history_failure(&session));
     if !engine::for_tab(tab).is_some_and(|owner| Arc::ptr_eq(&owner, &session)) {
         return Err("Runtime transcript owner changed during attachment".into());
     }
@@ -93,18 +97,31 @@ pub fn host_read_with_pending(
         .load(std::sync::atomic::Ordering::Acquire)
         && matches!(state.phase, RuntimePhase::Loading);
     drop(state);
-    if cache.rows().next().is_none()
-        && (!loading
-            || preparation_error.as_deref()
-                == Some(super::super::host_prefix::VISIBLE_INTERVAL_LIMIT))
-    {
-        if let Some(reason) = preparation_error {
-            return Err(reason);
+    if cache.rows().next().is_none() && loading && preparation_error.is_some() {
+        return Ok(attachment_page(
+            HostTranscriptPage {
+                epoch: cache.counting_epoch().into(),
+                revision: cache.revision(),
+                rows: Vec::new(),
+                start: 0,
+                end: 0,
+                older: HostTranscriptOlder::Complete,
+            },
+            true,
+        ));
+    }
+    if cache.rows().next().is_none() && !loading {
+        if let Some(reason) = preparation_error.as_ref() {
+            return Ok((
+                HostTranscriptRead::Unavailable {
+                    reason: HostTranscriptSourceUnavailable::Unreadable,
+                    detail: Some(reason.clone()),
+                },
+                false,
+            ));
         }
     }
-    if let Some(changes) = known
-        .filter(|_| !unprepared)
-        .and_then(|cut| cache.transcript_changes(&cut.epoch, cut.revision))
+    if let Some(changes) = known.and_then(|cut| cache.transcript_changes(&cut.epoch, cut.revision))
     {
         if cache.rows().next().is_some() {
             return Ok((
@@ -123,7 +140,7 @@ pub fn host_read_with_pending(
     let skipped = cache.rows().len().saturating_sub(INITIAL_PAGE_ROWS);
     let rows: Vec<_> = cache.rows().skip(skipped).cloned().collect();
     let resident_unprepared = unprepared && !rows.is_empty();
-    if rows.is_empty() && visit_older {
+    if rows.is_empty() && visit_older && !unprepared {
         let cut = HostTranscriptCut {
             epoch: cache.counting_epoch().into(),
             revision: cache.revision(),
@@ -205,16 +222,17 @@ fn host_page_at_current(
     super::super::host_transcript::bind(svc, &session);
     let prefix = super::super::host_prefix::current(&session);
     let prefix_older = prefix.as_ref().is_some_and(|prefix| prefix.has_older());
-    let unprepared = prefix.is_none()
-        && !session
-            .thread_loaded
-            .load(std::sync::atomic::Ordering::Acquire)
-        && session
-            .adapter
-            .lock()
-            .as_ref()
-            .and_then(|provider| provider.agent_runtime())
-            .is_some_and(|capability| capability.stored_history);
+    let unprepared = super::super::host_prefix::history_failure(&session).is_some()
+        || (prefix.is_none()
+            && !session
+                .thread_loaded
+                .load(std::sync::atomic::Ordering::Acquire)
+            && session
+                .adapter
+                .lock()
+                .as_ref()
+                .and_then(|provider| provider.agent_runtime())
+                .is_some_and(|capability| capability.stored_history));
     let visit_older = svc.mux.read().get_tab(tab).is_some_and(|tab| {
         !tab.context_epoch_archives.is_empty() || tab.fork_source_session_id.is_some()
     });
@@ -295,6 +313,14 @@ fn host_page_at_current(
             return unavailable(HostTranscriptUnavailable::HistoryUnavailable);
         }
     }
+    if unprepared && matches!(target, HostTranscriptTarget::Before { .. }) {
+        if prepared {
+            return Err(super::super::host_prefix::history_failure(&session)
+                .unwrap_or_else(|| "Provider prefix is unavailable after preparation".into()));
+        }
+        super::super::host_prefix::prepare_for_read(svc, &session)?;
+        return host_page_at_current(svc, tab, epoch, target, true);
+    }
     let visit_cut = HostTranscriptCut {
         epoch: epoch.into(),
         revision: session.cache.lock().revision(),
@@ -305,13 +331,6 @@ fn host_page_at_current(
             reason: HostTranscriptUnavailable::EpochChanged,
         } => return Ok(result),
         _ => (),
-    }
-    if unprepared && matches!(target, HostTranscriptTarget::Before { .. }) {
-        if prepared {
-            return Err("Provider prefix is unavailable after preparation".into());
-        }
-        super::super::host_prefix::prepare_for_read(svc, &session)?;
-        return host_page_at_current(svc, tab, epoch, target, true);
     }
     for _ in 0..3 {
         match transcript::session_page_at_id(&session, target) {

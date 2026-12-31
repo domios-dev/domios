@@ -29,6 +29,34 @@ pub(crate) fn row_bytes(row: &ChatMsg) -> Result<usize, String> {
     Ok(bytes.0)
 }
 
+pub(crate) fn keep_earliest_position(row: &mut ChatMsg, prior: Option<&SourceRecord>) {
+    let Some(
+        prior @ SourceRecord::Jsonl {
+            incarnation,
+            record_start,
+            record_row,
+        },
+    ) = prior
+    else {
+        return;
+    };
+    if incarnation.is_empty() {
+        return;
+    }
+    let keep = match row.source_record.as_ref() {
+        Some(SourceRecord::Jsonl {
+            incarnation: found,
+            record_start: start,
+            record_row: ordinal,
+        }) => found == incarnation && (record_start, record_row) < (start, ordinal),
+        None => true,
+        _ => false,
+    };
+    if keep {
+        row.source_record = Some(prior.clone());
+    }
+}
+
 pub fn turn_start(rows: &[ChatMsg], desired: usize) -> Option<usize> {
     rows.iter()
         .take(desired.saturating_add(1))

@@ -50,6 +50,11 @@ fn expands_host_owner_digest_into_ordered_owner_bubbles_and_preserves_provider_i
         timestamp: Some("2026-04-20T19:36:25.100Z".into()),
         tool_flow_id: Some("turn-merged".into()),
         runtime_source_item_id: Some("01a29f41-38ef-79b2-b15e-ad8d4f1ee0d5".into()),
+        source_record: Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
+            incarnation: "host-file".into(),
+            record_start: 137,
+            record_row: 2,
+        }),
         ..Default::default()
     }
     .with_segments();
@@ -112,6 +117,16 @@ fn expands_host_owner_digest_into_ordered_owner_bubbles_and_preserves_provider_i
         );
         assert!(owners[1].runtime_source_item_id.is_none());
         assert!(owners[2].runtime_source_item_id.is_none());
+        for (index, row) in owners.iter().enumerate() {
+            assert_eq!(
+                row.source_record,
+                Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
+                    incarnation: "host-file".into(),
+                    record_start: 137,
+                    record_row: 2 + index as u32,
+                })
+            );
+        }
         assert!(owners.iter().all(|r| !r.content.contains("inbound-digest")));
     }
 

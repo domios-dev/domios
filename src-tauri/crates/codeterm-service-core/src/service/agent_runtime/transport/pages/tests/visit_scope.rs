@@ -16,6 +16,10 @@ mod opening;
 mod stamp_race;
 
 fn provider_at(root: &Path) -> crate::plugin::js_runtime::JsProvider {
+    provider_with_records(root, true)
+}
+
+fn provider_with_records(root: &Path, records: bool) -> crate::plugin::js_runtime::JsProvider {
     let plugin =
         crate::test_support::fixture_manifest_dir().join("../../../plugins/provider-claude");
     let mut manifest: Value =
@@ -25,6 +29,12 @@ fn provider_at(root: &Path) -> crate::plugin::js_runtime::JsProvider {
         .as_object_mut()
         .unwrap()
         .remove("rootEnvironment");
+    if !records {
+        manifest["capabilities"]["recordSources"]
+            .as_object_mut()
+            .unwrap()
+            .remove("storedHistory");
+    }
     manifest["capabilities"]["agentRuntime"] = serde_json::json!({
         "storedHistory": true, "runtime":"stdio-jsonrpc",
         "command":{"binary":"unused-fixture-runtime","args":[]},
@@ -103,18 +113,12 @@ fn archive(
         tab_chat::provider_visit_window(svc, "claude", cwd, session, None).unwrap();
     tab_chat::stamp_session_incarnation(svc, "claude", cwd, session, &mut rows).unwrap();
     let last = rows.iter().rev().find(|row| row.kind != "system").unwrap();
-    let end_at = last
-        .source_record
-        .clone()
-        .or_else(|| {
-            last.runtime_source_item_id.as_ref().map(|item| {
-                codeterm_types::agent::delivery::SourceRecord::Structured {
-                    thread_id: session.into(),
-                    item_id: item.clone(),
-                }
-            })
-        })
-        .expect("the real stored projector must expose a stable visit cursor");
+    let end_at = tab_chat::session_segments::visit_row_cursor(
+        last,
+        session,
+        ContextEpochTransport::ChatBackend,
+    )
+    .expect("the real stored projector must expose a stable visit cursor");
     let end_digest = tab_chat::session_record_digest(svc, "claude", cwd, session, &end_at).unwrap();
     let identity = match &end_at {
         codeterm_types::agent::delivery::SourceRecord::Structured { thread_id, .. } => {

@@ -400,7 +400,7 @@ fn expand_rows_with_store(
                         tool_flow_id: row.tool_flow_id.clone(),
                         attachments: member_attachments,
                         runtime_source_item_id: (idx == 0).then(|| provider_id.clone()),
-                        source_record: (idx == 0).then(|| row.source_record.clone()).flatten(),
+                        source_record: row.source_record.clone(),
                         ..Default::default()
                     });
                 }
@@ -415,6 +415,7 @@ fn expand_rows_with_store(
                         timestamp: row.timestamp,
                         tool_flow_id: row.tool_flow_id,
                         attachments: Some(unassigned),
+                        source_record: row.source_record,
                         ..Default::default()
                     });
                 }
@@ -422,8 +423,21 @@ fn expand_rows_with_store(
         }
     }
     if expanded_any {
+        let mut ordinals = std::collections::HashMap::new();
         for (offset, row) in out.iter_mut().enumerate() {
             row.seq = first_seq + offset as i64;
+            if let Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
+                incarnation,
+                record_start,
+                record_row,
+            }) = &mut row.source_record
+            {
+                let next = ordinals
+                    .entry((incarnation.clone(), *record_start))
+                    .or_insert(*record_row);
+                *record_row = (*record_row).max(*next);
+                *next = record_row.saturating_add(1);
+            }
         }
     }
     out
