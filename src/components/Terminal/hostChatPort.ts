@@ -1,5 +1,6 @@
 import { HostTranscriptUnavailableError, type HostTranscriptPageResult, type HostTranscriptPort, type HostTranscriptRead } from "@codeterm/chat-core";
 import { invoke } from "../../lib/bridge";
+import { createChatAttachDiagnostic } from "./chatAttachDiagnostics";
 import { readChatHistoryPage } from "./chatHistorySearch";
 import { subscribeHostChatEvents } from "./hostChatEvents";
 import { isInterruptedChatRead } from "./chatStartFlight";
@@ -39,6 +40,7 @@ export function createHostChatPort(tabId: string): HostChatPort {
     return result.page;
   };
   return {
+    observeAttach: createChatAttachDiagnostic(tabId),
     isInterruptedRead: isInterruptedChatRead,
     isCarrierInterruptedRead: error => error instanceof RetryableMuxError,
     onReadFailure(error) { if (remote) setRemoteChatFailure(tabId, remoteChatFailure(error)); },

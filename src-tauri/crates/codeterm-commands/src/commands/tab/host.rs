@@ -17,7 +17,8 @@ pub fn chat_start_host_core(
         .get_tab(&tab)
         .cloned()
         .ok_or("Tab has closed")?;
-    let transcript = host_reader::read(svc, &tab, &lease, follow, known.as_ref())?;
+    let (transcript, pending) =
+        host_reader::read_with_pending(svc, &tab, &lease, follow, known.as_ref())?;
     let (kind, start, end) = match &transcript {
         HostTranscriptRead::Page { page } => (ChatStartKind::Snapshot, page.start, page.end),
         HostTranscriptRead::Changes { changes, .. } => (
@@ -50,7 +51,7 @@ pub fn chat_start_host_core(
         offset_kind: ChatOffsetKind::Items,
         start_offset: start,
         offset: end,
-        pending: session.is_none(),
+        pending,
         source_missing: false,
         messages: None,
         archived_messages: None,
@@ -107,7 +108,8 @@ pub fn chat_resume_host_core(
         .get_tab(tab)
         .cloned()
         .ok_or("Tab has closed")?;
-    let transcript = host_reader::read(svc, tab, lease.unwrap_or(""), lease.is_some(), known)?;
+    let (transcript, pending) =
+        host_reader::read_with_pending(svc, tab, lease.unwrap_or(""), lease.is_some(), known)?;
     let after = svc
         .mux
         .read()
@@ -120,7 +122,7 @@ pub fn chat_resume_host_core(
     Ok(
         codeterm_service_core::service::tab_chat::resume::ChatResumeResult::HostTranscript {
             transcript,
-            pending: snapshot_source::effective_tab_provider_session(&before).is_none(),
+            pending,
         },
     )
 }

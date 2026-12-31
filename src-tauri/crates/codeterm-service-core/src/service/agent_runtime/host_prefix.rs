@@ -14,9 +14,15 @@ use std::{
 const FLOOR: i64 = -(1_i64 << 40);
 const MAX_ROWS: usize = 8192;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
+pub(super) const VISIBLE_INTERVAL_LIMIT: &str =
+    "Provider prefix visible interval exceeds its read budget";
 const MAX_LOCATORS: usize = 32768;
 
+mod preparation;
 mod state;
+#[cfg(test)]
+pub(super) use preparation::Probe as PreparationProbe;
+pub(super) use preparation::{prepare, prepare_for_read, Preparation};
 
 pub(super) struct Prefix {
     epoch: String,
@@ -73,7 +79,12 @@ pub(super) fn current(session: &Session) -> Option<Arc<Prefix>> {
 }
 
 /// Runs on the launch's blocking worker before its new process can emit rows.
-pub(super) fn prepare(svc: &ServiceContext, session: &Arc<Session>) -> Result<bool, String> {
+fn prepare_once(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    key: &preparation::Key,
+    reset_epoch: impl FnOnce(),
+) -> Result<bool, String> {
     let Some(provider) = session.adapter.lock().clone().filter(|adapter| {
         adapter
             .agent_runtime()
@@ -98,7 +109,7 @@ pub(super) fn prepare(svc: &ServiceContext, session: &Arc<Session>) -> Result<bo
     if current(session).is_some() {
         return Ok(true);
     }
-    session.cache.lock().reset();
+    reset_epoch();
     transcript::start_epoch_log(session);
     let epoch = session.cache.lock().counting_epoch().to_owned();
     let opened = context
@@ -107,6 +118,8 @@ pub(super) fn prepare(svc: &ServiceContext, session: &Arc<Session>) -> Result<bo
         .map(|thread| frozen::open_for_launch(svc, &tab, provider.as_ref(), &context.cwd, thread))
         .transpose()?
         .flatten();
+    #[cfg(test)]
+    preparation::after_open(svc);
     let (source, initial) = match opened {
         Some((source, page)) => (Some(source), Some(page)),
         None => (None, None),
@@ -124,9 +137,40 @@ pub(super) fn prepare(svc: &ServiceContext, session: &Arc<Session>) -> Result<bo
         read: Mutex::new(()),
         state: Mutex::new(State::default()),
     });
-    if let Some(page) = initial {
-        let rows = prefix.ingest(svc, session, page)?;
-        session.cache.lock().seed_prefix(rows)?;
+    key.validate(svc, session)?;
+    if let Some(mut page) = initial {
+        let mut remaining = MAX_BYTES as u64;
+        loop {
+            key.validate(svc, session)?;
+            let (start, end) = (page.start, page.end);
+            remaining = remaining
+                .checked_sub(end.saturating_sub(start))
+                .ok_or(VISIBLE_INTERVAL_LIMIT)?;
+            let rows = prefix.ingest(svc, session, page)?;
+            let visible = !rows.is_empty();
+            {
+                let mut cache = session.cache.lock();
+                if cache.counting_epoch() != prefix.epoch {
+                    return Err("Runtime prefix owner changed before seeding".into());
+                }
+                cache.seed_prefix(rows)?;
+            }
+            let source = prefix
+                .source
+                .as_ref()
+                .ok_or("Provider prefix source is unavailable")?;
+            if visible || start <= source.start {
+                prefix.state.lock().first_window = Some((start, end));
+                break;
+            }
+            if remaining == 0 {
+                return Err(VISIBLE_INTERVAL_LIMIT.into());
+            }
+            page = source.before(prefix.provider.as_ref(), start)?;
+            if page.start >= start {
+                return Err("Provider prefix visible interval made no source progress".into());
+            }
+        }
     }
     let current_context = session.context.lock().clone();
     if current_context.binding_nonce != context.binding_nonce
@@ -135,8 +179,14 @@ pub(super) fn prepare(svc: &ServiceContext, session: &Arc<Session>) -> Result<bo
     {
         return Err("Transcript binding changed during prefix seeding".into());
     }
-    session.cache.lock().bound_rereadable();
-    session.host_publisher.lock().prefix = Some(prefix);
+    key.validate(svc, session)?;
+    let mut publisher = session.host_publisher.lock();
+    let mut cache = session.cache.lock();
+    if cache.counting_epoch() != prefix.epoch {
+        return Err("Runtime prefix owner changed before publication".into());
+    }
+    cache.bound_rereadable();
+    publisher.prefix = Some(prefix);
     Ok(true)
 }
 

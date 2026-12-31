@@ -1,4 +1,5 @@
-import { act } from "react";
+import { act, Profiler } from "react";
+import { proveStoppedChatOpening } from "./chatOpening.testSupport";
 import { setupDeliveryDom } from "./deliveryDom.testSupport";
 import { proveRelayReceiptHandoff, proveRowlessDeliveredHistory } from "./relayReceiptHandoff.testSupport";
 import type { Root } from "react-dom/client";
@@ -40,6 +41,7 @@ function typeDraft(editor: HTMLTextAreaElement, value: string) {
   editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }));
   editor.dispatchEvent(new Event("change", { bubbles: true }));
 }
+test("stopped history paints once through boot completion, owner replacement and restart", () => proveStoppedChatOpening(renderChat));
 for (const sameId of [false, true]) for (const statusFirst of [false, true])
   test(`sixteen relays hand off once while folded (sameId=${sameId}, statusFirst=${statusFirst})`, () => proveRelayReceiptHandoff(renderChat, sameId, statusFirst));
 for (const working of [false, true]) test(`rowless delivered outcomes remain inspectable without Retry (working=${working})`, () => proveRowlessDeliveredHistory(renderChat, working));
@@ -128,7 +130,7 @@ function muxActions(): MultiplexerActionsContextType {
 type ChatEventHandler = (event: { payload: unknown }) => void;
 
 async function renderChat(tabId = "delivery-tab", runtimeState?: AgentRuntimeState, sessionIntent?: { title: string; goal: string }, chatError?: string,
-  seed: { messages?: unknown[]; working?: boolean; statuses?: unknown[]; general?: boolean; pty?: boolean; queue?: ComposerSendQueue; authority?: Partial<Pick<Tab, "managed" | "neighbor_authority" | "agent_type" | "role" | "role_profile">> } = {}): Promise<{
+  seed: { messages?: unknown[]; working?: boolean; statuses?: unknown[]; general?: boolean; pty?: boolean; queue?: ComposerSendQueue; authority?: Partial<Pick<Tab, "managed" | "neighbor_authority" | "agent_type" | "role" | "role_profile" | "agent_booting" | "context_epoch_archives">>; start?: (args: Record<string, unknown>) => unknown; onCommit?: (host: HTMLDivElement) => void } = {}): Promise<{
   host: HTMLDivElement;
   root: Root;
   dispatch: (event: string, payload: unknown) => void;
@@ -136,7 +138,7 @@ async function renderChat(tabId = "delivery-tab", runtimeState?: AgentRuntimeSta
   setWorking: (working: boolean) => void;
   setManaged: (managed: Tab["managed"]) => void;
   setRuntime: (runtime: AgentRuntimeState) => void;
-  setTabAccess: (patch: Pick<Tab, "locked" | "remote_peer_id">) => void;
+  setTabAccess: (patch: Partial<Tab>) => void;
 }> {
   setAgentDescriptors([{ id: "lmstudio", available_models: [], agent_runtime: { goals: { actions: ["read"] } } }] as unknown as ProviderDescriptor[]);
   const { __setInvokeForTest, __setListenForTest } = await import("../../lib/bridge");
@@ -148,6 +150,7 @@ async function renderChat(tabId = "delivery-tab", runtimeState?: AgentRuntimeSta
     if (command === "agent_runtime_goal") return { supported: true, intent: sessionIntent, actions: [] };
     if (command === "agent_runtime_retry") return { state: "loaded", epoch: 3 };
     if (command === "chat_start") {
+      if (seed.start) return seed.start(args ?? {});
       if (chatError) {
         if (chatError.includes("chat_backend_plugin_removed")) return hostStartUnavailable(args?.subscriptionId, "provider_removed", chatError);
         throw new Error(chatError);
@@ -182,13 +185,12 @@ async function renderChat(tabId = "delivery-tab", runtimeState?: AgentRuntimeSta
   }
   const store = createMuxStateStore(() => state);
   await act(async () => {
-    root.render(
-      <MuxStateStoreContext.Provider value={store}>
+    const chat = <MuxStateStoreContext.Provider value={store}>
         <MultiplexerActionsContext.Provider value={muxActions()}>
           <TabSessionChat tabId={tabId} chatBackend={!seed.pty} isVisible />
         </MultiplexerActionsContext.Provider>
-      </MuxStateStoreContext.Provider>,
-    );
+      </MuxStateStoreContext.Provider>;
+    root.render(seed.onCommit ? <Profiler id="opening" onRender={() => seed.onCommit?.(host)}>{chat}</Profiler> : chat);
   });
   await act(async () => {
     await Promise.resolve();

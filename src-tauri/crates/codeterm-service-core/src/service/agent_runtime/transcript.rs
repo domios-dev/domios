@@ -54,6 +54,7 @@ struct ArchiveWriter {
 
 #[derive(Default)]
 pub(super) struct TranscriptIo {
+    pub(super) prefix_preparation: Mutex<Option<Arc<super::host_prefix::Preparation>>>,
     read_failed: AtomicBool,
     write_failed: AtomicBool,
     archive_failed: AtomicBool,
