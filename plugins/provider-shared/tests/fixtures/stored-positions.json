@@ -96,8 +96,8 @@
         "message": {
           "content": [
             {
-              "type": "text",
-              "text": "[Image: original 10x10, displayed at 5x5]"
+              "type": "thinking",
+              "thinking": ""
             },
             {
               "type": "unknown"
@@ -120,6 +120,15 @@
               "text": "[Request interrupted by user]"
             }
           ]
+        }
+      },
+      {
+        "type": "user",
+        "uuid": "image-geometry",
+        "sessionId": "position-session",
+        "isMeta": true,
+        "message": {
+          "content": "[Image: original 10x10, displayed at 5x5. Multiply coordinates by 2.00 to map to original image.]"
         }
       }
     ],
