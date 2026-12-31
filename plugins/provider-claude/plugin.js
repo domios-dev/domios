@@ -3029,10 +3029,11 @@ function runtimeStoredRecords(sessionId, records) {
     if (record5.oversized && !value.message && !value.attachment) {
       normalized.push({
         row: record5.row,
+        offset: record5.offset,
         value: { uuid: `oversized-${record5.offset}`, ...value, type: "oversized_record" }
       });
     } else {
-      normalized.push({ row: record5.row, value: record5.value });
+      normalized.push({ row: record5.row, offset: record5.offset, value: record5.value });
     }
   }
   return projectClaudeRecords(sessionId, normalized);
@@ -3168,6 +3169,19 @@ function computeEligibleAssistantCursors(records, sessionId) {
 }
 function projectClaudeRecords(sessionId, records) {
   const rows = [];
+  let offset, ordinal = 0;
+  const beginnings = /* @__PURE__ */ new Map();
+  const append = (...incoming) => {
+    for (const row of incoming) {
+      if (offset !== void 0) {
+        const source = beginnings.get(row.id) ?? { kind: "jsonl", incarnation: "", record_start: offset, record_row: ordinal };
+        ordinal++;
+        beginnings.set(row.id, source);
+        row.sourceRecord = source;
+      }
+      rows.push(row);
+    }
+  };
   const toolRowsById = /* @__PURE__ */ new Map();
   const blockCursorByMsgId = /* @__PURE__ */ new Map();
   const seenUuidBlockByMsgId = /* @__PURE__ */ new Map();
@@ -3184,12 +3198,14 @@ function projectClaudeRecords(sessionId, records) {
   const isUnansweredTurnReply = unansweredTurnReplies();
   for (let idx = 0; idx < records.length; idx++) {
     const { row, value } = records[idx];
+    offset = records[idx].offset;
+    ordinal = 0;
     const raw = withQueuedPrompt(asObject3(value));
     if (isSidechainRecord(raw) || isImageDisplayMetadata(toClaudeEntry(raw)) || isMetaRecord(raw) && !isCompactSummaryRecord(raw) || isUnansweredTurnReply(raw)) continue;
     const baseId = asText3(raw.uuid) ?? `hist-${row}`;
     const timestamp2 = asText3(raw.timestamp);
     if (raw.type === "oversized_record") {
-      rows.push({
+      append({
         id: baseId,
         seq: ++seq,
         type: "system",
@@ -3200,7 +3216,7 @@ function projectClaudeRecords(sessionId, records) {
     }
     if (raw.type === "system") {
       if (raw.subtype === "compact_boundary") {
-        rows.push({
+        append({
           id: baseId,
           seq: ++seq,
           type: "system",
@@ -3209,7 +3225,7 @@ function projectClaudeRecords(sessionId, records) {
           ...timestamp2 ? { timestamp: timestamp2 } : {}
         });
       } else if (raw.subtype === "api_error" && typeof raw.error === "string") {
-        rows.push({
+        append({
           id: baseId,
           seq: ++seq,
           type: "system",
@@ -3225,7 +3241,7 @@ function projectClaudeRecords(sessionId, records) {
       if (isCompactSummaryRecord(raw)) {
         const text2 = typeof msg.content === "string" ? msg.content : "";
         if (text2.trim()) {
-          rows.push({
+          append({
             id: baseId,
             seq: ++seq,
             type: "system",
@@ -3239,12 +3255,12 @@ function projectClaudeRecords(sessionId, records) {
       }
       const notice = storedNotice(raw, msg.content, baseId, timestamp2);
       if (notice.row) {
-        rows.push({ ...notice.row, seq: ++seq });
+        append({ ...notice.row, seq: ++seq });
         continue;
       }
       if (typeof msg.content === "string") {
         if (!msg.content || isImageDisplayMetadata(toClaudeEntry(raw, msg.content))) continue;
-        rows.push({
+        append({
           id: baseId,
           seq: ++seq,
           type: "user",
@@ -3272,7 +3288,7 @@ function projectClaudeRecords(sessionId, records) {
               toolId: block.tool_use_id,
               ...timestamp2 ? { timestamp: timestamp2 } : {}
             };
-            rows.push(target);
+            append(target);
           }
           Object.assign(target, toolResultOutcome(raw, block, extractToolResultText(block.content)));
           continue;
@@ -3305,7 +3321,7 @@ function projectClaudeRecords(sessionId, records) {
       const splitRows = splitMergedUserBlocks(raw, baseId, userParts);
       if (splitRows) {
         for (const entry of splitRows) {
-          rows.push({
+          append({
             id: entry.id,
             seq: ++seq,
             type: "user",
@@ -3317,7 +3333,7 @@ function projectClaudeRecords(sessionId, records) {
       } else {
         const content = textParts.join("\n").trim();
         if (content || attachments.length > 0) {
-          rows.push({
+          append({
             id: baseId,
             seq: ++seq,
             type: "user",
@@ -3327,7 +3343,7 @@ function projectClaudeRecords(sessionId, records) {
           });
         }
       }
-      if (notice.after) rows.push({ ...notice.after, seq: ++seq });
+      if (notice.after) append({ ...notice.after, seq: ++seq });
       continue;
     }
     if (raw.type === "assistant") {
@@ -3338,7 +3354,7 @@ function projectClaudeRecords(sessionId, records) {
       const cursorInfo = eligibleCursors.get(idx);
       if (typeof msg.content === "string") {
         if (!msg.content) continue;
-        rows.push(withForkCursor({
+        append(withForkCursor({
           id: msgId ? `${msgId}:text:0` : baseId,
           seq: ++seq,
           type: "assistant",
@@ -3374,7 +3390,7 @@ function projectClaudeRecords(sessionId, records) {
         if (block.type === "thinking") {
           const thought = typeof block.thinking === "string" ? block.thinking : typeof block.text === "string" ? block.text : "";
           if (!thought) continue;
-          rows.push({
+          append({
             id: msgId ? `${msgId}:thinking:${blockIdx}` : `${baseId}:thinking:${b}`,
             seq: ++seq,
             type: "thinking",
@@ -3383,7 +3399,7 @@ function projectClaudeRecords(sessionId, records) {
             ...timestamp2 ? { timestamp: timestamp2 } : {}
           });
         } else if (block.type === "text" && typeof block.text === "string" && block.text) {
-          rows.push(withForkCursor({
+          append(withForkCursor({
             id: msgId ? `${msgId}:text:${blockIdx}` : b === 0 && msg.content.length === 1 ? baseId : `${baseId}:text:${b}`,
             seq: ++seq,
             type: "assistant",
@@ -3427,7 +3443,7 @@ function projectClaudeRecords(sessionId, records) {
             ...timestamp2 ? { timestamp: timestamp2 } : {}
           };
           toolRowsById.set(block.id, row2);
-          rows.push(row2);
+          append(row2);
         }
       }
     }
