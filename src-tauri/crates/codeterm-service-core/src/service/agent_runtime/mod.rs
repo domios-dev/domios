@@ -93,10 +93,13 @@ pub mod window_presence;
 mod working_directory;
 
 pub fn requested_for_tab(svc: &crate::service::ServiceContext, tab: &str) -> bool {
-    let target = svc.mux.read().get_tab(tab).cloned();
-    target.is_some_and(|target| {
-        super::tab_chat::snapshot_source::runtime_backing_provider(svc, &target).is_some()
-    })
+    let provider = svc
+        .mux
+        .read()
+        .get_tab(tab)
+        .filter(|tab| tab.restorable_launch.execution_mode.is_none())
+        .and_then(|tab| tab.agent_type.clone());
+    provider.is_some_and(|provider| engine::requested(svc, &provider))
 }
 
 pub async fn retry(

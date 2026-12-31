@@ -83,6 +83,21 @@ pub(crate) struct Page {
     pub end: u64,
 }
 
+pub(crate) fn source_path(
+    svc: &ServiceContext,
+    tab: &crate::multiplexer::types::Tab,
+    provider: &dyn AgentProvider,
+    cwd: &str,
+    session: &str,
+) -> Result<Option<PathBuf>, String> {
+    let environment = store_environment(svc, tab, provider.id());
+    codeterm_plugin::provider_account::with_context(None, || {
+        codeterm_plugin::provider_account::with_store_environment(environment, || {
+            provider.session_file_path_checked(cwd, session)
+        })
+    })
+}
+
 pub(crate) fn open(
     svc: &ServiceContext,
     tab: &crate::multiplexer::types::Tab,
@@ -90,15 +105,19 @@ pub(crate) fn open(
     cwd: &str,
     session: &str,
 ) -> Result<Option<(Source, Page)>, String> {
-    let environment = store_environment(svc, tab, provider.id());
-    let path = codeterm_plugin::provider_account::with_context(None, || {
-        codeterm_plugin::provider_account::with_store_environment(environment, || {
-            provider.session_file_path_checked(cwd, session)
-        })
-    })?;
-    let Some(path) = path else {
+    let Some(path) = source_path(svc, tab, provider, cwd, session)? else {
         return Ok(None);
     };
+    open_at(svc, tab, provider, session, path)
+}
+
+pub(crate) fn open_at(
+    svc: &ServiceContext,
+    tab: &crate::multiplexer::types::Tab,
+    provider: &dyn AgentProvider,
+    session: &str,
+    path: PathBuf,
+) -> Result<Option<(Source, Page)>, String> {
     let owner = svc.chat_registry.bind_current(svc, tab, session, &path)?;
     if !path.is_file() {
         return Ok(None);
