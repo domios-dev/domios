@@ -28,7 +28,7 @@ export { isHostSourceUnavailable } from "./hostTranscript";
 export { createHostList, beginHostAttach, failHostAttach, failHostList, focusHostList, HOST_LOADED_ROW_LIMIT, receiveHostPage, receiveHostPending, receiveHostCatchup, receiveHostChange,
   beginHostBackfill, receiveHostBackfill, beginHostNewer, receiveHostNewer, beginHostTarget, receiveHostTarget, cancelHostBackfill, resolveHostRowTarget, closeHostList } from "./hostTranscriptModel";
 export type { HostListState, HostListFailure, HostBackfillToken, HostRowTarget } from "./hostTranscriptModel";
-export { HostTranscriptReader, HostTranscriptUnavailableError, type HostTranscriptNotifier, type HostTranscriptPort, type HostTranscriptReadOutcome } from "./hostTranscriptReader";
+export { HostTranscriptReader, HostTranscriptUnavailableError, type HostTranscriptNotifier, type HostTranscriptPort, type HostTranscriptReadOutcome, type HostAttachDiagnostic, type HostAttachReason } from "./hostTranscriptReader";
 export type { FrameKind } from "./gen/FrameKind";
 export type { SystemSend } from "./gen/SystemSend";
 export { sessionChanges, fileDiffFromEdit, type SessionChanges, type ChangesTurn, type RecordedFileChange } from "./sessionChanges";

@@ -66,13 +66,13 @@ export function useChatSession(options: ChatSessionOptions) {
   const retry = useLatestCallback(() => {
     setError(null);
     const reader = session.current();
-    if (reader) void reader.attach();
+    if (reader) void reader.attach("retry");
     else session.open();
   }, [session, scope]);
   const reconcile = useLatestCallback((cause: string) => {
     if (cause === "stream_reconnected") return;
     const reader = session.current();
-    if (reader) void reader.attach();
+    if (reader) void reader.attach("activation");
   }, [session]);
   useChatActivationReconcile(active && !pauseAttachment, reconcile);
   useHostChatRecovery(tabId, session, wanted);

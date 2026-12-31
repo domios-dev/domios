@@ -114,7 +114,7 @@ export const MountedChatRows = memo(function MountedChatRows({
       const source = msg.sourceMessageId ?? msg.id;
       const receipt = deliverySendForRow(deliverySends, msg);
       const key = msg.presentationKey ?? (receipt ? previous.get(receipt.status?.send_id ?? receipt.id) : undefined)
-        ?? previous.get(source) ?? (receipt ? JSON.stringify(["receipt", receipt.id]) : JSON.stringify(["host", epoch, source]));
+        ?? previous.get(source) ?? (receipt ? JSON.stringify(["receipt", receipt.id]) : JSON.stringify(["host", msg.sourceSessionId ?? epoch, source]));
       const part = parts.get(source) ?? 0;
       parts.set(source, part + 1); keys.set(source, key);
       return JSON.stringify([key, part]);

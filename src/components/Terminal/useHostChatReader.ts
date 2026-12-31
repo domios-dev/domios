@@ -133,7 +133,7 @@ export class HostChatSessionReader {
       for (const listener of this.listeners) listener();
     });
     this.release = () => { unsubscribe(); reader.close(); releasePicture(); };
-    void reader.attach();
+    void reader.attach("open");
   }
 
   close(): void {
@@ -151,10 +151,12 @@ export function useHostChatReader({ tabId, sessionId, nonce, receiptNonce, worki
   tabId: string; sessionId: string | null; nonce: string | null | undefined; receiptNonce?: string | null | undefined; working?: boolean; active: boolean; retain?: boolean; paused?: boolean; live?: boolean; switching?: boolean;
 }) {
   const scope = hostChatScope(tabId, sessionId, nonce);
+  // Handoff selects the initial kept picture; only the source scope owns the reader lifetime.
+  const switchPicture = useRef(switching); switchPicture.current = switching;
   const prior = useRef<{ tabId: string; session: HostChatSessionReader } | null>(null);
   const session = useMemo(() => new HostChatSessionReader(scope, tabId, createHostChatPort(tabId),
-    prior.current?.tabId === tabId ? prior.current.session.latest() : undefined, switching,
-    { sessionId, nonce: receiptNonce ?? nonce }, working), [scope, tabId, switching]);
+    prior.current?.tabId === tabId ? prior.current.session.latest() : undefined, switchPicture.current,
+    { sessionId, nonce: receiptNonce ?? nonce }, working), [scope, tabId]);
   prior.current = { tabId, session };
   const activated = useRef<string | null>(null);
   if (active) activated.current = scope;
