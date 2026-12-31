@@ -174,7 +174,7 @@ pub fn host_page_at(
     epoch: &str,
     target: &HostTranscriptTarget,
 ) -> Result<HostTranscriptPageResult, String> {
-    let result = host_page_at_current(svc, tab, epoch, target)?;
+    let result = host_page_at_current(svc, tab, epoch, target, false)?;
     if matches!(
         result,
         HostTranscriptPageResult::Unavailable {
@@ -194,23 +194,26 @@ fn host_page_at_current(
     tab: &str,
     epoch: &str,
     target: &HostTranscriptTarget,
+    prepared: bool,
 ) -> Result<HostTranscriptPageResult, String> {
     let unavailable = |reason| Ok(HostTranscriptPageResult::Unavailable { reason });
     let session = host_session(svc, tab)?;
     if session.cache.lock().counting_epoch() != epoch {
         return unavailable(HostTranscriptUnavailable::EpochChanged);
     }
-    if matches!(target, HostTranscriptTarget::Before { .. })
-        && super::super::host_prefix::current(&session).is_none()
-        && !session
-            .thread_loaded
-            .load(std::sync::atomic::Ordering::Acquire)
-    {
-        super::super::host_prefix::prepare_for_read(svc, &session)?;
-    }
     super::super::host_transcript::bind(svc, &session);
     let prefix = super::super::host_prefix::current(&session);
     let prefix_older = prefix.as_ref().is_some_and(|prefix| prefix.has_older());
+    let unprepared = prefix.is_none()
+        && !session
+            .thread_loaded
+            .load(std::sync::atomic::Ordering::Acquire)
+        && session
+            .adapter
+            .lock()
+            .as_ref()
+            .and_then(|provider| provider.agent_runtime())
+            .is_some_and(|capability| capability.stored_history);
     let visit_older = svc.mux.read().get_tab(tab).is_some_and(|tab| {
         !tab.context_epoch_archives.is_empty() || tab.fork_source_session_id.is_some()
     });
@@ -237,7 +240,7 @@ fn host_page_at_current(
                 }
             };
             if start < end
-                || (!cache.has_evicted() && !prefix_older)
+                || (!cache.has_evicted() && !prefix_older && !unprepared)
                 || !matches!(target, HostTranscriptTarget::Before { .. })
             {
                 if start == end && matches!(target, HostTranscriptTarget::Before { .. }) {
@@ -248,8 +251,12 @@ fn host_page_at_current(
                     drop(cache);
                     return super::visits::host_visit_tail(svc, tab, &cut);
                 }
-                let resident_older =
-                    resident_history_state(&session, &cache, start, prefix_older || visit_older);
+                let resident_older = resident_history_state(
+                    &session,
+                    &cache,
+                    start,
+                    prefix_older || visit_older || unprepared,
+                );
                 let page = HostTranscriptPage {
                     epoch: epoch.into(),
                     revision: cache.revision(),
@@ -297,6 +304,13 @@ fn host_page_at_current(
             reason: HostTranscriptUnavailable::EpochChanged,
         } => return Ok(result),
         _ => (),
+    }
+    if unprepared && matches!(target, HostTranscriptTarget::Before { .. }) {
+        if prepared {
+            return Err("Provider prefix is unavailable after preparation".into());
+        }
+        super::super::host_prefix::prepare_for_read(svc, &session)?;
+        return host_page_at_current(svc, tab, epoch, target, true);
     }
     for _ in 0..3 {
         match transcript::session_page_at_id(&session, target) {

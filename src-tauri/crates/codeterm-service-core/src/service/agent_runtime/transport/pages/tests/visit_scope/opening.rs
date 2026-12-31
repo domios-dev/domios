@@ -136,15 +136,12 @@ fn read_and_engine_share_one_preparation_in_both_orders_and_keep_live_rows_arriv
         let (_runtime, session) = unloaded(&fixture, &tab);
         let (entered, reached) = mpsc::channel();
         let (release, proceed) = mpsc::channel();
-        assert!(fixture
-            .service
-            .set_ext(host_prefix::PreparationProbe(parking_lot::Mutex::new(
-                Some(Box::new(move || {
-                    entered.send(()).unwrap();
-                    proceed.recv_timeout(Duration::from_secs(10)).unwrap();
-                }))
-            )))
-            .is_ok());
+        fixture.service.ext_or_init(|| {
+            host_prefix::PreparationProbe(parking_lot::Mutex::new(Some(Box::new(move || {
+                entered.send(()).unwrap();
+                proceed.recv_timeout(Duration::from_secs(10)).unwrap();
+            }))))
+        });
         std::thread::scope(|scope| {
             let first = scope.spawn(|| {
                 if read_first {
@@ -196,15 +193,12 @@ fn an_old_preparation_cannot_publish_after_its_engine_is_closed_or_replaced() {
         let (runtime, old) = unloaded(&fixture, &tab);
         let (entered, reached) = mpsc::channel();
         let (release, proceed) = mpsc::channel();
-        assert!(fixture
-            .service
-            .set_ext(host_prefix::PreparationProbe(parking_lot::Mutex::new(
-                Some(Box::new(move || {
-                    entered.send(()).unwrap();
-                    proceed.recv_timeout(Duration::from_secs(10)).unwrap();
-                }))
-            )))
-            .is_ok());
+        fixture.service.ext_or_init(|| {
+            host_prefix::PreparationProbe(parking_lot::Mutex::new(Some(Box::new(move || {
+                entered.send(()).unwrap();
+                proceed.recv_timeout(Duration::from_secs(10)).unwrap();
+            }))))
+        });
         std::thread::scope(|scope| {
             let first = scope.spawn(|| host_read_with_pending(&fixture.service, &tab, None));
             reached.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -463,6 +457,70 @@ fn a_filtered_physical_tail_returns_an_exact_anchor_for_public_older_paging() {
     session.state.lock().phase = RuntimePhase::Ready;
     let (_, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
     assert!(!pending);
+}
+
+#[test]
+fn unreadable_prefix_does_not_veto_resident_older_rows_before_the_actual_source_edge() {
+    let (_root, fixture, tab, file) = source(true);
+    let stored = std::fs::read(&file).unwrap();
+    let broken = std::fs::File::create(&file).unwrap();
+    broken
+        .set_len(codeterm_plugin::jsonl_window::MAX_RECORD_BYTES + 1)
+        .unwrap();
+    drop(broken);
+    let (_runtime, session) = unloaded(&fixture, &tab);
+    for index in 0..100 {
+        session.cache.lock().reconcile(ChatMsg {
+            id: format!("resident-{index}"),
+            kind: "assistant".into(),
+            content: "opaque".into(),
+            ..Default::default()
+        });
+    }
+    let (read, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
+    let page = rows_of(read);
+    assert!(!pending);
+    assert_eq!(page.rows.len(), 80);
+    assert_eq!(page.rows.first().unwrap().id, "resident-20");
+    let HostTranscriptPageResult::Page { page: earlier } = host_page_at(
+        &fixture.service,
+        &tab,
+        &page.epoch,
+        &HostTranscriptTarget::Before {
+            id: page.rows[0].id.clone(),
+        },
+    )
+    .unwrap() else {
+        panic!("resident interval must be served despite the source failure")
+    };
+    assert_eq!(
+        earlier
+            .rows
+            .iter()
+            .map(|row| row.id.clone())
+            .collect::<Vec<_>>(),
+        (0..20)
+            .map(|index| format!("resident-{index}"))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(earlier.older, HostTranscriptOlder::Available);
+    let target = HostTranscriptTarget::Before {
+        id: earlier.rows[0].id.clone(),
+    };
+    assert!(host_page_at(&fixture.service, &tab, &page.epoch, &target).is_err());
+    std::fs::write(&file, stored).unwrap();
+    let HostTranscriptPageResult::Page { page: prefix } =
+        host_page_at(&fixture.service, &tab, &page.epoch, &target).unwrap()
+    else {
+        panic!("manual prefix retry must recover the historical interval")
+    };
+    assert_eq!(prefix.rows.len(), 4);
+    assert_eq!(prefix.rows.first().unwrap().id, "opening-user-1");
+    assert_eq!(prefix.older, HostTranscriptOlder::Complete);
+    let (_, rows) = all_pages(&fixture.service, &tab);
+    assert_eq!(rows.len(), 104);
+    assert_eq!(rows.first().unwrap().id, "opening-user-1");
+    assert_eq!(rows.last().unwrap().id, "resident-99");
 }
 
 #[test]
