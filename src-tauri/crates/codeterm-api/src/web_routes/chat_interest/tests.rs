@@ -206,6 +206,7 @@ async fn narrow_arriving_after_newer_chat_start_keeps_new_chat_and_late_leave_ca
                 .extension(CallerIdentity::Local)
                 .body(Body::from(
                     json!({
+                        "host_transcript": true,
                         "subscriptionId": "sub-1",
                         "followTail": false,
                         "eventStreamId": &stream_id,
@@ -259,6 +260,7 @@ async fn narrow_arriving_after_newer_chat_start_keeps_new_chat_and_late_leave_ca
                 .extension(CallerIdentity::Local)
                 .body(Body::from(
                     json!({
+                        "host_transcript": true,
                         "cursor": "opaque-cursor",
                         "eventStreamId": &stream_id,
                         "chatTabGeneration": 2,
