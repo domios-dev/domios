@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HostTranscriptRow, NormalizedChatMessage } from "@codeterm/chat-core";
 import { HostDeliveryProjection } from "./hostDeliveryRows";
-import { deliverySendForRow, deliveryState, hostReceiptSegments, type DeliverySend } from "./chatDeliveryModel";
-import { hostWroteRow } from "./hostReceiptIdentity";
+import { applyDeliveryStatus, deliverySendForRow, deliveryState, hostReceiptSegments, type DeliverySend } from "./chatDeliveryModel";
+import { hostReceiptIdentity, hostWroteRow } from "./hostReceiptIdentity";
 import { enrichSingleUserItem } from "./chatEnrichment";
 
 const row = (id: string, seq = 1): HostTranscriptRow & NormalizedChatMessage => ({ id, seq, type: "user", content: "opaque" });
@@ -162,15 +162,38 @@ test("fresh local admissions remain below the kept picture through attach failur
 test("painted ownership follows the local receipt when the first status adopts a different native send ID", () => {
   for (const phase of ["attached", "attaching", "failed"] as const) {
     const projection = new HostDeliveryProjection();
-    const local: DeliverySend = { id: "local-I", correlationId: "local-I", content: "opaque", sentAtMs: 1, ownedLocally: true };
+    const local: DeliverySend = Object.freeze({ id: "local-I", correlationId: "local-I", content: "opaque", sentAtMs: 1, ownedLocally: true });
+    const localKeys = hostReceiptIdentity(local);
+    assert.equal(hostReceiptIdentity(local), localKeys, "one immutable receipt reuses its exact keys");
     const current = { ...list([]), phase };
     assert.deepEqual(projection.project(current, [local]).tail, [local]);
-    const delivered = { ...local, status: { ...receipt("native-D", "delivered").status!, correlationId: "local-I" } };
+    const status = Object.freeze({ ...receipt("native-D", "delivered").status!, correlationId: "local-I" });
+    const delivered = Object.freeze(applyDeliveryStatus(local, status));
+    const deliveredKeys = hostReceiptIdentity(delivered);
+    assert.notEqual(deliveredKeys, localKeys, "native ID adoption gets new keys");
+    assert.deepEqual(deliveredKeys, [JSON.stringify(["native-D"])]);
+    assert.equal(hostReceiptIdentity(delivered), deliveredKeys);
     assert.deepEqual(projection.project(current, [delivered, receipt("old", "delivered")]).tail, [delivered]);
     const handoff = projection.project(list([row("native-D")]), [delivered]);
     assert.deepEqual(handoff.tail, []); assert.equal(handoff.rows[0].receipt, delivered);
     assert.equal(deliverySendForRow([delivered], row("native-D")), delivered);
     assert.equal(deliverySendForRow([delivered], row("local-I")), undefined, "canonical matching uses only the native ID after adoption");
+    const namedStatus = Object.freeze({ ...status, sequence: 2,
+      matched_row: Object.freeze({ source: Object.freeze({ source_session_id: "own", record: Object.freeze({
+        kind: "structured" as const, thread_id: "own", item_id: "provider-P",
+      }) }), ordinal: 1 }),
+      system_send: Object.freeze({ content: "opaque", sent_at_ms: 1, runtime_source_item_id: "runtime-R",
+        placement: Object.freeze({ sourceSessionId: "own" }) }),
+    });
+    const named = Object.freeze(applyDeliveryStatus(delivered, namedStatus));
+    const namedKeys = hostReceiptIdentity(named);
+    assert.notEqual(namedKeys, deliveredKeys, "new status and exact source evidence get new keys");
+    assert.deepEqual(namedKeys, [JSON.stringify(["native-D"]), JSON.stringify(["own", "provider-P"]), JSON.stringify(["own", "runtime-R"])]);
+    assert.equal(hostReceiptIdentity(named), namedKeys);
+    assert.equal(hostReceiptIdentity(delivered), deliveredKeys, "new evidence leaves the old immutable receipt unchanged");
+    assert.equal(hostReceiptIdentity(local), localKeys);
+    assert.equal(deliverySendForRow([named], { ...row("provider-P"), sourceSessionId: "own" }), named);
+    assert.equal(deliverySendForRow([named], { ...row("runtime-R"), sourceSessionId: "own" }), named);
   }
 });
 

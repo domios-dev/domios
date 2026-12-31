@@ -4,8 +4,11 @@ import type { DeliverySend } from "./chatDeliveryModel";
 type IdentityRow = Pick<ChatMsg, "id" | "type" | "sourceSessionId" | "sourceRecord" | "runtimeSourceItemId">
   & { sourceMessageId?: string; inheritedFromSessionId?: string | null };
 const sourceKey = (session: string, id: string) => JSON.stringify([session, id]);
+const receiptKeys = new WeakMap<DeliverySend, readonly string[]>();
 
 export function hostReceiptIdentity(send: DeliverySend): readonly string[] {
+  const cached = receiptKeys.get(send);
+  if (cached) return cached;
   const keys = [JSON.stringify([send.status?.send_id ?? send.id])];
   const matched = send.status?.matched_row ?? send.matchedRow;
   if (matched?.source.record.kind === "structured" && matched.source.record.thread_id === matched.source.source_session_id) {
@@ -18,6 +21,7 @@ export function hostReceiptIdentity(send: DeliverySend): readonly string[] {
   const session = system?.placement?.sourceSessionId ?? matched?.source.source_session_id
     ?? send.target?.expectedRecipient?.session_id ?? send.echoBoundary?.sourceSessionId;
   if (system?.runtime_source_item_id && session) keys.push(sourceKey(session, system.runtime_source_item_id));
+  receiptKeys.set(send, keys);
   return keys;
 }
 
