@@ -10412,6 +10412,10 @@
   ],
   "providerOwned": [
     {
+      "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/claude/stored_history.rs",
+      "reason": "Provider-owned native/JavaScript parity on shared Claude stored-history physical record fixtures; no core dispatch policy."
+    },
+    {
       "file": "src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/agent_tasks.rs",
       "reason": "Test-only native/JavaScript parity and bundled provider capability declarations; no core dispatch policy."
     },
