@@ -428,8 +428,7 @@ export class HostTranscriptReader {
         if (error instanceof HostTranscriptUnavailableError) {
           if (isHostSourceUnavailable(error.reason)) this.fail({ reason: error.reason, detail: error.detail ?? null });
           else if (error.reason === "epoch_changed" || error.reason === "not_found") await this.replace();
-          else if (direction === "older") this.publish({ ...this.current, older: "lost" });
-          else this.unavailableNewer = { epoch: token.epoch, id: token.afterId! };
+          else if (direction === "newer") this.unavailableNewer = { epoch: token.epoch, id: token.afterId! };
         } else throw error;
       }
     } finally { this.reads.delete(controller); }

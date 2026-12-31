@@ -51,6 +51,17 @@ fn unavailable(reason: HostTranscriptUnavailable) -> HostTranscriptPageResult {
     HostTranscriptPageResult::Unavailable { reason }
 }
 
+pub(crate) fn changed_scope(
+    requested_epoch: &str,
+    current: Option<&HostTranscriptCut>,
+) -> HostTranscriptPageResult {
+    unavailable(if current.is_some_and(|cut| cut.epoch == requested_epoch) {
+        HostTranscriptUnavailable::HistoryUnavailable
+    } else {
+        HostTranscriptUnavailable::EpochChanged
+    })
+}
+
 fn binding(svc: &ServiceContext, tab: &str) -> Result<(Tab, String), String> {
     let target = svc
         .mux
@@ -58,16 +69,53 @@ fn binding(svc: &ServiceContext, tab: &str) -> Result<(Tab, String), String> {
         .get_tab(tab)
         .cloned()
         .ok_or("History tab has closed")?;
+    let mut archives = target.context_epoch_archives.clone();
+    for archive in &mut archives {
+        if let Some(visit) = &mut archive.visit {
+            visit.last_used_ms = 0;
+            visit.model = None;
+            visit.session_name = None;
+        }
+    }
+    let inherited_store = target.fork_source_session_id.as_ref().map(|_| {
+        let profile = crate::service::agent_runtime::launch_profile::of_tab(&target);
+        let valid = target
+            .restorable_launch
+            .session_store
+            .as_ref()
+            .is_none_or(|store| {
+                target.agent_type.as_deref() == Some(store.provider.as_str())
+                    && (store.profile.is_none() || store.profile == profile)
+            });
+        let overlay = crate::service::agent_runtime::session_store::overlay_for_binding(
+            target.restorable_launch.session_store.as_ref(),
+        )
+        .or_else(|| {
+            target.agent_type.as_deref().and_then(|provider| {
+                crate::service::agent_runtime::session_store::default_overlay_for_provider(
+                    svc, provider,
+                )
+            })
+        });
+        (
+            overlay.map(|overlay| overlay.as_ref().clone()),
+            profile,
+            valid,
+        )
+    });
     let identity = serde_json::to_string(&(
         &target.session_binding_nonce,
         &target.agent_type,
         &target.agent_session_id,
         &target.cwd,
-        &target.restorable_launch.account_id,
+        target
+            .restorable_launch
+            .account_id
+            .as_deref()
+            .filter(|id| !id.is_empty() && *id != "default"),
         &target.restorable_launch.account_namespace,
-        &target.restorable_launch.session_store,
-        crate::service::agent_runtime::launch_profile::of_tab(&target),
-        &target.context_epoch_archives,
+        inherited_store,
+        &archives,
         &target.fork_source_session_id,
         target
             .agent_runtime_config
@@ -150,7 +198,7 @@ fn read(
     }
     let source = adopted.as_mut().expect("visit source adopted");
     if source.identity != identity || source.floor != floor {
-        return Ok(unavailable(HostTranscriptUnavailable::EpochChanged));
+        return Ok(changed_scope(&cut.epoch, current_cut().as_ref()));
     }
     let anchor = target.map(|target| match target {
         HostTranscriptTarget::Before { id }
@@ -182,7 +230,7 @@ fn read(
                 return Ok(unavailable(HostTranscriptUnavailable::EpochChanged));
             };
             if binding(svc, tab)?.1 != source.identity {
-                return Ok(unavailable(HostTranscriptUnavailable::EpochChanged));
+                return Ok(changed_scope(&cut.epoch, current_cut().as_ref()));
             }
             authoritative = now;
             let staged = match source.stage(fetched) {
@@ -204,7 +252,7 @@ fn read(
         return Ok(unavailable(HostTranscriptUnavailable::EpochChanged));
     };
     if now.revision < authoritative.revision || binding(svc, tab)?.1 != source.identity {
-        return Ok(unavailable(HostTranscriptUnavailable::EpochChanged));
+        return Ok(changed_scope(&cut.epoch, current_cut().as_ref()));
     }
     source.select(target, &now)
 }

@@ -195,6 +195,104 @@ fn historic_sequences_and_scoped_ids_survive_older_reads_without_reordering_the_
 }
 
 #[test]
+fn a_changed_scope_cannot_claim_a_changed_epoch_when_the_owner_keeps_it() {
+    let (mux, tab) = crate::multiplexer::state::MultiplexerState::new();
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    let cut = HostTranscriptCut {
+        epoch: "unchanged-owner".into(),
+        revision: 1,
+    };
+    let mut source = Source::new(
+        &tab,
+        &cut,
+        -(1_i64 << 40),
+        "previous-scope".into(),
+        fixture.service.mux.read().get_tab(&tab).unwrap(),
+    );
+    ingest(
+        &mut source,
+        vec![row("visit:already-served", "assistant")],
+        false,
+    );
+    let served = page(&source, None).rows;
+    *slot(&fixture.service, &tab).lock() = Some(source);
+    let result = tail(
+        &fixture.service,
+        &tab,
+        &cut,
+        -(1_i64 << 40),
+        || Some(cut.clone()),
+        |_, _, _| panic!("a foreign scope must not change the owner journal"),
+    )
+    .unwrap();
+    assert!(matches!(
+        result,
+        HostTranscriptPageResult::Unavailable {
+            reason: HostTranscriptUnavailable::HistoryUnavailable
+        }
+    ));
+    let owner = slot(&fixture.service, &tab);
+    let retained = owner.lock();
+    assert_eq!(page(retained.as_ref().unwrap(), None).rows, served);
+}
+
+#[test]
+fn fork_history_keeps_effective_store_provenance_but_ignores_access_stamps() {
+    let (mut mux, tab) = crate::multiplexer::state::MultiplexerState::new();
+    let target = mux.get_tab_mut(&tab).unwrap();
+    target.agent_type = Some("owned-provider".into());
+    target.agent_session_id = Some("own-child".into());
+    target.fork_source_session_id = Some("own-parent".into());
+    target.restorable_launch.session_store = Some(
+        serde_json::from_value(serde_json::json!({"provider":"owned-provider","entries":[{
+            "variable":"OWNED_STORE","value":"first-root","resolved_path":"first-root"
+        }]}))
+        .unwrap(),
+    );
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    let initial = binding(&fixture.service, &tab).unwrap().1;
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .restorable_launch
+        .session_store
+        .as_mut()
+        .unwrap()
+        .entries[0]
+        .existed_at_bind = true;
+    assert_eq!(binding(&fixture.service, &tab).unwrap().1, initial);
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .restorable_launch
+        .session_store
+        .as_mut()
+        .unwrap()
+        .provider = "foreign-provider".into();
+    assert_ne!(binding(&fixture.service, &tab).unwrap().1, initial);
+    {
+        let mut mux = fixture.service.mux.write();
+        let store = mux
+            .get_tab_mut(&tab)
+            .unwrap()
+            .restorable_launch
+            .session_store
+            .as_mut()
+            .unwrap();
+        store.provider = "owned-provider".into();
+        store.entries[0].value = Some("another-root".into());
+        store.entries[0].resolved_path = Some("another-root".into());
+    }
+    assert_ne!(binding(&fixture.service, &tab).unwrap().1, initial);
+}
+
+#[test]
 fn older_call_replacement_is_a_scoped_owner_journal_mutation_for_both_readers() {
     let mut source = visit_source("own-epoch");
     let mut result = row("visit:first-A:result", "tool_result");

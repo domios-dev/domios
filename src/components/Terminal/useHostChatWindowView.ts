@@ -137,10 +137,7 @@ export function useHostChatWindowView({ tabId, scope, state, session, cwd, follo
     const reader = session.current();
     if (!reader || epoch == null) return false;
     const result = await reader.locate({ epoch, id }, signal);
-    if (result === "history_unavailable") {
-      setNotice({ scope, value: "lost" });
-      throw new Error(t("Older messages are no longer available"));
-    }
+    if (result === "history_unavailable") throw new Error("history_unavailable");
     return result === "found";
   }, [session, state.epoch]);
   const setHistoryReading = useLatestCallback((reading: boolean) => {

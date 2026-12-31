@@ -113,6 +113,27 @@ pub fn host_page_at(
     epoch: &str,
     target: &HostTranscriptTarget,
 ) -> Result<HostTranscriptPageResult, String> {
+    let result = host_page_at_current(svc, tab, epoch, target)?;
+    if matches!(
+        result,
+        HostTranscriptPageResult::Unavailable {
+            reason: HostTranscriptUnavailable::EpochChanged
+        }
+    ) {
+        return Ok(crate::service::tab_chat::host_visits::changed_scope(
+            epoch,
+            super::visits::host_current_cut(svc, tab).as_ref(),
+        ));
+    }
+    Ok(result)
+}
+
+fn host_page_at_current(
+    svc: &ServiceContext,
+    tab: &str,
+    epoch: &str,
+    target: &HostTranscriptTarget,
+) -> Result<HostTranscriptPageResult, String> {
     let unavailable = |reason| Ok(HostTranscriptPageResult::Unavailable { reason });
     let session = host_session(svc, tab)?;
     super::super::host_transcript::bind(svc, &session);
