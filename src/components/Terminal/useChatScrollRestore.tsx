@@ -12,11 +12,16 @@ export function useChatScrollRestore<Row extends ScrollRow>({ tabId, sessionId, 
   prepareMessage: (id: string, epoch: string, signal: AbortSignal) => Promise<boolean>;
 }) {
   const memoryKey = `${tabId}:${sessionId ?? ""}`;
+  const capturePositionRef = useRef<(() => void) | null>(null);
+  const previous = useRef({ memoryKey, epoch, ready, active });
+  // The previous mounted lookup still owns the old DOM before this handover renders.
+  if (active && previous.current.active && previous.current.memoryKey === memoryKey
+    && (previous.current.epoch !== epoch || previous.current.ready !== ready)) capturePositionRef.current?.();
+  previous.current = { memoryKey, epoch, ready, active };
   const attempt = useMemo(() => ({ initial: getPersistedChatScrollState(memoryKey), stage: "idle" as "idle" | "reading" | "assess" | "done",
-    reads: 0, failed: false, requested: "", controller: null as AbortController | null }), [memoryKey, epoch, active]);
+    reads: 0, failed: false, requested: "", controller: null as AbortController | null }), [memoryKey, epoch, active, ready]);
   const picture = useRef<{ scope: string; epoch: string | null; sessionKey: string; rows: readonly Row[] } | null>(null);
   if (picture.current?.scope !== memoryKey) picture.current = null;
-  const capturePositionRef = useRef<(() => void) | null>(null);
   const [, update] = useReducer((value: number) => value + 1, 0);
   const latest = useRef(prepareMessage); latest.current = prepareMessage;
   const saved = getPersistedChatScrollState(memoryKey);

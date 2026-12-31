@@ -16,6 +16,7 @@ import { clearPersistedChatScrollState, getPersistedChatScrollState } from "./ch
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const TAB = "restart-scroll", SESSION = "same-source-session", MEMORY = `${TAB}:${SESSION}`, HEIGHT = 500;
 let root: Root, host: HTMLDivElement, scroll: UseChatScrollResult;
+let sessionView: ReturnType<typeof useChatSession>, visibility: boolean[];
 let page: HostTranscriptPage;
 let requests: Array<{ epoch: unknown; target: unknown }>;
 let answer: ((value: unknown) => void) | undefined;
@@ -48,6 +49,7 @@ function makePage(epoch: string, start = 0, end = 80): HostTranscriptPage {
 function Harness() {
   const follow = useRef(true), ref = useRef<HTMLDivElement>(null);
   const session = useChatSession({ tabId: TAB, agentSessionId: SESSION, sessionBindingNonce: "binding", followTailRef: follow });
+  sessionView = session;
   const restore = useChatScrollRestore({ tabId: TAB, sessionId: SESSION, epoch: session.epoch, ready: session.snapshotReady,
     active: true, rows: session.enrichedMessages, sessionKey: session.displaySessionKey, prepareMessage: session.prepareMessage });
   const mounted = useMountedChatWindow({ rows: restore.rows, sourceRevision: session.committedRows, scrollRef: ref,
@@ -61,6 +63,7 @@ function Harness() {
     reconcileDetachedLayout: mounted.reconcileDetachedLayout, applyViewportIntent: mounted.applyViewportIntent,
     finishLayoutGesture: mounted.finishLayoutGesture, onModeChange: mode => { restore.onModeChange(mode); session.setHistoryReading(mode === "detached"); } });
   useLayoutEffect(() => {
+    visibility.push(restore.ready);
     if (!restore.ready || !session.snapshotReady) return;
     const id = window.requestAnimationFrame(() => paints.push({ epoch: restore.epoch, top: ref.current!.scrollTop,
       anchor: row("row-30") ? offset(row("row-30")!) - ref.current!.scrollTop : null }));
@@ -105,7 +108,7 @@ async function readMiddle() {
 async function open() { await act(async () => root.render(<Harness />)); }
 
 beforeEach(() => {
-  page = makePage("before-restart"); requests = []; paints = []; answer = undefined; rejectAnswer = undefined; slowStart = false; failStart = false; finishStart = undefined; frames = new Map();
+  page = makePage("before-restart"); requests = []; paints = []; visibility = []; answer = undefined; rejectAnswer = undefined; slowStart = false; failStart = false; finishStart = undefined; frames = new Map();
   clearHostChatPictures(); clearPersistedChatScrollState(MEMORY); setEventStreamId("before-carrier");
   __setListenForTest((async (name: string, callback: (event: { payload: unknown }) => void) => {
     if (name === `tab-chat-msg-${TAB}`) changed = callback;
@@ -326,4 +329,98 @@ it("does not serialize or persist each scroll in a native gesture", async () => 
     }
   });
   expect(write.mock.calls.length - before).toBeLessThanOrEqual(1);
+});
+async function wheelToReadingRow() {
+  await act(async () => { viewport().dispatchEvent(new WheelEvent("wheel", { deltaY: -350, bubbles: true })); });
+  for (let step = 0; step < 100 && !row("row-30"); step++) {
+    await act(async () => {
+      viewport().scrollTop = Math.max(0, viewport().scrollTop - 350);
+      viewport().dispatchEvent(new Event("scroll", { bubbles: true }));
+    });
+    await frame();
+  }
+  expect(row("row-30"), "native wheel must reach the reading row before testing replacement").not.toBeNull();
+  for (let placement = 0; placement < 2; placement++) {
+    await act(async () => {
+      viewport().scrollTop = offset(row("row-30")!) + 17;
+      viewport().dispatchEvent(new Event("scroll", { bubbles: true }));
+    });
+    await frame();
+  }
+  expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
+}
+async function beginOwnerHandover(epoch = "live-owner") {
+  page = makePage(epoch, 120, 200); slowStart = true;
+  await act(async () => changed!({ payload: { tab_id: TAB, transcript_change: {
+    epoch, revision: 1, upserts: [], removals: [], appends: [],
+  } } }));
+  expect(sessionView.attachmentState).toBe("attaching");
+  expect(finishStart).toBeDefined();
+}
+async function finishOwnerAtReadingRow(epoch = "live-owner") {
+  await act(async () => finishStart!());
+  expect(requests[requests.length - 1]).toEqual({ epoch, target: { kind: "around", id: "row-31" } });
+  expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
+  await act(async () => answer!({ transcript: { kind: "page", page: makePage(epoch, 20, 70) } }));
+  await frame();
+  expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
+  expect(getPersistedChatScrollState(MEMORY)?.mode).toBe("detached");
+  expect(visibility.every(Boolean)).toBe(true);
+}
+
+for (const wheelBeforeRequest of [false, true]) {
+  it(`keeps the live wheel anchor through a 200-row stopped to 80-row owner handover, wheelBeforeRequest=${wheelBeforeRequest}`, async () => {
+    page = makePage("stopped-owner", 0, 200); await open(); await frame(); visibility = [];
+    if (wheelBeforeRequest) await wheelToReadingRow();
+    await beginOwnerHandover();
+    if (!wheelBeforeRequest) await wheelToReadingRow();
+    await finishOwnerAtReadingRow();
+    expect(requests).toHaveLength(1);
+    await act(async () => { expect(sessionView.loadOlder(false)).toBe(true); });
+    expect(requests[1]).toEqual({ epoch: "live-owner", target: { kind: "before", id: "row-20" } });
+    await act(async () => answer!({ transcript: { kind: "page", page: makePage("live-owner", 0, 20) } }));
+    await frame();
+    expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
+    await act(async () => { expect(sessionView.revealNewer()).toBe(true); });
+    expect(requests[2]).toEqual({ epoch: "live-owner", target: { kind: "after", id: "row-69" } });
+    await act(async () => answer!({ transcript: { kind: "page", page: makePage("live-owner", 70, 120) } }));
+    await frame();
+    expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
+    expect(visibility.every(Boolean)).toBe(true);
+  });
+}
+it("keeps a pinned stopped chat at the tail through its deferred owner handover", async () => {
+  page = makePage("stopped-owner", 0, 200); await open(); await frame(); visibility = [];
+  await beginOwnerHandover();
+  expect(viewport().scrollTop).toBe(viewport().scrollHeight - HEIGHT);
+  await act(async () => finishStart!()); await frame();
+  expect(viewport().scrollTop).toBe(viewport().scrollHeight - HEIGHT);
+  expect(requests).toEqual([]);
+  expect(visibility.every(Boolean)).toBe(true);
+});
+it("restores the current middle after a same-epoch full reread shrinks its loaded window", async () => {
+  page = makePage("live-owner", 0, 200); await open(); await frame(); await wheelToReadingRow(); visibility = [];
+  page = makePage("live-owner", 120, 200); slowStart = true;
+  await act(async () => setEventStreamId("replacement-carrier"));
+  expect(sessionView.attachmentState).toBe("attaching");
+  await finishOwnerAtReadingRow();
+  expect(requests).toHaveLength(1);
+});
+it("does not hide or page a loaded middle during an ordinary same-epoch reread", async () => {
+  page = makePage("live-owner", 0, 200); await open(); await frame(); await wheelToReadingRow(); visibility = [];
+  page = makePage("live-owner", 20, 100); slowStart = true;
+  await act(async () => setEventStreamId("replacement-carrier"));
+  await act(async () => finishStart!()); await frame();
+  expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
+  expect(requests).toEqual([]);
+  expect(visibility.every(Boolean)).toBe(true);
+});
+it("keeps a saved middle when a returning chat then hands over to a short live-owner page", async () => {
+  page = makePage("stopped-owner", 0, 200); await open(); await frame(); await wheelToReadingRow();
+  await act(async () => { viewport().dispatchEvent(new Event("scrollend")); });
+  await act(async () => root.render(null));
+  await open(); await frame(); visibility = [];
+  expect(offset(row("row-30")!) - viewport().scrollTop).toBe(-17);
+  await beginOwnerHandover(); await finishOwnerAtReadingRow();
+  expect(requests).toHaveLength(1);
 });
