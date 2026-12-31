@@ -688,3 +688,298 @@ fn terminal_current_binding_pages_an_existing_session_without_a_send() {
     }
     panic!("the bounded terminal fixture must reach the first row");
 }
+
+fn public_pages(
+    svc: &crate::service::ServiceContext,
+    tab: &str,
+    mut page: codeterm_types::host_transcript::HostTranscriptPage,
+) -> Vec<ChatMsg> {
+    let epoch = page.epoch.clone();
+    let mut chunks = Vec::new();
+    let mut ids = HashSet::new();
+    for _ in 0..16 {
+        assert_eq!(page.epoch, epoch);
+        assert_ne!(page.older, HostTranscriptOlder::Lost);
+        for row in &page.rows {
+            assert!(ids.insert(row.id.clone()));
+        }
+        let anchor = page.rows.first().unwrap().id.clone();
+        let complete = page.older == HostTranscriptOlder::Complete;
+        chunks.push(page.rows);
+        if complete {
+            let rows: Vec<ChatMsg> = chunks.into_iter().rev().flatten().collect();
+            assert!(rows.windows(2).all(|pair| pair[0].seq < pair[1].seq));
+            return rows;
+        }
+        let HostTranscriptPageResult::Page { page: older } = tab_chat::host_reader::page(
+            svc,
+            tab,
+            &epoch,
+            &HostTranscriptTarget::Before { id: anchor },
+        )
+        .unwrap() else {
+            panic!("the advertised older page must be readable")
+        };
+        page = older;
+    }
+    panic!("the fixture must reach its first row")
+}
+
+#[test]
+fn a_hand_adopted_live_terminal_follows_rows_and_reopens_without_a_runtime() {
+    use crate::service::tab_chat::{host_pty_transcript, host_reader, snapshot_source};
+    use std::sync::mpsc;
+
+    let root = tempfile::tempdir().unwrap();
+    let (mux, tab) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(provider_at(root.path())));
+    let project = root.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    let cwd = project.to_string_lossy().into_owned();
+    let session = uuid::Uuid::new_v4().to_string();
+    let source_path = path(&fixture.service, root.path(), &cwd, &session);
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        let rows = append_visit(
+            &source_path,
+            &session,
+            &uuid::Uuid::new_v4().to_string(),
+            ids.last().map(String::as_str),
+        );
+        ids.extend(rows);
+    }
+    select_source(
+        &fixture.service,
+        &tab,
+        &cwd,
+        &session,
+        "manual-terminal",
+        false,
+    );
+    let gate = fixture.service.pty.lock().spawn_gate();
+    let built = crate::pty::manager::build_session(
+        gate,
+        None,
+        Some(cwd.clone()),
+        80,
+        24,
+        Default::default(),
+    )
+    .unwrap();
+    let (pty, child) = fixture.service.pty.lock().register_session(None, built);
+    assert!(child.child_exit_code().is_none());
+    let target = {
+        let mut mux = fixture.service.mux.write();
+        let current = mux.get_tab_mut(&tab).unwrap();
+        current.pty_id = Some(pty);
+        current.clone()
+    };
+    assert!(target.restorable_launch.execution_mode.is_none());
+    assert!(snapshot_source::runtime_backing_provider(&fixture.service, &target).is_none());
+    assert!(!crate::service::agent_runtime::requested_for_tab(
+        &fixture.service,
+        &tab
+    ));
+    for mode in ["sleeping", "waking", "stopped", "chat"] {
+        let mut kept = target.clone();
+        match mode {
+            "sleeping" => kept.slept_at_ms = Some(1),
+            "waking" => kept.agent_booting = true,
+            "stopped" => kept.frozen = true,
+            _ => {
+                kept.backing = TabBacking::ChatBackend {
+                    plugin_id: "claude".into(),
+                    session_id: session.clone(),
+                }
+            }
+        }
+        assert!(snapshot_source::runtime_backing_provider(&fixture.service, &kept).is_some());
+    }
+    {
+        let _owned = test_support::loaded_runtime(
+            &target,
+            fixture.service.agent_registry.provider_arc("claude"),
+        );
+        assert!(snapshot_source::runtime_backing_provider(&fixture.service, &target).is_some());
+    }
+
+    let fresh = uuid::Uuid::new_v4().to_string();
+    let watch_id = fresh.clone();
+    let (published, observed) = mpsc::channel();
+    let listener = fixture
+        .ui
+        .listen(&format!("tab-chat-msg-{tab}"), move |value| {
+            if value["transcript_change"]["upserts"]
+                .as_array()
+                .is_some_and(|rows| {
+                    rows.iter()
+                        .any(|row| row["id"].as_str().is_some_and(|id| id.contains(&watch_id)))
+                })
+            {
+                let _ = published.send(());
+            }
+        });
+    let HostTranscriptRead::Page { page: first } =
+        host_reader::read(&fixture.service, &tab, "manual-reader", true, None).unwrap()
+    else {
+        panic!("the manual terminal must attach")
+    };
+    assert_eq!(first.older, HostTranscriptOlder::Available);
+    assert!(fixture.service.chat_registry.is_running(&tab));
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&source_path)
+        .unwrap();
+    writeln!(
+        file,
+        "{}",
+        serde_json::json!({"type":"assistant","uuid":fresh,
+        "parentUuid":ids.last().unwrap(),"sessionId":session,"message":{"role":"assistant",
+        "content":[{"type":"text","text":"after manual attach"}]}})
+    )
+    .unwrap();
+    file.flush().unwrap();
+    drop(file);
+    observed.recv_timeout(Duration::from_secs(30)).unwrap();
+    let Some(HostTranscriptRead::Page { page: live }) = host_pty_transcript::reader::read(
+        &fixture.service,
+        &tab,
+        &session,
+        Some("manual-terminal"),
+        None,
+    )
+    .unwrap() else {
+        panic!("the follower must commit a canonical row before its event")
+    };
+    assert_eq!(live.epoch, first.epoch);
+    assert!(live
+        .rows
+        .iter()
+        .any(|row| row.id.contains(&fresh) && row.content == "after manual attach"));
+    fixture.service.chat_registry.stop(&tab, "manual-reader");
+    let HostTranscriptRead::Page { page: reopened } =
+        host_reader::read(&fixture.service, &tab, "manual-reopened", true, None).unwrap()
+    else {
+        panic!("the manual terminal must reopen")
+    };
+    assert_eq!(reopened.epoch, live.epoch);
+    assert_eq!(reopened.rows, live.rows);
+    ids.push(fresh);
+    assert_messages(&public_pages(&fixture.service, &tab, reopened), &[&ids]);
+    assert!(engine::for_tab(&tab).is_none());
+    assert!(!fixture.service.chat_send_ledger.has_records_for_tab(&tab));
+    fixture.ui.unlisten(listener);
+    fixture.service.chat_registry.shutdown_tab(&tab);
+}
+
+#[test]
+fn a_grown_stopped_source_refreezes_on_fresh_attach_without_changing_old_pages() {
+    use crate::service::tab_chat::host_reader;
+
+    let root = tempfile::tempdir().unwrap();
+    let (mux, tab) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(provider_at(root.path())));
+    let project = root.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    let cwd = project.to_string_lossy().into_owned();
+    let session = uuid::Uuid::new_v4().to_string();
+    let source_path = path(&fixture.service, root.path(), &cwd, &session);
+    let first_ids = append_visit(
+        &source_path,
+        &session,
+        &uuid::Uuid::new_v4().to_string(),
+        None,
+    );
+    select_source(
+        &fixture.service,
+        &tab,
+        &cwd,
+        &session,
+        "stopped-source",
+        true,
+    );
+    let HostTranscriptRead::Page { page: first } =
+        host_reader::read(&fixture.service, &tab, "stopped-reader", false, None).unwrap()
+    else {
+        panic!("the stopped source must attach")
+    };
+    assert_messages(&first.rows, &[&first_ids]);
+    let old_last = first.rows.last().unwrap().id.clone();
+    let later_ids = append_visit(
+        &source_path,
+        &session,
+        &uuid::Uuid::new_v4().to_string(),
+        first_ids.last().map(String::as_str),
+    );
+    let HostTranscriptPageResult::Page { page: old_tail } = host_reader::page(
+        &fixture.service,
+        &tab,
+        &first.epoch,
+        &HostTranscriptTarget::After {
+            id: old_last.clone(),
+        },
+    )
+    .unwrap() else {
+        panic!("an existing read must retain its captured source cut")
+    };
+    assert!(old_tail.rows.is_empty());
+    let HostTranscriptRead::Page { page: fresh } =
+        host_reader::read(&fixture.service, &tab, "fresh-reader", false, None).unwrap()
+    else {
+        panic!("a fresh attach must refreeze the grown source")
+    };
+    assert_ne!(fresh.epoch, first.epoch);
+    assert_messages(
+        &public_pages(&fixture.service, &tab, fresh.clone()),
+        &[&first_ids, &later_ids],
+    );
+    let HostTranscriptRead::Page { page: repeated } =
+        host_reader::read(&fixture.service, &tab, "repeat-reader", false, None).unwrap()
+    else {
+        panic!("an unchanged source must remain readable")
+    };
+    assert_eq!(repeated.epoch, fresh.epoch);
+    assert_eq!(repeated.rows, fresh.rows);
+    let metadata = std::fs::metadata(&source_path).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&source_path)
+        .unwrap()
+        .set_times(
+            std::fs::FileTimes::new()
+                .set_modified(metadata.modified().unwrap() + Duration::from_secs(2)),
+        )
+        .unwrap();
+    assert_eq!(
+        std::fs::metadata(&source_path).unwrap().len(),
+        metadata.len()
+    );
+    let HostTranscriptRead::Page {
+        page: changed_stamp,
+    } = host_reader::read(&fixture.service, &tab, "mtime-reader", false, None).unwrap()
+    else {
+        panic!("a changed stopped file stamp must also refreeze")
+    };
+    assert_ne!(changed_stamp.epoch, repeated.epoch);
+    assert_eq!(changed_stamp.rows, repeated.rows);
+    assert!(matches!(
+        host_reader::page(
+            &fixture.service,
+            &tab,
+            &first.epoch,
+            &HostTranscriptTarget::Around { id: old_last },
+        )
+        .unwrap(),
+        HostTranscriptPageResult::Unavailable {
+            reason: HostTranscriptUnavailable::EpochChanged
+        }
+    ));
+}

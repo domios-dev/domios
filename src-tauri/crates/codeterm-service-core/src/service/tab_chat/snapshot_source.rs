@@ -18,7 +18,7 @@ pub struct SnapshotState {
 }
 
 pub fn runtime_backing_provider(svc: &ServiceContext, tab: &Tab) -> Option<String> {
-    if tab.restorable_launch.execution_mode.is_some() {
+    if tab.restorable_launch.execution_mode.is_some() || live_terminal(svc, tab) {
         return None;
     }
     if let Some(provider) = tab.agent_type.as_deref() {
@@ -32,6 +32,25 @@ pub fn runtime_backing_provider(svc: &ServiceContext, tab: &Tab) -> Option<Strin
         }
     }
     None
+}
+
+fn live_terminal(svc: &ServiceContext, tab: &Tab) -> bool {
+    if !matches!(tab.backing, TabBacking::Pty)
+        || tab.frozen
+        || tab.slept_at_ms.is_some()
+        || tab.agent_booting
+        || tab
+            .close_restore
+            .as_ref()
+            .is_some_and(|closed| closed.stopped)
+        || crate::service::agent_runtime::engine::has_live_bound_session(tab)
+    {
+        return false;
+    }
+    tab.pty_id
+        .as_deref()
+        .and_then(|id| svc.pty.lock().get_session(id))
+        .is_some_and(|session| session.child_exit_code().is_none())
 }
 
 pub fn runtime_backing_session(tab: &Tab, provider: &str) -> Option<String> {
