@@ -59,6 +59,10 @@ import {
 import { useHostChatReader } from "./useHostChatReader";
 import { resetHostChatFrameNotifierForTest } from "./hostChatFrameNotifier";
 import { useChatSession } from "./useChatSession";
+import { useChatMessageReveal } from "./useChatMessageReveal";
+import { clearChatReveal, currentChatReveal } from "../../lib/chatMessageReveal";
+import { NeedsYouNotificationRow, useNeedsYouNotificationItems } from "../Notifications/NeedsYouNotificationRow";
+import type { Notification, Tab, Workspace } from "../../lib/types";
 import { HoldWhileHidden } from "./HoldWhileHidden";
 import type { MountedEnrichRange } from "./chatViewportEnrichment";
 import type { TabActivity } from "../../lib/tabActivity";
@@ -769,7 +773,7 @@ for (const outcome of ["interrupted", "refused", "lost"] as const) test(`useHost
       assert.equal(session!.allMessages[0].id, "row-0");
       assert.equal(session!.allMessages.length, 220);
       if (outcome === "refused") {
-        await act(async () => { assert.equal(await session!.prepareMessage("jump-40"), false); });
+        await act(async () => { await assert.rejects(session!.prepareMessage("jump-40"), /history_unavailable/); });
         assert.equal(aroundCalls, 1);
         assert.equal(session!.backfillNotice, "exhausted", "a refused jump does not declare history lost");
         await act(async () => { assert.equal(await session!.prepareMessage("jump-40"), true); });
@@ -779,6 +783,75 @@ for (const outcome of ["interrupted", "refused", "lost"] as const) test(`useHost
     } finally {
       await act(async () => { root.unmount(); });
       host.remove();
+    }
+  });
+});
+
+for (const corrected of [true, false]) test(`the same notification retries a refused host jump and then ${corrected ? "lands" : "reports a missing message"}`, async () => {
+  await withDom(async () => {
+    const tabId = "notification-retry", messageId = "notification-target";
+    const notification = { id: "notification-one", tab_id: tabId, workspace_id: "ws-notification", target_tab_id: tabId,
+      chat_message_id: messageId, title: "Opaque target", level: "action_needed", severity: "Info", timestamp: NOW, read: false } as Notification;
+    const tabs = { [tabId]: { id: tabId, workspace_id: "ws-notification", tab_type: "Terminal", agent_type: "claude" } as Tab };
+    const workspaces = [{ id: "ws-notification", tabs: [tabId] }] as Workspace[];
+    const links = { notifications: [notification], tabs, workspaces, scope: { workspaceId: "ws-notification" }, onSelectTab: () => {} };
+    let aroundCalls = 0;
+    __setListenForTest(async () => () => {});
+    __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
+      if (command === "chat_start") return hostStartPage(args?.subscriptionId,
+        hostPage([hostRow("tail", 100, "Opaque tail")], { start: 100, end: 101, older: "available" }));
+      if (command === "chat_page") {
+        assert.deepEqual(args?.target, { kind: "around", id: messageId });
+        aroundCalls++;
+        if (aroundCalls === 1) return { transcript: { kind: "unavailable", reason: "history_unavailable" } };
+        return corrected ? hostPageResult(hostPage([hostRow(messageId, 40, "Opaque target")], { start: 40, end: 41, older: "available" }))
+          : { transcript: { kind: "unavailable", reason: "not_found" } };
+      }
+      return [];
+    }) as Parameters<typeof __setInvokeForTest>[0]);
+    __setChatSendRepositoryForTest(new MemoryChatSendRepository(() => NOW));
+    clearChatReveal();
+    function Harness() {
+      const followTailRef = useRef(true);
+      const session = useChatSession({ tabId, agentSessionId: "notification-session", sessionBindingNonce: "notification-nonce", followTailRef });
+      const items = useNeedsYouNotificationItems(links);
+      useChatMessageReveal({ tabId, epoch: session.epoch, ready: session.snapshotReady, contentVersion: session.committedRows,
+        prepareMessage: session.prepareMessage,
+        revealMessage: (id, _alignment, observer) => {
+          const found = session.committedRows.some(row => row.id === id);
+          if (found) observer?.onSettled?.(true);
+          return found;
+        } });
+      return createElement("div", null,
+        createElement(NeedsYouNotificationRow, { item: items[0], tabs, onSelectTab: links.onSelectTab }),
+        session.committedRows.map(row => createElement("div", { key: row.id, "data-message-id": row.id }, row.content)));
+    }
+    const host = document.createElement("main"); document.body.append(host);
+    const root = createRoot(host);
+    const link = () => host.querySelector<HTMLElement>("[data-testid='needs-you-notification-link']")!;
+    try {
+      await act(async () => { root.render(createElement(Harness)); });
+      await act(async () => { link().click(); });
+      assert.equal(aroundCalls, 1);
+      assert.equal(currentChatReveal()?.outcome, "cancelled");
+      assert.equal(currentChatReveal()?.notificationId, notification.id);
+      assert.notEqual(link().getAttribute("aria-disabled"), "true");
+      assert.equal(host.querySelector("[data-testid='needs-you-notification-unavailable']"), null);
+      await act(async () => { link().click(); });
+      assert.equal(aroundCalls, 2);
+      assert.equal(currentChatReveal()?.notificationId, notification.id);
+      assert.equal(currentChatReveal()?.outcome, corrected ? "revealed" : "missing");
+      if (corrected) {
+        assert.equal(host.querySelectorAll(`[data-message-id='${messageId}']`).length, 1);
+        assert.notEqual(link().getAttribute("aria-disabled"), "true");
+      } else {
+        assert.equal(link().getAttribute("aria-disabled"), "true");
+        assert.match(host.textContent ?? "", /that message is not in the loaded chat/);
+        await act(async () => { link().click(); });
+        assert.equal(aroundCalls, 2);
+      }
+    } finally {
+      await act(async () => { root.unmount(); }); host.remove(); clearChatReveal();
     }
   });
 });
