@@ -336,6 +336,10 @@ fn read_bound(
                     ));
                 }
             };
+            if let Some(path) = path.as_ref() {
+                svc.chat_registry
+                    .bind_current(svc, &target.tab, &target.session, path)?;
+            }
             if let Some(path) = path.as_ref().filter(|path| path.is_file()) {
                 if let Err(error) = super::resume::host_page(
                     svc,
@@ -362,7 +366,7 @@ fn read_bound(
                         None,
                     )
                     .map_or(0, |(_, _, through)| through);
-                    follow_file(svc, &target, lease, through);
+                    follow_file(svc, &target, lease, through, path)?;
                 }
             } else {
                 if follow
@@ -630,7 +634,16 @@ fn flatten(svc: &ServiceContext, target: &Target) -> std::sync::Arc<dyn super::t
     )
 }
 
-fn follow_file(svc: &ServiceContext, target: &Target, lease: &str, through: u64) {
+fn follow_file(
+    svc: &ServiceContext,
+    target: &Target,
+    lease: &str,
+    through: u64,
+    path: &std::path::Path,
+) -> Result<(), String> {
+    let source = svc
+        .chat_registry
+        .bind_current(svc, &target.tab, &target.session, path)?;
     if svc.chat_registry.acquire_current(
         svc,
         &target.tab,
@@ -638,7 +651,7 @@ fn follow_file(svc: &ServiceContext, target: &Target, lease: &str, through: u64)
         target.nonce.as_deref(),
         lease,
     ) {
-        return;
+        return Ok(());
     }
     let handle = super::tailer::spawn_sourced_tailer(
         super::TailConfig {
@@ -648,7 +661,7 @@ fn follow_file(svc: &ServiceContext, target: &Target, lease: &str, through: u64)
             session_id: target.session.clone(),
             start_offset: through,
         },
-        Some(svc.chat_registry.jsonl_source(&target.tab.id)),
+        Some(source),
         svc.agent_registry.clone(),
         flatten(svc, target),
     );
@@ -660,6 +673,7 @@ fn follow_file(svc: &ServiceContext, target: &Target, lease: &str, through: u64)
         lease.into(),
         handle,
     );
+    Ok(())
 }
 
 pub fn page(
@@ -816,6 +830,16 @@ fn page_bound(
                 detail: Some("The provider has no transcript source for this session".into()),
             });
         };
+        let source = if !backend {
+            Some(svc.chat_registry.bind_current(
+                svc,
+                &binding.tab,
+                &binding.session,
+                &source_path,
+            )?)
+        } else {
+            None
+        };
         if let Err(error) = std::fs::metadata(&source_path) {
             return Ok(HostTranscriptPageResult::SourceUnavailable {
                 reason: if error.kind() == std::io::ErrorKind::NotFound {
@@ -826,16 +850,11 @@ fn page_bound(
                 detail: Some(error.to_string()),
             });
         }
-        if !backend {
+        if let Some(source) = source {
             let through =
                 host::reader::boundary(svc, tab, &binding.session, binding.nonce.as_deref(), None)
                     .map_or(0, |(_, _, through)| through);
-            let observed = svc.chat_registry.jsonl_source(tab).observe(
-                &binding.session,
-                &source_path,
-                None,
-                through,
-            );
+            let observed = source.observe(&binding.session, &source_path, None, through);
             let super::registry::SourceObservation::Present {
                 incarnation: Some(incarnation),
                 restart: false,

@@ -119,7 +119,7 @@ pub(super) fn seed(svc: &ServiceContext, target: &Target) -> Result<bool, String
     let (source, rows, older, fingerprint) = if stored {
         if let Some((file, page)) = frozen::open(
             svc,
-            &target.tab.id,
+            &target.tab,
             adapter.as_ref(),
             target.tab.cwd.as_deref().unwrap_or_default(),
             &target.session,

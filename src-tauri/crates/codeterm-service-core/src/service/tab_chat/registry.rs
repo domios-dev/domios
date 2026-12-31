@@ -283,7 +283,7 @@ impl SourceState {
 }
 
 impl JsonlSource {
-    pub(super) fn bind_for_launch(&self, session_id: &str, path: &Path) {
+    fn bind(&self, session_id: &str, path: &Path) {
         self.state.lock().bind(session_id, path);
     }
 
@@ -655,10 +655,10 @@ mod tests {
             source.capture(SID, &path),
             SourceCapture::Absent { .. }
         ));
-        source.bind_for_launch(SID, &path);
+        source.bind(SID, &path);
         std::fs::write(&path, b"first\n").unwrap();
         let first = incarnation(&source, &path);
-        source.bind_for_launch(SID, &path);
+        source.bind(SID, &path);
         assert_eq!(incarnation(&source, &path), first);
         let rebuilt = incarnation(&JsonlSource::default(), &path);
         assert_eq!(first.boot_id, rebuilt.boot_id);
@@ -685,7 +685,7 @@ mod tests {
         for (session, path) in [("new-session", &old_path), (SID, &other_path)] {
             let source = JsonlSource::default();
             let old = incarnation(&source, &old_path);
-            source.bind_for_launch(session, path);
+            source.bind(session, path);
             let SourceObservation::Present {
                 incarnation: Some(current),
                 ..

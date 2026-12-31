@@ -85,59 +85,23 @@ pub(crate) struct Page {
 
 pub(crate) fn open(
     svc: &ServiceContext,
-    tab_id: &str,
-    provider: &dyn AgentProvider,
-    cwd: &str,
-    session: &str,
-) -> Result<Option<(Source, Page)>, String> {
-    open_with_launch(svc, tab_id, provider, cwd, session, None)
-}
-
-pub(crate) fn open_for_launch(
-    svc: &ServiceContext,
     tab: &crate::multiplexer::types::Tab,
     provider: &dyn AgentProvider,
     cwd: &str,
     session: &str,
 ) -> Result<Option<(Source, Page)>, String> {
-    open_with_launch(svc, &tab.id, provider, cwd, session, Some(tab))
-}
-
-fn open_with_launch(
-    svc: &ServiceContext,
-    tab_id: &str,
-    provider: &dyn AgentProvider,
-    cwd: &str,
-    session: &str,
-    launch: Option<&crate::multiplexer::types::Tab>,
-) -> Result<Option<(Source, Page)>, String> {
-    let tab = svc
-        .mux
-        .read()
-        .get_tab(tab_id)
-        .cloned()
-        .ok_or("Transcript tab has closed")?;
-    let environment = store_environment(svc, &tab, provider.id());
+    let environment = store_environment(svc, tab, provider.id());
     let path = codeterm_plugin::provider_account::with_context(None, || {
         codeterm_plugin::provider_account::with_store_environment(environment, || {
             provider.session_file_path_checked(cwd, session)
         })
     })?;
-    let Some(path) = path.filter(|path| path.is_file()) else {
+    let Some(path) = path else {
         return Ok(None);
     };
-    let owner = svc.chat_registry.jsonl_source(tab_id);
-    if let Some(expected) = launch {
-        let mux = svc.mux.read();
-        let current = mux.get_tab(tab_id).ok_or("Transcript tab has closed")?;
-        if !crate::service::messenger::switch_handoff::same_binding(expected, current)
-            || current.restorable_launch.session_store != expected.restorable_launch.session_store
-            || crate::service::agent_runtime::launch_profile::of_tab(current)
-                != crate::service::agent_runtime::launch_profile::of_tab(expected)
-        {
-            return Err("Provider prefix launch binding changed before source adoption".into());
-        }
-        owner.bind_for_launch(session, &path);
+    let owner = svc.chat_registry.bind_current(svc, tab, session, &path)?;
+    if !path.is_file() {
+        return Ok(None);
     }
     let SourceObservation::Present {
         incarnation: Some(incarnation),
@@ -147,7 +111,7 @@ fn open_with_launch(
         return Err("Provider prefix source incarnation is unavailable".into());
     };
     let stored = read_page(provider, &path, session, None, INITIAL_WINDOW_BYTES)?;
-    let lower = super::super::session_segments::current_visit_boundary(svc, &tab)?;
+    let lower = super::super::session_segments::current_visit_boundary(svc, tab)?;
     let start = lower.map_or(0, |cut| match cut.after {
         Some(codeterm_types::agent::delivery::SourceRecord::Jsonl { record_start, .. }) => {
             record_start
@@ -176,6 +140,16 @@ fn open_with_launch(
         }
     };
     Ok(Some((source, page)))
+}
+
+pub(crate) fn open_for_launch(
+    svc: &ServiceContext,
+    tab: &crate::multiplexer::types::Tab,
+    provider: &dyn AgentProvider,
+    cwd: &str,
+    session: &str,
+) -> Result<Option<(Source, Page)>, String> {
+    open(svc, tab, provider, cwd, session)
 }
 
 impl Source {
