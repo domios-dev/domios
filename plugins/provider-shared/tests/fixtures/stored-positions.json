@@ -204,6 +204,54 @@
           "turn_id": "turn",
           "reason": "interrupted"
         }
+      },
+      {
+        "type": "event_msg",
+        "payload": {
+          "type": "item_completed",
+          "thread_id": "position-session",
+          "turn_id": "turn-agents",
+          "item": {
+            "id": "agents",
+            "type": "CollabAgentToolCall",
+            "tool": "spawnAgent",
+            "sender_thread_id": "position-session",
+            "receiver_thread_ids": [
+              "x"
+            ],
+            "agents_states": {
+              "x": {
+                "status": "completed"
+              }
+            }
+          }
+        }
+      },
+      {
+        "type": "event_msg",
+        "payload": {
+          "type": "item_completed",
+          "thread_id": "position-session",
+          "turn_id": "turn-agents",
+          "item": {
+            "id": "agents",
+            "type": "CollabAgentToolCall",
+            "tool": "spawnAgent",
+            "sender_thread_id": "position-session",
+            "receiver_thread_ids": [
+              "x",
+              "y"
+            ],
+            "agents_states": {
+              "x": {
+                "status": "completed"
+              },
+              "y": {
+                "status": "completed"
+              }
+            }
+          }
+        }
       }
     ],
     "expected": [
@@ -236,6 +284,16 @@
         "turn-interrupted:turn",
         7,
         0
+      ],
+      [
+        "agents:x",
+        8,
+        0
+      ],
+      [
+        "agents:y",
+        9,
+        1
       ]
     ]
   }

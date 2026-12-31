@@ -228,9 +228,9 @@ impl std::ops::DerefMut for PositionedRows {
 impl PositionedRows {
     fn push(&mut self, mut row: ChatMsg) {
         if let Some(offset) = self.offset {
+            let ordinal = self.ordinal;
+            self.ordinal += 1;
             row.source_record = self.beginnings.get(&row.id).cloned().or_else(|| {
-                let ordinal = self.ordinal;
-                self.ordinal += 1;
                 Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
                     incarnation: String::new(),
                     record_start: offset,

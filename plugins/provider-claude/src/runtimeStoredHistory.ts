@@ -383,7 +383,8 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
   const append = (...incoming: ChatMsg[]) => {
     for (const row of incoming) {
       if (offset !== undefined) {
-        const source = beginnings.get(row.id) ?? { kind: "jsonl" as const, incarnation: "", record_start: offset, record_row: ordinal++ };
+        const source = beginnings.get(row.id) ?? { kind: "jsonl" as const, incarnation: "", record_start: offset, record_row: ordinal };
+        ordinal++;
         beginnings.set(row.id, source);
         row.sourceRecord = source;
       }

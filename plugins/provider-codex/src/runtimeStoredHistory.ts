@@ -121,7 +121,8 @@ function projectStoredRecords(sessionId: string, records: Iterable<{value: unkno
     for (const row of projected) {
       const previous = rows.get(row.id);
       if (previous?.sourceRecord) row.sourceRecord = previous.sourceRecord;
-      else if (offset !== undefined) row.sourceRecord = {kind:"jsonl",incarnation:"",record_start:offset,record_row:ordinal++};
+      else if (offset !== undefined) row.sourceRecord = {kind:"jsonl",incarnation:"",record_start:offset,record_row:ordinal};
+      ordinal++;
       row.seq = previous?.seq ?? rows.size;
       rows.set(row.id, row);
     }
