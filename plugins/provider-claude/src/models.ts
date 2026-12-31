@@ -169,7 +169,7 @@ function mapAliasesToLive(aliases: ModelInfo[], live: AnthropicModel[], installe
     if (!model.id || out.some(entry => entry.id === model.id)) continue;
     out.push(modelWithCapabilities({
       id: model.id, displayName: modelDisplayName(model.id, liveDisplay(model)),
-      available: true, group: isModelAlias(model.id) ? "CLI aliases" : "Additional models",
+      available: true, group: isModelAlias(model.id) ? "Always uses the latest version" : "Additional models",
     }));
   }
   return out;

@@ -11,6 +11,7 @@ import { setSidebarMachineFilter, useSidebarMachineFilter } from "./sidebarMachi
 import { GeneralWorkspaceTabs } from "./GeneralWorkspaceTabs";
 import { NewSessionPickerHost } from "../Terminal/NewSessionPickerHost";
 import { createTabsTransport, type TabsTransportClient } from "../../lib/transport/tabs";
+import type { HttpMethod } from "../../lib/transportClient";
 import { SidebarDnd } from "./sortable";
 
 const fixture = vi.hoisted(() => ({ providers: [
@@ -39,9 +40,9 @@ async function mountGeneral(generals: PairedGeneral[] = [], refreshPeerInventory
   };
   let observed: MultiplexerState = snapshot;
   const http: Array<{ path: string; body: unknown }> = [];
-  const transport = createTabsTransport({ async json<T>(_method, path, body) {
+  const transport = createTabsTransport({ async json<T>(_method: HttpMethod, path: string, body?: unknown): Promise<T> {
     http.push({ path, body });
-    return { ok: true, data: { tab_id: "remote-fresh-tab" } } as T;
+    return { ok: true, data: { tab_id: "remote-fresh-tab" }, peer: { instance_id: "machine-x" } } as T;
   } } satisfies TabsTransportClient);
   const requests: Array<{ command: string; args?: Record<string, unknown> }> = [];
   __setListenForTest(async () => () => {});
@@ -77,8 +78,8 @@ async function mountGeneral(generals: PairedGeneral[] = [], refreshPeerInventory
     }
     if (command === "mesh_peer_tabs_list") return {
       peer_id: "machine-x", peer_name: "BLACKSTAR", tabs: [{
-        id: "remote-fresh-tab", title: "Fresh", role: "Manager", role_profile: "general_agent",
-        cwd: "/peer/general", pty_id: "remote-pty", tab_type: "Terminal", agent_type: "peer-provider",
+        id: "remote-fresh-tab", title: "Fresh", role: "Worker", role_profile: "worker",
+        cwd: "/peer/project", pty_id: "remote-pty", tab_type: "Terminal", agent_type: "peer-provider",
       }],
     } as T;
     return [] as unknown as T;
@@ -164,9 +165,15 @@ it("opens an ordinary agent in the remote workspace even with local General sele
   try {
     await act(async () => openNewSessionPicker({ workspaceId: "general", workspaceCwd: "/peer/project",
       remotePeerId: "machine-x", remoteWorkspaceId: "peer-project", remoteMachineName: "BLACKSTAR" }));
+    const single = document.body.querySelector<HTMLButtonElement>('[data-testid="picker-mode-single"]');
+    assert.ok(single);
+    await act(async () => single.click());
+    assert.equal(single.getAttribute("aria-pressed"), "true");
     const confirm = document.body.querySelector<HTMLButtonElement>('[data-testid="picker-confirm"]');
     assert.ok(confirm);
+    assert.equal(confirm.disabled, false);
     await act(async () => confirm.click());
+    assert.equal(view.requests.filter(request => request.command === "mux_spawn_tab").length, 1);
     assert.equal(view.http.length, 1);
     assert.deepEqual(view.http[0], { path: "/api/mesh/relay-to", body: {
       target_instance_id: "machine-x", method: "POST", path: "/api/agents/spawn",
@@ -174,5 +181,6 @@ it("opens an ordinary agent in the remote workspace even with local General sele
         reasoning_effort: undefined, preset: undefined, launch_profile: undefined },
     } });
     assert.equal(view.requests.filter(request => request.command === "spawn_general_agent_session").length, 0);
+    assert.equal(view.observed().focused_tab_id, "mesh:machine-x/remote-fresh-tab");
   } finally { await view.close(); }
 });

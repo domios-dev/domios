@@ -1,6 +1,6 @@
 {
   "id": "claude",
-  "version": "1.15.14",
+  "version": "1.15.15",
   "minCodeterm": "1.25.5",
   "hostApi": 2,
   "accounts": {
@@ -224,57 +224,57 @@
     },
     {
       "id": "opus",
-      "displayName": "Opus (CLI alias)",
+      "displayName": "Opus",
       "description": "The Opus version selected by the installed Claude Code and account.",
-      "group": "CLI aliases"
+      "group": "Always uses the latest version"
     },
     {
       "id": "sonnet",
-      "displayName": "Sonnet (CLI alias)",
+      "displayName": "Sonnet",
       "description": "The Sonnet version selected by the installed Claude Code and account.",
-      "group": "CLI aliases"
+      "group": "Always uses the latest version"
     },
     {
       "id": "haiku",
-      "displayName": "Haiku (CLI alias)",
+      "displayName": "Haiku",
       "description": "The Haiku version selected by the installed Claude Code and account.",
-      "group": "CLI aliases"
+      "group": "Always uses the latest version"
     },
     {
       "id": "fable",
-      "displayName": "Fable (CLI alias)",
+      "displayName": "Fable",
       "description": "The Fable version selected by the installed Claude Code and account.",
-      "group": "CLI aliases"
+      "group": "Always uses the latest version"
     },
     {
       "id": "best",
-      "displayName": "Claude Best (CLI alias)",
-      "description": "Claude Code's dynamic best-model alias.",
-      "group": "Additional models"
+      "displayName": "Claude Best",
+      "description": "Claude Code's current best model.",
+      "group": "Always uses the latest version"
     },
     {
       "id": "sonnet[1m]",
-      "displayName": "Sonnet (1M context) (CLI alias)",
-      "description": "Claude Code's Sonnet long-context alias.",
-      "group": "Additional models"
+      "displayName": "Sonnet (1M context)",
+      "description": "Claude Code's Sonnet latest long-context model.",
+      "group": "Always uses the latest version"
     },
     {
       "id": "opus[1m]",
-      "displayName": "Opus (1M context) (CLI alias)",
-      "description": "Claude Code's Opus long-context alias.",
-      "group": "Additional models"
+      "displayName": "Opus (1M context)",
+      "description": "Claude Code's Opus latest long-context model.",
+      "group": "Always uses the latest version"
     },
     {
       "id": "fable[1m]",
-      "displayName": "Fable (1M context) (CLI alias)",
-      "description": "Claude Code's Fable long-context alias.",
-      "group": "Additional models"
+      "displayName": "Fable (1M context)",
+      "description": "Claude Code's Fable latest long-context model.",
+      "group": "Always uses the latest version"
     },
     {
       "id": "opusplan",
-      "displayName": "Opus Plan (CLI alias)",
-      "description": "Claude Code's Opus planning alias.",
-      "group": "Additional models"
+      "displayName": "Opus Plan",
+      "description": "Claude Code's Opus planning model.",
+      "group": "Always uses the latest version"
     }
   ],
   "defaultModel": "sonnet",
