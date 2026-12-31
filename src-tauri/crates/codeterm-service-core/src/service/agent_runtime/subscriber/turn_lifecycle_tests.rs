@@ -382,6 +382,14 @@ async fn terminal_turn_outcomes_settle_the_transcript_live_row() {
                 system_subtype: Some("turn_interrupted".into()),
                 ..Default::default()
             });
+        } else if detail == Some(RuntimeTurnDetail::Failed) {
+            use crate::service::agent_runtime::capacity_retry::{RecoveryLine, StopCause};
+            let mut notice = RecoveryLine::Stopped {
+                cause: StopCause::Unreported,
+            }
+            .chat_item("first", 20);
+            notice.seq = 1;
+            expected.push(notice);
         }
         assert_eq!(page.rows, expected);
         let published: Vec<_> = settled_changes
