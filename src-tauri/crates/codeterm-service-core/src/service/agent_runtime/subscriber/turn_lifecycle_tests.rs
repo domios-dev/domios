@@ -367,7 +367,31 @@ async fn terminal_turn_outcomes_settle_the_transcript_live_row() {
             panic!("the settled command must remain readable")
         };
         assert_eq!(page.epoch, initial.epoch);
-        assert_eq!(page.rows, vec![row]);
+        let mut expected = vec![row];
+        if detail == Some(RuntimeTurnDetail::Interrupted) {
+            expected.push(ChatMsg {
+                id: "turn-interrupted:first".into(),
+                kind: "system".into(),
+                seq: 1,
+                timestamp: Some(
+                    chrono::DateTime::from_timestamp_millis(20)
+                        .unwrap()
+                        .to_rfc3339(),
+                ),
+                tool_flow_id: Some("first".into()),
+                system_subtype: Some("turn_interrupted".into()),
+                ..Default::default()
+            });
+        }
+        assert_eq!(page.rows, expected);
+        let published: Vec<_> = settled_changes
+            .iter()
+            .flat_map(|change| change["upserts"].as_array().unwrap().iter().cloned())
+            .collect();
+        assert_eq!(
+            serde_json::to_value(published).unwrap(),
+            serde_json::to_value(&expected).unwrap()
+        );
         let HostTranscriptRead::Changes {
             epoch,
             revision,
