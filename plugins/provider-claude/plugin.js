@@ -2268,9 +2268,9 @@ function isModelAlias(id) {
 }
 function modelDisplayName(id, reported = "") {
   const alias = /^(opus|sonnet|haiku|fable)(\[1m\])?$/.exec(id.toLowerCase());
-  if (alias) return `${FAMILIES[alias[1]]}${alias[2] ? " (1M context)" : ""} (CLI alias)`;
-  if (id === "best") return "Claude Best (CLI alias)";
-  if (id === "opusplan") return "Opus Plan (CLI alias)";
+  if (alias) return `${FAMILIES[alias[1]]}${alias[2] ? " (1M context)" : ""}`;
+  if (id === "best") return "Claude Best";
+  if (id === "opusplan") return "Opus Plan";
   const major = /^claude-(opus|sonnet|haiku|fable)-(\d+)$/.exec(id);
   if (major) return `${FAMILIES[major[1]]} ${major[2]}`;
   const exact = /^claude-(opus|sonnet|haiku|fable)-(\d+)-(\d{1,3})(?:-\d{8})?(\[1m\])?$/.exec(id);
@@ -2413,7 +2413,7 @@ function mapAliasesToLive(aliases, live, installed) {
       id: model.id,
       displayName: modelDisplayName(model.id, liveDisplay(model)),
       available: true,
-      group: isModelAlias(model.id) ? "CLI aliases" : "Additional models"
+      group: isModelAlias(model.id) ? "Always uses the latest version" : "Additional models"
     }));
   }
   return out;
