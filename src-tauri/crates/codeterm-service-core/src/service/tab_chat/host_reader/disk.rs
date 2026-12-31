@@ -16,6 +16,7 @@ use std::{
 
 type Slot = Arc<Mutex<Option<State>>>;
 type Stamp = Option<(String, u64, SystemTime)>;
+type StoredStamp = (u64, Option<SystemTime>);
 #[derive(Default)]
 struct Disks(Mutex<HashMap<String, Slot>>);
 struct State {
@@ -31,7 +32,7 @@ enum Source {
         locations: HashMap<String, (u64, u64, i64)>,
         windows: BTreeMap<u64, u64>,
         first: u64,
-        modified: Option<SystemTime>,
+        stamp: Option<StoredStamp>,
     },
     Native {
         paths: Vec<PathBuf>,
@@ -73,10 +74,8 @@ fn stamps(paths: &[PathBuf]) -> Result<Vec<Stamp>, String> {
 impl State {
     fn unchanged_for_attach(&self) -> bool {
         match &self.source {
-            Source::Stored { file, modified, .. } => {
-                std::fs::metadata(&file.path).is_ok_and(|metadata| {
-                    metadata.len() == file.end && metadata.modified().ok() == *modified
-                })
+            Source::Stored { file, stamp, .. } => {
+                stamp.is_some() && stored_stamp(&file.path) == *stamp
             }
             Source::Native { .. } => true,
         }
@@ -97,6 +96,65 @@ impl State {
             _ => Err("Stopped transcript files changed".into()),
         }
     }
+}
+
+fn stored_stamp(path: &std::path::Path) -> Option<StoredStamp> {
+    std::fs::metadata(path)
+        .ok()
+        .map(|metadata| (metadata.len(), metadata.modified().ok()))
+}
+
+struct StoredRead {
+    file: frozen::Source,
+    page: frozen::Page,
+    stamp: Option<StoredStamp>,
+    stable: bool,
+}
+
+fn stored_read_once(
+    svc: &ServiceContext,
+    target: &Target,
+    adapter: &dyn crate::agent::provider::AgentProvider,
+    path: &std::path::Path,
+) -> Result<Option<StoredRead>, String> {
+    let stamp = stored_stamp(path);
+    let Some((file, page)) =
+        frozen::open_at(svc, &target.tab, adapter, &target.session, path.into())?
+    else {
+        return Ok(None);
+    };
+    let stable = stamp.is_some() && stored_stamp(path) == stamp;
+    Ok(Some(StoredRead {
+        file,
+        page,
+        stamp,
+        stable,
+    }))
+}
+
+fn stored_read(
+    svc: &ServiceContext,
+    target: &Target,
+    adapter: &dyn crate::agent::provider::AgentProvider,
+) -> Result<Option<StoredRead>, String> {
+    let Some(path) = frozen::source_path(
+        svc,
+        &target.tab,
+        adapter,
+        target.tab.cwd.as_deref().unwrap_or_default(),
+        &target.session,
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(first) = stored_read_once(svc, target, adapter, &path)? else {
+        return Ok(None);
+    };
+    if first.stable {
+        return Ok(Some(first));
+    }
+    drop(first);
+    stored_read_once(svc, target, adapter, &path)
 }
 
 pub(super) fn seed(svc: &ServiceContext, target: &Target) -> Result<bool, String> {
@@ -130,13 +188,10 @@ pub(super) fn seed(svc: &ServiceContext, target: &Target) -> Result<bool, String
         .agent_runtime()
         .is_some_and(|capability| capability.stored_history);
     let (source, rows, older, fingerprint) = if stored {
-        if let Some((file, page)) = frozen::open(
-            svc,
-            &target.tab,
-            adapter.as_ref(),
-            target.tab.cwd.as_deref().unwrap_or_default(),
-            &target.session,
-        )? {
+        if let Some(StoredRead {
+            file, page, stamp, ..
+        }) = stored_read(svc, target, adapter.as_ref())?
+        {
             let observed = svc.chat_registry.jsonl_source(&target.tab.id).observe(
                 &target.session,
                 &file.path,
@@ -151,10 +206,6 @@ pub(super) fn seed(svc: &ServiceContext, target: &Target) -> Result<bool, String
                 return Err("Stopped transcript file incarnation is unavailable".into());
             };
             let fingerprint = format!("{}:{}", incarnation.boot_id.as_str(), uuid::Uuid::new_v4());
-            let modified = std::fs::metadata(&file.path)
-                .map_err(|error| error.to_string())?
-                .modified()
-                .ok();
             let mut locations = HashMap::new();
             let windows = BTreeMap::from([(page.start, page.end)]);
             let first = page.start;
@@ -171,7 +222,7 @@ pub(super) fn seed(svc: &ServiceContext, target: &Target) -> Result<bool, String
                     locations,
                     windows,
                     first,
-                    modified,
+                    stamp,
                 },
                 rows,
                 older,

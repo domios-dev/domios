@@ -12,6 +12,8 @@ use std::{
 
 const ROWS: usize = 180;
 
+mod stamp_race;
+
 fn provider_at(root: &Path) -> crate::plugin::js_runtime::JsProvider {
     let plugin =
         crate::test_support::fixture_manifest_dir().join("../../../plugins/provider-claude");
@@ -780,7 +782,7 @@ fn a_hand_adopted_live_terminal_follows_rows_and_reopens_without_a_runtime() {
     };
     assert!(target.restorable_launch.execution_mode.is_none());
     assert!(snapshot_source::runtime_backing_provider(&fixture.service, &target).is_none());
-    assert!(!crate::service::agent_runtime::requested_for_tab(
+    assert!(crate::service::agent_runtime::requested_for_tab(
         &fixture.service,
         &tab
     ));
@@ -805,6 +807,33 @@ fn a_hand_adopted_live_terminal_follows_rows_and_reopens_without_a_runtime() {
             fixture.service.agent_registry.provider_arc("claude"),
         );
         assert!(snapshot_source::runtime_backing_provider(&fixture.service, &target).is_some());
+        let owner = engine::for_tab(&tab).unwrap();
+        owner
+            .thread_loaded
+            .store(false, std::sync::atomic::Ordering::Release);
+        for phase in [
+            crate::service::agent_runtime::model::RuntimePhase::Loading,
+            crate::service::agent_runtime::model::RuntimePhase::Degraded {
+                reason: "recoverable fixture".into(),
+            },
+            crate::service::agent_runtime::model::RuntimePhase::Unloaded { reason: None },
+        ] {
+            owner.state.lock().phase = phase;
+            assert!(!engine::has_live_bound_session(&target));
+            assert!(snapshot_source::runtime_backing_provider(&fixture.service, &target).is_some());
+        }
+        let epoch = owner.context.lock().epoch;
+        assert!(owner
+            .state
+            .lock()
+            .set_recovering(epoch, 1, 3, "fixture recovery"));
+        assert!(snapshot_source::runtime_backing_provider(&fixture.service, &target).is_some());
+        let mut foreign = target.clone();
+        foreign.session_binding_nonce = Some("other-binding".into());
+        assert!(snapshot_source::runtime_backing_provider(&fixture.service, &foreign).is_none());
+        foreign = target.clone();
+        foreign.agent_session_id = Some("other-session".into());
+        assert!(snapshot_source::runtime_backing_provider(&fixture.service, &foreign).is_none());
     }
 
     let fresh = uuid::Uuid::new_v4().to_string();
