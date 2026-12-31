@@ -18,7 +18,7 @@ lives in `git log` with no aggregated narrative.
 
 - A chat is now one ordered list kept by Domios itself, and the window only shows it. Messages no longer collect at the end, change places or flicker when you open a chat, and each message shows once.
 - A command that finished no longer stays "running" in the chat.
-- After a restart a chat opens at the place where you were reading.
+- After a restart a chat opens at the place where you were reading. If you scroll up right after you open a chat, it stays there while its agent starts.
 - After you switch an agent to another provider and back, its chat starts and you can scroll up to the first message.
 - The chat of an agent you started by hand in a terminal shows new messages and pictures as they arrive.
 - If older messages or a linked message cannot be read for a moment, you can try again instead of being told that they are gone.
