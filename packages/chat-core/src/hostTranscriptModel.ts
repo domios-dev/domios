@@ -274,7 +274,7 @@ function receiveHistoryPage(state: HostListState, token: HostBackfillToken, page
   if (emptyTail) { latestSeq = rows[rows.length - 1].seq; latestRevision = page.revision; }
   const lowerSeq = page.rows.length ? page.rows.reduce((seq, row) => Math.min(seq, row.seq), Infinity)
     : token.direction === "older" ? token.edgeSeq : undefined;
-  const coversLowerEdge = lowerSeq != null && (state.olderBoundarySeq == null || lowerSeq <= state.olderBoundarySeq);
+  const coversLowerEdge = token.direction === "older" && lowerSeq != null && (state.olderBoundarySeq == null || lowerSeq <= state.olderBoundarySeq);
   return retainHostList({ ...released, rows, versions: entries.map(value => value.version), index: new Map(rows.map((row, index) => [row.id, index])),
     pageCuts: rememberHostPageCut(state.pageCuts, cut, state.revision), latestSeq, latestRevision,
     beforeId: token.direction === "older" ? null : state.beforeId,

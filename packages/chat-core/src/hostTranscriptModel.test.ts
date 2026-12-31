@@ -418,6 +418,24 @@ test("plain updates preserve the row index; far history is bounded around the re
     page(many.slice(1100, 1220), 2, "epoch-A", 1100, 1220));
   assert.ok(older.rows.length <= HOST_LOADED_ROW_LIMIT);
   assert.equal(resolveHostRowTarget(older, { epoch: "epoch-A", id: "row-0" }), "host-required");
+  assert.equal(older.olderBoundarySeq, null);
+  assert.ok(older.beforeId); assert.ok(older.afterId);
+  const forward = beginHostNewer(older);
+  assert.ok(forward.token);
+  const after = many.findIndex(value => value.id === forward.token!.afterId) + 1;
+  const newer = receiveHostNewer(forward.state, forward.token,
+    { ...page(many.slice(after, after + 10), 2, "epoch-A", 9000, 9010), older: "complete" });
+  assert.equal(newer.start, older.start); assert.equal(newer.older, "available");
+  assert.equal(newer.olderBoundarySeq, null); assert.equal(newer.beforeId, older.beforeId);
+  const backAgain = beginHostBackfill(newer);
+  assert.ok(backAgain.token); assert.equal(backAgain.token.beforeId, older.rows[0].id);
+  const end = many.findIndex(value => value.id === backAgain.token!.beforeId);
+  const recovered = receiveHostBackfill(backAgain.state, backAgain.token,
+    page(many.slice(1100, end), 2, "epoch-A", 4000, 4160));
+  assert.equal(recovered.rows[0].id, "row-1100");
+  assert.equal(recovered.start, 4000); assert.equal(recovered.olderBoundarySeq, 1100);
+  assert.equal(recovered.older, "available");
+  assert.equal(new Set(recovered.rows.map(value => value.id)).size, recovered.rows.length);
 });
 
 test("a buffered gap starts replacement pages and stops after three failed replacements with retry possible", async () => {
