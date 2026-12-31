@@ -20,7 +20,7 @@ mod preparation;
 mod state;
 #[cfg(test)]
 pub(super) use preparation::Probe as PreparationProbe;
-pub(super) use preparation::{prepare, Preparation};
+pub(super) use preparation::{prepare, prepare_for_read, Preparation};
 
 pub(super) struct Prefix {
     epoch: String,
@@ -81,7 +81,7 @@ fn prepare_once(
     svc: &ServiceContext,
     session: &Arc<Session>,
     key: &preparation::Key,
-    reset_epoch: bool,
+    reset_epoch: impl FnOnce(),
 ) -> Result<bool, String> {
     let Some(provider) = session.adapter.lock().clone().filter(|adapter| {
         adapter
@@ -107,9 +107,7 @@ fn prepare_once(
     if current(session).is_some() {
         return Ok(true);
     }
-    if reset_epoch {
-        session.cache.lock().reset();
-    }
+    reset_epoch();
     transcript::start_epoch_log(session);
     let epoch = session.cache.lock().counting_epoch().to_owned();
     let opened = context

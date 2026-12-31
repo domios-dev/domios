@@ -19,6 +19,7 @@ struct Announcement {
     nonce: String,
     thread: Option<String>,
     loaded: bool,
+    loading: bool,
     epoch: String,
 }
 
@@ -32,6 +33,10 @@ pub(in crate::service::agent_runtime) fn announce_binding(svc: &ServiceContext, 
         return;
     }
     bind(svc, session);
+    let loading = matches!(
+        session.state.lock().phase,
+        super::model::RuntimePhase::Loading
+    );
     let mut publisher = session.host_publisher.lock();
     {
         let mut cache = session.cache.lock();
@@ -42,6 +47,7 @@ pub(in crate::service::agent_runtime) fn announce_binding(svc: &ServiceContext, 
             loaded: session
                 .thread_loaded
                 .load(std::sync::atomic::Ordering::Acquire),
+            loading,
             epoch: cache.counting_epoch().to_owned(),
         };
         if publisher.announcement.as_ref() == Some(&announcement) {

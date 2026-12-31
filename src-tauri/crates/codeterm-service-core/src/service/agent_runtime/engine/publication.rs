@@ -400,6 +400,9 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
             serde_json::json!({"tab_id":tab,"session_binding_nonce":captured.context.binding_nonce,"state":captured.value}),
         );
     }
+    if lifecycle {
+        super::super::host_transcript::announce_binding(svc, session);
+    }
     if became_ready {
         svc.pending_delivery_payloads
             .user_sends

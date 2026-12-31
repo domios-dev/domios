@@ -4,23 +4,25 @@ use std::sync::{atomic::Ordering, mpsc};
 
 fn source(rows: bool) -> (tempfile::TempDir, ServiceFixture, String, PathBuf) {
     let root = tempfile::tempdir().unwrap();
+    let provider = provider_at(root.path());
+    let provider_id = crate::agent::provider::AgentProvider::id(&provider).to_owned();
     let (mut mux, tab) = MultiplexerState::new();
     let target = mux.get_tab_mut(&tab).unwrap();
-    target.agent_type = Some("claude".into());
+    target.agent_type = Some(provider_id.clone());
     target.agent_session_id = Some("opening-session".into());
     target.session_binding_nonce = Some("opening-binding".into());
     target.reported_session_binding_nonce = Some("opening-binding".into());
     target.agent_booting = true;
     target.cwd = Some(root.path().to_string_lossy().into());
     target.backing = TabBacking::ChatBackend {
-        plugin_id: "claude".into(),
+        plugin_id: provider_id,
         session_id: "opening-session".into(),
     };
     let fixture = ServiceFixture::new(mux);
     fixture
         .service
         .agent_registry
-        .register_provider(Box::new(provider_at(root.path())));
+        .register_provider(Box::new(provider));
     let file = path(
         &fixture.service,
         root.path(),
@@ -50,10 +52,14 @@ fn unloaded(fixture: &ServiceFixture, tab: &str) -> (test_support::LiveRuntime, 
     let snapshot = fixture.service.mux.read().get_tab(tab).unwrap().clone();
     let runtime = test_support::loaded_runtime(
         &snapshot,
-        fixture.service.agent_registry.provider_arc("claude"),
+        fixture
+            .service
+            .agent_registry
+            .provider_arc(snapshot.agent_type.as_deref().unwrap()),
     );
     let session = engine::for_tab(tab).unwrap();
     session.thread_loaded.store(false, Ordering::Release);
+    session.state.lock().phase = RuntimePhase::Loading;
     (runtime, session)
 }
 fn rows_of(read: HostTranscriptRead) -> HostTranscriptPage {
@@ -243,6 +249,7 @@ fn an_empty_unloaded_owner_is_pending_then_emits_readiness_even_without_a_row() 
     assert!(waiting.rows.is_empty());
     let before = fixture.ui.0.lock().len();
     session.thread_loaded.store(true, Ordering::Release);
+    session.state.lock().phase = RuntimePhase::Ready;
     crate::service::agent_runtime::host_transcript::announce_binding(&fixture.service, &session);
     let events = fixture.ui.0.lock();
     assert!(events[before..]
@@ -275,4 +282,174 @@ fn oversized_stored_input_ends_with_pending_or_a_named_failure_never_empty_compl
         }
         Err(reason) => assert!(!reason.is_empty()),
     }
+}
+
+#[test]
+fn a_failed_attempt_is_replaceable_on_the_same_key_without_resetting_live_rows() {
+    for read_first in [true, false] {
+        for resident in [true, false] {
+            let (_root, fixture, tab, file) = source(true);
+            let stored = std::fs::read(&file).unwrap();
+            let broken = std::fs::File::create(&file).unwrap();
+            broken
+                .set_len(codeterm_plugin::jsonl_window::MAX_RECORD_BYTES + 1)
+                .unwrap();
+            drop(broken);
+            let (_runtime, session) = unloaded(&fixture, &tab);
+            if resident {
+                session.cache.lock().reconcile(ChatMsg {
+                    id: "live-before-retry".into(),
+                    kind: "assistant".into(),
+                    content: "opaque".into(),
+                    ..Default::default()
+                });
+            }
+            if read_first {
+                let (read, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
+                let page = rows_of(read);
+                assert_eq!(pending, !resident);
+                assert_eq!(page.rows.len(), usize::from(resident));
+                assert_eq!(page.older, HostTranscriptOlder::Complete);
+            } else {
+                assert!(host_prefix::prepare(&fixture.service, &session).is_err());
+            }
+            assert!(host_prefix::current(&session).is_none());
+            let epoch = session.cache.lock().counting_epoch().to_owned();
+            if !resident {
+                session.cache.lock().reconcile(ChatMsg {
+                    id: "live-before-retry".into(),
+                    kind: "assistant".into(),
+                    content: "opaque".into(),
+                    ..Default::default()
+                });
+            }
+            std::fs::write(&file, &stored).unwrap();
+            if read_first {
+                assert!(host_prefix::prepare(&fixture.service, &session).unwrap());
+            }
+            let (read, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
+            let page = rows_of(read);
+            assert!(!pending);
+            assert_eq!(page.epoch, epoch);
+            assert_eq!(page.rows.len(), 5);
+            assert_eq!(page.rows.last().unwrap().id, "live-before-retry");
+            let revision = session.cache.lock().revision();
+            assert!(host_prefix::prepare(&fixture.service, &session).unwrap());
+            assert_eq!(session.cache.lock().revision(), revision);
+            if read_first && !resident {
+                session.context.lock().epoch += 1;
+                session.state.lock().epoch += 1;
+                let broken = std::fs::File::create(&file).unwrap();
+                broken
+                    .set_len(codeterm_plugin::jsonl_window::MAX_RECORD_BYTES + 1)
+                    .unwrap();
+                drop(broken);
+                assert!(
+                    host_read_with_pending(&fixture.service, &tab, None)
+                        .unwrap()
+                        .1
+                );
+                let epoch = session.cache.lock().counting_epoch().to_owned();
+                session.cache.lock().reconcile(ChatMsg {
+                    id: "live-in-next-launch".into(),
+                    kind: "assistant".into(),
+                    content: "opaque".into(),
+                    ..Default::default()
+                });
+                std::fs::write(&file, &stored).unwrap();
+                assert!(host_prefix::prepare(&fixture.service, &session).unwrap());
+                let page = rows_of(host_read(&fixture.service, &tab, None).unwrap());
+                assert_eq!(
+                    page.epoch, epoch,
+                    "retry does not reset the launch epoch twice"
+                );
+                assert_eq!(page.rows.len(), 5);
+                assert_eq!(page.rows.last().unwrap().id, "live-in-next-launch");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_filtered_physical_tail_keeps_older_history_available_without_an_invalid_pending_page() {
+    let (_root, fixture, tab, file) = source(true);
+    let mut output = std::fs::OpenOptions::new().append(true).open(file).unwrap();
+    for index in 0..160 {
+        writeln!(
+            output,
+            "{}",
+            serde_json::json!({"type":"progress", "uuid":format!("filtered-{index}"),
+            "sessionId":"opening-session", "data":"x".repeat(1024)})
+        )
+        .unwrap();
+    }
+    drop(output);
+    let (_runtime, session) = unloaded(&fixture, &tab);
+    let (read, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
+    let page = rows_of(read);
+    assert!(page.rows.is_empty());
+    assert!(!pending);
+    assert_eq!(page.older, HostTranscriptOlder::Available);
+    let cut = HostTranscriptCut {
+        epoch: page.epoch,
+        revision: page.revision,
+    };
+    let (read, pending) = host_read_with_pending(&fixture.service, &tab, Some(&cut)).unwrap();
+    assert!(!pending);
+    assert_eq!(rows_of(read).older, HostTranscriptOlder::Available);
+    let older = host_prefix::current(&session)
+        .unwrap()
+        .before(&fixture.service, &session, None)
+        .unwrap();
+    assert_eq!(older.rows.len(), 4);
+    session.thread_loaded.store(true, Ordering::Release);
+    session.state.lock().phase = RuntimePhase::Ready;
+    let (read, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
+    assert!(!pending);
+    assert_eq!(
+        rows_of(read).older,
+        HostTranscriptOlder::Available,
+        "an empty physical tail never certifies that older history is empty"
+    );
+}
+
+#[test]
+fn a_quiet_failed_load_ends_pending_and_settled_empty_owners_are_not_pending() {
+    let (_root, fixture, tab, _file) = source(false);
+    let (_runtime, session) = unloaded(&fixture, &tab);
+    engine::publish(&fixture.service, &tab, &session);
+    let (read, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
+    let waiting = rows_of(read);
+    assert!(pending);
+    assert_eq!(waiting.older, HostTranscriptOlder::Complete);
+    let before = fixture.ui.0.lock().len();
+    session.state.lock().phase = RuntimePhase::Degraded {
+        reason: "opaque load failure".into(),
+    };
+    engine::publish(&fixture.service, &tab, &session);
+    assert!(fixture.ui.0.lock()[before..]
+        .iter()
+        .any(|(name, payload)| name == &format!("tab-chat-msg-{tab}")
+            && payload["transcript_change"]["epoch"] == waiting.epoch
+            && payload["transcript_change"]["revision"].as_u64().unwrap() > waiting.revision));
+    for phase in [
+        RuntimePhase::Degraded {
+            reason: "opaque".into(),
+        },
+        RuntimePhase::Unloaded { reason: None },
+        RuntimePhase::LoginPending,
+        RuntimePhase::Ready,
+    ] {
+        session.state.lock().phase = phase;
+        let (read, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
+        assert!(!pending);
+        assert!(rows_of(read).rows.is_empty());
+    }
+    session.thread_loaded.store(true, Ordering::Release);
+    let (read, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
+    assert!(
+        !pending,
+        "a ready new chat before its first message is not pending"
+    );
+    assert!(rows_of(read).rows.is_empty());
 }
