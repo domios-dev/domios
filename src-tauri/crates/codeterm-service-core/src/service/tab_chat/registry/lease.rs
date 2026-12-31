@@ -29,19 +29,25 @@ impl ChatRegistry {
         session: &str,
         path: &Path,
     ) -> Result<Arc<JsonlSource>, String> {
-        let mux = svc.mux.read();
-        let current = mux
-            .get_tab(&expected.id)
-            .ok_or("Transcript tab has closed")?;
-        if !same_owner(expected, current)
-            || !super::super::snapshot_source::effective_tab_provider_session(current)
-                .is_some_and(|(_, current_session)| current_session == session)
-        {
-            return Err("Transcript source binding changed before source adoption".into());
+        loop {
+            let mux = svc.mux.read();
+            let current = mux
+                .get_tab(&expected.id)
+                .ok_or("Transcript tab has closed")?;
+            if !same_owner(expected, current)
+                || !super::super::snapshot_source::effective_tab_provider_session(current)
+                    .is_some_and(|(_, current_session)| current_session == session)
+            {
+                return Err("Transcript source binding changed before source adoption".into());
+            }
+            let source = self.jsonl_source(&expected.id);
+            if source.try_bind(session, path) {
+                return Ok(source);
+            }
+            // A reader on a slow disk may hold the source; the whole daemon must not wait for it.
+            drop(mux);
+            source.wait_until_free();
         }
-        let source = self.jsonl_source(&expected.id);
-        source.bind(session, path);
-        Ok(source)
     }
 
     pub(crate) fn acquire_current(
