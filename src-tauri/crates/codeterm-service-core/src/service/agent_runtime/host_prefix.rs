@@ -16,7 +16,11 @@ const MAX_ROWS: usize = 8192;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_LOCATORS: usize = 32768;
 
+mod preparation;
 mod state;
+#[cfg(test)]
+pub(super) use preparation::Probe as PreparationProbe;
+pub(super) use preparation::{prepare, Preparation};
 
 pub(super) struct Prefix {
     epoch: String,
@@ -73,7 +77,12 @@ pub(super) fn current(session: &Session) -> Option<Arc<Prefix>> {
 }
 
 /// Runs on the launch's blocking worker before its new process can emit rows.
-pub(super) fn prepare(svc: &ServiceContext, session: &Arc<Session>) -> Result<bool, String> {
+fn prepare_once(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    key: &preparation::Key,
+    reset_epoch: bool,
+) -> Result<bool, String> {
     let Some(provider) = session.adapter.lock().clone().filter(|adapter| {
         adapter
             .agent_runtime()
@@ -98,7 +107,9 @@ pub(super) fn prepare(svc: &ServiceContext, session: &Arc<Session>) -> Result<bo
     if current(session).is_some() {
         return Ok(true);
     }
-    session.cache.lock().reset();
+    if reset_epoch {
+        session.cache.lock().reset();
+    }
     transcript::start_epoch_log(session);
     let epoch = session.cache.lock().counting_epoch().to_owned();
     let opened = context
@@ -107,6 +118,8 @@ pub(super) fn prepare(svc: &ServiceContext, session: &Arc<Session>) -> Result<bo
         .map(|thread| frozen::open_for_launch(svc, &tab, provider.as_ref(), &context.cwd, thread))
         .transpose()?
         .flatten();
+    #[cfg(test)]
+    preparation::after_open(svc);
     let (source, initial) = match opened {
         Some((source, page)) => (Some(source), Some(page)),
         None => (None, None),
@@ -124,9 +137,14 @@ pub(super) fn prepare(svc: &ServiceContext, session: &Arc<Session>) -> Result<bo
         read: Mutex::new(()),
         state: Mutex::new(State::default()),
     });
+    key.validate(svc, session)?;
     if let Some(page) = initial {
         let rows = prefix.ingest(svc, session, page)?;
-        session.cache.lock().seed_prefix(rows)?;
+        let mut cache = session.cache.lock();
+        if cache.counting_epoch() != prefix.epoch {
+            return Err("Runtime prefix owner changed before seeding".into());
+        }
+        cache.seed_prefix(rows)?;
     }
     let current_context = session.context.lock().clone();
     if current_context.binding_nonce != context.binding_nonce
@@ -135,8 +153,14 @@ pub(super) fn prepare(svc: &ServiceContext, session: &Arc<Session>) -> Result<bo
     {
         return Err("Transcript binding changed during prefix seeding".into());
     }
-    session.cache.lock().bound_rereadable();
-    session.host_publisher.lock().prefix = Some(prefix);
+    key.validate(svc, session)?;
+    let mut publisher = session.host_publisher.lock();
+    let mut cache = session.cache.lock();
+    if cache.counting_epoch() != prefix.epoch {
+        return Err("Runtime prefix owner changed before publication".into());
+    }
+    cache.bound_rereadable();
+    publisher.prefix = Some(prefix);
     Ok(true)
 }
 

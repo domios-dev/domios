@@ -1,0 +1,278 @@
+use super::*;
+use crate::service::agent_runtime::host_prefix;
+use std::sync::{atomic::Ordering, mpsc};
+
+fn source(rows: bool) -> (tempfile::TempDir, ServiceFixture, String, PathBuf) {
+    let root = tempfile::tempdir().unwrap();
+    let (mut mux, tab) = MultiplexerState::new();
+    let target = mux.get_tab_mut(&tab).unwrap();
+    target.agent_type = Some("claude".into());
+    target.agent_session_id = Some("opening-session".into());
+    target.session_binding_nonce = Some("opening-binding".into());
+    target.reported_session_binding_nonce = Some("opening-binding".into());
+    target.agent_booting = true;
+    target.cwd = Some(root.path().to_string_lossy().into());
+    target.backing = TabBacking::ChatBackend {
+        plugin_id: "claude".into(),
+        session_id: "opening-session".into(),
+    };
+    let fixture = ServiceFixture::new(mux);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(provider_at(root.path())));
+    let file = path(
+        &fixture.service,
+        root.path(),
+        root.path().to_str().unwrap(),
+        "opening-session",
+    );
+    if rows {
+        let ids = [
+            "opening-user-1",
+            "opening-answer-1",
+            "opening-user-2",
+            "opening-answer-2",
+        ];
+        let mut output = std::fs::File::create(&file).unwrap();
+        for (index, id) in ids.iter().enumerate() {
+            let user = index % 2 == 0;
+            writeln!(output, "{}", serde_json::json!({"type":if user {"user"} else {"assistant"},
+                "uuid":id,"parentUuid":index.checked_sub(1).map(|i| ids[i]),"sessionId":"opening-session",
+                "message":if user { serde_json::json!({"role":"user","content":"opaque input"}) }
+                    else { serde_json::json!({"id":format!("message-{id}"),"role":"assistant","content":[{"type":"text","text":"opaque answer"}],"stop_reason":"end_turn"}) }
+            })).unwrap();
+        }
+    }
+    (root, fixture, tab, file)
+}
+fn unloaded(fixture: &ServiceFixture, tab: &str) -> (test_support::LiveRuntime, Arc<Session>) {
+    let snapshot = fixture.service.mux.read().get_tab(tab).unwrap().clone();
+    let runtime = test_support::loaded_runtime(
+        &snapshot,
+        fixture.service.agent_registry.provider_arc("claude"),
+    );
+    let session = engine::for_tab(tab).unwrap();
+    session.thread_loaded.store(false, Ordering::Release);
+    (runtime, session)
+}
+fn rows_of(read: HostTranscriptRead) -> HostTranscriptPage {
+    let HostTranscriptRead::Page { page } = read else {
+        panic!("expected a complete owning page")
+    };
+    page
+}
+
+#[test]
+fn first_unloaded_runtime_read_matches_real_stopped_history_and_late_engine_prepare_is_idempotent()
+{
+    let (_root, fixture, tab, _file) = source(true);
+    let stopped = rows_of(
+        tab_chat::host_reader::read(&fixture.service, &tab, "stopped", false, None).unwrap(),
+    );
+    assert!(!stopped.rows.is_empty());
+    let (_runtime, session) = unloaded(&fixture, &tab);
+    let (read, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
+    assert!(
+        !pending,
+        "stored rows are the first authoritative answer, not an empty pending page"
+    );
+    let live = rows_of(read);
+    assert_ne!(stopped.epoch, live.epoch);
+    assert_eq!(
+        stopped.rows.iter().map(|row| &row.id).collect::<Vec<_>>(),
+        live.rows.iter().map(|row| &row.id).collect::<Vec<_>>()
+    );
+    for (old, new) in stopped.rows.iter().zip(&live.rows) {
+        assert_eq!(old.content, new.content);
+        assert_eq!(
+            old.source_session_id
+                .as_deref()
+                .unwrap_or("opening-session"),
+            new.source_session_id
+                .as_deref()
+                .unwrap_or("opening-session")
+        );
+    }
+    let prefix = host_prefix::current(&session).unwrap();
+    session.cache.lock().reconcile(ChatMsg {
+        id: "live-after-prefix".into(),
+        kind: "assistant".into(),
+        content: "opaque live".into(),
+        ..Default::default()
+    });
+    let revision = session.cache.lock().revision();
+    assert!(host_prefix::prepare(&fixture.service, &session).unwrap());
+    assert!(Arc::ptr_eq(
+        &prefix,
+        &host_prefix::current(&session).unwrap()
+    ));
+    assert_eq!(
+        session.cache.lock().revision(),
+        revision,
+        "engine joins the completed operation without reseeding"
+    );
+    let after = rows_of(host_read(&fixture.service, &tab, None).unwrap());
+    assert_eq!(
+        after.rows[..live.rows.len()]
+            .iter()
+            .map(|row| &row.id)
+            .collect::<Vec<_>>(),
+        live.rows.iter().map(|row| &row.id).collect::<Vec<_>>()
+    );
+    assert_eq!(after.rows.last().unwrap().id, "live-after-prefix");
+}
+
+#[test]
+fn read_and_engine_share_one_preparation_in_both_orders_and_keep_live_rows_arriving_during_it() {
+    for read_first in [true, false] {
+        let (_root, fixture, tab, _file) = source(true);
+        let (_runtime, session) = unloaded(&fixture, &tab);
+        let (entered, reached) = mpsc::channel();
+        let (release, proceed) = mpsc::channel();
+        assert!(fixture
+            .service
+            .set_ext(host_prefix::PreparationProbe(parking_lot::Mutex::new(
+                Some(Box::new(move || {
+                    entered.send(()).unwrap();
+                    proceed.recv_timeout(Duration::from_secs(10)).unwrap();
+                }))
+            )))
+            .is_ok());
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                if read_first {
+                    host_read_with_pending(&fixture.service, &tab, None)
+                        .map(|(read, _)| assert_eq!(rows_of(read).rows.len(), 5))
+                } else {
+                    host_prefix::prepare(&fixture.service, &session).map(|_| ())
+                }
+            });
+            reached.recv_timeout(Duration::from_secs(10)).unwrap();
+            let epoch = session.cache.lock().counting_epoch().to_owned();
+            session.cache.lock().reconcile(ChatMsg {
+                id: "live-during-prepare".into(),
+                kind: "assistant".into(),
+                content: "opaque".into(),
+                ..Default::default()
+            });
+            let second = scope.spawn(|| {
+                if read_first {
+                    host_prefix::prepare(&fixture.service, &session).map(|_| ())
+                } else {
+                    host_read_with_pending(&fixture.service, &tab, None)
+                        .map(|(read, _)| assert_eq!(rows_of(read).rows.len(), 5))
+                }
+            });
+            release.send(()).unwrap();
+            first.join().unwrap().unwrap();
+            second.join().unwrap().unwrap();
+            assert_eq!(session.cache.lock().counting_epoch(), epoch);
+        });
+        let page = rows_of(host_read(&fixture.service, &tab, None).unwrap());
+        assert_eq!(page.rows.len(), 5);
+        assert_eq!(page.rows.last().unwrap().id, "live-during-prepare");
+        assert_eq!(
+            page.rows
+                .iter()
+                .map(|row| &row.id)
+                .collect::<HashSet<_>>()
+                .len(),
+            5
+        );
+    }
+}
+
+#[test]
+fn an_old_preparation_cannot_publish_after_its_engine_is_closed_or_replaced() {
+    for replace in [false, true] {
+        let (_root, fixture, tab, _file) = source(true);
+        let (runtime, old) = unloaded(&fixture, &tab);
+        let (entered, reached) = mpsc::channel();
+        let (release, proceed) = mpsc::channel();
+        assert!(fixture
+            .service
+            .set_ext(host_prefix::PreparationProbe(parking_lot::Mutex::new(
+                Some(Box::new(move || {
+                    entered.send(()).unwrap();
+                    proceed.recv_timeout(Duration::from_secs(10)).unwrap();
+                }))
+            )))
+            .is_ok());
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| host_read_with_pending(&fixture.service, &tab, None));
+            reached.recv_timeout(Duration::from_secs(10)).unwrap();
+            drop(runtime);
+            let replacement = replace.then(|| unloaded(&fixture, &tab));
+            if let Some((_, owner)) = &replacement {
+                owner.thread_loaded.store(true, Ordering::Release);
+                owner.cache.lock().reconcile(ChatMsg {
+                    id: "replacement-only".into(),
+                    kind: "assistant".into(),
+                    content: "opaque".into(),
+                    ..Default::default()
+                });
+            }
+            release.send(()).unwrap();
+            assert!(first.join().unwrap().is_err());
+            assert!(host_prefix::current(&old).is_none());
+            if let Some((_, owner)) = &replacement {
+                assert_eq!(
+                    rows_of(host_read(&fixture.service, &tab, None).unwrap())
+                        .rows
+                        .iter()
+                        .map(|row| row.id.as_str())
+                        .collect::<Vec<_>>(),
+                    ["replacement-only"]
+                );
+                assert!(Arc::ptr_eq(owner, &engine::for_tab(&tab).unwrap()));
+            } else {
+                assert!(engine::for_tab(&tab).is_none());
+            }
+        });
+    }
+}
+
+#[test]
+fn an_empty_unloaded_owner_is_pending_then_emits_readiness_even_without_a_row() {
+    let (_root, fixture, tab, _file) = source(false);
+    let (_runtime, session) = unloaded(&fixture, &tab);
+    let (read, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
+    let waiting = rows_of(read);
+    assert!(pending);
+    assert!(waiting.rows.is_empty());
+    let before = fixture.ui.0.lock().len();
+    session.thread_loaded.store(true, Ordering::Release);
+    crate::service::agent_runtime::host_transcript::announce_binding(&fixture.service, &session);
+    let events = fixture.ui.0.lock();
+    assert!(events[before..]
+        .iter()
+        .any(|(name, payload)| name == &format!("tab-chat-msg-{tab}")
+            && payload["transcript_change"]["epoch"] == waiting.epoch
+            && payload["transcript_change"]["revision"].as_u64().unwrap() > waiting.revision));
+    drop(events);
+    let (read, pending) = host_read_with_pending(&fixture.service, &tab, None).unwrap();
+    assert!(!pending);
+    assert!(
+        rows_of(read).rows.is_empty(),
+        "a truly empty ready chat remains empty"
+    );
+}
+
+#[test]
+fn oversized_stored_input_ends_with_pending_or_a_named_failure_never_empty_complete() {
+    let (_root, fixture, tab, file) = source(false);
+    let output = std::fs::File::create(file).unwrap();
+    output
+        .set_len(codeterm_plugin::jsonl_window::MAX_RECORD_BYTES + 1)
+        .unwrap();
+    drop(output);
+    let (_runtime, _session) = unloaded(&fixture, &tab);
+    match host_read_with_pending(&fixture.service, &tab, None) {
+        Ok((read, pending)) => {
+            assert!(pending);
+            assert!(rows_of(read).rows.is_empty());
+        }
+        Err(reason) => assert!(!reason.is_empty()),
+    }
+}

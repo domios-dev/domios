@@ -56,7 +56,27 @@ pub fn host_read(
     tab: &str,
     known: Option<&HostTranscriptCut>,
 ) -> Result<HostTranscriptRead, String> {
+    host_read_with_pending(svc, tab, known).map(|(read, _)| read)
+}
+
+pub fn host_read_with_pending(
+    svc: &ServiceContext,
+    tab: &str,
+    known: Option<&HostTranscriptCut>,
+) -> Result<(HostTranscriptRead, bool), String> {
     let session = host_session(svc, tab)?;
+    let unloaded = !session
+        .thread_loaded
+        .load(std::sync::atomic::Ordering::Acquire);
+    if unloaded {
+        // chat_start runs on a blocking worker, as does engine prefix preparation.
+        // Both callers join the same operation without retaining source/state guards.
+        super::super::host_prefix::prepare(svc, &session)?;
+    }
+    if !engine::for_tab(tab).is_some_and(|owner| Arc::ptr_eq(&owner, &session)) {
+        return Err("Runtime transcript owner changed during attachment".into());
+    }
+    engine::validate_binding(svc, &session).map_err(|error| error.to_string())?;
     super::super::host_transcript::bind(svc, &session);
     let prefix_older =
         super::super::host_prefix::current(&session).is_some_and(|prefix| prefix.has_older());
@@ -64,16 +84,39 @@ pub fn host_read(
         !tab.context_epoch_archives.is_empty() || tab.fork_source_session_id.is_some()
     });
     let cache = session.cache.lock();
+    let unloaded = !session
+        .thread_loaded
+        .load(std::sync::atomic::Ordering::Acquire);
     if let Some(changes) = known.and_then(|cut| cache.transcript_changes(&cut.epoch, cut.revision))
     {
-        return Ok(HostTranscriptRead::Changes {
-            epoch: cache.counting_epoch().to_owned(),
-            revision: cache.revision(),
-            changes: changes
-                .into_iter()
-                .map(|change| (*change).clone())
-                .collect(),
-        });
+        let pending = cache.rows().next().is_none() && unloaded;
+        if pending {
+            // Pending always carries a complete empty page, never a partial replay.
+            return Ok((
+                HostTranscriptRead::Page {
+                    page: HostTranscriptPage {
+                        epoch: cache.counting_epoch().into(),
+                        revision: cache.revision(),
+                        rows: Vec::new(),
+                        start: 0,
+                        end: 0,
+                        older: HostTranscriptOlder::Complete,
+                    },
+                },
+                true,
+            ));
+        }
+        return Ok((
+            HostTranscriptRead::Changes {
+                epoch: cache.counting_epoch().to_owned(),
+                revision: cache.revision(),
+                changes: changes
+                    .into_iter()
+                    .map(|change| (*change).clone())
+                    .collect(),
+            },
+            false,
+        ));
     }
     let skipped = cache.rows().len().saturating_sub(INITIAL_PAGE_ROWS);
     let rows: Vec<_> = cache.rows().skip(skipped).cloned().collect();
@@ -84,27 +127,39 @@ pub fn host_read(
         };
         drop(cache);
         return match super::visits::host_visit_tail(svc, tab, &cut)? {
-            HostTranscriptPageResult::Page { page } => Ok(HostTranscriptRead::Page { page }),
+            HostTranscriptPageResult::Page { page } => {
+                let pending = unloaded && page.rows.is_empty();
+                Ok((HostTranscriptRead::Page { page }, pending))
+            }
             HostTranscriptPageResult::Unavailable { .. } => {
                 Err("Archived transcript is unavailable at the current cut".into())
             }
             HostTranscriptPageResult::SourceUnavailable { reason, detail } => {
-                Ok(HostTranscriptRead::Unavailable { reason, detail })
+                Ok((HostTranscriptRead::Unavailable { reason, detail }, false))
             }
         };
     }
-    Ok(HostTranscriptRead::Page {
-        page: HostTranscriptPage {
-            epoch: cache.counting_epoch().into(),
-            revision: cache.revision(),
-            start: rows.first().map_or(0, |row| seq_to_offset(row.seq)),
-            end: rows
-                .last()
-                .map_or(0, |row| seq_to_offset(row.seq.saturating_add(1))),
-            rows,
-            older: resident_history_state(&session, &cache, skipped, prefix_older || visit_older),
+    let pending = rows.is_empty() && unloaded;
+    Ok((
+        HostTranscriptRead::Page {
+            page: HostTranscriptPage {
+                epoch: cache.counting_epoch().into(),
+                revision: cache.revision(),
+                start: rows.first().map_or(0, |row| seq_to_offset(row.seq)),
+                end: rows
+                    .last()
+                    .map_or(0, |row| seq_to_offset(row.seq.saturating_add(1))),
+                rows,
+                older: resident_history_state(
+                    &session,
+                    &cache,
+                    skipped,
+                    prefix_older || visit_older,
+                ),
+            },
         },
-    })
+        pending,
+    ))
 }
 
 pub fn host_page_at(

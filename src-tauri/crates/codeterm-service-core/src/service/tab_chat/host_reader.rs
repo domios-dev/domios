@@ -119,10 +119,22 @@ pub fn read(
     follow: bool,
     known: Option<&HostTranscriptCut>,
 ) -> Result<HostTranscriptRead, String> {
+    read_with_pending(svc, tab, lease, follow, known).map(|(read, _)| read)
+}
+
+/// Readiness belongs to the captured response cut, not a later observation of the runtime.
+pub fn read_with_pending(
+    svc: &ServiceContext,
+    tab: &str,
+    lease: &str,
+    follow: bool,
+    known: Option<&HostTranscriptCut>,
+) -> Result<(HostTranscriptRead, bool), String> {
     let target = Target::capture(svc, tab)?;
     if target.session.is_empty() {
         bootstrap(svc, &target, HostTranscriptOlder::Complete)?;
         return host::reader::read(svc, tab, "", target.nonce.as_deref(), None)?
+            .map(|read| (read, true))
             .ok_or("Unbound transcript owner is unavailable".into());
     }
     if target
@@ -130,12 +142,15 @@ pub fn read(
         .as_deref()
         .is_none_or(|provider| svc.agent_registry.provider_arc(provider).is_none())
     {
-        return Ok(unavailable(
-            HostTranscriptSourceUnavailable::ProviderRemoved,
-            format!(
-                "Transcript provider '{}' is no longer installed",
-                target.provider.as_deref().unwrap_or("unknown")
+        return Ok((
+            unavailable(
+                HostTranscriptSourceUnavailable::ProviderRemoved,
+                format!(
+                    "Transcript provider '{}' is no longer installed",
+                    target.provider.as_deref().unwrap_or("unknown")
+                ),
             ),
+            false,
         ));
     }
     let scope = match super::reader_scope::ReaderScope::for_tab(
@@ -145,13 +160,15 @@ pub fn read(
     ) {
         Ok(scope) => scope,
         Err(error) => {
-            return Ok(unavailable(
-                HostTranscriptSourceUnavailable::Unreadable,
-                error,
+            return Ok((
+                unavailable(HostTranscriptSourceUnavailable::Unreadable, error),
+                false,
             ))
         }
     };
-    scope.run(|| read_bound(svc, tab, lease, follow, known, target))
+    let mut pending = false;
+    let read = scope.run(|| read_bound(svc, tab, lease, follow, known, target, &mut pending))?;
+    Ok((read, pending))
 }
 
 fn read_bound(
@@ -161,15 +178,22 @@ fn read_bound(
     follow: bool,
     known: Option<&HostTranscriptCut>,
     target: Target,
+    pending: &mut bool,
 ) -> Result<HostTranscriptRead, String> {
     if target.runtime && cached_runtime(svc, tab) {
-        return transport::host_read(svc, tab, known);
+        return transport::host_read_with_pending(svc, tab, known).map(|(read, waiting)| {
+            *pending = waiting;
+            read
+        });
     }
     if target.runtime {
         let seeded = disk::seed(svc, &target);
         target.validate(svc)?;
         if cached_runtime(svc, tab) {
-            return transport::host_read(svc, tab, known);
+            return transport::host_read_with_pending(svc, tab, known).map(|(read, waiting)| {
+                *pending = waiting;
+                read
+            });
         }
         return match seeded {
             Ok(true) => finish_owned(svc, &target, known),

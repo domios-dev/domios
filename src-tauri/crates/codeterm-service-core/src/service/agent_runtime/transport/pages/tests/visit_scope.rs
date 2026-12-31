@@ -12,6 +12,7 @@ use std::{
 
 const ROWS: usize = 180;
 
+mod opening;
 mod stamp_race;
 
 fn provider_at(root: &Path) -> crate::plugin::js_runtime::JsProvider {
