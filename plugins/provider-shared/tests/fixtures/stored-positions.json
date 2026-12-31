@@ -22,6 +22,13 @@
               "thinking": "think"
             },
             {
+              "type": "unknown"
+            },
+            {
+              "type": "thinking",
+              "thinking": ""
+            },
+            {
               "type": "text",
               "text": "answer"
             },
@@ -46,6 +53,22 @@
               "type": "tool_result",
               "tool_use_id": "c",
               "content": "ok"
+            },
+            {
+              "type": "text",
+              "text": "after result"
+            },
+            {
+              "type": "image",
+              "source": {
+                "media_type": "image/png"
+              }
+            },
+            {
+              "type": "document",
+              "source": {
+                "media_type": "application/pdf"
+              }
             }
           ]
         }
@@ -65,6 +88,39 @@
         "message": {
           "content": "summary"
         }
+      },
+      {
+        "type": "user",
+        "uuid": "filtered-user",
+        "sessionId": "position-session",
+        "message": {
+          "content": [
+            {
+              "type": "text",
+              "text": "[Image: original 10x10, displayed at 5x5]"
+            },
+            {
+              "type": "unknown"
+            },
+            {
+              "type": "text",
+              "text": "visible"
+            }
+          ]
+        }
+      },
+      {
+        "type": "user",
+        "uuid": "notice",
+        "sessionId": "position-session",
+        "message": {
+          "content": [
+            {
+              "type": "text",
+              "text": "[Request interrupted by user]"
+            }
+          ]
+        }
       }
     ],
     "expected": [
@@ -79,14 +135,19 @@
         0
       ],
       [
-        "m:text:1",
+        "m:text:3",
         1,
-        1
+        3
       ],
       [
         "c",
         1,
-        2
+        4
+      ],
+      [
+        "result",
+        2,
+        1
       ],
       [
         "b",
@@ -96,6 +157,16 @@
       [
         "s",
         4,
+        0
+      ],
+      [
+        "filtered-user",
+        5,
+        2
+      ],
+      [
+        "notice",
+        6,
         0
       ]
     ]
@@ -252,6 +323,23 @@
             }
           }
         }
+      },
+      {
+        "type": "response_item",
+        "payload": {
+          "type": "function_call",
+          "call_id": "legacy",
+          "name": "exec_command",
+          "arguments": "{\"cmd\":\"echo ok\"}"
+        }
+      },
+      {
+        "type": "response_item",
+        "payload": {
+          "type": "function_call_output",
+          "call_id": "legacy",
+          "output": "ok"
+        }
       }
     ],
     "expected": [
@@ -294,6 +382,16 @@
         "agents:y",
         9,
         1
+      ],
+      [
+        "legacy",
+        10,
+        0
+      ],
+      [
+        "legacy:output",
+        11,
+        0
       ]
     ]
   }
