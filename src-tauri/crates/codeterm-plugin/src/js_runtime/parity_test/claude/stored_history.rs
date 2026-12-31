@@ -212,7 +212,7 @@ fn stored_positions_match_js_for_whole_files_and_absolute_windows() {
             Some(session),
             1024 * 1024,
         );
-        for from in [0, 1] {
+        for from in 0..whole.records.len() {
             let start = whole.records[from].offset;
             let window = crate::jsonl_window::records::parse_records_with_limit(
                 &input.as_bytes()[(start - base) as usize..],
@@ -227,23 +227,67 @@ fn stored_positions_match_js_for_whole_files_and_absolute_windows() {
                 serde_json::to_value(&actual).unwrap(),
                 serde_json::to_value(projected).unwrap()
             );
-            let expected = fixture["claude"]["expected"]
-                .as_array()
-                .unwrap()
+            let expected = fixture["claude"]["expected"].as_array().unwrap();
+            if from == 0 {
+                assert_eq!(
+                    actual.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+                    expected
+                        .iter()
+                        .map(|entry| entry[0].as_str().unwrap())
+                        .collect::<Vec<_>>()
+                );
+            }
+            let text = records[from..]
+                .iter()
+                .map(|record| format!("{record}\n"))
+                .collect::<String>();
+            let mut content = actual.clone();
+            for row in &mut content {
+                row.source_record = None;
+            }
+            assert_eq!(
+                serde_json::to_value(&content).unwrap(),
+                serde_json::to_value(js.runtime_stored_history(session, &text).unwrap()).unwrap()
+            );
+            assert_eq!(
+                serde_json::to_value(content).unwrap(),
+                serde_json::to_value(native.runtime_stored_history(session, &text).unwrap())
+                    .unwrap()
+            );
+            for entry in expected
                 .iter()
                 .filter(|entry| entry[1].as_u64().unwrap() >= from as u64)
-                .collect::<Vec<_>>();
-            assert_eq!(actual.len(), expected.len());
-            for (row, expected) in actual.iter().zip(expected) {
-                assert_eq!(row.id, expected[0].as_str().unwrap());
-                assert_eq!(
-                    row.source_record,
-                    Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
-                        incarnation: String::new(),
-                        record_start: whole.records[expected[1].as_u64().unwrap() as usize].offset,
-                        record_row: expected[2].as_u64().unwrap() as u32,
-                    })
-                );
+            {
+                assert!(actual
+                    .iter()
+                    .any(|row| row.id == entry[0].as_str().unwrap()));
+            }
+            for row in &actual {
+                let Some(entry) = expected
+                    .iter()
+                    .find(|entry| row.id == entry[0].as_str().unwrap())
+                else {
+                    assert_eq!(row.kind, "tool_result");
+                    assert!(row.source_record.is_none());
+                    continue;
+                };
+                let begin = entry[1].as_u64().unwrap() as usize;
+                if begin >= from {
+                    assert_eq!(
+                        row.source_record,
+                        Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
+                            incarnation: String::new(),
+                            record_start: whole.records[begin].offset,
+                            record_row: entry[2].as_u64().unwrap() as u32,
+                        })
+                    );
+                } else if let Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
+                    record_start,
+                    ..
+                }) = &row.source_record
+                {
+                    assert!(*record_start >= whole.records[begin].offset);
+                }
             }
         }
     }

@@ -139,8 +139,12 @@ fn bundled_captured_runtime_records_match_text_sibling_after_host_filter() {
                 1024 * 1024,
             );
             let expected = text.runtime_stored_history(session, &input).unwrap();
+            assert!(expected.iter().all(|row| row.source_record.is_none()));
             let mut actual = kernel.runtime_stored_records(session, &window).unwrap();
             for row in &actual {
+                if row.kind == "tool_result" && row.source_record.is_none() {
+                    continue;
+                }
                 let Some(codeterm_types::agent::delivery::SourceRecord::Jsonl {
                     incarnation,
                     record_start,

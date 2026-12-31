@@ -4,6 +4,7 @@ import { storedNotice, toolResultOutcome } from "../sdk-host/cliNotices.mjs";
 import type { ClaudeEntry } from "./session";
 import {
   splitMergedUserBlocks,
+  userMessageUuids,
   unansweredTurnReplies,
   withQueuedPrompt,
   type UserContentPart,
@@ -492,9 +493,16 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
       const textParts: string[] = [];
       const attachments: ChatAttachment[] = [];
       const userParts: UserContentPart[] = [];
+      const userOrdinals: number[] = [];
+      let userOrdinal: number | undefined;
+      const reserveUser = () => {
+        userOrdinal ??= ordinal;
+        userOrdinals.push(ordinal++);
+      };
       let imageIndex = 0;
       for (const [index, entry] of msg.content.entries()) {
-        if (index === notice.skipIndex) continue;
+        ordinal = index;
+        if (index === notice.skipIndex) { ordinal++; continue; }
         const block = asObject(entry);
         if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
           let target = toolRowsById.get(block.tool_use_id);
@@ -509,16 +517,22 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
               ...(timestamp ? { timestamp } : {}),
             };
             append(target);
+            delete target.sourceRecord;
+            beginnings.delete(target.id);
+          } else {
+            ordinal++;
           }
           Object.assign(target, toolResultOutcome(raw, block, extractToolResultText(block.content)));
           continue;
         }
         if (block.type === "text" && typeof block.text === "string") {
           if (!isImageDisplayMetadata(toClaudeEntry(raw, block.text))) {
+            reserveUser();
             textParts.push(block.text);
             userParts.push({ kind: "text", text: block.text });
-          }
+          } else { ordinal++; }
         } else if (block.type === "image") {
+          reserveUser();
           imageIndex++;
           const source = asObject(block.source);
           const mimeType = typeof source.media_type === "string" ? source.media_type : "image/png";
@@ -528,6 +542,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
           });
           userParts.push({ kind: "attachment", tag: "img", mimeType });
         } else if (block.type === "document") {
+          reserveUser();
           imageIndex++;
           const source = asObject(block.source);
           const mimeType = typeof source.media_type === "string" ? source.media_type : "application/pdf";
@@ -536,11 +551,21 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
             mimeType,
           });
           userParts.push({ kind: "attachment", tag: "doc", mimeType });
-        }
+        } else { ordinal++; }
       }
+      const nextOrdinal = msg.content.length;
+      ordinal = userOrdinal ?? ordinal;
       const splitRows = splitMergedUserBlocks(raw, baseId, userParts);
       if (splitRows) {
+        const starts: number[] = [];
+        let bucket = 0;
+        for (const [index, part] of userParts.entries()) {
+          starts[bucket] ??= userOrdinals[index];
+          if (part.kind === "text") bucket++;
+        }
+        const slots = new Map(userMessageUuids({ ...raw, uuid: baseId }).map((id, index) => [id, starts[index]]));
         for (const entry of splitRows) {
+          ordinal = slots.get(entry.id) ?? nextOrdinal;
           append({
             id: entry.id,
             seq: ++seq,
@@ -563,6 +588,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
           });
         }
       }
+      ordinal = Math.max(ordinal, nextOrdinal);
       if (notice.after) append({ ...notice.after, seq: ++seq });
       continue;
     }
@@ -612,6 +638,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
         }
       }
       for (let b = 0; b < msg.content.length; b++) {
+        ordinal = b;
         const block = asObject(msg.content[b]);
         const blockIdx = singleBlockIdx !== undefined ? singleBlockIdx : b;
         if (block.type === "thinking") {

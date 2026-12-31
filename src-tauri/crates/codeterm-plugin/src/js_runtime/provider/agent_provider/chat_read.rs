@@ -102,10 +102,19 @@ impl JsProvider {
                 Some(session_id),
                 1024 * 1024,
             );
-            return self.js_runtime_stored_records(session_id, &window);
+            let mut rows = self.js_runtime_stored_records(session_id, &window)?;
+            for row in &mut rows {
+                row.source_record = None;
+            }
+            return Ok(rows);
         }
-        self.try_call("runtimeStoredHistory", &[json!(session_id), json!(records)])
-            .ok_or_else(|| "Stored runtime history projection failed".into())
+        let mut rows: Vec<codeterm_types::agent::chat_types::ChatMsg> = self
+            .try_call("runtimeStoredHistory", &[json!(session_id), json!(records)])
+            .ok_or_else(|| String::from("Stored runtime history projection failed"))?;
+        for row in &mut rows {
+            row.source_record = None;
+        }
+        Ok(rows)
     }
 
     pub(super) fn js_runtime_stored_records(

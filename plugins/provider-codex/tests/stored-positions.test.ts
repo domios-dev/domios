@@ -1,3 +1,3 @@
-import { runtimeStoredRecords } from "../src/runtimeStoredHistory";
+import { runtimeStoredRecords, runtimeStoredHistory } from "../src/runtimeStoredHistory";
 import { checkStoredPositions } from "../../provider-shared/tests/storedPositions";
-checkStoredPositions("codex", runtimeStoredRecords);
+checkStoredPositions("codex", runtimeStoredRecords, runtimeStoredHistory);

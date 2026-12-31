@@ -415,14 +415,18 @@ fn project(
                 continue;
             };
             let mut text_parts = Vec::new();
+            let mut user_ordinal = None;
             let mut attachments = Vec::new();
             let mut image_index = 0usize;
             let skipped = interruption.as_ref().and_then(|found| found.beside_block);
             for (index, block) in blocks.iter().enumerate() {
+                rows.ordinal = index as u32;
                 if Some(index) == skipped {
+                    rows.ordinal += 1;
                     continue;
                 }
                 let Some(block_obj) = block.as_object() else {
+                    rows.ordinal += 1;
                     continue;
                 };
                 match block_obj.get("type").and_then(Value::as_str) {
@@ -433,7 +437,10 @@ fn project(
                             let is_err =
                                 block_obj.get("is_error").and_then(Value::as_bool) == Some(true);
                             let row_idx = match tool_index_by_id.get(tool_use_id) {
-                                Some(&row_idx) => row_idx,
+                                Some(&row_idx) => {
+                                    rows.ordinal += 1;
+                                    row_idx
+                                }
                                 None => {
                                     // The call is in an earlier window; the chat joins them by tool id.
                                     seq += 1;
@@ -445,7 +452,11 @@ fn project(
                                         timestamp: timestamp.clone(),
                                         ..Default::default()
                                     });
-                                    rows.len() - 1
+                                    let last = rows.len() - 1;
+                                    let id = rows[last].id.clone();
+                                    rows[last].source_record = None;
+                                    rows.beginnings.remove(&id);
+                                    last
                                 }
                             };
                             let target = &mut rows[row_idx];
@@ -461,16 +472,30 @@ fn project(
                                     Some(if is_err { "error" } else { "completed" }.into());
                             }
                             target.tool_pairing = Some("paired".into());
+                        } else {
+                            rows.ordinal += 1;
                         }
                     }
                     Some("text") => {
                         if let Some(text) = block_obj.get("text").and_then(Value::as_str) {
                             if !is_image_display_metadata(text) {
+                                if user_ordinal.is_none() {
+                                    user_ordinal = Some(rows.ordinal);
+                                    rows.ordinal += 1;
+                                }
                                 text_parts.push(text);
+                            } else {
+                                rows.ordinal += 1;
                             }
+                        } else {
+                            rows.ordinal += 1;
                         }
                     }
                     Some("image") => {
+                        if user_ordinal.is_none() {
+                            user_ordinal = Some(rows.ordinal);
+                            rows.ordinal += 1;
+                        }
                         image_index += 1;
                         let mime = block_obj
                             .get("source")
@@ -484,6 +509,10 @@ fn project(
                         });
                     }
                     Some("document") => {
+                        if user_ordinal.is_none() {
+                            user_ordinal = Some(rows.ordinal);
+                            rows.ordinal += 1;
+                        }
                         image_index += 1;
                         let mime = block_obj
                             .get("source")
@@ -496,9 +525,13 @@ fn project(
                             ..Default::default()
                         });
                     }
-                    _ => {}
+                    _ => {
+                        rows.ordinal += 1;
+                    }
                 }
             }
+            let next_ordinal = blocks.len() as u32;
+            rows.ordinal = user_ordinal.unwrap_or(rows.ordinal);
             let content = text_parts.join("\n").trim().to_owned();
             if !content.is_empty() || !attachments.is_empty() {
                 seq += 1;
@@ -512,6 +545,7 @@ fn project(
                     ..Default::default()
                 });
             }
+            rows.ordinal = rows.ordinal.max(next_ordinal);
             if let Some(interruption) = &interruption {
                 seq += 1;
                 let id = format!("{base_id}:interrupted");
@@ -578,6 +612,7 @@ fn project(
                 None
             };
             for (b, block) in blocks.iter().enumerate() {
+                rows.ordinal = b as u32;
                 let Some(block_obj) = block.as_object() else {
                     continue;
                 };
