@@ -26,6 +26,7 @@ lives in `git log` with no aggregated narrative.
 - The model button shows the model's name, such as Opus 5.6, instead of an internal label.
 - The chat of an agent you started by hand in a terminal shows new messages and pictures as they arrive.
 - If older messages or a linked message cannot be read for a moment, you can try again instead of being told that they are gone.
+- Messages that could not be delivered keep their text and the reason. "Remove all" in the menu of their line clears them, and empty leftovers from earlier versions go away by themselves.
 - A chat that could close with an error while many messages arrived stays open.
 - Long chats stay smooth while an agent writes.
 - Text next to a card keeps its distance while you scroll.
