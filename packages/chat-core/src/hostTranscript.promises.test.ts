@@ -396,7 +396,7 @@ for (const arrival of ["changes-first", "page-first"] as const) for (const bound
       await reader.older();
       if (arrival === "page-first") publishHistory();
       const expected = [...history, ...tail];
-      assert.equal(reader.snapshot().revision, 51);
+      assert.equal(reader.latest().revision, 51);
       assert.deepEqual(reader.snapshot().rows.map(value => [value.id, value.seq]), expected.map(value => [value.id, value.seq]));
       if (boundary !== "complete-page") {
         assert.equal(reader.snapshot().older, "available");
@@ -408,6 +408,12 @@ for (const arrival of ["changes-first", "page-first"] as const) for (const bound
       assert.deepEqual(reader.snapshot().rows.map(value => [value.id, value.seq]), expected.map(value => [value.id, value.seq]));
       await reader.older();
       assert.equal(reads, boundary === "complete-page" ? 1 : 2);
+      emit(change(52, { upserts: [{ ...tail[3], content: "amended after replay" }] }));
+      assert.equal(reader.latest().revision, 52);
+      assert.equal(reader.snapshot().revision, 52);
+      assert.equal(reader.snapshot().phase, "attached");
+      assert.equal(reader.snapshot().older, "complete");
+      assert.deepEqual(reader.snapshot().rows.map(value => [value.id, value.seq]), expected.map(value => [value.id, value.seq]));
       assert.equal(starts, 1);
     } finally { reader.close(); }
   });

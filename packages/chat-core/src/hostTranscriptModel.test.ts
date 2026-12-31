@@ -38,6 +38,7 @@ test("stale revisions and foreign epochs cannot change a list; a revision gap ke
   assert.equal(receiveHostChange(state, change(2, [row("foreign", 2)], "epoch-B")), state);
   const gap = receiveHostChange(state, change(3, [row("unproven", 2)]));
   assert.equal(gap.phase, "resync"); assert.equal(gap.rows, state.rows);
+  assert.equal(gap.olderBoundarySeq, null);
   assert.equal(receiveHostChange(state, change(3)).phase, "resync", "an empty gap marker still requires the missing mutation");
   const cut = receiveHostChange(beginHostAttach(state), change(3));
   assert.equal(receiveHostPage(cut, cut.generation, page([row("input", 1)], 2)).phase, "attached");
@@ -129,13 +130,23 @@ test("a delayed backfill cannot undo a live upsert or removal and releases its v
 });
 
 test("concurrent older pages use their own cut, and a lost oldest page never becomes a fabricated complete history", () => {
-  const first = beginHostBackfill(attached([row("tail", 15)]));
-  const second = beginHostBackfill(first.state);
-  assert.ok(first.token); assert.ok(second.token);
-  const oldest = receiveHostBackfill(second.state, second.token, { ...page([row("oldest", 1)], 1, "epoch-A", 9000, 9010), older: "lost" });
-  const next = receiveHostBackfill(oldest, first.token, page([row("middle", 6)], 1, "epoch-A", 5, 10));
-  assert.deepEqual(next.rows.map(value => value.id), ["oldest", "middle", "tail"]);
-  assert.equal(next.older, "lost"); assert.equal(next.start, 9000); assert.equal(next.phase, "attached");
+  for (const removed of [false, true]) {
+    const first = beginHostBackfill(attached([row("tail", 15)]));
+    const second = beginHostBackfill(first.state);
+    assert.ok(first.token); assert.ok(second.token);
+    let oldest = receiveHostBackfill(second.state, second.token, { ...page([row("oldest", 1)], 1, "epoch-A", 9000, 9010), older: "lost" });
+    if (removed) oldest = receiveHostChange(oldest, { ...change(2), removals: ["oldest"] });
+    const next = receiveHostBackfill(oldest, first.token, page([row("middle", 6)], 1, "epoch-A", 5, 10));
+    assert.deepEqual(next.rows.map(value => value.id), removed ? ["middle", "tail"] : ["oldest", "middle", "tail"]);
+    assert.equal(next.olderBoundarySeq, 1);
+    assert.equal(next.older, "lost"); assert.equal(next.start, 9000); assert.equal(next.phase, "attached");
+  }
+  const empty = beginHostBackfill(attached([row("A", 10), row("B", 11)]));
+  assert.ok(empty.token);
+  const removedAnchor = receiveHostChange(empty.state, { ...change(2), removals: ["A"] });
+  const complete = receiveHostBackfill(removedAnchor, empty.token, { ...page([], 1, "epoch-A", 9000, 9000), older: "complete" });
+  assert.deepEqual(complete.rows.map(value => value.id), ["B"]);
+  assert.equal(complete.older, "complete"); assert.equal(complete.start, 9000); assert.equal(complete.olderBoundarySeq, 10);
   let saturated = attached([row("tail", 15)]);
   for (let index = 0; index < 64; index++) saturated = beginHostBackfill(saturated).state;
   const extra = beginHostBackfill(saturated);
@@ -396,6 +407,7 @@ test("plain updates preserve the row index; far history is bounded around the re
   const many = Array.from({ length: 2000 }, (_, index) => row(`row-${index}`, index));
   const state = attached(many);
   assert.equal(state.rows.length, HOST_LOADED_ROW_LIMIT);
+  assert.equal(state.olderBoundarySeq, null);
   const first = state.rows[0], last = state.rows[state.rows.length - 1];
   const focused = focusHostList(state, "row-1500", "row-1550", false);
   const updated = receiveHostChange(focused, change(2, [row(last.id, last.seq, "new")]));
