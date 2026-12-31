@@ -4,6 +4,7 @@ use super::super::{
 };
 use super::*;
 mod closed;
+pub(crate) mod sleep;
 pub(super) use closed::finish_login_retirement;
 
 static RETIRED_EPOCHS: LazyLock<Mutex<HashMap<String, (String, u64)>>> =

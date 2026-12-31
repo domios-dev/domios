@@ -37,6 +37,7 @@ pub(super) use credential_stamp::CredentialStamp;
 pub(crate) use recovery::TestProcessFactory;
 pub(super) mod recovery;
 mod retirement;
+pub(crate) use retirement::sleep::SleepRecovery;
 pub(crate) use retirement::stop_removed_provider;
 use retirement::stop_session;
 pub use retirement::{stop_switch_source_blocking, SwitchRetirementOutcome};
