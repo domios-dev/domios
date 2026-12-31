@@ -288,25 +288,57 @@ fn live_trace_origin_requires_current_own_turn_and_never_contains_body() {
 
 #[test]
 fn cached_assistant_emit_has_no_live_diagnostic_provenance() {
-    let ui = crate::service::test_fixture::RecordedUiEvents::default();
+    use crate::service::agent_runtime::transport::host_read;
+    use codeterm_types::host_transcript::HostTranscriptRead;
+
+    let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture();
+    let session = engine::for_tab(&tab).unwrap();
+    let context = session.context.lock().clone();
+    let HostTranscriptRead::Page { page: initial } =
+        host_read(&fixture.service, &tab, None).unwrap()
+    else {
+        panic!("the cached publisher must have an attached owner")
+    };
     let cached = crate::agent::chat_types::ChatMsg {
         id: "opaque-cached-assistant".into(),
         kind: "assistant".into(),
         tool_flow_id: Some("opaque-current-turn".into()),
         ..Default::default()
     };
+    let cached = session.cache.lock().reconcile(cached);
     crate::service::tab_chat::structured_sink::emit_cached_runtime_chat_msgs(
-        &ui,
-        "opaque-cache-trace-tab",
-        &[cached],
+        fixture.service.ui.as_ref(),
+        &tab,
+        std::slice::from_ref(&cached),
         None,
-        Some("opaque-thread"),
-        Some("opaque-nonce"),
+        context.thread_id.as_deref(),
+        Some(&context.binding_nonce),
     );
-    let events = ui.0.lock();
+    let events: Vec<_> = fixture
+        .ui
+        .0
+        .lock()
+        .iter()
+        .filter(|(name, _)| name == &format!("tab-chat-msg-{tab}"))
+        .map(|(_, payload)| payload.clone())
+        .collect();
     assert_eq!(events.len(), 1);
-    assert!(events[0].1.get("diagnostic_live").is_none());
-    assert_eq!(events[0].1["messages"][0]["id"], "opaque-cached-assistant");
+    assert!(events[0].get("diagnostic_live").is_none());
+    assert_eq!(events[0]["transcript_change"]["epoch"], initial.epoch);
+    assert_eq!(
+        events[0]["transcript_change"]["upserts"][0]["id"],
+        "opaque-cached-assistant"
+    );
+    assert_eq!(
+        events[0]["transcript_change"]["upserts"][0],
+        serde_json::to_value(&cached).unwrap()
+    );
+    let HostTranscriptRead::Page { page } = host_read(&fixture.service, &tab, None).unwrap() else {
+        panic!("the cached publication must remain readable")
+    };
+    assert_eq!(page.epoch, initial.epoch);
+    assert_eq!(page.rows, vec![cached]);
+    assert_eq!(events[0]["transcript_change"]["revision"], page.revision);
 }
 
 #[test]
