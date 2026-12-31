@@ -31,6 +31,7 @@ enum Source {
         locations: HashMap<String, (u64, u64, i64)>,
         windows: BTreeMap<u64, u64>,
         first: u64,
+        modified: Option<SystemTime>,
     },
     Native {
         paths: Vec<PathBuf>,
@@ -70,6 +71,17 @@ fn stamps(paths: &[PathBuf]) -> Result<Vec<Stamp>, String> {
 }
 
 impl State {
+    fn unchanged_for_attach(&self) -> bool {
+        match &self.source {
+            Source::Stored { file, modified, .. } => {
+                std::fs::metadata(&file.path).is_ok_and(|metadata| {
+                    metadata.len() == file.end && metadata.modified().ok() == *modified
+                })
+            }
+            Source::Native { .. } => true,
+        }
+    }
+
     fn validate(&self, svc: &ServiceContext, target: &Target) -> Result<(), String> {
         target.validate(svc)?;
         if self.binding != target.key || cached_runtime(svc, &target.tab.id) {
@@ -95,6 +107,7 @@ pub(super) fn seed(svc: &ServiceContext, target: &Target) -> Result<bool, String
     let mut state = owner.lock();
     if state.as_ref().is_some_and(|state| {
         state.validate(svc, target).is_ok()
+            && state.unchanged_for_attach()
             && host::reader::current_cut(
                 svc,
                 &target.tab.id,
@@ -137,7 +150,11 @@ pub(super) fn seed(svc: &ServiceContext, target: &Target) -> Result<bool, String
             else {
                 return Err("Stopped transcript file incarnation is unavailable".into());
             };
-            let fingerprint = incarnation.boot_id.as_str().to_owned();
+            let fingerprint = format!("{}:{}", incarnation.boot_id.as_str(), uuid::Uuid::new_v4());
+            let modified = std::fs::metadata(&file.path)
+                .map_err(|error| error.to_string())?
+                .modified()
+                .ok();
             let mut locations = HashMap::new();
             let windows = BTreeMap::from([(page.start, page.end)]);
             let first = page.start;
@@ -154,6 +171,7 @@ pub(super) fn seed(svc: &ServiceContext, target: &Target) -> Result<bool, String
                     locations,
                     windows,
                     first,
+                    modified,
                 },
                 rows,
                 older,
@@ -338,6 +356,7 @@ pub(super) fn page(
             locations,
             windows,
             first,
+            ..
         } => {
             return stored_page(
                 svc,
