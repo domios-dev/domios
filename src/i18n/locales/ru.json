@@ -9491,5 +9491,8 @@
       "many": "Показать ещё {count} изображений",
       "other": "Показать ещё {count} изображения"
     }
-  }
+  },
+  "This computer already has a General agent.": "На этом компьютере уже есть главный агент.",
+  "Could not read workspaces on {machine}.": "Не удалось прочитать рабочие пространства на {machine}.",
+  "Starting a Team package on the selected remote machine is unavailable.": "Запуск пакета команды на выбранном удалённом компьютере недоступен."
 }

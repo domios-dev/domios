@@ -261,7 +261,7 @@ export const Sidebar = memo(function Sidebar({
 
   const handleNewSession = useCallback((workspaceId: string, workspaceCwd: string | null) => {
     if (firstRunActive) return;
-    openNewSessionPicker({ workspaceId, workspaceCwd });
+    openNewSessionPicker({ workspaceId, workspaceCwd, section: "workspace" });
   }, [firstRunActive]);
 
   const requestLocalWorkspaceClose = useCallback(async (workspaceId: string) => {
@@ -779,7 +779,7 @@ export const Sidebar = memo(function Sidebar({
       if (observedWorkspace && observedWorkspace.workspace.id === workspaceId) {
         if (firstRunActive) return;
         openNewSessionPicker({ workspaceId: generalWorkspace?.id ?? activeWorkspaceId ?? workspaceId, workspaceCwd: observedWorkspace.workspace.cwd,
-          remotePeerId: observedWorkspace.peerId, remoteWorkspaceId: observedWorkspace.workspace.id, remoteMachineName: machineNameForPeer(observedWorkspace.peerId) });
+          section: "workspace", remotePeerId: observedWorkspace.peerId, remoteWorkspaceId: observedWorkspace.workspace.id, remoteMachineName: machineNameForPeer(observedWorkspace.peerId) });
       } else handleNewSession(workspaceId, workspaceCwd);
     },
     newAgent: handleAgentSpawn,

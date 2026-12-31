@@ -41,7 +41,9 @@ it("opens the session dialog from any caller, independent of the sidebar, and cl
   await act(async () => root.render(<NewSessionPickerHost firstRunActive={false} />));
   expect(picker()).toBeNull();
   await act(async () => openNewSessionPicker({ workspaceId: "general", workspaceCwd: null }));
-  expect(picker()?.dataset).toMatchObject({ workspace: "general", section: "general" });
+  expect(picker()?.dataset).toMatchObject({ workspace: "general", section: "workspace" });
+  await act(async () => openNewSessionPicker({ workspaceId: "general", workspaceCwd: null, section: "general" }));
+  expect(picker()?.dataset.section).toBe("general");
   await act(async () => openNewSessionPicker({ workspaceId: "project", workspaceCwd: "/p" }));
   expect(picker()?.dataset.section).toBe("workspace");
   await act(async () => picker()!.click());

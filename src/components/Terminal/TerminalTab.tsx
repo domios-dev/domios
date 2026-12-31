@@ -525,8 +525,9 @@ export const TerminalTab = memo(function TerminalTab({
   const startFreshAgent = useCallback(() => {
     const workspaceId = tab?.workspace_id ?? activeWorkspaceId;
     if (!workspaceId) return;
-    openNewSessionPicker({ workspaceId, workspaceCwd: tab?.cwd ?? null });
-  }, [activeWorkspaceId, tab?.cwd, tab?.workspace_id]);
+    openNewSessionPicker({ workspaceId, workspaceCwd: tab?.cwd ?? null, section: "workspace",
+      ...(tab?.remote_peer_id ? { remotePeerId: tab.remote_peer_id, remoteWorkspaceId: tab.remote_workspace_id ?? undefined, remoteMachineName: tab.remote_peer_name ?? undefined } : {}) });
+  }, [activeWorkspaceId, tab?.cwd, tab?.workspace_id, tab?.remote_peer_id, tab?.remote_workspace_id, tab?.remote_peer_name]);
   const keepShell = useCallback(() => setKeptFailureKey(failureKey), [failureKey]);
 
   return (

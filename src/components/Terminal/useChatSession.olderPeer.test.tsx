@@ -24,6 +24,8 @@ import type { Tab } from "../../lib/types";
 import { chatBodyView } from "./chatBodyVisibility";
 import { addChatSend, forgetChatSendsInMemory, useChatSendSnapshot } from "./chatSendStore";
 import { ChatSetupState } from "./ChatSetupState";
+import { ChatStatusScope } from "./ChatStatusScope";
+import { ChatStatusStrip } from "./ChatStatusStrip";
 import { ChatTranscriptNotices } from "./ChatTranscriptNotices";
 import { clearHostChatPictures } from "./hostChatPictures";
 import { createHostChatPort } from "./hostChatPort";
@@ -100,7 +102,7 @@ let streams: StreamHandle[];
 let latestSession: ReturnType<typeof useChatSession> | undefined;
 let latestRemote: ReturnType<typeof useRemoteChatNotice> | undefined;
 
-function RemoteChatHarness() {
+function RemoteChatHarness({ hosted = false }: { hosted?: boolean }) {
   const { sends } = useChatSendSnapshot(TAB_ID);
   const remote = useRemoteChatNotice(TAB_ID, REMOTE_TAB, sends);
   const session = useChatSession({
@@ -123,12 +125,13 @@ function RemoteChatHarness() {
       unavailable: session.transcriptUnavailable,
       bootView: { kind: "none" },
     });
-  return (
+  const content = (
     <>
       <ChatTranscriptNotices
         tab={REMOTE_TAB}
         workspaceId={null}
         remote={remote}
+        hasRows={session.allMessages.length > 0}
         retrySend={async () => {}}
         retryAttachment={session.retry}
         attaching={session.loading}
@@ -141,6 +144,7 @@ function RemoteChatHarness() {
       {!showRemoteState && view.kind === "none" && !session.loading && session.allMessages.length === 0 && (
         <div data-testid="chat-empty-state" />
       )}
+      {hosted && <ChatStatusStrip />}
       <div role="log">
         {session.allMessages.map((row) => (
           <article key={row.id} data-message-id={row.id}>{row.content}</article>
@@ -148,6 +152,7 @@ function RemoteChatHarness() {
       </div>
     </>
   );
+  return hosted ? <ChatStatusScope>{content}</ChatStatusScope> : content;
 }
 
 beforeEach(() => {
@@ -198,7 +203,9 @@ afterEach(async () => {
 describe("mixed-version remote chat (Case A: new window -> old 1.25.5 host)", () => {
   it("shows a peer-named update notice without hanging, crashing, or showing an empty chat when chat_start omits transcript and events omit transcript_change", async () => {
     let starts = 0;
+    const commands: string[] = [];
     __setInvokeForTest((async (command: string, args: Record<string, unknown>) => {
+      commands.push(command);
       if (command === "chat_start") {
         starts++;
         return legacyStartReply(args.subscriptionId);
@@ -206,7 +213,7 @@ describe("mixed-version remote chat (Case A: new window -> old 1.25.5 host)", ()
       return [];
     }) as never);
 
-    await act(async () => root.render(<RemoteChatHarness />));
+    await act(async () => root.render(<RemoteChatHarness hosted />));
     await act(async () => {
       for (const stream of streams) {
         await stream.receive("message", {
@@ -231,6 +238,9 @@ describe("mixed-version remote chat (Case A: new window -> old 1.25.5 host)", ()
     expect(notice).not.toBeNull();
     expect(notice?.textContent).toContain(PEER_NAME);
     expect(notice?.textContent).toMatch(/update/i);
+    expect(host.querySelector('[data-attention="true"]')).toBeNull();
+    expect(notice?.querySelector("button, svg")).toBeNull();
+    expect(commands.filter(command => /restart|spawn|wake|fresh/.test(command))).toEqual([]);
     expect(latestRemote?.sendUnavailableReason).toContain(PEER_NAME);
     expect(latestRemote?.sendUnavailableReason).toMatch(/update/i);
   });
@@ -285,6 +295,31 @@ describe("mixed-version remote chat (Case A: new window -> old 1.25.5 host)", ()
     expect(latestSession?.allMessages.map((row) => row.content)).toEqual([unsentText]);
     expect(readComposerDraft(frontendSignals.checkpointView().drafts, DRAFT_SCOPE)).toBe(draftText);
     expect(latestRemote?.sendUnavailableReason).toContain(PEER_NAME);
+  });
+
+  it("keeps painted rows and the compact notice when a later read requires an update", async () => {
+    let starts = 0;
+    __setInvokeForTest((async (command: string, args: Record<string, unknown>) => {
+      if (command !== "chat_start") return [];
+      if (++starts > 1) return legacyStartReply(args.subscriptionId);
+      return { subscription_id: args.subscriptionId, transcript: { kind: "page", page: {
+        epoch: "current", revision: 1, start: 0, end: 1, older: "complete",
+        rows: [{ id: "painted-row", seq: 0, type: "assistant", content: "Already visible" }],
+      } } };
+    }) as never);
+    await act(async () => root.render(<RemoteChatHarness hosted />));
+    const row = host.querySelector('[data-message-id="painted-row"]');
+    expect(row).not.toBeNull();
+    await act(async () => latestSession!.retry());
+    expect(host.querySelector('[data-message-id="painted-row"]')).toBe(row);
+    expect(host.querySelector('[data-testid="remote-chat-notice"]')).toBeNull();
+    const status = host.querySelector<HTMLButtonElement>('[data-attention="true"]');
+    expect(status).not.toBeNull();
+    await act(async () => status!.click());
+    const notice = document.body.querySelector('[data-testid="remote-chat-notice"]');
+    expect(notice?.textContent).toContain(PEER_NAME);
+    expect(notice?.querySelector("button")).toBeNull();
+    expect(host.querySelector('[data-message-id="painted-row"]')).toBe(row);
   });
 
   it("classifies a lease-matched reply without transcript as typed 426 version_unsupported while preserving lease mismatch", async () => {
