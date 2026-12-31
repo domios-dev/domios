@@ -80,10 +80,7 @@ impl SleepRecovery {
     }
 
     fn restore(&self, svc: &ServiceContext) -> bool {
-        if crate::crash::is_shutting_down()
-            || crate::service::agent_runtime::engine::person_stopped(&self.tab.id)
-            || self.session.context.lock().epoch != self.epoch
-        {
+        if crate::crash::is_shutting_down() || self.session.context.lock().epoch != self.epoch {
             return false;
         }
         {
@@ -113,9 +110,12 @@ impl SleepRecovery {
             svc,
             crate::service::session_persist::SessionPersistUrgency::Prompt,
         );
-        svc.emit_state_changed(MuxEmitCause::TabLifecycle);
-        svc.wake_user_owner_on_state_change(&self.tab.id);
-        svc.wake_agent_deliveries_on_state_change(&self.tab.id);
+        // Status publication itself can flush held agent deliveries on an Idle transition.
+        if !self.session.recovery.quiet_stop() {
+            svc.emit_state_changed(MuxEmitCause::TabLifecycle);
+            svc.wake_user_owner_on_state_change(&self.tab.id);
+            svc.wake_agent_deliveries_on_state_change(&self.tab.id);
+        }
         true
     }
 }

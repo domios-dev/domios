@@ -2,7 +2,7 @@ use super::*;
 use crate::service::agent_runtime::{authority, engine, process::test_ports};
 use std::sync::atomic::Ordering;
 
-fn stop_error(svc: &ServiceContext, tab: &str) -> Result<(), String> {
+fn stop_error(_svc: &ServiceContext, tab: &str) -> Result<(), String> {
     let process = engine::for_tab(tab)
         .unwrap()
         .process
@@ -155,47 +155,113 @@ fn failed_sleep_restores_after_confirmed_cleanup_and_delivers_preconfirmation_in
 
 #[test]
 fn unconfirmed_sleep_stays_unrestored_and_a_replaced_binding_is_not_marked_after_exit() {
-    let (fixture, tab, _peer, _cleanup) = engine::sync_fixture::runtime_fixture();
-    let session = engine::for_tab(&tab).unwrap();
-    let process = session.process.lock().clone().unwrap();
-    let (_retained, exited) = test_ports::retain_child(&process);
-    let (done, result) = std::sync::mpsc::channel();
-    fixture.service.ext_or_init(|| RecoveryDone(done));
-    fixture
-        .service
-        .register_host_extension(Arc::new(crate::service::tab::RuntimeStopOverride(
-            stop_error,
-        )))
-        .unwrap_or_else(|_| panic!("duplicate stop override"));
-    assert!(fixture.service.sleep_tab(&tab).is_err());
-    crate::async_runtime::block_on(failed_cleanup(&fixture.service, &tab, &session, &process));
-    assert!(
-        !fixture
+    for quiet in [false, true] {
+        let (fixture, tab, _peer, _cleanup) = engine::sync_fixture::runtime_fixture();
+        let session = engine::for_tab(&tab).unwrap();
+        let process = session.process.lock().clone().unwrap();
+        let (_retained, exited) = test_ports::retain_child(&process);
+        let (done, result) = std::sync::mpsc::channel();
+        fixture.service.ext_or_init(|| RecoveryDone(done));
+        fixture
             .service
-            .mux
-            .read()
-            .get_tab(&tab)
-            .unwrap()
-            .restored_from_snapshot
-    );
-    assert!(engine::require_launch_authority(&fixture.service, &tab).is_err());
-    assert!(result.try_recv().is_err());
-    fixture
-        .service
-        .mux
-        .write()
-        .get_tab_mut(&tab)
-        .unwrap()
-        .session_binding_nonce = Some("replacement".into());
-    exited.send_replace(true);
-    assert!(!result.recv_timeout(Duration::from_secs(5)).unwrap());
-    assert!(
-        !fixture
+            .register_host_extension(Arc::new(crate::service::tab::RuntimeStopOverride(
+                stop_error,
+            )))
+            .unwrap_or_else(|_| panic!("duplicate stop override"));
+        assert!(fixture.service.sleep_tab(&tab).is_err());
+        crate::async_runtime::block_on(failed_cleanup(&fixture.service, &tab, &session, &process));
+        assert!(
+            !fixture
+                .service
+                .mux
+                .read()
+                .get_tab(&tab)
+                .unwrap()
+                .restored_from_snapshot
+        );
+        assert!(engine::require_launch_authority(&fixture.service, &tab).is_err());
+        assert!(result.try_recv().is_err());
+        let owner = fixture
             .service
-            .mux
-            .read()
-            .get_tab(&tab)
-            .unwrap()
-            .restored_from_snapshot
-    );
+            .pending_delivery_payloads
+            .user_sends
+            .tab(&tab);
+        owner.running.store(true, Ordering::Release);
+        if quiet {
+            let reservation = fixture
+                .service
+                .reserve_user_send_with_replay_only(&tab, Some("before-person-stop".into()), false)
+                .unwrap();
+            fixture
+                .service
+                .prepare_and_admit_user_send(
+                    reservation,
+                    crate::service::messenger::HumanInput::composer("held before stop"),
+                    false,
+                )
+                .unwrap();
+            session.recovery.cancel_for_stop();
+            session.recovery.mark_quiet_stop_if_current();
+            assert!(session.recovery.quiet_stop());
+        } else {
+            fixture
+                .service
+                .mux
+                .write()
+                .get_tab_mut(&tab)
+                .unwrap()
+                .session_binding_nonce = Some("replacement".into());
+        }
+        let wake = owner.wake_generation.load(Ordering::Acquire);
+        exited.send_replace(true);
+        assert_eq!(result.recv_timeout(Duration::from_secs(5)).unwrap(), quiet);
+        assert_eq!(
+            fixture
+                .service
+                .mux
+                .read()
+                .get_tab(&tab)
+                .unwrap()
+                .restored_from_snapshot,
+            quiet
+        );
+        assert_eq!(owner.wake_generation.load(Ordering::Acquire), wake);
+        if quiet {
+            assert!(engine::for_tab(&tab).is_none());
+            engine::require_launch_authority(&fixture.service, &tab).unwrap();
+            let reservation = fixture
+                .service
+                .reserve_user_send_with_replay_only(&tab, Some("person-after-stop".into()), false)
+                .unwrap();
+            assert!(
+                fixture
+                    .service
+                    .mux
+                    .read()
+                    .get_tab(&tab)
+                    .unwrap()
+                    .agent_booting,
+                "RestoreRuntime materializes the explicit person's send"
+            );
+            fixture
+                .service
+                .prepare_and_admit_user_send(
+                    reservation,
+                    crate::service::messenger::HumanInput::composer("person wakes restored chat"),
+                    false,
+                )
+                .unwrap();
+            let queue = fixture
+                .service
+                .pending_delivery_payloads
+                .user_sends
+                .queued(&tab)
+                .unwrap();
+            assert_eq!(queue.len(), 2);
+            assert!(queue.iter().all(|record| !fixture
+                .service
+                .chat_send_ledger
+                .user_payload_may_have_been_written(&record.send_id)));
+        }
+    }
 }
