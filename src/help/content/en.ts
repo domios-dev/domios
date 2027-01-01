@@ -598,6 +598,7 @@ export const enHelpContent: HelpLocaleContent = {
           type: "list",
           items: [
             "Logs — Settings → Logs streams daemon, mesh, agent, and integration diagnostics, filterable live.",
+            "Chat — Up/Down scroll the transcript. On a focused message or part, Alt+Up/Down (Option+Up/Down on macOS) moves between parts, Space selects, and Shift+Up/Down extends the selection.",
             "Updates — Settings → Check for updates; the About row shows exactly what build you run.",
             "An agent looks stuck? Open its Terminal face — the raw PTY usually shows why.",
             "Esc closes modals, including this guide.",
