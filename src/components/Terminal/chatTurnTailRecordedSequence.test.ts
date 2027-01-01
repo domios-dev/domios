@@ -38,7 +38,7 @@ describe("ROG 109611c1 recorded twenty-step turn", () => {
       if (candidate) {
         expect(result.shown).not.toBeNull();
         expect(result.shown!.startedAtMs).toBe(0);
-        if (result.shown!.text !== labels.at(-1)) labels.push(result.shown!.text);
+        if (result.shown!.text !== labels[labels.length - 1]) labels.push(result.shown!.text);
       }
     };
     const observe = (at: number, candidate: ChatTurnTailCandidate | null) => {
