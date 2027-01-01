@@ -510,7 +510,7 @@ it("leaves plain arrows native, moves with Alt+arrows, toggles with Space and ex
   expect((await keyOn(row("a2"), "ArrowUp", false, "Unidentified", true)).defaultPrevented).toBe(true);
   expect(document.activeElement).toBe(row("t1"));
   expect((await key("ArrowDown", false, true)).defaultPrevented).toBe(true);
-  expect(document.activeElement).toBe(row("a2"));
+  expect(document.activeElement).toBe(row("a2").querySelector("[data-message-part-id]"));
   await key("ArrowUp", false, true);
   await key("Space");
   expect(bar()?.textContent).toContain("1 message");
