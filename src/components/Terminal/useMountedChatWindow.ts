@@ -6,10 +6,10 @@ import { chatTraceActive, chatTraceEdge, registerChatTraceProbe, traceIdentity }
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import { ChatStateJournalScope, ChatStateWriter, recordChatMountedState, recordChatStateWrite } from "../../lib/chatStateJournal";
 import type { ChatContentAnchor } from "./chatAnchorModel";
-import { chatNativeScrollTop, chatScrollAnchorTop, getPersistedChatScrollState, isChatViewportAtBottom, isProgrammaticScrollWrite, isWritingChatScrollPosition, recordMountedScrollGeometry, writeChatScrollPosition,
+import { chatNativeScrollTop, chatScrollAnchorTop, getPersistedChatScrollState, isProgrammaticScrollWrite, isWritingChatScrollPosition, recordMountedScrollGeometry, writeChatScrollPosition,
   type ChatViewportGeometry, type ChatViewportIntent } from "./chatViewport";
-import { CHAT_TAIL_TOLERANCE_PX, shouldKeepChatTailForUpwardStep } from "./chatScrollDecisions";
-import { resolveChatScrollDirection } from "./chatScrollDirection";
+import { CHAT_TAIL_TOLERANCE_PX, chatScrollLiftDecision } from "./chatScrollDecisions";
+import { chatScrollDirection, chatScrollLift, resolveChatScrollDirection, setChatScrollRest } from "./chatScrollDirection";
 import {
   chatDisclosureAnchorShift,
   measureChatDisclosureAfter,
@@ -452,13 +452,19 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
     translateRows(rowsRef.current, translation);
     driftRef.current = next.drift;
     translationRef.current = translation;
+    const layoutChanged = before != null && (before.naturalHeight !== contentHeight || before.clientHeight !== clientHeight || before.layoutHeight !== layoutHeight);
+    const lift = chatScrollLift(el, nativeSample, before?.nativeTop ?? nativeSample, layoutChanged);
+    const holdingTail = chatScrollLiftDecision(lift, nativeSample - (before?.nativeTop ?? nativeSample), owned && chatScrollDirection(el) === -1) === "hold";
     let appliedTop = el.scrollTop;
     if (mode === "pinned" && (effectiveIntent == null || effectiveIntent.kind === "tail" || effectiveIntent.kind === "restore")
-      && Math.abs(naturalMaximum - appliedTop) <= CHAT_TAIL_TOLERANCE_PX) target = appliedTop;
+      && (holdingTail || Math.abs(naturalMaximum - appliedTop) <= CHAT_TAIL_TOLERANCE_PX)) target = appliedTop;
     if (target !== scrollTop && (effectiveIntent != null || Math.abs(target - scrollTop) >= 0.01)) {
       const request = mode === "pinned" && (effectiveIntent?.kind === "tail" || effectiveIntent?.kind === "restore")
         ? Math.ceil(naturalMaximum) + 1 : undefined;
-      appliedTop = writeChatScrollPosition(el, target, { before: appliedTop, nativeBefore: scrollTop, request });
+      appliedTop = writeChatScrollPosition(el, target, { before: owned ? appliedTop : scrollTop, nativeBefore: scrollTop, request });
+    }
+    if (layoutChanged || (mode === "pinned" && !holdingTail && (effectiveIntent?.kind === "tail" || effectiveIntent?.kind === "restore"))) {
+      setChatScrollRest(el, chatNativeScrollTop(el, appliedTop));
     }
 
     if (DEV_BUILD && chatTraceActive(keyRef.current)) {
@@ -724,11 +730,9 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
         const layoutChanged = before != null && (el.clientHeight !== before.clientHeight || heightChanged);
         const nativeDelta = before == null ? 0 : nativeSample - before.nativeTop;
         const direction = resolveChatScrollDirection(el, nativeDelta, layoutChanged, false);
+        const lift = chatScrollLift(el, nativeSample, before?.nativeTop ?? nativeSample, layoutChanged);
         if (followTailRef.current && before != null
-          && !shouldKeepChatTailForUpwardStep({ ...before, scrollTop: el.scrollTop - nativeDelta }, nativeDelta, direction)
-          && (userScrollingRef?.current && direction === -1
-            ? nativeDelta < 0
-            : !isChatViewportAtBottom(el) && nativeDelta < -0.5 && (userScrollingRef?.current || !layoutChanged))) {
+          && chatScrollLiftDecision(lift, nativeDelta, !!userScrollingRef?.current && direction === -1) === "detach") {
           followTailRef.current = false;
         }
         if (!followTailRef.current || userScrollingRef?.current) {

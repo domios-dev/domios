@@ -761,7 +761,7 @@ describe("chat wheel detach from pinned tail", () => {
     expect(writtenValues).toEqual([]);
   });
 
-  it.each([false, true])("detaches on two unowned or selection-autoscroll steps of 0.667px, selection=%s", async (selection) => {
+  it.each([false, true].flatMap(selection => [0.25, 0.5, 0.667].map(step => ({ selection, step }))))("accumulates $step px native steps without writes, selection=$selection", async ({ selection, step }) => {
     rows = makeRows(4, 400);
     nativeEndOffset = -0.667;
     await act(async () => root.render(<Harness />));
@@ -770,22 +770,20 @@ describe("chat wheel detach from pinned tail", () => {
     const endTop = scroller().scrollTop;
     const text = rowElement("stress-row-003")!;
     writtenValues = [];
-    if (selection) await act(async () => text.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, buttons: 1, pointerType: "mouse", clientX: 100, clientY: 300 })));
-    await act(async () => {
-      nativeTop -= 0.667;
-      scroller().dispatchEvent(new Event("scroll"));
+    if (selection) await act(async () => {
+      text.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, buttons: 1, pointerType: "mouse", clientX: 100, clientY: 300 }));
+      text.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, buttons: 1, pointerType: "mouse", clientX: 100, clientY: 299 }));
     });
-    await flushFrames();
-    expect(followTail.current).toBe(true);
-    expect(scroller().scrollTop).toBeCloseTo(endTop - 0.667, 8);
-    await act(async () => {
-      nativeTop -= 0.667;
-      scroller().dispatchEvent(new Event("scroll"));
-    });
-    await flushFrames();
-    expect(followTail.current).toBe(false);
-    expect(scrollApi.showScrollDown).toBe(true);
-    expect(scroller().scrollTop).toBeCloseTo(endTop - 1.334, 8);
-    expect(writtenValues).toEqual([]);
+    for (let stroke = 1; stroke <= 8; stroke += 1) {
+      await act(async () => {
+        nativeTop -= step;
+        scroller().dispatchEvent(new Event("scroll"));
+      });
+      await flushFrames();
+      expect(followTail.current).toBe(step * stroke < 1);
+      expect(scrollApi.showScrollDown).toBe(step * stroke >= 1);
+      expect(scroller().scrollTop).toBeCloseTo(endTop - step * stroke, 8);
+      expect(writtenValues).toEqual([]);
+    }
   });
 });

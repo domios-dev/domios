@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatLayoutScrollTarget, chatScrollWriteTarget, nextChatStartSeekAction, shouldCaptureChatAnchor, shouldNotifyChatViewportChange, shouldRevealNewerChatRows, shouldKeepChatTailForUpwardStep } from "./chatScrollDecisions";
+import { chatLayoutScrollTarget, chatScrollWriteTarget, nextChatStartSeekAction, shouldCaptureChatAnchor, shouldNotifyChatViewportChange, shouldRevealNewerChatRows, chatScrollLiftDecision } from "./chatScrollDecisions";
 import { chatViewportModeAfterScroll } from "./chatViewport";
 
 const before = { scrollTop: 600, scrollHeight: 1000, clientHeight: 400 };
@@ -116,22 +116,30 @@ test("unowned native downward movement must exceed one pixel to rejoin the tail"
   assert.equal(chatViewportModeAfterScroll("detached", reading, { ...before, clientHeight: 450, scrollTop: 550 }, false, true, 100), "detached");
 });
 
-test("one small negative step from a resting end keeps following; the next counts normally", () => {
+test("fractional upward steps accumulate from one rest until their sum reaches one pixel", () => {
   for (const gap of [0.333, 0.667]) {
     for (const owned of [false, true]) {
-      const resting = { ...before, scrollTop: before.scrollTop - gap };
-      const first = { ...resting, scrollTop: resting.scrollTop - 0.668 };
-      assert.equal(shouldKeepChatTailForUpwardStep(resting, -0.668, 0), true);
-      assert.equal(chatViewportModeAfterScroll("pinned", resting, first, owned, true, -0.668, 0), "pinned");
-      const second = { ...first, scrollTop: first.scrollTop - 0.667 };
-      assert.equal(shouldKeepChatTailForUpwardStep(first, -0.667, 0), false);
-      assert.equal(chatViewportModeAfterScroll("pinned", first, second, owned, true, -0.667, 0), "detached");
-      assert.equal(chatViewportModeAfterScroll("pinned", resting, first, true, true, -0.668, -1), "detached");
+      for (const step of [0.25, 0.5, 0.667]) {
+        const rest = before.scrollTop - gap;
+        let previous = { ...before, scrollTop: rest };
+        let mode: "pinned" | "detached" = "pinned";
+        for (let stroke = 1; stroke <= 8; stroke += 1) {
+          const next = { ...previous, scrollTop: rest - step * stroke };
+          const lift = rest - next.scrollTop;
+          assert.equal(chatScrollLiftDecision(lift, -step, false), lift >= 1 ? "detach" : "hold");
+          mode = chatViewportModeAfterScroll(mode, previous, next, owned, true, -step, 0, lift);
+          assert.equal(mode, lift >= 1 ? "detached" : "pinned");
+          previous = next;
+        }
+      }
     }
   }
-  assert.equal(shouldKeepChatTailForUpwardStep(before, -1, 0), true);
-  assert.equal(shouldKeepChatTailForUpwardStep(before, -1.001, 0), false);
-  assert.equal(shouldKeepChatTailForUpwardStep(before, 0, 0), false);
+  assert.equal(chatScrollLiftDecision(1, -1, false), "detach");
+  assert.equal(chatScrollLiftDecision(0.1, -0.1, false), "hold");
+  assert.equal(chatScrollLiftDecision(0.3, -0.3, false), "hold");
+  assert.equal(chatScrollLiftDecision(0.668, -0.668, false), "hold");
+  assert.equal(chatScrollLiftDecision(0.25, -0.25, true), "detach");
+  assert.equal(chatScrollLiftDecision(0, 0, false), "rest");
 });
 
 test("only a detached reader hands layout-shift compensation to the browser", async () => {

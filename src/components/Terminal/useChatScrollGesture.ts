@@ -16,7 +16,7 @@ import {
   type ChatScrollGestureEvent,
 } from "./chatScrollGesture";
 import { chatScrollDiagnostic } from "./chatScrollDiagnostic";
-import { chatScrollDirection, setChatScrollDirection } from "./chatScrollDirection";
+import { chatScrollDirection, setChatScrollDirection, setChatScrollRest } from "./chatScrollDirection";
 
 /** A touch shorter than this is a tap; a longer one holds the view. */
 export const CHAT_TAP_MS = 300;
@@ -99,6 +99,7 @@ export function useChatScrollGesture(scrollRef: RefObject<HTMLDivElement | null>
     reset();
     const el = scrollRef.current;
     if (!el || !active) return;
+    setChatScrollRest(el, null);
     const doc = el.ownerDocument;
     const view = doc.defaultView;
     supportsScrollEnd.current = "onscrollend" in el;

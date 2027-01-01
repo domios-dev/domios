@@ -14,7 +14,7 @@ import {
   snapChatViewportToBottom,
   writeChatScrollPosition,
 } from "./chatViewport";
-import { chatScrollDirection, resolveChatScrollDirection, setChatScrollDirection } from "./chatScrollDirection";
+import { chatScrollDirection, chatScrollLift, resolveChatScrollDirection, setChatScrollDirection, setChatScrollRest } from "./chatScrollDirection";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -69,6 +69,15 @@ writeChatScrollPosition(pendingDown, 600);
 assert(chatScrollDirection(pendingDown) === -1, "an own write does not erase the current upward gesture");
 setChatScrollDirection(pendingDown, 0);
 assert(chatScrollDirection(pendingDown) === 0, "release clears the current direction");
+
+setChatScrollRest(pendingDown, 600);
+assert(chatScrollLift(pendingDown, 599.75) === 0.25, "lift starts at the last native resting position");
+setChatScrollDirection(pendingDown, 0);
+assert(chatScrollLift(pendingDown, 599.5) === 0.5, "release preserves cumulative lift");
+setChatScrollRest(pendingDown, 599.5);
+assert(chatScrollLift(pendingDown, 599.25) === 0.25, "a new layout rest replaces the old baseline");
+assert(chatScrollLift(pendingDown, 599, 599.25, true) === 0, "observing a layout change establishes the new rest");
+assert(chatScrollLift(pendingDown, 598.75) === 0.25, "later steps accumulate from the changed layout");
 
 assert(!shouldRestoreChatViewport(true, false, 0, key, ""), "empty activation waits for messages");
 assert(!shouldRestoreChatViewport(true, true, 1, key, ""), "loading activation waits for the session");
