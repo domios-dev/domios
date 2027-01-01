@@ -165,17 +165,21 @@ describe("concise thoughts", () => {
     expect(line.querySelector('[data-testid="chat-thought-text"]')?.textContent).toBe(full);
   });
 
-  it("streams a thought in a window of at most three lines, then clamps to the same height once it settles", async () => {
+  it("keeps one thought caption and all its text as streaming settles and resumes", async () => {
     const host = document.createElement("div"); document.body.append(host);
     const root = createRoot(host);
     const body = () => host.querySelector<HTMLElement>('[data-testid="chat-thought-line"]')!;
-    for (const text of ["First", ["First line", "second line", "third line", "fourth line", "fifth line"].join("\n")]) {
-      await act(async () => root.render(<ThoughtLine text={text} streaming />));
-      expect(body().style.maxHeight).toBe("54px");
-      expect(body().style.overflow).toBe("hidden");
+    const text = ["First line", "second line", "third line", "fourth line", "fifth line"].join("\n");
+    for (const streaming of [true, false, true, false]) {
+      await act(async () => root.render(<ThoughtLine text={text} streaming={streaming} />));
+      expect(host.querySelector('button[aria-expanded="false"]')?.textContent).toBe("Thinking");
+      expect(body().getAttribute("aria-label")).toBe("Thinking");
+      expect(body().getAttribute("aria-busy")).toBe(streaming ? "true" : null);
+      expect(body().textContent).toBe(text);
     }
-    await act(async () => root.render(<ThoughtLine text="First line" />));
-    expect(body().style.maxHeight).toBe(""); expect(body().style.justifyContent).toBe("");
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click());
+    expect(host.querySelector('button[aria-expanded="true"]')).not.toBeNull();
+    expect(body().textContent).toBe(text);
     await act(async () => root.unmount());
     host.remove();
   });
