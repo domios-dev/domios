@@ -786,4 +786,31 @@ describe("chat wheel detach from pinned tail", () => {
       expect(writtenValues).toEqual([]);
     }
   });
+
+  it("keeps following after old-row eviction passively clamps the mounted end without a write", async () => {
+    rows = makeRows(4, 400);
+    await act(async () => root.render(<Harness />));
+    await act(async () => scroller().dispatchEvent(new Event("scroll")));
+    await flushFrames();
+    expect(scroller().scrollTop).toBe(844);
+    writtenValues = [];
+
+    rowElement("stress-row-000")!.dataset.height = "0";
+    content().parentElement!.style.minHeight = "1200px";
+    nativeTop = scroller().scrollTop;
+    expect(nativeTop).toBe(444);
+    rows = rows.slice(1);
+    await act(async () => root.render(<Harness />));
+    await flushFrames();
+    expect(rowElement("stress-row-000")).toBeNull();
+    expect(scroller().scrollTop).toBe(444);
+    expect(writtenValues).toEqual([]);
+
+    await act(async () => scroller().dispatchEvent(new Event("scroll")));
+    await flushFrames();
+    expect(followTail.current).toBe(true);
+    expect(scrollApi.showScrollDown).toBe(false);
+    expect(scroller().scrollTop).toBe(444);
+    expect(writtenValues).toEqual([]);
+  });
 });
