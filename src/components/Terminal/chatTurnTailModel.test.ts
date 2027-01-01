@@ -7,6 +7,7 @@ import type { TabActivity } from "../../lib/tabActivity";
 import type { ComposerBackgroundWorkItem } from "./composerBackgroundWorkModel";
 import {
   LIVE_TURN_CALL_DELAY_MS,
+  LIVE_TURN_CALL_REFRESH_MS,
   LIVE_TURN_MIN_HOLD_MS,
   LIVE_TURN_SR_THROTTLE_MS,
   LIVE_TURN_TIME_DELAY_MS,
@@ -1128,26 +1129,48 @@ describe("chatTurnTailModel: continuous running turn", () => {
       expect(result.shown).not.toBeNull();
       expect(result.shown?.startedAtMs).toBe(0);
     }
+    const parallel = { ...named(), callId: "parallel", runningCallIds: ["long", "parallel"], callStartedAtMs: 5_000 };
+    const stillRunning = stabilizeChatTurnTail(stabilizeChatTurnTail(null, named(), 1_000).state, parallel, 5_000);
+    expect(stillRunning.shown?.text).toBe("Reading first.ts");
+    expect(stillRunning.nextChangeAt).toBe(5_000 + LIVE_TURN_CALL_DELAY_MS);
   });
 
-  it("keeps the last name over ten short calls and returns to Thinking once after the last gap", () => {
+  it("refreshes the name at most every three seconds over ten short calls without Thinking between them", () => {
     let result = stabilizeChatTurnTail(null, named(), 1_000);
     const generic = projectChatTurnTail(input())!;
+    let lastChangedAt = 1_000;
+    let changes = 0;
     for (let index = 0; index < 10; index++) {
       const start = 2_000 + index * 1_300;
-      const call = { ...named(), callId: `short-${index}`, callStartedAtMs: start, text: `Call ${index}` };
-      result = stabilizeChatTurnTail(result.state, call, start);
-      expect(result.shown?.text).toBe("Reading first.ts");
-      result = stabilizeChatTurnTail(result.state, call, start + 699);
-      expect(result.shown?.text).toBe("Reading first.ts");
+      const call = { ...named(), callId: `short-${index}`, runningCallIds: [`short-${index}`], callStartedAtMs: start, text: `Call ${index}` };
+      const refreshAt = lastChangedAt + LIVE_TURN_CALL_REFRESH_MS;
+      for (const at of [...new Set([start, ...(refreshAt > start && refreshAt < start + 700 ? [refreshAt - 1, refreshAt] : []), start + 699])]) {
+        const oldName = result.shown?.text;
+        result = stabilizeChatTurnTail(result.state, call, at);
+        expect(result.shown?.kind).toBe("tool");
+        if (at >= refreshAt) expect(result.shown?.text).toBe(call.text);
+        if (result.shown?.text !== oldName) {
+          expect(at - lastChangedAt).toBeGreaterThanOrEqual(LIVE_TURN_CALL_REFRESH_MS);
+          expect(result.shown?.text).toBe(call.text);
+          lastChangedAt = at;
+          changes++;
+        } else if (at < refreshAt) expect(result.nextChangeAt).toBeLessThanOrEqual(refreshAt);
+      }
       result = stabilizeChatTurnTail(result.state, generic, start + 700);
-      expect(result.shown?.text).toBe("Reading first.ts");
+      expect(result.shown?.kind).toBe("tool");
       expect(result.nextChangeAt).toBeGreaterThan(start + 700);
     }
+    expect(changes).toBeGreaterThan(0);
     const fallbackAt = result.state!.fallbackAtMs!;
     result = stabilizeChatTurnTail(result.state, generic, fallbackAt);
     expect(result.shown?.kind).toBe("thinking");
     expect(stabilizeChatTurnTail(result.state, generic, fallbackAt + 1_000).shown).toEqual(result.shown);
+  });
+
+  it("does not carry the old clock into a new user row with an unknown start time", () => {
+    const previous = stabilizeChatTurnTail(null, named(), 1_000);
+    const next = projectChatTurnTail(input({ rows: asRows([userMsg("next-user")]), runtimeState: loadedRuntime(null) }));
+    expect(stabilizeChatTurnTail(previous.state, next, 1_100).shown).toMatchObject({ kind: "thinking", startedAtMs: null });
   });
 
   it("preserves the clock and pending naming delay across a missing start timestamp", () => {
