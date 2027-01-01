@@ -470,10 +470,11 @@ export function projectChatTurnTail(input: ChatTurnTailInput): ChatTurnTailCandi
   const { activity, surfaceReady, sendingTurnStart = false, rows, allMessages, streamingId, runtimeState, queuedRowIds, sessionKey = "" } = input;
   if (!surfaceReady) return null;
   if (runtimeState?.state === "degraded" || runtimeState?.state === "unloaded") return null;
+  if (activity.kind === "waiting-on-user" || activity.kind === "failed") return null;
 
   const rowRange = currentTurnStartIndex(rows, (entry) => entry.msg, queuedRowIds);
   const startedAtMs = turnStartTimestamp(runtimeState);
-  const turnKey = `${sessionKey}|${startedAtMs ?? ""}|${rowRange.anchorUserId ?? ""}`;
+  const turnKey = `${sessionKey}|${rowRange.anchorUserId ?? ""}`;
 
   if (activity.kind === "starting" && sendingTurnStart) {
     const text = t("Starting…");
@@ -495,8 +496,6 @@ export function projectChatTurnTail(input: ChatTurnTailInput): ChatTurnTailCandi
     const text = t("Compacting the conversation…");
     return { kind: "compacting", turnKey, text, fullText: text, shimmer: true, tone: "muted", startedAtMs: null, revealMessageId: null };
   }
-
-  if (activity.phase === "compacting") return null;
 
   // 2. Provider retry (warning colour, no shimmer)
   if (!activity.genericWork) {
@@ -609,7 +608,7 @@ function nextSrAnnouncement(
  * Calm state machine for the live line:
  * - Resets immediately when the turn or session identity changes (no stale label from an earlier turn).
  * - A running tool call is named only after LIVE_TURN_CALL_DELAY_MS (750 ms).
- * - A named state stays at least LIVE_TURN_MIN_HOLD_MS (700 ms), including between calls before falling back to Thinking.
+ * - A named state stays across pending calls; Thinking returns after LIVE_TURN_MIN_HOLD_MS (700 ms) without a call.
  * - Urgent states (compacting, retry, turn end) apply immediately.
  * - Screen-reader announcements fire only on kind changes, at most once every LIVE_TURN_SR_THROTTLE_MS (10 s).
  */
@@ -623,7 +622,10 @@ export function stabilizeChatTurnTail(
   }
 
   // A new turn or session never inherits the previous turn's hold or SR throttle state.
-  const previous = previousInput && previousInput.shown.turnKey === candidate.turnKey ? previousInput : null;
+  const previous = previousInput && previousInput.shown.turnKey === candidate.turnKey
+    && (previousInput.shown.startedAtMs === null || candidate.startedAtMs === null
+      || previousInput.shown.startedAtMs === candidate.startedAtMs) ? previousInput : null;
+  candidate = { ...candidate, startedAtMs: candidate.startedAtMs ?? previous?.shown.startedAtMs ?? null };
 
   let nextChangeAt = Infinity;
   let pendingCall = previous?.pendingCall;
@@ -703,11 +705,15 @@ export function stabilizeChatTurnTail(
   const holdForMinDuration = isNamedKind(previous.shown.kind) && !isUrgentKind(effective.kind) && nowMs < previous.namedHoldUntilMs;
   let holdForGap = false;
   if (droppingToThinking) {
-    const targetFallback = previous.fallbackAtMs ?? Math.max(previous.namedHoldUntilMs, nowMs + LIVE_TURN_MIN_HOLD_MS);
-    if (nowMs < targetFallback) {
+    if (pendingCall) {
       holdForGap = true;
-      fallbackAtMs = targetFallback;
-      nextChangeAt = Math.min(nextChangeAt, targetFallback);
+    } else {
+      const targetFallback = previous.fallbackAtMs ?? Math.max(previous.namedHoldUntilMs, nowMs + LIVE_TURN_MIN_HOLD_MS);
+      if (nowMs < targetFallback) {
+        holdForGap = true;
+        fallbackAtMs = targetFallback;
+        nextChangeAt = Math.min(nextChangeAt, targetFallback);
+      }
     }
   }
   if (holdForMinDuration || holdForGap) {

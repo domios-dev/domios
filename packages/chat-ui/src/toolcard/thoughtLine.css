@@ -1,17 +1,5 @@
-/* A thought at rest: a quiet muted label. */
 .ct-thought-caption { color: var(--ct-muted-fg); }
 .ct-thought-caption .ct-thought-label { opacity: 0.75; }
-.ct-thought-caption .activity-dots { color: var(--ct-muted-fg); }
-
-/* A thought still streaming: crisp highlighted label, steady accent rail, and the
-   shared 12 fps APNG hopping dots beside the label. Zero CSS keyframe animations. */
-.ct-thought-caption[data-streaming] .ct-thought-label {
-  opacity: 1;
-  color: var(--ct-fg);
-}
-.ct-thought-caption[data-streaming] .activity-dots {
-  color: color-mix(in srgb, var(--ct-magenta, var(--ct-accent)) 72%, var(--ct-fg));
-}
 
 .ct-thought-row { min-height: 32px; padding-block: 6px; }
 .ct-thought-row > button { min-height: 20px; }
@@ -33,9 +21,3 @@
   border-radius: 2px;
   background: color-mix(in srgb, var(--ct-muted-fg) 22%, transparent);
 }
-.ct-thought-body[data-streaming]::before {
-  background: color-mix(in srgb, var(--ct-fg) 42%, transparent);
-}
-
-/* The thought's dots are the smallest of the family: a whisper beside the label. */
-.ct-thought-caption .activity-dots { gap: 2px; transform: scale(0.75); transform-origin: left center; }

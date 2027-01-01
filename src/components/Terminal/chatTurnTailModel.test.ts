@@ -1107,5 +1107,70 @@ it("uses the transient compaction field after the delivery phase ends and clears
   expect(shown.shown?.kind).toBe("compacting");
   const cleared = projectChatTurnTail({ ...input, runtimeState: { ...runtime, compaction: null } });
   expect(stabilizeChatTurnTail(shown.state, cleared, 197_001).shown).toBeNull();
-  expect(projectChatTurnTail({ ...input, activity: working({ phase: "compacting" }), runtimeState: { ...runtime, compaction: null } })).toBeNull();
+  expect(projectChatTurnTail({ ...input, activity: working({ phase: "compacting" }), runtimeState: { ...runtime, compaction: null } })?.kind).toBe("thinking");
+});
+
+describe("chatTurnTailModel: continuous running turn", () => {
+  const input = (patch: Partial<ChatTurnTailInput> = {}): ChatTurnTailInput => ({
+    activity: working(), surfaceReady: true, sessionKey: "tab:session",
+    rows: asRows([userMsg("user")]), runtimeState: loadedRuntime(0), ...patch,
+  });
+  const named = () => projectChatTurnTail(input({ rows: asRows([userMsg("user"), toolMsg("long", {
+    toolKind: "read", toolName: "Read", toolInput: { file_path: "first.ts" }, toolStartedAtMs: 0,
+  }), assistantMsg("answer")]) }))!;
+
+  it("keeps the line through an inter-step gap and a stale compaction phase", () => {
+    let result = stabilizeChatTurnTail(null, named(), 1_000);
+    for (const phase of ["work", "compacting", "work"] as const) {
+      result = stabilizeChatTurnTail(result.state, projectChatTurnTail(input({
+        activity: working({ phase }), runtimeState: { ...loadedRuntime(0), compaction: null },
+      })), 1_100);
+      expect(result.shown).not.toBeNull();
+      expect(result.shown?.startedAtMs).toBe(0);
+    }
+  });
+
+  it("keeps the last name over ten short calls and returns to Thinking once after the last gap", () => {
+    let result = stabilizeChatTurnTail(null, named(), 1_000);
+    const generic = projectChatTurnTail(input())!;
+    for (let index = 0; index < 10; index++) {
+      const start = 2_000 + index * 1_300;
+      const call = { ...named(), callId: `short-${index}`, callStartedAtMs: start, text: `Call ${index}` };
+      result = stabilizeChatTurnTail(result.state, call, start);
+      expect(result.shown?.text).toBe("Reading first.ts");
+      result = stabilizeChatTurnTail(result.state, call, start + 699);
+      expect(result.shown?.text).toBe("Reading first.ts");
+      result = stabilizeChatTurnTail(result.state, generic, start + 700);
+      expect(result.shown?.text).toBe("Reading first.ts");
+      expect(result.nextChangeAt).toBeGreaterThan(start + 700);
+    }
+    const fallbackAt = result.state!.fallbackAtMs!;
+    result = stabilizeChatTurnTail(result.state, generic, fallbackAt);
+    expect(result.shown?.kind).toBe("thinking");
+    expect(stabilizeChatTurnTail(result.state, generic, fallbackAt + 1_000).shown).toEqual(result.shown);
+  });
+
+  it("preserves the clock and pending naming delay across a missing start timestamp", () => {
+    const call = { ...named(), callStartedAtMs: 1_000 };
+    let result = stabilizeChatTurnTail(null, call, 1_000);
+    result = stabilizeChatTurnTail(result.state, { ...call, startedAtMs: null }, 1_300);
+    expect(result.shown?.startedAtMs).toBe(0);
+    expect(result.nextChangeAt).toBe(1_750);
+    result = stabilizeChatTurnTail(result.state, call, 1_750);
+    expect(result.shown?.text).toBe("Reading first.ts");
+    result = stabilizeChatTurnTail(result.state, projectChatTurnTail(input({ runtimeState: loadedRuntime(null) })), 1_800);
+    expect(result.shown?.text).toBe("Reading first.ts");
+    expect(result.shown?.startedAtMs).toBe(0);
+    const nextTurn = projectChatTurnTail(input({ runtimeState: loadedRuntime(1_900) }));
+    expect(stabilizeChatTurnTail(result.state, nextTurn, 1_900).shown?.kind).toBe("thinking");
+  });
+
+  it.each(["idle", "waiting-on-user", "failed"] as const)("clears immediately on %s, including pending names", (kind) => {
+    const previous = stabilizeChatTurnTail(null, named(), 1_000);
+    const ended = projectChatTurnTail(input({ activity: working({ kind, active: false }) }));
+    expect(stabilizeChatTurnTail(previous.state, ended, 1_001)).toEqual({ state: null, shown: null, nextChangeAt: Infinity });
+    if (kind !== "idle") expect(projectChatTurnTail(input({ activity: working({ kind, active: false }),
+      runtimeState: { ...loadedRuntime(), compaction: { started_at: 0, generation: 1 } },
+    }))).toBeNull();
+  });
 });
