@@ -9,6 +9,7 @@ import type { ChatContentAnchor } from "./chatAnchorModel";
 import { chatNativeScrollTop, chatScrollAnchorTop, getPersistedChatScrollState, isChatViewportAtBottom, isProgrammaticScrollWrite, isWritingChatScrollPosition, recordMountedScrollGeometry, writeChatScrollPosition,
   type ChatViewportGeometry, type ChatViewportIntent } from "./chatViewport";
 import { CHAT_TAIL_TOLERANCE_PX } from "./chatScrollDecisions";
+import { resolveChatScrollDirection } from "./chatScrollDirection";
 import {
   chatDisclosureAnchorShift,
   measureChatDisclosureAfter,
@@ -704,6 +705,7 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
       targetRef.current = null;
       reconcilePendingChatDisclosure(el);
       const programmatic = isProgrammaticScrollWrite(el);
+      if (programmatic) resolveChatScrollDirection(el, 0, false, true);
       if (!programmatic) {
         resetLayoutChain();
         scrollChain.current = true;
@@ -718,9 +720,11 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
             : Math.abs(el.scrollHeight - before.scrollHeight) > 1
         );
         const layoutChanged = before != null && (el.clientHeight !== before.clientHeight || heightChanged);
+        const nativeDelta = before == null ? 0 : nativeSample - before.nativeTop;
+        const direction = resolveChatScrollDirection(el, nativeDelta, layoutChanged, false);
         if (followTailRef.current && before != null
           && (userScrollingRef?.current
-            ? nativeSample < before.nativeTop
+            ? direction === -1 && nativeDelta < 0
             : !isChatViewportAtBottom(el) && nativeSample < before.nativeTop - 0.5 && !layoutChanged)) {
           followTailRef.current = false;
         }

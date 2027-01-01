@@ -158,6 +158,12 @@ function rowElement(id: string): HTMLElement | null {
   return host.querySelector(`[data-message-id="${id}"]`);
 }
 
+function sendTouch(type: "touchstart" | "touchmove" | "touchend", y = 100): void {
+  const event = new Event(type, { bubbles: true });
+  Object.defineProperty(event, "touches", { value: type === "touchend" ? [] : [{ identifier: 1, clientY: y }] });
+  scroller().dispatchEvent(event);
+}
+
 async function flushFrames() {
   await act(async () => {
     while (frames.size > 0) {
@@ -192,6 +198,7 @@ beforeEach(() => {
   nativeEndOffset = 0;
   writtenValues = [];
   frames = new Map();
+  vi.spyOn(performance, "now").mockReturnValue(0);
   let nextFrame = 0;
   vi.stubGlobal("ResizeObserver", RecordingResizeObserver);
   vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
@@ -354,7 +361,8 @@ describe("chat wheel detach from pinned tail", () => {
     writtenValues = [];
     await act(async () => {
       nativeTop = startTop - 400;
-      scroller().dispatchEvent(new Event("touchstart", { bubbles: true }));
+      sendTouch("touchstart");
+      sendTouch("touchmove", 101);
       scrollApi.handleContentLayout();
     });
     await deliverResize(content());
@@ -487,7 +495,8 @@ describe("chat wheel detach from pinned tail", () => {
     const endTop = scroller().scrollTop;
     writtenValues = [];
     await act(async () => {
-      scroller().dispatchEvent(new Event("touchstart", { bubbles: true }));
+      sendTouch("touchstart");
+      sendTouch("touchmove", 100.5);
       nativeTop -= 0.5;
       scroller().dispatchEvent(new Event("scroll"));
     });
@@ -505,29 +514,33 @@ describe("chat wheel detach from pinned tail", () => {
     expect(scrollApi.showScrollDown).toBe(true);
   });
 
-  it.each([0, -0.67, -1])("reattaches on an own half-pixel return inside the rounded tail band, initial gap %s", async (gap) => {
+  it.each([0, -0.67, -1, 0.333, 0.667])("reattaches on an own half-pixel return inside the rounded tail band, initial gap %s", async (gap) => {
     rows = makeRows(4, 400);
     nativeEndOffset = -gap;
     await act(async () => root.render(<Harness />));
     await act(async () => scroller().dispatchEvent(new Event("scroll")));
     await flushFrames();
     const endTop = scroller().scrollTop;
-    await act(async () => {
-      scroller().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -0.5 }));
-      nativeTop -= 0.5;
-      scroller().dispatchEvent(new Event("scroll"));
-      scroller().dispatchEvent(new Event("scrollend"));
-    });
-    expect(followTail.current).toBe(false);
-    expect(scrollApi.showScrollDown).toBe(true);
-    await act(async () => {
-      scroller().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 0.5 }));
-      nativeTop = endTop;
-      scroller().dispatchEvent(new Event("scroll"));
-      scroller().dispatchEvent(new Event("scrollend"));
-    });
-    expect(followTail.current).toBe(true);
-    expect(scrollApi.showScrollDown).toBe(false);
+    for (const snap of [0.3, 0.668]) {
+      await act(async () => {
+        scroller().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -0.5 }));
+        nativeTop -= 0.5;
+        scroller().dispatchEvent(new Event("scroll"));
+        scroller().dispatchEvent(new Event("scrollend"));
+      });
+      expect(followTail.current).toBe(false);
+      expect(scrollApi.showScrollDown).toBe(true);
+      await act(async () => {
+        scroller().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 0.5 }));
+        nativeTop = endTop;
+        scroller().dispatchEvent(new Event("scroll"));
+        nativeTop -= snap;
+        scroller().dispatchEvent(new Event("scroll"));
+        scroller().dispatchEvent(new Event("scrollend"));
+      });
+      expect(followTail.current).toBe(true);
+      expect(scrollApi.showScrollDown).toBe(false);
+    }
   });
 
   it("does not detach for a programmatic -0.3px adjustment during a stationary touch", async () => {
@@ -543,6 +556,114 @@ describe("chat wheel detach from pinned tail", () => {
       scroller().dispatchEvent(new Event("scrollend"));
     });
     await flushFrames();
+    expect(followTail.current).toBe(true);
+    expect(scrollApi.showScrollDown).toBe(false);
+  });
+
+  it.each([false, true])("keeps following a rounded 37px clamp with a resting finger, down=%s", async (down) => {
+    rows = makeRows(4, 2439);
+    nativeEndOffset = 1;
+    await act(async () => root.render(<Harness />));
+    await act(async () => scroller().dispatchEvent(new Event("scroll")));
+    await flushFrames();
+    expect(scroller().scrollTop).toBe(9001);
+    await act(async () => {
+      sendTouch("touchstart");
+      if (down) sendTouch("touchmove", 99.5);
+      rowElement("stress-row-003")!.dataset.height = "2402";
+      content().parentElement!.style.minHeight = "9719px";
+      scroller().dispatchEvent(new Event("scroll"));
+    });
+    expect(scroller().scrollTop).toBe(8964);
+    expect(followTail.current).toBe(true);
+    await act(async () => {
+      sendTouch("touchend");
+      scroller().dispatchEvent(new Event("scrollend"));
+    });
+    expect(followTail.current).toBe(true);
+  });
+
+  it.each([0.3, 0.668])("keeps following a delayed %spx browser snap with a resting or downward finger", async (snap) => {
+    rows = makeRows(4, 9414.5);
+    await act(async () => root.render(<Harness />));
+    await act(async () => scroller().dispatchEvent(new Event("scroll")));
+    await flushFrames();
+    for (const down of [false, true]) {
+      await act(async () => {
+        sendTouch("touchstart");
+        if (down) sendTouch("touchmove", 99.5);
+        expect(writeChatScrollPosition(scroller(), 36903)).toBe(36902);
+        scroller().dispatchEvent(new Event("scroll"));
+        nativeTop = 36902 - snap;
+        scroller().dispatchEvent(new Event("scroll"));
+      });
+      expect(followTail.current).toBe(true);
+      await act(async () => {
+        sendTouch("touchend");
+        scroller().dispatchEvent(new Event("scrollend"));
+      });
+      expect(followTail.current).toBe(true);
+    }
+  });
+
+  it.each([0.3, 0.668])("keeps genuine half-pixel upward touch evidence through a same-frame write and %spx snap", async (snap) => {
+    rows = makeRows(4, 9414.5);
+    await act(async () => root.render(<Harness />));
+    await act(async () => scroller().dispatchEvent(new Event("scroll")));
+    await flushFrames();
+    await act(async () => {
+      sendTouch("touchstart");
+      sendTouch("touchmove", 100.5);
+      writeChatScrollPosition(scroller(), 36903);
+      nativeTop = 36902 - 0.5 - snap;
+      scroller().dispatchEvent(new Event("scroll"));
+    });
+    expect(followTail.current).toBe(false);
+    await act(async () => {
+      sendTouch("touchend");
+      scroller().dispatchEvent(new Event("scrollend"));
+    });
+    expect(followTail.current).toBe(false);
+  });
+
+  it("does not retain an impossible upward wheel as evidence across a later tail write and snap", async () => {
+    rows = makeRows(1, 400);
+    await act(async () => root.render(<Harness />));
+    await act(async () => scroller().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -1 })));
+    expect(followTail.current).toBe(true);
+    rows = makeRows(4, 9414.5);
+    await act(async () => root.render(<Harness />));
+    await act(async () => {
+      writeChatScrollPosition(scroller(), 36903);
+      scroller().dispatchEvent(new Event("scroll"));
+      nativeTop = 36901.332;
+      scroller().dispatchEvent(new Event("scroll"));
+      scroller().dispatchEvent(new Event("scrollend"));
+    });
+    expect(followTail.current).toBe(true);
+  });
+
+  it("keeps a downward touch return joined after a long hold and a snap beyond the rounding band", async () => {
+    rows = makeRows(4, 400);
+    nativeEndOffset = -0.667;
+    await act(async () => root.render(<Harness />));
+    await act(async () => scroller().dispatchEvent(new Event("scroll")));
+    await flushFrames();
+    const endTop = scroller().scrollTop;
+    await act(async () => {
+      sendTouch("touchstart");
+      sendTouch("touchmove", 100.5);
+      nativeTop -= 0.5;
+      scroller().dispatchEvent(new Event("scroll"));
+      sendTouch("touchmove", 100);
+      nativeTop = endTop;
+      scroller().dispatchEvent(new Event("scroll"));
+      nativeTop -= 0.668;
+      scroller().dispatchEvent(new Event("scroll"));
+      vi.mocked(performance.now).mockReturnValue(500);
+      sendTouch("touchend");
+      scroller().dispatchEvent(new Event("scrollend"));
+    });
     expect(followTail.current).toBe(true);
     expect(scrollApi.showScrollDown).toBe(false);
   });

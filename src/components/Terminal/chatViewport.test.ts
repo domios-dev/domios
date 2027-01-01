@@ -14,6 +14,7 @@ import {
   snapChatViewportToBottom,
   writeChatScrollPosition,
 } from "./chatViewport";
+import { chatScrollDirection, resolveChatScrollDirection, setChatScrollDirection } from "./chatScrollDirection";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -46,6 +47,28 @@ assert(chatScrollAnchorTop(fractional, 399.5) === 440, "clamp recovery keeps the
 assert(chatNativeScrollTop(fractional) === 440, "the clamp adds no native movement");
 fractional.scrollTop = 399;
 assert(!isProgrammaticScrollWrite(fractional) && chatNativeScrollTop(fractional) === 439.5, "a later step is native again");
+
+const roundedClamp = { scrollHeight: 10000, clientHeight: 1000, scrollTop: 9001 } as HTMLElement;
+recordMountedScrollGeometry(roundedClamp, { scrollHeight: 10000, clientHeight: 1000, scrollTop: 9001 });
+const nativeBeforeClamp = chatNativeScrollTop(roundedClamp);
+Object.assign(roundedClamp, { scrollHeight: 9963, scrollTop: 8964 });
+assert(isProgrammaticScrollWrite(roundedClamp), "a 37px clamp accepts the browser end one pixel beyond rounded maximum");
+assert(chatNativeScrollTop(roundedClamp) === nativeBeforeClamp, "a rounded end clamp supplies no native direction");
+
+const pendingDown = { scrollHeight: 1000, clientHeight: 400, scrollTop: 600.5 } as HTMLElement;
+setChatScrollDirection(pendingDown, 1, true);
+writeChatScrollPosition(pendingDown, 600.2);
+assert(resolveChatScrollDirection(pendingDown, 0.3, false, false) === 0, "an own write cancels pending downward evidence before a later snap");
+setChatScrollDirection(pendingDown, 1, true);
+Object.assign(pendingDown, { scrollHeight: 1034 });
+assert(resolveChatScrollDirection(pendingDown, 0.3, false, false) === 0, "a layout change cancels pending downward evidence");
+setChatScrollDirection(pendingDown, 1, true);
+assert(resolveChatScrollDirection(pendingDown, 0.3, false, true) === 0, "a programmatic event cannot consume a pending downward direction");
+setChatScrollDirection(pendingDown, -1);
+writeChatScrollPosition(pendingDown, 600);
+assert(chatScrollDirection(pendingDown) === -1, "an own write does not erase the current upward gesture");
+setChatScrollDirection(pendingDown, 0);
+assert(chatScrollDirection(pendingDown) === 0, "release clears the current direction");
 
 assert(!shouldRestoreChatViewport(true, false, 0, key, ""), "empty activation waits for messages");
 assert(!shouldRestoreChatViewport(true, true, 1, key, ""), "loading activation waits for the session");
@@ -108,9 +131,9 @@ assert(getPersistedChatScrollState(key) === null, "clearing removes persisted st
 
 console.log("chat viewport geometry checks passed");
 
-assert(chatViewportModeAfterScroll("detached", { scrollHeight: 8400, scrollTop: 7999, clientHeight: 400 }, { scrollHeight: 8400, scrollTop: 8000, clientHeight: 400 }, true) === "pinned", "returning to the bottom reattaches");
+assert(chatViewportModeAfterScroll("detached", { scrollHeight: 8400, scrollTop: 7999, clientHeight: 400 }, { scrollHeight: 8400, scrollTop: 8000, clientHeight: 400 }, true, true, 1, 1) === "pinned", "returning to the bottom reattaches");
 assert(chatViewportModeAfterScroll("detached", { scrollHeight: 8400, scrollTop: 7999, clientHeight: 400 }, { scrollHeight: 8400, scrollTop: 8000, clientHeight: 400 }, true, false) === "detached", "reaching the bottom mid-gesture with pinning deferred never pins before settle");
-assert(chatViewportModeAfterScroll("detached", { scrollHeight: 8400, scrollTop: 7999, clientHeight: 400 }, { scrollHeight: 8400, scrollTop: 8000, clientHeight: 400 }, true, true) === "pinned", "settling at the bottom with pinning allowed reattaches");
+assert(chatViewportModeAfterScroll("detached", { scrollHeight: 8400, scrollTop: 7999, clientHeight: 400 }, { scrollHeight: 8400, scrollTop: 8000, clientHeight: 400 }, true, true, 1, 1) === "pinned", "settling at the bottom with pinning allowed reattaches");
 assert(chatViewportModeAfterScroll("pinned", { scrollHeight: 1000, scrollTop: 600, clientHeight: 400 }, { scrollHeight: 1000, scrollTop: 599.999, clientHeight: 400 }) === "pinned", "bottom rounding cannot detach the live tail");
 
 // Truncating dpr=1 scrollports round to the nearest integer pixel instead of flooring -1px on sub-pixel nudges.
