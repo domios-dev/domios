@@ -668,7 +668,7 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
   }, [applyHeightEntries]);
 
   const readViewport = useCallback((captureAnchor = true, flush = false, intent?: ChatViewportIntent, nativeFrame = false) => {
-    if (intent?.kind === "reading") resetLayoutChain();
+    if (intent?.kind === "reading" && intent.reset) resetLayoutChain();
     if (intent?.kind === "disclosure") layoutEpochRef.current += 1;
     const captured = reconcileLayout(intent, false, nativeFrame);
     if (captured) {

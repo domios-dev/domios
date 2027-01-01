@@ -24,6 +24,8 @@ import { createMessagePartLookup, type MessagePartLookup } from "./messagePartLo
 import { clipsForParts, indexLazyMessageParts, partSelectionSummary } from "./messagePartSelection";
 import { EMPTY_SELECTION, orderedSelection, reduceMessageSelection, selectionActive } from "./messageSelection";
 import { chatArrowReading } from "./chatArrowReading";
+import { chatReadingRect } from "./chatReadingRect";
+import { innerScrollConsumesDirection } from "./useChatScrollGesture";
 
 export interface SelectableRow {
   msg: NormalizedChatMessage;
@@ -110,7 +112,7 @@ export function useChatMessageSelection({ tabId, rows, agent, surfaceRef, stream
   revealElement?: (element: HTMLElement, alignment: "nearest") => void;
   contentVersion?: unknown;
   visible?: boolean;
-  scrollReading?: (delta: number) => void;
+  scrollReading?: (delta: number, repeat: boolean) => void;
   onCopyError?: (message: string) => void;
 }) {
   const [state, dispatch] = useReducer(reduceMessageSelection, EMPTY_SELECTION);
@@ -250,23 +252,25 @@ export function useChatMessageSelection({ tabId, rows, agent, surfaceRef, stream
     if (row === null || target !== row || event.altKey || event.ctrlKey || event.metaKey) return;
     const id = row.dataset.messagePartId ?? live.current.index.partsFor(row.dataset.messageId ?? "")[0]?.id ?? "";
     if (event.code === "ArrowDown" || event.code === "ArrowUp") {
-      event.preventDefault();
       const direction = event.code === "ArrowDown" ? 1 : -1;
       const surface = surfaceRef.current;
+      if (!event.shiftKey && surface && innerScrollConsumesDirection(surface, event.nativeEvent.composedPath(), direction)) return;
+      event.preventDefault();
       if (!event.shiftKey && surface) {
         focusCursor.current = false;
-        const order = live.current.index.order;
-        const at = order.indexOf(id);
-        const nextId = at < 0 ? undefined : order[at + direction];
-        const next = nextId == null ? undefined
-          : Array.from(surface.querySelectorAll<HTMLElement>("[data-message-part-id], [data-message-id]"))
-            .find(element => element.dataset.messagePartId === nextId || element.dataset.messageId === nextId);
+        const order = new Set(live.current.index.order);
+        const elements = new Map(Array.from(surface.querySelectorAll<HTMLElement>("[data-message-part-id], [data-message-id]"))
+          .map(element => [element.dataset.messagePartId ?? element.dataset.messageId!, element] as const));
+        const parts = Array.from(elements).flatMap(([id, element]) => {
+          const rect = order.has(id) && chatReadingRect(element, surface);
+          return rect ? [{ id, ...rect }] : [];
+        });
         const top = surface.getBoundingClientRect().top + surface.clientTop;
-        const decision = chatArrowReading({ top, bottom: top + surface.clientHeight }, next?.getBoundingClientRect() ?? null, direction);
-        if (decision.delta !== 0) scrollReading?.(decision.delta);
-        if (decision.kind === "move" && next && nextId) {
-          dispatch({ type: "focus", id: nextId });
-          next.focus({ preventScroll: true });
+        const decision = chatArrowReading({ top, bottom: top + surface.clientHeight }, parts, id, direction);
+        if (decision.delta !== 0) scrollReading?.(decision.delta, event.repeat);
+        if (decision.kind === "move" && decision.id) {
+          dispatch({ type: "focus", id: decision.id });
+          elements.get(decision.id)?.focus({ preventScroll: true });
         } else if (live.current.state.cursor !== id) dispatch({ type: "focus", id });
         return;
       }

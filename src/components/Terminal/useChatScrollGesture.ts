@@ -38,7 +38,7 @@ const EDITABLE_SELECTOR = "input, textarea, select, [contenteditable='true'], [c
 const SPACE_INTERACTIVE_SELECTOR = "button, a, summary, [role='button'], [role='checkbox']";
 const INSTANT_SCROLL_WIDGET_SELECTOR = "[role='menu'], [role='listbox'], [role='tablist'], [role='slider'], [role='tree']";
 
-function innerScrollConsumesDirection(el: HTMLDivElement, path: EventTarget[], direction: number): boolean {
+export function innerScrollConsumesDirection(el: HTMLElement, path: EventTarget[], direction: number): boolean {
   const view = el.ownerDocument.defaultView;
   if (!view) return false;
   for (const target of path) {

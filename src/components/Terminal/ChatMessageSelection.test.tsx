@@ -496,6 +496,10 @@ it("outside block mode a press on message text stays a text selection", async ()
 
 it("moves with arrows, toggles with Space, extends with Shift+arrows and clears with Escape", async () => {
   await render("keys-tab");
+  const surface = host!.querySelector<HTMLElement>("[role=log]")!;
+  Object.defineProperty(surface, "clientHeight", { configurable: true, value: 400 });
+  surface.getBoundingClientRect = () => ({ top: 0, bottom: 400 } as DOMRect);
+  ROWS.forEach(({ msg }, index) => { row(msg.id).getBoundingClientRect = () => ({ top: index * 100, bottom: index * 100 + 80 } as DOMRect); });
   expect(row("a2").tabIndex).toBe(0);
   await act(async () => row("a2").focus());
   await key("ArrowUp");
