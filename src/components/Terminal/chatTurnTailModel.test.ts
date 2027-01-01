@@ -7,8 +7,8 @@ import type { TabActivity } from "../../lib/tabActivity";
 import type { ComposerBackgroundWorkItem } from "./composerBackgroundWorkModel";
 import {
   LIVE_TURN_CALL_DELAY_MS,
+  LIVE_TURN_CALL_GAP_MS,
   LIVE_TURN_CALL_REFRESH_MS,
-  LIVE_TURN_MIN_HOLD_MS,
   LIVE_TURN_SR_THROTTLE_MS,
   LIVE_TURN_TIME_DELAY_MS,
   liveTurnElapsedText,
@@ -907,7 +907,7 @@ describe("chatTurnTailModel: pure projection table", () => {
 });
 
 describe("chatTurnTailModel: calm timing, elapsed threshold, and SR throttle", () => {
-  it("delays naming a running call by 750 ms, holds named text for 700 ms across gaps, and applies urgent changes immediately", () => {
+  it("delays naming a running call by 750 ms, holds names across two-second gaps, and applies urgent changes immediately", () => {
     const readCandidate = projectChatTurnTail({
       activity: working(),
       surfaceReady: true,
@@ -941,15 +941,13 @@ describe("chatTurnTailModel: calm timing, elapsed threshold, and SR throttle", (
     expect(s3.shown?.kind).toBe("tool");
     expect(s3.shown?.text).toBe("Reading a.ts");
 
-    // t=5000: call finishes and drops back to Thinking -> holds last named label for 700 ms
     const s4 = stabilizeChatTurnTail(s3.state, thinkingCandidate, 5_000);
     expect(s4.shown?.kind).toBe("tool");
     expect(s4.shown?.text).toBe("Reading a.ts");
     expect(s4.shown?.revealMessageId).toBeNull();
-    expect(s4.nextChangeAt).toBe(5_000 + LIVE_TURN_MIN_HOLD_MS);
+    expect(s4.nextChangeAt).toBe(5_000 + LIVE_TURN_CALL_GAP_MS);
 
-    // t=5700: gap hold expires -> falls back cleanly to Thinking
-    const s5 = stabilizeChatTurnTail(s4.state, thinkingCandidate, 5_700);
+    const s5 = stabilizeChatTurnTail(s4.state, thinkingCandidate, 7_000);
     expect(s5.shown?.kind).toBe("thinking");
     expect(s5.shown?.text).toBe("Thinking");
 
