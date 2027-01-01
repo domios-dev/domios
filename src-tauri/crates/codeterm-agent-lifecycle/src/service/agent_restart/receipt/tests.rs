@@ -47,11 +47,22 @@ fn fixture() -> (ServiceFixture, RestartOutcome) {
     (fixture, outcome)
 }
 
-fn script_tree(fixture: &ServiceFixture, outcome: &RestartOutcome, live: bool) {
+fn script_snapshot(
+    fixture: &ServiceFixture,
+    outcome: &RestartOutcome,
+    snapshot: ProviderProcessTreeSnapshot,
+) {
     let key = fixture
         .service
         .provider_tree_key_for_tab(&outcome.tab_id, "receipt-pty")
         .unwrap();
+    fixture
+        .service
+        .ext::<Arc<ProviderTreeWitnesses>>()
+        .script_snapshot(&key, snapshot);
+}
+
+fn script_tree(fixture: &ServiceFixture, outcome: &RestartOutcome, live: bool) {
     let snapshot = if live {
         ProviderProcessTreeSnapshot::Present(
             [ProcessIdentity {
@@ -64,10 +75,7 @@ fn script_tree(fixture: &ServiceFixture, outcome: &RestartOutcome, live: bool) {
     } else {
         ProviderProcessTreeSnapshot::Absent
     };
-    fixture
-        .service
-        .ext::<Arc<ProviderTreeWitnesses>>()
-        .script_snapshot(&key, snapshot);
+    script_snapshot(fixture, outcome, snapshot);
 }
 
 fn finish(
@@ -128,8 +136,36 @@ fn lazy_composer_receipt_never_names_an_unauthenticated_session() {
 }
 
 #[test]
-fn shell_with_stale_ready_stage_never_receives_a_ready_receipt() {
+fn absent_before_seen_keeps_authenticated_frontend_ready() {
     let (fixture, outcome) = fixture();
+    script_tree(&fixture, &outcome, false);
+    let ready = finish(&fixture, outcome).unwrap();
+    assert!(ready.agent_ready);
+    assert_eq!(ready.session_id.as_deref(), Some("running-session"));
+}
+
+#[test]
+fn unknown_process_name_keeps_authenticated_shim_frontend_ready() {
+    let (fixture, outcome) = fixture();
+    fixture.service.agent_registry.register_provider(Box::new(
+        crate::agent::test_provider::MockProvider::new("receipt-provider")
+            .with_launch_binary("node.exe"),
+    ));
+    script_snapshot(&fixture, &outcome, ProviderProcessTreeSnapshot::Unknown);
+    let ready = finish(&fixture, outcome).unwrap();
+    assert!(ready.agent_ready);
+    assert_eq!(ready.session_id.as_deref(), Some("running-session"));
+}
+
+#[test]
+fn frontend_seen_then_gone_never_receives_a_ready_receipt() {
+    let (fixture, outcome) = fixture();
+    script_tree(&fixture, &outcome, true);
+    let observed = fixture
+        .service
+        .observe_provider_process_tree(&outcome.tab_id, "receipt-pty")
+        .unwrap();
+    assert_eq!(observed.state(), ProviderTreeState::Present);
     script_tree(&fixture, &outcome, false);
     let error = finish(&fixture, outcome).unwrap_err();
     let RestartAttemptError::Failed {
@@ -142,7 +178,25 @@ fn shell_with_stale_ready_stage_never_receives_a_ready_receipt() {
     };
     assert!(!outcome.agent_ready);
     assert!(!timed_out);
-    assert!(reason.contains("frontend is not live"));
+    assert!(reason.contains("frontend exited before receipt"));
+    assert!(reason.contains("provider_seen_then_absent_snapshot"));
+}
+
+#[test]
+fn recorded_pty_exit_preserves_its_exit_code_in_failed_receipt() {
+    let (fixture, outcome) = fixture();
+    let pty = fixture
+        .service
+        .pty
+        .lock()
+        .get_session("receipt-pty")
+        .unwrap();
+    pty.child_exit.record(Some(17));
+    script_snapshot(&fixture, &outcome, ProviderProcessTreeSnapshot::Unknown);
+    assert!(
+        matches!(finish(&fixture, outcome), Err(RestartAttemptError::Failed { outcome, reason, .. })
+        if !outcome.agent_ready && reason.contains("PTY exited") && reason.contains("exit_code=17"))
+    );
 }
 
 #[test]
@@ -166,8 +220,36 @@ fn frontend_exit_during_binding_restoration_invalidates_ready_receipt() {
     assert!(
         matches!(fixture.service.settle_restored_binding(ready, &snap, false),
         Err(RestartAttemptError::Failed { outcome, reason, .. })
-        if !outcome.agent_ready && reason.contains("frontend is not live"))
+        if !outcome.agent_ready && reason.contains("frontend exited before receipt"))
     );
+}
+
+#[test]
+fn session_authenticated_during_process_scan_is_named_in_ready_receipt() {
+    for requested in [None, Some("requested-session")] {
+        let (fixture, mut outcome) = fixture();
+        outcome.session_id = requested.map(str::to_string);
+        {
+            let mut mux = fixture.service.mux.write();
+            let tab = mux.get_tab_mut(&outcome.tab_id).unwrap();
+            tab.agent_session_id = requested.map(str::to_string);
+            tab.reported_session_binding_nonce = None;
+        }
+        script_snapshot(&fixture, &outcome, ProviderProcessTreeSnapshot::Unknown);
+        let ready = seal_terminal_receipt_with_scan(&fixture.service, outcome, |tab| {
+            let tree = fixture
+                .service
+                .observe_provider_process_tree(&tab.id, "receipt-pty");
+            let mut mux = fixture.service.mux.write();
+            let current = mux.get_tab_mut(&tab.id).unwrap();
+            current.agent_session_id = Some("bound-during-scan".into());
+            current.reported_session_binding_nonce = current.session_binding_nonce.clone();
+            tree
+        })
+        .unwrap();
+        assert!(ready.agent_ready);
+        assert_eq!(ready.session_id.as_deref(), Some("bound-during-scan"));
+    }
 }
 
 #[test]
@@ -222,11 +304,6 @@ fn stand_in_that_prints_and_exits_reports_startup_failure_reason() {
     fixture
         .service
         .process_pty_output("receipt-pty", &output.stdout);
-    script_tree(&fixture, &outcome, false);
-    assert!(
-        matches!(finish(&fixture, outcome.clone()), Err(RestartAttemptError::Failed { outcome, .. })
-        if !outcome.agent_ready)
-    );
     script_tree(&fixture, &outcome, false);
     fixture.service.process_pty_output(
         "receipt-pty",

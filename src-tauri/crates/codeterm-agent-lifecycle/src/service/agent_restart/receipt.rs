@@ -1,16 +1,28 @@
 use super::{RestartAttemptError, RestartOutcome, ServiceContext};
+use crate::multiplexer::types::Tab;
 use crate::service::boot_stage::{first_turn_input_is_ready, BootStage};
-use crate::service::process_tree::ProviderTreeState;
+use crate::service::process_tree::{ProviderTreeObservation, ProviderTreeState};
 
 pub(super) fn seal_terminal_receipt(
     svc: &ServiceContext,
+    outcome: RestartOutcome,
+) -> Result<RestartOutcome, RestartAttemptError> {
+    seal_terminal_receipt_with_scan(svc, outcome, |tab| {
+        svc.observe_provider_process_tree(&tab.id, tab.pty_id.as_deref()?)
+    })
+}
+
+fn seal_terminal_receipt_with_scan(
+    svc: &ServiceContext,
     mut outcome: RestartOutcome,
+    scan: impl FnOnce(&Tab) -> Option<ProviderTreeObservation>,
 ) -> Result<RestartOutcome, RestartAttemptError> {
     outcome.agent_ready = false;
     let inspected = svc.mux.read().get_tab(&outcome.tab_id).cloned();
-    let tree = inspected
+    let pty = inspected
         .as_ref()
-        .and_then(|tab| svc.observe_provider_process_tree(&tab.id, tab.pty_id.as_deref()?));
+        .and_then(|tab| svc.pty.lock().get_session(tab.pty_id.as_deref()?));
+    let tree = inspected.as_ref().and_then(scan);
     let mux = svc.mux.read();
     let tab = mux.get_tab(&outcome.tab_id);
     let result = (|| {
@@ -25,9 +37,14 @@ pub(super) fn seal_terminal_receipt(
         if tab.pty_id != outcome.new_pty_id
             || tab.pty_id != inspected.pty_id
             || tab.session_binding_nonce != inspected.session_binding_nonce
-            || tab.agent_session_id != inspected.agent_session_id
             || tab.agent_type != inspected.agent_type
             || tab.agent_type.as_deref() != Some(outcome.provider.as_str())
+            || pty.as_ref().is_some_and(|session| {
+                !svc.pty.lock().session_generation_matches(
+                    tab.pty_id.as_deref().unwrap_or_default(),
+                    session.generation,
+                )
+            })
         {
             return Err("restart launch changed before its receipt".into());
         }
@@ -37,11 +54,19 @@ pub(super) fn seal_terminal_receipt(
         if tab.frozen {
             return Err("restart frontend is frozen".into());
         }
-        let tree = tree
+        if let Some(code) = pty.as_ref().and_then(|session| session.child_exit_code()) {
+            return Err(format!(
+                "restart PTY exited before receipt: exit_code={code}"
+            ));
+        }
+        if let Some(tree) = tree
             .as_ref()
-            .ok_or("restart frontend liveness is unobserved")?;
-        if tree.state() != ProviderTreeState::Present {
-            return Err(format!("restart frontend is not live: {}", tree.evidence()));
+            .filter(|tree| tree.state() == ProviderTreeState::GoneAfterSeen)
+        {
+            return Err(format!(
+                "restart frontend exited before receipt: {}",
+                tree.evidence()
+            ));
         }
         if tab.boot_stage == Some(BootStage::AgentReady)
             && !tab.agent_booting
