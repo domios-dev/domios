@@ -95,7 +95,21 @@ async function main() {
       nativeTop = Math.max(0, Math.min(value, height - 400));
     } },
   });
-  const fire = (type: string) => scroll.dispatchEvent(new Event(type, { bubbles: true }));
+  let fingerY = 100;
+  const fire = (type: string) => {
+    const event = new Event(type, { bubbles: true });
+    if (type === "touchstart") fingerY = 100;
+    if (type === "touchstart" || type === "touchmove") {
+      Object.defineProperty(event, "touches", { value: [{ identifier: 1, clientY: fingerY }] });
+    }
+    return scroll.dispatchEvent(event);
+  };
+  const moveFinger = async (delta: number) => {
+    await act(async () => { fingerY -= delta; fire("touchmove"); });
+  };
+  const dragPointer = async (y: number) => {
+    await act(async () => scroll.dispatchEvent(new window.PointerEvent("pointermove", { bubbles: true, buttons: 1, clientY: y })));
+  };
   const repair = () => { hook.handleContentLayout(); TestResizeObserver.deliver(); };
   try {
     await act(async () => root.render(<Fixture active revision={1} />));
@@ -104,6 +118,7 @@ async function main() {
     assert.equal(writes, 0, "already-pinned repairs never invoke the native setter");
 
     await act(async () => fire("touchstart"));
+    await moveFinger(-50);
     nativeTop = 550;
     height = 1200;
     await act(async () => fire("scroll"));
@@ -186,11 +201,13 @@ async function main() {
     assert.equal(writes, 1, "without further native movement a pinned chat keeps following arrivals");
     await act(async () => fire("scroll"));
     await act(async () => fire("touchstart"));
+    await moveFinger(-100);
     nativeTop -= 100;
     await act(async () => fire("scroll"));
-    await act(async () => fire("touchend"));
+    await moveFinger(100);
     nativeTop = height - 400;
     await act(async () => fire("scroll"));
+    await act(async () => fire("touchend"));
     await frame();
     await frame();
     await frame();
@@ -202,6 +219,7 @@ async function main() {
     assert.equal(writes, 1, "observed rest at the bottom releases momentum suppression");
     writes = 0;
     await act(async () => fire("touchstart"));
+    await moveFinger(-100);
     nativeTop -= 100;
     height = 2400;
     await act(async () => { repair(); root.render(<Fixture active revision={10} />); });
@@ -244,14 +262,17 @@ async function main() {
       bubbles: true, button: 0, pointerType: "mouse", clientX: 796, clientY: 380,
     })));
     assert.equal(hook.gestureOwned, true, "scrollbar pointerdown owns the gesture immediately");
+    await dragPointer(100);
     nativeTop = 0;
     await act(async () => { fire("scroll"); repair(); root.render(<Fixture active revision={13} />); });
     assert.equal(followTail.current, false, "dragging up detaches");
     assert.equal(writes, 0, "no app scroll writes during scrollbar drag");
+    await dragPointer(380);
     nativeTop = height - 400;
     await act(async () => { fire("scroll"); repair(); });
     assert.equal(followTail.current, false, "touching the bottom mid-drag never pins or resets the window");
     assert.equal(writes, 0, "still zero app writes while dragging");
+    await dragPointer(150);
     nativeTop = 100;
     await act(async () => { fire("scroll"); });
     await act(async () => fire("scrollend"));
@@ -382,6 +403,7 @@ async function main() {
 
     // A mobile swipe may reach the top without an element scrollend even when the event is exposed.
     await act(async () => fire("touchstart"));
+    await moveFinger(-40);
     nativeTop = 40;
     await act(async () => fire("scroll"));
     await act(async () => fire("touchend"));

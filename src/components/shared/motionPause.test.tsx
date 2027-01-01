@@ -219,7 +219,7 @@ describe("motion pauses off-screen, covered, and minimized without freezing on b
     const shimmerText = host.querySelector<HTMLElement>(".ct-chat-live-tail__text")!;
     expect(spinner.classList.contains("ct-motion-spinner")).toBe(true);
     expect(spinner.dataset.motion).toBeUndefined();
-    expect(thoughtLabel.textContent).toBe("Thoughts");
+    expect(thoughtLabel.textContent).toBe("Thinking");
     expect(host.querySelector(".ct-thought-caption .activity-dots")).toBeNull();
     expect(shimmerText.dataset.shimmer).toBeUndefined();
     expect(observers[0].observed.has(shimmerText)).toBe(false);

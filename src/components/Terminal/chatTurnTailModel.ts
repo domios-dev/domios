@@ -11,6 +11,8 @@ import { backgroundOwnsTool, type ComposerBackgroundWorkItem } from "./composerB
 export const LIVE_TURN_CALL_DELAY_MS = CHAT_TOOL_SHOW_DELAY_MS;
 /** Once a named state appears, keep it visible at least this long before swapping or falling back. */
 export const LIVE_TURN_MIN_HOLD_MS = 700;
+export const LIVE_TURN_CALL_REFRESH_MS = 3_000;
+export const LIVE_TURN_CALL_GAP_MS = 2_000;
 /** Show turn elapsed time once the turn has run at least this long. */
 export const LIVE_TURN_TIME_DELAY_MS = 3_000;
 /** Screen readers announce kind changes at most once per window, never on elapsed ticks. */
@@ -71,6 +73,7 @@ export interface ChatTurnTailCandidate {
   revealMessageId: string | null;
   /** Stable key for the running call (used by the 750 ms naming delay). */
   callId?: string;
+  runningCallIds?: readonly string[];
   /** Call start timestamp when known, so restored mid-call rows name immediately. */
   callStartedAtMs?: number;
 }
@@ -308,6 +311,7 @@ interface RunningCallMatch {
   buried: boolean;
   atTail: boolean;
   extraCount: number;
+  runningCallIds: string[];
 }
 
 function findRunningForegroundCall(
@@ -384,6 +388,7 @@ function findRunningForegroundCall(
     buried,
     atTail,
     extraCount: matches.length - 1,
+    runningCallIds: matches.map(({ message }) => message.toolId ?? message.id),
   };
 }
 
@@ -470,10 +475,11 @@ export function projectChatTurnTail(input: ChatTurnTailInput): ChatTurnTailCandi
   const { activity, surfaceReady, sendingTurnStart = false, rows, allMessages, streamingId, runtimeState, queuedRowIds, sessionKey = "" } = input;
   if (!surfaceReady) return null;
   if (runtimeState?.state === "degraded" || runtimeState?.state === "unloaded") return null;
+  if (activity.kind === "waiting-on-user" || activity.kind === "failed") return null;
 
   const rowRange = currentTurnStartIndex(rows, (entry) => entry.msg, queuedRowIds);
   const startedAtMs = turnStartTimestamp(runtimeState);
-  const turnKey = `${sessionKey}|${startedAtMs ?? ""}|${rowRange.anchorUserId ?? ""}`;
+  const turnKey = `${sessionKey}|${rowRange.anchorUserId ?? ""}`;
 
   if (activity.kind === "starting" && sendingTurnStart) {
     const text = t("Starting…");
@@ -495,8 +501,6 @@ export function projectChatTurnTail(input: ChatTurnTailInput): ChatTurnTailCandi
     const text = t("Compacting the conversation…");
     return { kind: "compacting", turnKey, text, fullText: text, shimmer: true, tone: "muted", startedAtMs: null, revealMessageId: null };
   }
-
-  if (activity.phase === "compacting") return null;
 
   // 2. Provider retry (warning colour, no shimmer)
   if (!activity.genericWork) {
@@ -527,6 +531,7 @@ export function projectChatTurnTail(input: ChatTurnTailInput): ChatTurnTailCandi
       startedAtMs,
       revealMessageId: runningCall.buried ? runningCall.rowId : null,
       callId: runningCall.message.toolId ?? runningCall.message.id,
+      runningCallIds: runningCall.runningCallIds,
       ...(validTime(runningCall.message.toolStartedAtMs) ? { callStartedAtMs: runningCall.message.toolStartedAtMs } : {}),
     };
   }
@@ -608,8 +613,8 @@ function nextSrAnnouncement(
 /**
  * Calm state machine for the live line:
  * - Resets immediately when the turn or session identity changes (no stale label from an earlier turn).
- * - A running tool call is named only after LIVE_TURN_CALL_DELAY_MS (750 ms).
- * - A named state stays at least LIVE_TURN_MIN_HOLD_MS (700 ms), including between calls before falling back to Thinking.
+ * - Initial calls wait 750 ms; a finished call's name refreshes directly to the current call after 3 s.
+ * - Call names stay across pending calls; Thinking returns after 2 s without calls and at least 3 s showing the name.
  * - Urgent states (compacting, retry, turn end) apply immediately.
  * - Screen-reader announcements fire only on kind changes, at most once every LIVE_TURN_SR_THROTTLE_MS (10 s).
  */
@@ -623,13 +628,16 @@ export function stabilizeChatTurnTail(
   }
 
   // A new turn or session never inherits the previous turn's hold or SR throttle state.
-  const previous = previousInput && previousInput.shown.turnKey === candidate.turnKey ? previousInput : null;
+  const previous = previousInput && previousInput.shown.turnKey === candidate.turnKey
+    && (previousInput.shown.startedAtMs === null || candidate.startedAtMs === null
+      || previousInput.shown.startedAtMs === candidate.startedAtMs) ? previousInput : null;
+  candidate = { ...candidate, startedAtMs: candidate.startedAtMs ?? previous?.shown.startedAtMs ?? null };
 
   let nextChangeAt = Infinity;
   let pendingCall = previous?.pendingCall;
   let effective: ChatTurnTailCandidate = candidate;
 
-  // Enforce 750 ms naming delay on running tool calls.
+  // A finished call's name must not outlive a sustained chain of short calls.
   if (candidate.kind === "tool" && candidate.callId) {
     const alreadyShownThisCall = previous?.shown.kind === "tool" && previous.shown.callId === candidate.callId;
     if (alreadyShownThisCall) {
@@ -640,7 +648,13 @@ export function stabilizeChatTurnTail(
         : candidate.callStartedAtMs !== undefined
           ? candidate.callStartedAtMs
           : nowMs;
-      const readyAt = observedAt + LIVE_TURN_CALL_DELAY_MS;
+      const replacesFinishedCall = previous?.shown.kind === "tool"
+        && previous.shown.callId !== undefined
+        && candidate.runningCallIds !== undefined
+        && !candidate.runningCallIds.includes(previous.shown.callId);
+      const readyAt = replacesFinishedCall
+        ? previous.shownAtMs + LIVE_TURN_CALL_REFRESH_MS
+        : observedAt + LIVE_TURN_CALL_DELAY_MS;
       if (nowMs < readyAt) {
         pendingCall = { id: candidate.callId, observedAtMs: observedAt };
         nextChangeAt = Math.min(nextChangeAt, readyAt);
@@ -692,9 +706,6 @@ export function stabilizeChatTurnTail(
     return { state, shown: toView(updatedShown, sr.srText), nextChangeAt: sr.nextChangeAt };
   }
 
-  // Hold a previously shown named text:
-  // 1) at least 700 ms after it first appeared, and
-  // 2) 700 ms across an inter-call gap before dropping back to generic Thinking.
   let chosen = effective;
   let shownAtMs = nowMs;
   let namedHoldUntilMs = isNamedKind(effective.kind) ? nowMs + LIVE_TURN_MIN_HOLD_MS : previous.namedHoldUntilMs;
@@ -703,11 +714,20 @@ export function stabilizeChatTurnTail(
   const holdForMinDuration = isNamedKind(previous.shown.kind) && !isUrgentKind(effective.kind) && nowMs < previous.namedHoldUntilMs;
   let holdForGap = false;
   if (droppingToThinking) {
-    const targetFallback = previous.fallbackAtMs ?? Math.max(previous.namedHoldUntilMs, nowMs + LIVE_TURN_MIN_HOLD_MS);
-    if (nowMs < targetFallback) {
+    if (pendingCall) {
       holdForGap = true;
-      fallbackAtMs = targetFallback;
-      nextChangeAt = Math.min(nextChangeAt, targetFallback);
+    } else {
+      const callName = previous.shown.kind === "tool";
+      const targetFallback = previous.fallbackAtMs ?? Math.max(
+        previous.namedHoldUntilMs,
+        callName ? previous.shownAtMs + LIVE_TURN_CALL_REFRESH_MS : 0,
+        nowMs + (callName ? LIVE_TURN_CALL_GAP_MS : LIVE_TURN_MIN_HOLD_MS),
+      );
+      if (nowMs < targetFallback) {
+        holdForGap = true;
+        fallbackAtMs = targetFallback;
+        nextChangeAt = Math.min(nextChangeAt, targetFallback);
+      }
     }
   }
   if (holdForMinDuration || holdForGap) {

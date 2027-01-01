@@ -114,8 +114,18 @@ it("Select picks a part and dragging extends across messages without adding its 
   expect(written[DOMIOS_TEXT_MIME]).toBe("### Fermi\n\nSecond _paragraph_.\n\n### Fermi\n\nLast paragraph.\n\n### Fermi\n\nNext message.");
 });
 
-it("keyboard navigation selects ordered parts and Escape clears", async () => {
+it("keeps plain arrows native on parts and uses Alt+arrows for navigation while Shift extends selection", async () => {
   await render(); await target(1); await click("Select");
+  const plain = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, code: "ArrowDown" });
+  await act(async () => { parts()[1].dispatchEvent(plain); });
+  expect(plain.defaultPrevented).toBe(false);
+  expect(document.activeElement).toBe(parts()[1]);
+  expect(toolbar()?.textContent).toContain("1 part");
+  const alt = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, code: "ArrowDown", key: "Unidentified", altKey: true });
+  await act(async () => { parts()[1].dispatchEvent(alt); });
+  expect(alt.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(parts()[2]);
+  await act(async () => { parts()[2].dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, code: "ArrowUp", altKey: true })); });
   await act(async () => parts()[1].dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, code: "ArrowDown", shiftKey: true })));
   expect(toolbar()?.textContent).toContain("2 parts");
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", bubbles: true })));
