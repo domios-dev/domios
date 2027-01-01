@@ -1,4 +1,4 @@
-import { CHAT_TAIL_TOLERANCE_PX, chatTailGap, chatUserScrollChanged, chatViewportLayoutChanged } from "./chatScrollDecisions";
+import { CHAT_TAIL_TOLERANCE_PX, chatTailGap, chatUserScrollChanged, chatViewportLayoutChanged, shouldKeepChatTailForUpwardStep } from "./chatScrollDecisions";
 import { editFrontendScroll } from "../../lib/frontendUpdate/appState";
 import { ChatScrollMemory, type ChatScrollBookmark, type ChatScrollState } from "./chatScrollMemory";
 import { apiHost, relayTarget } from "../../lib/webApi";
@@ -163,11 +163,10 @@ export function chatViewportModeAfterScroll(
   }
   const layoutChanged = chatViewportLayoutChanged(previous, viewport);
   if (layoutChanged && (!userScrolling || !chatUserScrollChanged(previous, viewport))) return currentMode;
-  if (userScrolling && nativeDelta != null && direction !== -1 && nativeDelta < 0
-    && nativeDelta >= -CHAT_TAIL_TOLERANCE_PX && currentMode === "pinned" && isChatViewportAtBottom(previous)) return "pinned";
-  if (currentMode === "pinned" && isChatViewportAtBottom(viewport)) return "pinned";
   const movement = nativeDelta ?? viewport.scrollTop - previous.scrollTop;
-  if (movement < (userScrolling ? -0.5 : 0)) return "detached";
+  if (currentMode === "pinned" && shouldKeepChatTailForUpwardStep(previous, movement, direction)) return "pinned";
+  if (currentMode === "pinned" && isChatViewportAtBottom(viewport)) return "pinned";
+  if (movement < -0.5) return "detached";
   if (allowPin && movement > (userScrolling && direction === 1 ? 0 : 1) && isChatViewportAtBottom(viewport)) return "pinned";
   return currentMode;
 }

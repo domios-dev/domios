@@ -92,7 +92,7 @@ assert(
   "fractional bottom rounding keeps the live tail pinned",
 );
 assert(
-  chatViewportModeAfterScroll("pinned", { scrollHeight: 1000, scrollTop: 600, clientHeight: 400 }, { scrollHeight: 1000, scrollTop: 599, clientHeight: 400 }) === "detached",
+  chatViewportModeAfterScroll("pinned", { scrollHeight: 1000, scrollTop: 600, clientHeight: 400 }, { scrollHeight: 1000, scrollTop: 599, clientHeight: 400 }, true, true, -1, -1) === "detached",
   "meaningful upward movement detaches immediately",
 );
 

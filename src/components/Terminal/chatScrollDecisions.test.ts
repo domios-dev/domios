@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatLayoutScrollTarget, chatScrollWriteTarget, nextChatStartSeekAction, shouldCaptureChatAnchor, shouldNotifyChatViewportChange, shouldRevealNewerChatRows } from "./chatScrollDecisions";
+import { chatLayoutScrollTarget, chatScrollWriteTarget, nextChatStartSeekAction, shouldCaptureChatAnchor, shouldNotifyChatViewportChange, shouldRevealNewerChatRows, shouldKeepChatTailForUpwardStep } from "./chatScrollDecisions";
 import { chatViewportModeAfterScroll } from "./chatViewport";
 
 const before = { scrollTop: 600, scrollHeight: 1000, clientHeight: 400 };
@@ -114,6 +114,24 @@ test("unowned native downward movement must exceed one pixel to rejoin the tail"
   const reading = { ...before, scrollTop: 450 };
   assert.equal(chatViewportModeAfterScroll("detached", reading, before, false, true, 0), "detached");
   assert.equal(chatViewportModeAfterScroll("detached", reading, { ...before, clientHeight: 450, scrollTop: 550 }, false, true, 100), "detached");
+});
+
+test("one small negative step from a resting end keeps following; the next counts normally", () => {
+  for (const gap of [0.333, 0.667]) {
+    for (const owned of [false, true]) {
+      const resting = { ...before, scrollTop: before.scrollTop - gap };
+      const first = { ...resting, scrollTop: resting.scrollTop - 0.668 };
+      assert.equal(shouldKeepChatTailForUpwardStep(resting, -0.668, 0), true);
+      assert.equal(chatViewportModeAfterScroll("pinned", resting, first, owned, true, -0.668, 0), "pinned");
+      const second = { ...first, scrollTop: first.scrollTop - 0.667 };
+      assert.equal(shouldKeepChatTailForUpwardStep(first, -0.667, 0), false);
+      assert.equal(chatViewportModeAfterScroll("pinned", first, second, owned, true, -0.667, 0), "detached");
+      assert.equal(chatViewportModeAfterScroll("pinned", resting, first, true, true, -0.668, -1), "detached");
+    }
+  }
+  assert.equal(shouldKeepChatTailForUpwardStep(before, -1, 0), true);
+  assert.equal(shouldKeepChatTailForUpwardStep(before, -1.001, 0), false);
+  assert.equal(shouldKeepChatTailForUpwardStep(before, 0, 0), false);
 });
 
 test("only a detached reader hands layout-shift compensation to the browser", async () => {

@@ -1,4 +1,5 @@
 import type { ChatViewportGeometry, ChatViewportMode } from "./chatViewport";
+import type { ChatScrollDirection } from "./chatScrollDirection";
 
 export interface ChatViewportNotice extends ChatViewportGeometry {
   pinned: boolean;
@@ -33,6 +34,11 @@ export const CHAT_TAIL_TOLERANCE_PX = 1;
 
 export function chatTailGap(viewport: ChatViewportGeometry): number {
   return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+}
+
+export function shouldKeepChatTailForUpwardStep(previous: ChatViewportGeometry, nativeDelta: number, direction: ChatScrollDirection): boolean {
+  return direction !== -1 && nativeDelta < 0 && nativeDelta >= -CHAT_TAIL_TOLERANCE_PX
+    && chatTailGap(previous) < CHAT_TAIL_TOLERANCE_PX;
 }
 
 /** A tail request overshoots so the browser clamps it to its exact bottom; it is skipped at or past the rounded bottom. */

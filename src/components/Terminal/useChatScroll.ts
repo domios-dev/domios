@@ -31,7 +31,7 @@ import {
   type ChatContentAnchor,
 } from "./chatScrollAnchor";
 
-import { CHAT_TAIL_TOLERANCE_PX, chatScrollWriteTarget, chatUserScrollChanged, chatViewportLayoutChanged, nextChatStartSeekAction, shouldCaptureChatAnchor, shouldNotifyChatViewportChange,
+import { CHAT_TAIL_TOLERANCE_PX, chatScrollWriteTarget, chatUserScrollChanged, chatViewportLayoutChanged, nextChatStartSeekAction, shouldCaptureChatAnchor, shouldNotifyChatViewportChange, shouldKeepChatTailForUpwardStep,
   shouldRevealNewerChatRows, type ChatViewportNotice } from "./chatScrollDecisions";
 import {
   chatDisclosureAnchorShift,
@@ -562,7 +562,8 @@ export function useChatScroll({
       if (seekingStartRef.current) moveViewport(el, { kind: "start", seeking: true });
       else holdContentAnchor(el);
     }
-    if (mode === "pinned" && (!programmaticOnly || layoutChanged) && !isChatViewportAtBottom(el)) {
+    if (mode === "pinned" && (!programmaticOnly || layoutChanged) && !isChatViewportAtBottom(el)
+      && !shouldKeepChatTailForUpwardStep(previous, nativeDelta, direction)) {
       moveViewport(el, { kind: "tail" });
     }
     lastViewportRef.current = { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };

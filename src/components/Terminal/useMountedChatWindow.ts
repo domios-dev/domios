@@ -8,7 +8,7 @@ import { ChatStateJournalScope, ChatStateWriter, recordChatMountedState, recordC
 import type { ChatContentAnchor } from "./chatAnchorModel";
 import { chatNativeScrollTop, chatScrollAnchorTop, getPersistedChatScrollState, isChatViewportAtBottom, isProgrammaticScrollWrite, isWritingChatScrollPosition, recordMountedScrollGeometry, writeChatScrollPosition,
   type ChatViewportGeometry, type ChatViewportIntent } from "./chatViewport";
-import { CHAT_TAIL_TOLERANCE_PX } from "./chatScrollDecisions";
+import { CHAT_TAIL_TOLERANCE_PX, shouldKeepChatTailForUpwardStep } from "./chatScrollDecisions";
 import { resolveChatScrollDirection } from "./chatScrollDirection";
 import {
   chatDisclosureAnchorShift,
@@ -452,11 +452,13 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
     translateRows(rowsRef.current, translation);
     driftRef.current = next.drift;
     translationRef.current = translation;
-    let appliedTop = scrollTop;
+    let appliedTop = el.scrollTop;
+    if (mode === "pinned" && (effectiveIntent == null || effectiveIntent.kind === "tail" || effectiveIntent.kind === "restore")
+      && Math.abs(naturalMaximum - appliedTop) <= CHAT_TAIL_TOLERANCE_PX) target = appliedTop;
     if (target !== scrollTop && (effectiveIntent != null || Math.abs(target - scrollTop) >= 0.01)) {
       const request = mode === "pinned" && (effectiveIntent?.kind === "tail" || effectiveIntent?.kind === "restore")
         ? Math.ceil(naturalMaximum) + 1 : undefined;
-      appliedTop = writeChatScrollPosition(el, target, { before: scrollTop, nativeBefore: scrollTop, request });
+      appliedTop = writeChatScrollPosition(el, target, { before: appliedTop, nativeBefore: scrollTop, request });
     }
 
     if (DEV_BUILD && chatTraceActive(keyRef.current)) {
@@ -723,9 +725,10 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
         const nativeDelta = before == null ? 0 : nativeSample - before.nativeTop;
         const direction = resolveChatScrollDirection(el, nativeDelta, layoutChanged, false);
         if (followTailRef.current && before != null
-          && (userScrollingRef?.current
-            ? direction === -1 && nativeDelta < 0
-            : !isChatViewportAtBottom(el) && nativeSample < before.nativeTop - 0.5 && !layoutChanged)) {
+          && !shouldKeepChatTailForUpwardStep({ ...before, scrollTop: el.scrollTop - nativeDelta }, nativeDelta, direction)
+          && (userScrollingRef?.current && direction === -1
+            ? nativeDelta < 0
+            : !isChatViewportAtBottom(el) && nativeDelta < -0.5 && (userScrollingRef?.current || !layoutChanged))) {
           followTailRef.current = false;
         }
         if (!followTailRef.current || userScrollingRef?.current) {

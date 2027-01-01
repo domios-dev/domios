@@ -190,7 +190,6 @@ export function useChatScrollGesture(scrollRef: RefObject<HTMLDivElement | null>
       if (delta === 0) return;
       const direction = innerScrollConsumesDirection(el, event.composedPath(), delta) ? 0 : delta < 0 ? -1 : 1;
       setChatScrollDirection(el, direction);
-      if (direction === -1 && el.scrollTop > 0) onStart.current({ awayFromBottom: true, detachOnly: true });
     };
     const removeTouchListeners = () => {
       for (const target of touchTargets) {
@@ -246,7 +245,7 @@ export function useChatScrollGesture(scrollRef: RefObject<HTMLDivElement | null>
     const pointerMove = (event: MouseEvent) => {
       if (!gesture.current.pointerDown) return;
       if (event.buttons === 0) { releasePointerDown(); return; }
-      if (pointerY != null && event.clientY !== pointerY) {
+      if (gesture.current.scrollbarDrag && pointerY != null && event.clientY !== pointerY) {
         const direction = event.clientY < pointerY ? -1 : 1;
         setChatScrollDirection(el, direction);
       }

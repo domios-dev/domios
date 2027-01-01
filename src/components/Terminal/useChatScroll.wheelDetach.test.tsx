@@ -158,10 +158,10 @@ function rowElement(id: string): HTMLElement | null {
   return host.querySelector(`[data-message-id="${id}"]`);
 }
 
-function sendTouch(type: "touchstart" | "touchmove" | "touchend", y = 100): void {
+function sendTouch(type: "touchstart" | "touchmove" | "touchend", y = 100, target: HTMLElement = scroller(), x = 100): void {
   const event = new Event(type, { bubbles: true });
-  Object.defineProperty(event, "touches", { value: type === "touchend" ? [] : [{ identifier: 1, clientY: y }] });
-  scroller().dispatchEvent(event);
+  Object.defineProperty(event, "touches", { value: type === "touchend" ? [] : [{ identifier: 1, clientY: y, clientX: x }] });
+  target.dispatchEvent(event);
 }
 
 async function flushFrames() {
@@ -567,6 +567,7 @@ describe("chat wheel detach from pinned tail", () => {
     await act(async () => scroller().dispatchEvent(new Event("scroll")));
     await flushFrames();
     expect(scroller().scrollTop).toBe(9001);
+    writtenValues = [];
     await act(async () => {
       sendTouch("touchstart");
       if (down) sendTouch("touchmove", 99.5);
@@ -576,11 +577,15 @@ describe("chat wheel detach from pinned tail", () => {
     });
     expect(scroller().scrollTop).toBe(8964);
     expect(followTail.current).toBe(true);
+    expect(writtenValues).toEqual([]);
     await act(async () => {
       sendTouch("touchend");
       scroller().dispatchEvent(new Event("scrollend"));
     });
+    await flushFrames();
+    expect(scroller().scrollTop).toBe(8964);
     expect(followTail.current).toBe(true);
+    expect(writtenValues).toEqual([]);
   });
 
   it.each([0.3, 0.668])("keeps following a delayed %spx browser snap with a resting or downward finger", async (snap) => {
@@ -666,5 +671,121 @@ describe("chat wheel detach from pinned tail", () => {
     });
     expect(followTail.current).toBe(true);
     expect(scrollApi.showScrollDown).toBe(false);
+  });
+
+  it.each(["tap", "horizontal", "button", "non-scrolling part", "second finger"])("keeps following during %s touch movement without native movement", async (scenario) => {
+    rows = makeRows(4, 400);
+    await act(async () => root.render(<Harness />));
+    await act(async () => scroller().dispatchEvent(new Event("scroll")));
+    await flushFrames();
+    const endTop = scroller().scrollTop;
+    const target = scenario === "button" ? document.createElement("button") : rowElement("stress-row-003")!;
+    if (scenario === "button") rowElement("stress-row-003")!.append(target);
+    writtenValues = [];
+    await act(async () => {
+      sendTouch("touchstart", 100, target);
+      if (scenario === "second finger") {
+        const second = new Event("touchstart", { bubbles: true });
+        Object.defineProperty(second, "touches", { value: [{ identifier: 1, clientY: 100 }, { identifier: 2, clientY: 101 }] });
+        target.dispatchEvent(second);
+      }
+      sendTouch("touchmove", scenario === "non-scrolling part" ? 130 : 101, target, scenario === "horizontal" ? 130 : 100);
+    });
+    expect(followTail.current).toBe(true);
+    expect(scrollApi.showScrollDown).toBe(false);
+    await act(async () => {
+      sendTouch("touchend", 101, target);
+      scroller().dispatchEvent(new Event("scrollend"));
+    });
+    await flushFrames();
+    expect(followTail.current).toBe(true);
+    expect(scroller().scrollTop).toBe(endTop);
+    expect(writtenValues).toEqual([]);
+  });
+
+  it.each([0.3, 0.668])("keeps following after a text-selection pointer move and a delayed %spx snap", async (snap) => {
+    rows = makeRows(4, 9414);
+    await act(async () => root.render(<Harness />));
+    await act(async () => scroller().dispatchEvent(new Event("scroll")));
+    await flushFrames();
+    expect(scroller().scrollTop).toBe(36900);
+    const text = rowElement("stress-row-003")!;
+    await act(async () => {
+      text.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, buttons: 1, pointerType: "mouse", clientX: 100, clientY: 300 }));
+      text.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, buttons: 1, pointerType: "mouse", clientX: 100, clientY: 299 }));
+      text.dataset.height = "9416";
+      expect(writeChatScrollPosition(scroller(), 36903)).toBe(36902);
+      scroller().dispatchEvent(new Event("scroll"));
+      nativeTop = 36902 - snap;
+      scroller().dispatchEvent(new Event("scroll"));
+    });
+    expect(followTail.current).toBe(true);
+    await act(async () => {
+      text.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, pointerType: "mouse" }));
+      scroller().dispatchEvent(new Event("scrollend"));
+    });
+    expect(followTail.current).toBe(true);
+    expect(scrollApi.showScrollDown).toBe(false);
+  });
+
+  it.each([0.333, 0.667])("keeps following through one post-release snap from resting gap %s", async (gap) => {
+    rows = makeRows(4, 400);
+    nativeEndOffset = -gap;
+    await act(async () => root.render(<Harness />));
+    await act(async () => scroller().dispatchEvent(new Event("scroll")));
+    await flushFrames();
+    const endTop = scroller().scrollTop;
+    await act(async () => {
+      scroller().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -2 }));
+      nativeTop -= 2;
+      scroller().dispatchEvent(new Event("scroll"));
+      scroller().dispatchEvent(new Event("scrollend"));
+    });
+    expect(followTail.current).toBe(false);
+    await act(async () => {
+      scroller().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 2 }));
+      nativeTop = endTop;
+      scroller().dispatchEvent(new Event("scroll"));
+      scroller().dispatchEvent(new Event("scrollend"));
+    });
+    expect(followTail.current).toBe(true);
+    writtenValues = [];
+    await act(async () => {
+      nativeTop -= 0.668;
+      scroller().dispatchEvent(new Event("scroll"));
+    });
+    await flushFrames();
+    expect(followTail.current).toBe(true);
+    expect(scrollApi.showScrollDown).toBe(false);
+    expect(scroller().scrollTop).toBeCloseTo(endTop - 0.668, 8);
+    expect(writtenValues).toEqual([]);
+  });
+
+  it.each([false, true])("detaches on two unowned or selection-autoscroll steps of 0.667px, selection=%s", async (selection) => {
+    rows = makeRows(4, 400);
+    nativeEndOffset = -0.667;
+    await act(async () => root.render(<Harness />));
+    await act(async () => scroller().dispatchEvent(new Event("scroll")));
+    await flushFrames();
+    const endTop = scroller().scrollTop;
+    const text = rowElement("stress-row-003")!;
+    writtenValues = [];
+    if (selection) await act(async () => text.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, buttons: 1, pointerType: "mouse", clientX: 100, clientY: 300 })));
+    await act(async () => {
+      nativeTop -= 0.667;
+      scroller().dispatchEvent(new Event("scroll"));
+    });
+    await flushFrames();
+    expect(followTail.current).toBe(true);
+    expect(scroller().scrollTop).toBeCloseTo(endTop - 0.667, 8);
+    await act(async () => {
+      nativeTop -= 0.667;
+      scroller().dispatchEvent(new Event("scroll"));
+    });
+    await flushFrames();
+    expect(followTail.current).toBe(false);
+    expect(scrollApi.showScrollDown).toBe(true);
+    expect(scroller().scrollTop).toBeCloseTo(endTop - 1.334, 8);
+    expect(writtenValues).toEqual([]);
   });
 });
