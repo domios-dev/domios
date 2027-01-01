@@ -101,6 +101,6 @@ describe("chat layout ownership", () => {
   it("distinguishes an unhandled reader movement from layout repair", () => {
     expect(shouldCaptureChatAnchor(before, { ...before, scrollTop: before.scrollTop - 300 })).toBe(true);
     expect(chatViewportModeAfterScroll("pinned", before, { ...before, scrollTop: before.scrollTop - 300 })).toBe("detached");
-    expect(chatViewportModeAfterScroll("detached", { ...before, scrollTop: before.scrollTop - 300 }, before)).toBe("pinned");
+    expect(chatViewportModeAfterScroll("detached", { ...before, scrollTop: before.scrollTop - 300 }, before, true)).toBe("pinned");
   });
 });
