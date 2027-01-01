@@ -215,8 +215,13 @@ async function update(): Promise<void> {
 }
 
 async function userScrollTo(scrollTop: number): Promise<void> {
-  scroll().scrollTop = scrollTop;
-  await deliverScrollEvent();
+  const el = scroll();
+  await act(async () => {
+    el.dispatchEvent(new WheelEvent("wheel", { deltaY: scrollTop - el.scrollTop, bubbles: true }));
+    el.scrollTop = scrollTop;
+    hook!.handleScroll({ currentTarget: el } as never);
+    el.dispatchEvent(new Event("scrollend"));
+  });
 }
 
 async function deliverScrollEvent(): Promise<void> {

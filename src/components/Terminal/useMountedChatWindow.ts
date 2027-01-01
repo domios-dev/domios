@@ -718,8 +718,10 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
             : Math.abs(el.scrollHeight - before.scrollHeight) > 1
         );
         const layoutChanged = before != null && (el.clientHeight !== before.clientHeight || heightChanged);
-        if (followTailRef.current && !isChatViewportAtBottom(el) && before != null
-          && nativeSample < before.nativeTop - 0.5 && (userScrollingRef?.current || !layoutChanged)) {
+        if (followTailRef.current && before != null
+          && (userScrollingRef?.current
+            ? nativeSample < before.nativeTop
+            : !isChatViewportAtBottom(el) && nativeSample < before.nativeTop - 0.5 && !layoutChanged)) {
           followTailRef.current = false;
         }
         if (!followTailRef.current || userScrollingRef?.current) {

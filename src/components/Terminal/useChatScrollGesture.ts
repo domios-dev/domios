@@ -64,6 +64,7 @@ export function useChatScrollGesture(scrollRef: RefObject<HTMLDivElement | null>
   const ownUserScrolling = useRef(false);
   const userScrolling = sharedUserScrolling ?? ownUserScrolling;
   const supportsScrollEnd = useRef(true);
+  const pendingInputDirection = useRef(0);
   // When the current touch began, and how long the last one lasted: a hold, unlike a tap, keeps the view where it is.
   const touchStartedAt = useRef<number | null>(null);
   const lastTouchMs = useRef(0);
@@ -71,20 +72,29 @@ export function useChatScrollGesture(scrollRef: RefObject<HTMLDivElement | null>
   const held = useCallback(() => lastTouchMs.current > CHAT_TAP_MS, []);
   const reset = useCallback(() => {
     gesture.current = idleChatScrollGesture();
+    pendingInputDirection.current = 0;
     userScrolling.current = false;
     setOwned(false);
     if (DEV_BUILD) chatTraceEdge(sessionKey, "gesture", [6, packGesture(gesture.current), 0]);
   }, [userScrolling, sessionKey]);
 
-  const recordScroll = useCallback((before: ChatViewportGeometry, viewport: ChatViewportGeometry) => {
+  const recordScroll = useCallback((before: ChatViewportGeometry, viewport: ChatViewportGeometry, nativeDelta: number) => {
+    const direction = pendingInputDirection.current;
+    const startsMoving = !userScrolling.current && direction * nativeDelta > 0;
+    pendingInputDirection.current = 0;
+    if (startsMoving) gesture.current = chatScrollGestureAfterEvent(gesture.current, "wheel", {
+      supportsScrollEnd: supportsScrollEnd.current, atBottom: isChatViewportAtBottom(viewport),
+      positionChanged: true, towardBottom: direction > 0, canMove: true,
+    });
     gesture.current = chatScrollGestureAfterEvent(gesture.current, "scroll", {
       supportsScrollEnd: supportsScrollEnd.current, atBottom: isChatViewportAtBottom(viewport),
       positionChanged: chatUserScrollChanged(before, viewport),
     });
     userScrolling.current = isChatUserScrolling(gesture.current);
     setOwned(userScrolling.current);
+    if (startsMoving) onStart.current({ awayFromBottom: direction < 0 });
     if (DEV_BUILD) chatTraceEdge(sessionKey, "gesture", [2, packGesture(gesture.current), gesture.current.stationaryFrames]);
-  }, [userScrolling, sessionKey]);
+  }, [onStart, userScrolling, sessionKey]);
 
   useLayoutEffect(() => {
     reset();
@@ -126,6 +136,8 @@ export function useChatScrollGesture(scrollRef: RefObject<HTMLDivElement | null>
       onScrollbar?: boolean,
     ) => {
       const wasScrolling = userScrolling.current;
+      if (event === "wheel" || event === "keydown") pendingInputDirection.current = towardBottom ? 1 : -1;
+      else if (event === "scrollend" || event === "touchstart" || event === "pointerdown") pendingInputDirection.current = 0;
       gesture.current = chatScrollGestureAfterEvent(gesture.current, event, {
         supportsScrollEnd: supportsScrollEnd.current,
         atBottom: isChatViewportAtBottom(el),

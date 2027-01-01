@@ -17,7 +17,6 @@ import {
   isProgrammaticScrollWrite,
   isWritingChatScrollPosition,
   isChatViewportAtBottom,
-  isChatViewportNearBottom,
   writeChatScrollPosition,
   setPersistedChatScrollState,
   shouldRestoreChatViewport,
@@ -51,8 +50,6 @@ import { useChatHeldState } from "../../hooks/useChatHeldState";
 import { ChatStateWriter, recordChatStateWrite } from "../../lib/chatStateJournal";
 import { isChatScrollReady } from "./chatScrollReadiness";
 import { journalChatNewerRevealed, journalChatViewportMode, type ChatViewportCause } from "./chatViewportJournal";
-
-const SHOW_SCROLL_DOWN_THRESHOLD_PX = 240;
 
 export interface ChatOlderHistoryControl {
   hasMore: boolean;
@@ -402,17 +399,14 @@ export function useChatScroll({
     clearPendingChatDisclosure(el);
     const previousNativeTop = lastNativeTopRef.current;
     const currentNativeTop = el ? chatNativeScrollTop(el) : null;
-    const alreadyMovedUp = el != null
-      && !isChatViewportAtBottom(el)
-      && (
-        (previousNativeTop != null && currentNativeTop != null && currentNativeTop < previousNativeTop - 0.5)
-        || el.scrollTop < lastViewportRef.current.scrollTop - 0.5
-      );
+    const alreadyMovedUp = previousNativeTop != null && currentNativeTop != null && currentNativeTop < previousNativeTop;
     if (!detail?.detachOnly) gestureStartTopRef.current = alreadyMovedUp
       ? previousNativeTop ?? lastViewportRef.current.scrollTop : currentNativeTop;
-    if (detail?.awayFromBottom && alreadyMovedUp && modeRef.current === "pinned") {
+    if (el && detail?.awayFromBottom && modeRef.current === "pinned") {
       setMode("detached", el, "scroll");
+      setShowScrollDown(true);
     }
+    if (detail?.awayFromBottom) gestureReachedBottomRef.current = false;
     if (detail?.detachOnly) return;
     cancelStartSeek();
     // Preserve the pre-gesture baseline when a passive compositor scroll already lowered scrollTop before the listener ran.
@@ -446,9 +440,7 @@ export function useChatScroll({
   // A detached viewport on the bottom edge cannot produce a scroll event to reattach, so it offers the jump
   // and renders rows held back below it; a later scroll down then reaches the real bottom and re-pins.
   const updateScrollDown = useCallback((el: HTMLDivElement) => {
-    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const detached = modeRef.current === "detached";
-    setShowScrollDown(detached && (distance > SHOW_SCROLL_DOWN_THRESHOLD_PX || isChatViewportNearBottom(el)));
+    setShowScrollDown(modeRef.current === "detached");
     const newer = newerRef.current;
     if (
       shouldRevealNewerChatRows({
@@ -530,12 +522,13 @@ export function useChatScroll({
     const fromHookWrite = isProgrammaticScrollWrite(el, scrollTop);
     const nativeTop = chatNativeScrollTop(el, scrollTop);
     const previousNativeTop = lastNativeTopRef.current;
-    const nativeMoved = previousNativeTop != null && Math.abs(nativeTop - previousNativeTop) > 0.5;
+    const nativeDelta = previousNativeTop == null ? 0 : nativeTop - previousNativeTop;
+    const nativeMoved = nativeDelta !== 0;
     const programmaticOnly = fromHookWrite && !nativeMoved;
     const previous = previousNativeTop == null ? lastViewportRef.current
       : { ...lastViewportRef.current, scrollTop: scrollTop - (nativeTop - previousNativeTop) };
     lastNativeTopRef.current = nativeTop;
-    if (!programmaticOnly) recordGestureScroll(previous, el);
+    if (!programmaticOnly) recordGestureScroll(previous, el, nativeDelta);
     const userScrolling = userScrollingRef.current;
     const mode = programmaticOnly
       ? modeRef.current
@@ -545,15 +538,16 @@ export function useChatScroll({
         el,
         userScrolling,
         !userScrolling && newerRef.current.count === 0,
+        nativeDelta,
       );
     const layoutChanged = chatViewportLayoutChanged(lastViewportRef.current, el);
     if (seekingStartRef.current && !programmaticOnly && (userScrolling || chatUserScrollChanged(previous, el))) {
       cancelStartSeek();
     }
     if (userScrolling && !programmaticOnly) {
-      if (isChatViewportAtBottom(el) && (!layoutChanged || chatUserScrollChanged(previous, el))) {
+      if (nativeDelta > 0 && isChatViewportAtBottom(el)) {
         gestureReachedBottomRef.current = true;
-      } else if (el.scrollTop < previous.scrollTop) {
+      } else if (nativeDelta < 0) {
         gestureReachedBottomRef.current = false;
       }
     }
@@ -893,7 +887,8 @@ export function useChatScroll({
       const fromHookWrite = isProgrammaticScrollWrite(el, scrollTop);
       const nativeTop = chatNativeScrollTop(el, scrollTop);
       const previousNativeTop = lastNativeTopRef.current;
-      const nativeMoved = previousNativeTop != null && Math.abs(nativeTop - previousNativeTop) > 0.5;
+      const nativeDelta = previousNativeTop == null ? 0 : nativeTop - previousNativeTop;
+      const nativeMoved = nativeDelta !== 0;
       const programmaticOnly = fromHookWrite && !nativeMoved;
       const previous = previousNativeTop == null ? lastViewportRef.current
         : { ...lastViewportRef.current, scrollTop: scrollTop - (nativeTop - previousNativeTop) };
@@ -903,8 +898,10 @@ export function useChatScroll({
         el,
         true,
         newerRef.current.count === 0,
+        nativeDelta,
       );
-      const afterScroll = computed === "detached" && reachedBottom && newerRef.current.count === 0 && isChatViewportAtBottom(el)
+      const afterScroll = computed === "detached" && reachedBottom && nativeDelta >= 0
+        && newerRef.current.count === 0 && isChatViewportAtBottom(el)
         ? "pinned"
         : computed;
       // Released after a hold with the bottom moved away underneath: stay put and offer the jump instead of snapping.
