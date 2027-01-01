@@ -330,7 +330,7 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
     const effectiveIntent: ChatViewportIntent | undefined = intent
       ?? (startIntentRef.current !== "none" ? { kind: "start", seeking: startIntentRef.current === "seeking" } : undefined);
     if (intent == null && startIntentRef.current === "once") startIntentRef.current = "none";
-    const preserve = effectiveIntent == null && (!followTailRef.current || owned);
+    const preserve = (effectiveIntent == null || effectiveIntent.kind === "reading") && (!followTailRef.current || owned);
     const before = anchorFrameRef.current;
     const scrollTop = el.scrollTop;
     const scrollHeight = el.scrollHeight;
@@ -398,6 +398,7 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
     const contentHeight = outerHeight + nextHeight - topHeight + bottom - bottomHeight;
     const naturalMaximum = Math.max(0, contentHeight + padding - layoutHeight);
     let target = nativeTop + next.scrollBy;
+    if (effectiveIntent?.kind === "reading") target += effectiveIntent.delta;
     let mode = followTailRef.current ? "pinned" as const : "detached" as const;
     if (effectiveIntent?.kind === "start") { target = 0; mode = "detached"; }
     if (effectiveIntent?.kind === "tail") { target = naturalMaximum; mode = "pinned"; }
@@ -667,6 +668,7 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
   }, [applyHeightEntries]);
 
   const readViewport = useCallback((captureAnchor = true, flush = false, intent?: ChatViewportIntent, nativeFrame = false) => {
+    if (intent?.kind === "reading") resetLayoutChain();
     if (intent?.kind === "disclosure") layoutEpochRef.current += 1;
     const captured = reconcileLayout(intent, false, nativeFrame);
     if (captured) {
@@ -674,7 +676,7 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
       updateMountedRange(captured, captureAnchor, flush || intent?.kind === "disclosure");
     }
     return captured;
-  }, [reconcileLayout, syncMeasuredHeights, updateMountedRange]);
+  }, [reconcileLayout, resetLayoutChain, syncMeasuredHeights, updateMountedRange]);
 
   settleLayout.current = () => {
     layoutEpochRef.current += 1;
