@@ -463,7 +463,9 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
         ? Math.ceil(naturalMaximum) + 1 : undefined;
       appliedTop = writeChatScrollPosition(el, target, { before: owned ? appliedTop : scrollTop, nativeBefore: scrollTop, request });
     }
-    if (layoutChanged) setChatScrollRest(el, chatNativeScrollTop(el, appliedTop));
+    if (layoutChanged || (mode === "pinned" && !holdingTail && (effectiveIntent?.kind === "tail" || effectiveIntent?.kind === "restore"))) {
+      setChatScrollRest(el, chatNativeScrollTop(el, appliedTop));
+    }
 
     if (DEV_BUILD && chatTraceActive(keyRef.current)) {
       chatTraceEdge(keyRef.current, "absorb", [match?.shift ?? 0, Number(preserve), driftRef.current]);
