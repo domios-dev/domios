@@ -170,10 +170,12 @@ async function openMenu(id: string) {
   if (trigger.getAttribute("aria-expanded") !== "true") await act(async () => trigger.click());
   await vi.waitFor(() => expect(menu(id)).not.toBeNull());
 }
-async function keyOn(target: Element, code: string, shiftKey = false, key = code) {
-  await act(async () => { target.dispatchEvent(new KeyboardEvent("keydown", { code, key, shiftKey, bubbles: true, cancelable: true })); });
+async function keyOn(target: Element, code: string, shiftKey = false, key = code, altKey = false, repeat = false) {
+  const event = new KeyboardEvent("keydown", { code, key, shiftKey, altKey, repeat, bubbles: true, cancelable: true });
+  await act(async () => { target.dispatchEvent(event); });
+  return event;
 }
-async function key(code: string, shiftKey = false) { await keyOn(document.activeElement ?? document.body, code, shiftKey); }
+async function key(code: string, shiftKey = false, altKey = false) { return keyOn(document.activeElement ?? document.body, code, shiftKey, code, altKey); }
 async function copyChord(target: Element) {
   const event = new KeyboardEvent("keydown", {
     code: "KeyC", key: "Unidentified", ctrlKey: !isMac, metaKey: isMac, bubbles: true, cancelable: true,
@@ -494,16 +496,22 @@ it("outside block mode a press on message text stays a text selection", async ()
   expect(bar()).toBeNull();
 });
 
-it("moves with arrows, toggles with Space, extends with Shift+arrows and clears with Escape", async () => {
+it("leaves plain arrows native, moves with Alt+arrows, toggles with Space and extends with Shift+arrows", async () => {
   await render("keys-tab");
-  const surface = host!.querySelector<HTMLElement>("[role=log]")!;
-  Object.defineProperty(surface, "clientHeight", { configurable: true, value: 400 });
-  surface.getBoundingClientRect = () => ({ top: 0, bottom: 400 } as DOMRect);
-  ROWS.forEach(({ msg }, index) => { row(msg.id).getBoundingClientRect = () => ({ top: index * 100, bottom: index * 100 + 80 } as DOMRect); });
   expect(row("a2").tabIndex).toBe(0);
   await act(async () => row("a2").focus());
-  await key("ArrowUp");
+  for (const code of ["ArrowUp", "ArrowDown"]) {
+    for (let repeat = 0; repeat < 10; repeat++) {
+      expect((await keyOn(row("a2"), code, false, code, false, repeat > 0)).defaultPrevented).toBe(false);
+      expect(document.activeElement).toBe(row("a2"));
+      expect(row("a2").tabIndex).toBe(0);
+    }
+  }
+  expect((await keyOn(row("a2"), "ArrowUp", false, "Unidentified", true)).defaultPrevented).toBe(true);
   expect(document.activeElement).toBe(row("t1"));
+  expect((await key("ArrowDown", false, true)).defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(row("a2"));
+  await key("ArrowUp", false, true);
   await key("Space");
   expect(bar()?.textContent).toContain("1 message");
   await key("ArrowUp", true);

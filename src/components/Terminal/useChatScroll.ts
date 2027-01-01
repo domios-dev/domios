@@ -51,7 +51,6 @@ import { useChatHeldState } from "../../hooks/useChatHeldState";
 import { ChatStateWriter, recordChatStateWrite } from "../../lib/chatStateJournal";
 import { isChatScrollReady } from "./chatScrollReadiness";
 import { journalChatNewerRevealed, journalChatViewportMode, type ChatViewportCause } from "./chatViewportJournal";
-import { chatReadingIntent } from "./chatArrowReading";
 
 const SHOW_SCROLL_DOWN_THRESHOLD_PX = 240;
 
@@ -107,7 +106,6 @@ export interface UseChatScrollResult {
   gestureOwned: boolean;
   scrollToBottom: () => void;
   followSend: () => void;
-  scrollReading: (delta: number, repeat: boolean) => void;
   /** Stops following the newest message and keeps the view where it is. */
   detach: () => void;
   handleScroll: (event: React.UIEvent<HTMLDivElement>) => void;
@@ -318,7 +316,6 @@ export function useChatScroll({
         case "tail": requested = el.scrollHeight; break;
         case "start": requested = 0; break;
         case "position": requested = intent.top; break;
-        case "reading": requested = before + intent.delta; break;
         case "restore": {
           const bookmark = intent.bookmark;
           const anchored = bookmark.mode === "detached" ? chatScrollTopForAnchor(el, bookmark.anchor) : null;
@@ -494,22 +491,6 @@ export function useChatScroll({
     resetGesture();
     pinToBottom();
   }, [pinToBottom, resetGesture]);
-
-  const scrollReading = useCallback((delta: number, repeat: boolean) => {
-    const el = scrollRef.current;
-    if (!el || !activeRef.current || loadingRef.current || el.clientHeight === 0 || !Number.isFinite(delta)) return;
-    const intent = chatReadingIntent(el.scrollTop, Math.max(0, el.scrollHeight - el.clientHeight), delta, repeat);
-    if (!intent) return;
-    cancelReveals("gesture");
-    cancelStartSeek();
-    resetGesture();
-    clearPendingChatDisclosure(el);
-    setMode("detached", el, "scroll");
-    moveViewport(el, intent);
-    const mode = delta > 0 && newerRef.current.count === 0 && isChatViewportAtBottom(el) ? "pinned" : "detached";
-    setMode(mode, el, "scroll");
-    updateScrollDown(el);
-  }, [cancelReveals, cancelStartSeek, moveViewport, resetGesture, scrollRef, setMode, updateScrollDown]);
 
   const applyDisclosureAnchor = useCallback((pending: PendingChatDisclosure): boolean => {
     const el = scrollRef.current;
@@ -967,7 +948,6 @@ export function useChatScroll({
     gestureOwned: gesture.owned,
     scrollToBottom,
     followSend,
-    scrollReading,
     detach,
     handleScroll,
     handleContentLayout,
