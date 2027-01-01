@@ -120,7 +120,7 @@ jobs:
           components: clippy,rustfmt
       - name: Hosted nextest
         if: runner.environment == 'github-hosted'
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02
+        uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908
         with:
           tool: cargo-nextest@0.9.148
       - name: Hosted sccache
