@@ -12,6 +12,7 @@ export const LIVE_TURN_CALL_DELAY_MS = CHAT_TOOL_SHOW_DELAY_MS;
 /** Once a named state appears, keep it visible at least this long before swapping or falling back. */
 export const LIVE_TURN_MIN_HOLD_MS = 700;
 export const LIVE_TURN_CALL_REFRESH_MS = 3_000;
+export const LIVE_TURN_CALL_GAP_MS = 2_000;
 /** Show turn elapsed time once the turn has run at least this long. */
 export const LIVE_TURN_TIME_DELAY_MS = 3_000;
 /** Screen readers announce kind changes at most once per window, never on elapsed ticks. */
@@ -613,7 +614,7 @@ function nextSrAnnouncement(
  * Calm state machine for the live line:
  * - Resets immediately when the turn or session identity changes (no stale label from an earlier turn).
  * - Initial calls wait 750 ms; a finished call's name refreshes directly to the current call after 3 s.
- * - A named state stays across pending calls; Thinking returns after LIVE_TURN_MIN_HOLD_MS (700 ms) without a call.
+ * - Call names stay across pending calls; Thinking returns after 2 s without calls and at least 3 s showing the name.
  * - Urgent states (compacting, retry, turn end) apply immediately.
  * - Screen-reader announcements fire only on kind changes, at most once every LIVE_TURN_SR_THROTTLE_MS (10 s).
  */
@@ -705,9 +706,6 @@ export function stabilizeChatTurnTail(
     return { state, shown: toView(updatedShown, sr.srText), nextChangeAt: sr.nextChangeAt };
   }
 
-  // Hold a previously shown named text:
-  // 1) at least 700 ms after it first appeared, and
-  // 2) 700 ms across an inter-call gap before dropping back to generic Thinking.
   let chosen = effective;
   let shownAtMs = nowMs;
   let namedHoldUntilMs = isNamedKind(effective.kind) ? nowMs + LIVE_TURN_MIN_HOLD_MS : previous.namedHoldUntilMs;
@@ -719,7 +717,12 @@ export function stabilizeChatTurnTail(
     if (pendingCall) {
       holdForGap = true;
     } else {
-      const targetFallback = previous.fallbackAtMs ?? Math.max(previous.namedHoldUntilMs, nowMs + LIVE_TURN_MIN_HOLD_MS);
+      const callName = previous.shown.kind === "tool";
+      const targetFallback = previous.fallbackAtMs ?? Math.max(
+        previous.namedHoldUntilMs,
+        callName ? previous.shownAtMs + LIVE_TURN_CALL_REFRESH_MS : 0,
+        nowMs + (callName ? LIVE_TURN_CALL_GAP_MS : LIVE_TURN_MIN_HOLD_MS),
+      );
       if (nowMs < targetFallback) {
         holdForGap = true;
         fallbackAtMs = targetFallback;
