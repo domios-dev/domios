@@ -79,6 +79,20 @@ assert(chatScrollLift(pendingDown, 599.25) === 0.25, "a new layout rest replaces
 assert(chatScrollLift(pendingDown, 599, 599.25, true) === 0, "observing a layout change establishes the new rest");
 assert(chatScrollLift(pendingDown, 598.75) === 0.25, "later steps accumulate from the changed layout");
 
+let landingTop = 36900;
+const repeatedTail = {
+  scrollHeight: 37402, clientHeight: 500,
+  get scrollTop() { return landingTop; },
+  set scrollTop(value: number) { landingTop = Math.min(value, 36902); },
+} as HTMLElement;
+for (let round = 0; round < 2; round += 1) {
+  assert(writeChatScrollPosition(repeatedTail, 36903) === 36902, "the own tail request lands at the browser end");
+  assert(chatScrollLift(repeatedTail, chatNativeScrollTop(repeatedTail)) === 0, "the shared writer establishes rest at its actual landing");
+  landingTop = 36901.332;
+  assert(Math.abs(chatScrollLift(repeatedTail, chatNativeScrollTop(repeatedTail)) - 0.668) < 1e-8,
+    "each post-write snap is measured from the new rest instead of accumulating across tail writes");
+}
+
 assert(!shouldRestoreChatViewport(true, false, 0, key, ""), "empty activation waits for messages");
 assert(!shouldRestoreChatViewport(true, true, 1, key, ""), "loading activation waits for the session");
 assert(shouldRestoreChatViewport(true, false, 1, key, ""), "received messages restore the viewport");

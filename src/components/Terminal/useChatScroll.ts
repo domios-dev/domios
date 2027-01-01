@@ -351,7 +351,6 @@ export function useChatScroll({
       lastViewportRef.current = { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };
     }
     lastNativeTopRef.current = chatNativeScrollTop(el, lastViewportRef.current.scrollTop);
-    if (mode === "pinned" && (intent.kind === "tail" || intent.kind === "restore")) setChatScrollRest(el, lastNativeTopRef.current);
     const moved = lastViewportRef.current.scrollTop !== before;
     if (moved) chatScrollDiagnostic(sessionKeyRef.current, "write", { before, after: lastViewportRef.current.scrollTop, owned: false });
     const notice = { ...lastViewportRef.current, pinned: mode === "pinned" };

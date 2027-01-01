@@ -85,6 +85,9 @@ export function writeChatScrollPosition(el: HTMLElement, top: number, placement?
   }
   sample.delta = previous + actual - nativeBefore;
   sample.expected = actual;
+  if (Math.abs(el.scrollHeight - el.clientHeight - actual) <= CHAT_TAIL_TOLERANCE_PX) {
+    setChatScrollRest(el, actual - sample.delta);
+  }
   return actual;
 }
 
