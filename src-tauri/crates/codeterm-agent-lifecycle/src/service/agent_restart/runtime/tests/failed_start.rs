@@ -1,5 +1,31 @@
 use super::*;
 
+#[test]
+fn runtime_process_ended_before_receipt_keeps_exit_reason_and_never_reports_ready() {
+    let fixture = RuntimeFixture::new();
+    let outcome = fixture
+        .service
+        .agent_restart(&fixture.tab, false, 0)
+        .unwrap();
+    let session = agent_runtime::engine::for_tab(&fixture.tab).unwrap();
+    assert!(session
+        .thread_loaded
+        .load(std::sync::atomic::Ordering::Acquire));
+    let exited = Arc::new(crate::async_runtime::block_on(async {
+        agent_runtime::process::test_ports::exited(23)
+    }));
+    let expected = exited.ended.borrow().as_ref().unwrap().to_string();
+    let original = session.process.lock().replace(exited);
+    let error = seal_runtime_receipt(&fixture.service, &session, outcome).unwrap_err();
+    assert!(
+        matches!(error, RestartAttemptError::Failed { outcome, reason, timed_out: false }
+        if !outcome.agent_ready && reason == expected)
+    );
+    if let Some(original) = original {
+        crate::async_runtime::block_on(original.finish()).unwrap();
+    }
+}
+
 fn clear_thread(fixture: &RuntimeFixture) {
     let mut mux = fixture.service.mux.write();
     let tab = mux.get_tab_mut(&fixture.tab).unwrap();

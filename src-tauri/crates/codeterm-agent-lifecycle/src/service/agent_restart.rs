@@ -796,10 +796,15 @@ impl AgentRestartExt for ServiceContext {
                         restored.task_bindings.len(),
                     );
                 }
-                Ok(outcome)
+                if outcome.new_pty_id.is_some() {
+                    receipt::seal_terminal_receipt(self, outcome)
+                } else {
+                    Ok(outcome)
+                }
             }
             Err(error) => {
                 crate::service::task_files::release_tab(self, &snap.tab_id);
+                outcome.agent_ready = false;
                 Err(RestartAttemptError::Failed {
                     outcome,
                     reason: error.to_string(),
@@ -1019,8 +1024,8 @@ impl AgentRestartExt for ServiceContext {
             timeout,
         ) {
             crate::service::boot_stage::RestartReadiness::Ready { pty_id } => {
-                outcome.agent_ready = true;
                 outcome.new_pty_id = Some(pty_id);
+                let outcome = receipt::seal_terminal_receipt(self, outcome)?;
                 self.log_restart_timeline("ready", &outcome);
                 Ok(outcome)
             }
@@ -1132,6 +1137,7 @@ fn evidenced_transcript_block(snap: &TabRestartSnapshot) -> Option<String> {
 
 mod account;
 pub mod admission;
+mod receipt;
 pub use admission::RestartReturn;
 pub mod chatbackend;
 pub mod exit_recovery;
