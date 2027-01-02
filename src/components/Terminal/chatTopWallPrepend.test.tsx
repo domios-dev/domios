@@ -296,18 +296,16 @@ describe("top-wall older-page prepend placement", () => {
     await act(async () => { root.render(<WallHarness />); });
     await flush();
 
-    // Start at scrollTop ~780 (detached), begin wheeling up so gesture is owned, request page 1, then hit scrollTop 0 and keep wheeling for 390 ms.
-    followTail.current = false;
-    await act(async () => {
-      mountApi.applyViewportIntent({ kind: "position", top: 780 });
-    });
-    await flush();
-    await wheelStep(-180);
+    // Wheel up from the tail just like the live run until scrollTop is within ~780px of the top (detached + owned).
+    for (let guard = 0; guard < 40 && scroller().scrollTop > 780; guard++) await wheelStep(-300);
+    expect(scroller().scrollTop).toBeGreaterThan(0);
+    expect(scroller().scrollTop).toBeLessThanOrEqual(780);
+    expect(followTail.current).toBe(false);
     expect(userScrollingRef.current).toBe(true);
 
     // Page 1: slow 390 ms response while the reader reaches scrollTop 0 and keeps turning the wheel with no scrollend.
     await act(async () => { view.loadOlder(false); await Promise.resolve(); });
-    for (let i = 0; i < 6 && scroller().scrollTop > 0; i++) await wheelStep(-100);
+    for (let i = 0; i < 30 && scroller().scrollTop > 0; i++) await wheelStep(-100);
     await flush();
     expect(scroller().scrollTop).toBe(0);
     expect(userScrollingRef.current).toBe(true);
@@ -329,9 +327,9 @@ describe("top-wall older-page prepend placement", () => {
     expect(page1Top == null || page1Top.getBoundingClientRect().bottom <= 0).toBe(true);
 
     // Continue wheeling up through page 1 down to ~780, start page 2, hit scrollTop 0, keep wheeling for 390 ms.
-    for (let guard = 0; guard < 30 && scroller().scrollTop > 780; guard++) await wheelStep(-400);
+    for (let guard = 0; guard < 40 && scroller().scrollTop > 780; guard++) await wheelStep(-300);
     await act(async () => { view.loadOlder(false); await Promise.resolve(); });
-    for (let i = 0; i < 10 && scroller().scrollTop > 0; i++) await wheelStep(-100);
+    for (let i = 0; i < 30 && scroller().scrollTop > 0; i++) await wheelStep(-100);
     await flush();
     expect(scroller().scrollTop).toBe(0);
     expect(userScrollingRef.current).toBe(true);
@@ -352,53 +350,44 @@ describe("top-wall older-page prepend placement", () => {
     expect(page2Top == null || page2Top.getBoundingClientRect().bottom <= 0).toBe(true);
   });
 
-  it("holds the visible row at scrollTop 0 when the leading row vanishes without any alias", async () => {
-    const customHeights = new Map<string, number>([
-      ["blank-top", 40],
-      ["anchor-idle", 200],
-    ]);
-    const page: NormalizedChatMessage[] = [
-      { id: "older-top", type: "assistant", content: "Top of older page", sourceSessionId: SESSION },
-      ...mixedRows("older", 84, customHeights),
-      ...bashPair("bash-before-blank", "tu-before-blank", "pwd"),
+  it("holds the visible row at scrollTop 0 when the leading row vanishes without any alias (idle and owned)", async () => {
+    const rowHeight = (id: string): number => (id.startsWith("vanished") ? 40 : id.startsWith("survivor") ? 180 : 90);
+    const makeRow = (id: string) => ({ msg: { id, sourceMessageId: id } });
+    const tailRows = Array.from({ length: 40 }, (_, i) => makeRow(`tail-${i}`));
+    const initialRows = [makeRow("vanished-1"), makeRow("survivor-1"), makeRow("survivor-2"), ...tailRows];
+    const page1Rows = [
+      makeRow("vanished-2"),
+      makeRow("survivor-3"),
+      ...Array.from({ length: 84 }, (_, i) => makeRow(`older-a-${i}`)),
+      makeRow("survivor-1"),
+      makeRow("survivor-2"),
+      ...tailRows,
     ];
-    // A blank assistant row before Bash is dropped completely (no alias) once an older Bash call joins the run.
-    const initial: NormalizedChatMessage[] = [
-      { id: "blank-top", type: "assistant", content: "   ", sourceSessionId: SESSION },
-      ...bashPair("bash-after-blank", "tu-after-blank", "whoami"),
-      { id: "anchor-idle", type: "assistant", content: "Surviving visible row", sourceSessionId: SESSION },
-      ...mixedRows("idle", 40, customHeights),
+    const page2Rows = [
+      makeRow("older-b-top"),
+      ...Array.from({ length: 85 }, (_, i) => makeRow(`older-b-${i}`)),
+      makeRow("survivor-3"),
+      ...Array.from({ length: 84 }, (_, i) => makeRow(`older-a-${i}`)),
+      makeRow("survivor-1"),
+      makeRow("survivor-2"),
+      ...tailRows,
     ];
-    const all = [...page, ...initial];
-    source.seed(initial, page.length, all.length);
-    source.older = async () => source.history(page, 0, page.length);
 
     const followTail = { current: false };
     const userScrollingRef = { current: false };
-    let view!: ReturnType<typeof useChatSession>;
     let mountApi!: ReturnType<typeof useMountedChatWindow>;
     let top = 0;
 
-    function BlankTopHarness() {
+    function VanishedTopHarness({ rows, prependVersion }: { rows: { msg: { id: string; sourceMessageId: string } }[]; prependVersion: string }) {
       const scrollRef = useRef<HTMLDivElement | null>(null);
-      const mountedRangeKeysRef = useRef<MountedEnrichRange | null>(null);
-      view = useChatSession({
-        tabId: TAB,
-        agentSessionId: SESSION,
-        sessionBindingNonce: "nonce-wall-2",
-        followTailRef: followTail,
-        mountedRangeKeysRef,
-      });
-      const prependVersion = useMemo(() => topRowVersion(view.enrichedMessages[0]?.item), [view.enrichedMessages[0]?.item]);
       mountApi = useMountedChatWindow({
-        rows: view.enrichedMessages,
+        rows,
         scrollRef,
         active: true,
         followTailRef: followTail,
-        sessionKey: view.displaySessionKey,
+        sessionKey: `${TAB}:vanished`,
         prependVersion,
         userScrollingRef,
-        mountedRangeKeysRef,
       });
       const attachScroller = useMemo(() => (element: HTMLDivElement | null) => {
         scrollRef.current = element;
@@ -424,11 +413,11 @@ describe("top-wall older-page prepend placement", () => {
               <div ref={mountApi.topSpacerRef} />
               <div ref={mountApi.rowsRef}>
                 <HoldWhileHidden visible>
-                  {view.enrichedMessages.slice(mountApi.range.start, mountApi.range.end).map(({ msg }, i) => (
-                    <div key={msg.id} data-chat-window-row={msg.id} data-height={customHeights.get(msg.id) ?? 90}>
+                  {rows.slice(mountApi.range.start, mountApi.range.end).map(({ msg }, i) => (
+                    <div key={msg.id} data-chat-window-row={msg.id} data-height={rowHeight(msg.id)}>
                       <div
                         data-message-id={msg.id}
-                        data-source-message-id={msg.sourceMessageId ?? msg.id}
+                        data-source-message-id={msg.sourceMessageId}
                         data-source-message-ordinal={mountApi.identities[mountApi.range.start + i].ordinal}
                       >
                         {msg.id}
@@ -462,25 +451,41 @@ describe("top-wall older-page prepend placement", () => {
       }
     };
 
-    await act(async () => { root.render(<BlankTopHarness />); });
+    await act(async () => { root.render(<VanishedTopHarness rows={initialRows} prependVersion="v1" />); });
     await settle();
     followTail.current = false;
-    await act(async () => {
-      mountApi.jumpToTop(false);
-      mountApi.applyViewportIntent({ kind: "start" });
-    });
+    await act(async () => { mountApi.jumpToTop(false); });
+    await act(async () => { mountApi.applyViewportIntent({ kind: "start" }); });
     await settle();
     expect(scroller().scrollTop).toBe(0);
-    expect(host.querySelector<HTMLElement>('[data-chat-window-row="blank-top"]')).not.toBeNull();
-    const bashBefore = host.querySelector<HTMLElement>('[data-chat-window-row="bash-after-blank"]')!.getBoundingClientRect().top;
+    expect(host.querySelector<HTMLElement>('[data-chat-window-row="vanished-1"]')).not.toBeNull();
+    const survivor1Before = host.querySelector<HTMLElement>('[data-chat-window-row="survivor-1"]')!.getBoundingClientRect().top;
 
-    // Idle prepend: blank-top disappears completely with zero alias; bash-after-blank and anchor-idle must stay in place.
-    await act(async () => { view.loadOlder(false); await Promise.resolve(); });
+    // 1. Idle prepend: vanished-1 disappears with zero alias; survivor-1 stays in place and scrollTop folds immediately.
+    await act(async () => { root.render(<VanishedTopHarness rows={page1Rows} prependVersion="v2" />); });
     await settle();
     expect(scroller().scrollTop).toBeGreaterThan(6_500);
-    const bashAfter = host.querySelector<HTMLElement>('[data-chat-window-row="bash-after-blank"]');
-    expect(bashAfter).not.toBeNull();
-    expect(Math.abs(bashAfter!.getBoundingClientRect().top - bashBefore)).toBeLessThanOrEqual(2);
-    expect(host.querySelector<HTMLElement>('[data-chat-window-row="anchor-idle"]')).not.toBeNull();
+    const survivor1After = host.querySelector<HTMLElement>('[data-chat-window-row="survivor-1"]');
+    expect(survivor1After).not.toBeNull();
+    expect(Math.abs(survivor1After!.getBoundingClientRect().top - survivor1Before)).toBeLessThanOrEqual(2);
+    const page1Top = host.querySelector<HTMLElement>('[data-chat-window-row="vanished-2"]');
+    expect(page1Top == null || page1Top.getBoundingClientRect().bottom <= 0).toBe(true);
+
+    // 2. Owned prepend at scrollTop 0: vanished-2 disappears with zero alias while userScrollingRef is true.
+    await act(async () => { mountApi.jumpToTop(false); });
+    await act(async () => { mountApi.applyViewportIntent({ kind: "start" }); });
+    await settle();
+    expect(scroller().scrollTop).toBe(0);
+    expect(host.querySelector<HTMLElement>('[data-chat-window-row="vanished-2"]')).not.toBeNull();
+    const survivor3Before = host.querySelector<HTMLElement>('[data-chat-window-row="survivor-3"]')!.getBoundingClientRect().top;
+    userScrollingRef.current = true;
+    await act(async () => { root.render(<VanishedTopHarness rows={page2Rows} prependVersion="v3" />); });
+    await settle();
+    expect(scroller().scrollTop).toBeGreaterThan(6_500);
+    const survivor3After = host.querySelector<HTMLElement>('[data-chat-window-row="survivor-3"]');
+    expect(survivor3After).not.toBeNull();
+    expect(Math.abs(survivor3After!.getBoundingClientRect().top - survivor3Before)).toBeLessThanOrEqual(2);
+    const page2Top = host.querySelector<HTMLElement>('[data-chat-window-row="older-b-top"]');
+    expect(page2Top == null || page2Top.getBoundingClientRect().bottom <= 0).toBe(true);
   });
 });
