@@ -1008,42 +1008,105 @@ for (const fallback of ["not_found", "new_epoch"] as const) {
   });
 }
 
-test("protected range wins up to HOST_MAX_LOADED_ROWS and cuts away from the load direction above the ceiling", () => {
-  const all = Array.from({ length: 2400 }, (_, index) => row(`row-${index}`, index));
+test("ceiling keeps visible focus rows on every page, trimming margin and far page edge first", () => {
+  // 0..2349 folded tool run, 2350..2399 fifty ordinary messages; reader sees 2375..2389.
+  const all: HostTranscriptRow[] = Array.from({ length: 2400 }, (_, index) => ({
+    ...row(`row-${index}`, index),
+    type: index < 2350 ? (index % 2 === 0 ? "tool_call" : "tool_result") : "assistant",
+  }));
   let state = attached(all.slice(1620, 2400));
   assert.equal(state.rows.length, HOST_LOADED_ROW_LIMIT);
-  state = focusHostList(state, "row-2350", "row-2399", false, { keepFirst: "row-1620", keepLast: "row-2399" });
+  state = focusHostList(state, "row-2375", "row-2389", false, { keepFirst: "row-1620", keepLast: "row-2399" });
 
-  // Load 6 older pages of 200 rows -> 1980 rows (<= HOST_MAX_LOADED_ROWS): protected tail wins completely.
   let cursor = 1620;
-  for (let step = 0; step < 6; step++) {
+  for (let step = 0; step < 7; step++) {
     const backfill = beginHostBackfill(state);
     assert.ok(backfill.token);
     const nextStart = cursor - 200;
     state = receiveHostBackfill(backfill.state, backfill.token, page(all.slice(nextStart, cursor), 1, "epoch-A", nextStart, cursor));
     cursor = nextStart;
+    for (let id = 2375; id <= 2389; id++) {
+      assert.ok(state.index.has(`row-${id}`), `page ${step + 1}: visible row-${id} must never be dropped`);
+    }
   }
-  assert.equal(state.rows.length, 1980);
-  assert.equal(state.rows[0].id, "row-420");
-  assert.equal(state.rows[state.rows.length - 1].id, "row-2399");
-  assert.equal(state.afterId, null);
-
-  // 7th older page pushes to 2180 > HOST_MAX_LOADED_ROWS: cuts inside the protected range on the far bottom.
-  const over = beginHostBackfill(state);
-  assert.ok(over.token);
-  state = receiveHostBackfill(over.state, over.token, page(all.slice(220, 420), 1, "epoch-A", 220, 420));
   assert.equal(state.rows.length, HOST_MAX_LOADED_ROWS);
-  assert.equal(state.rows[0].id, "row-220", "older load keeps the newly loaded top edge at the ceiling");
-  assert.equal(state.rows[state.rows.length - 1].id, "row-2219", "older load cuts the far bottom at the ceiling");
-  assert.equal(state.afterId, "row-2219");
+  assert.equal(state.rows[0].id, "row-390");
+  assert.equal(state.rows[state.rows.length - 1].id, "row-2389");
+  assert.equal(state.afterId, "row-2389");
 
-  // Newer page pushing past the ceiling cuts the far top instead.
-  state = focusHostList(state, "row-220", "row-2219", false);
-  const forward = beginHostNewer(state);
-  assert.ok(forward.token);
-  state = receiveHostNewer(forward.state, forward.token, page(all.slice(2220, 2400), 1, "epoch-A", 2220, 2400));
-  assert.equal(state.rows.length, HOST_MAX_LOADED_ROWS);
-  assert.equal(state.rows[state.rows.length - 1].id, "row-2399", "newer load keeps the bottom edge at the ceiling");
-  assert.equal(state.rows[0].id, "row-400", "newer load cuts the far top at the ceiling");
-  assert.equal(state.beforeId, "row-400");
+  // If focus itself spans > HOST_MAX_LOADED_ROWS (huge folded card at top + ordinary visible rows below),
+  // cut inside the foldable card and keep every ordinary visible row.
+  let huge = attached(all.slice(1620, 2400));
+  huge = focusHostList(huge, "row-1620", "row-2389", false);
+  let hugeCursor = 1620;
+  for (let step = 0; step < 7; step++) {
+    const backfill = beginHostBackfill(huge);
+    assert.ok(backfill.token);
+    const nextStart = hugeCursor - 200;
+    huge = receiveHostBackfill(backfill.state, backfill.token, page(all.slice(nextStart, hugeCursor), 1, "epoch-A", nextStart, hugeCursor));
+    hugeCursor = nextStart;
+    huge = focusHostList(huge, huge.rows[0].id, "row-2389", false);
+  }
+  assert.equal(huge.rows.length, HOST_MAX_LOADED_ROWS);
+  for (let id = 2350; id <= 2389; id++) {
+    assert.ok(huge.index.has(`row-${id}`), `ordinary visible row-${id} must survive when huge folded card exceeds ceiling`);
+  }
+
+  // Newer page pushing past the ceiling likewise keeps the focused top rows and cuts the far end.
+  let forward = attached(all.slice(220, 220 + HOST_LOADED_ROW_LIMIT));
+  forward = focusHostList(forward, "row-220", "row-269", false, { keepFirst: "row-220", keepLast: "row-999" });
+  forward = { ...forward, afterId: "row-999", latestSeq: 2399 };
+  const newerReq = beginHostNewer(forward);
+  assert.ok(newerReq.token);
+  forward = receiveHostNewer(newerReq.state, newerReq.token, page(all.slice(1000, 2400), 1, "epoch-A", 1000, 2400));
+  assert.equal(forward.rows.length, HOST_MAX_LOADED_ROWS);
+  for (let id = 220; id <= 269; id++) {
+    assert.ok(forward.index.has(`row-${id}`), `newer page at ceiling must keep focused row-${id}`);
+  }
+});
+
+test("following live appends stay capped at 780 or the opening-fill height without growing to the ceiling or shrinking", () => {
+  // Part A: 780 rows in one growing run, 500 live appends with focus published after each -> stays 780.
+  const base = Array.from({ length: HOST_LOADED_ROW_LIMIT }, (_, index) => ({
+    ...row(`run-${index}`, index),
+    type: index % 2 === 0 ? "tool_call" : "tool_result",
+  }));
+  let state = attached(base);
+  state = focusHostList(state, state.rows[0].id, state.rows[state.rows.length - 1].id, true);
+  for (let step = 0; step < 500; step++) {
+    const seq = HOST_LOADED_ROW_LIMIT + step;
+    const nextRow: HostTranscriptRow = { ...row(`run-${seq}`, seq), type: seq % 2 === 0 ? "tool_call" : "tool_result" };
+    state = receiveHostChange(state, change(step + 2, [nextRow]));
+    state = focusHostList(state, state.rows[0].id, state.rows[state.rows.length - 1].id, true);
+    assert.equal(state.rows.length, HOST_LOADED_ROW_LIMIT);
+    assert.equal(state.afterId, null);
+  }
+  assert.equal(state.rows[state.rows.length - 1].id, `run-${HOST_LOADED_ROW_LIMIT + 499}`);
+
+  // Part B: opening fill raises a following list to 1400; 500 live appends + focus stay at 1400 (no shrink, no growth).
+  const full = Array.from({ length: 1400 }, (_, index) => ({
+    ...row(`fill-${index}`, index),
+    type: index % 2 === 0 ? "tool_call" : "tool_result",
+  }));
+  let filled = attached(full.slice(1400 - HOST_LOADED_ROW_LIMIT));
+  filled = focusHostList(filled, filled.rows[0].id, filled.rows[filled.rows.length - 1].id, true);
+  let cursor = 1400 - HOST_LOADED_ROW_LIMIT;
+  while (cursor > 0) {
+    const nextStart = Math.max(0, cursor - 200);
+    const backfill = beginHostBackfill(filled);
+    assert.ok(backfill.token);
+    filled = receiveHostBackfill(backfill.state, backfill.token, page(full.slice(nextStart, cursor), 1, "epoch-A", nextStart, cursor));
+    cursor = nextStart;
+    filled = focusHostList(filled, filled.rows[0].id, filled.rows[filled.rows.length - 1].id, true);
+  }
+  assert.equal(filled.rows.length, 1400);
+  for (let step = 0; step < 500; step++) {
+    const seq = 1400 + step;
+    const nextRow: HostTranscriptRow = { ...row(`fill-${seq}`, seq), type: seq % 2 === 0 ? "tool_call" : "tool_result" };
+    filled = receiveHostChange(filled, change(step + 2, [nextRow]));
+    filled = focusHostList(filled, filled.rows[filled.rows.length - 20].id, filled.rows[filled.rows.length - 1].id, true);
+    assert.equal(filled.rows.length, 1400);
+    assert.equal(filled.afterId, null);
+  }
+  assert.equal(filled.rows[filled.rows.length - 1].id, "fill-1899");
 });

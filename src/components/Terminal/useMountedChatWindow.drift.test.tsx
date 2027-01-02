@@ -1017,7 +1017,8 @@ describe("useMountedChatWindow spacer drift", () => {
     ];
     for (const { msg } of list) heights.set(msg.id, 100);
     heights.set("answer-19", 707);
-    heights.set("queued-1", 120);
+    // 707 + 130 - 720 = 117 >= 110 so startTop = contentTop(answer) + 110 is reachable without bottom-clamp.
+    heights.set("queued-1", 130);
     unsentIds.add("queued-1");
     userScrolling.current = false;
     followTailRef.current = true;

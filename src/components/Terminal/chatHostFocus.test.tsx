@@ -143,6 +143,7 @@ describe("first upward scroll and 105-call edge paging integration", () => {
   beforeEach(() => {
     forgetChatSendsInMemory();
     clearPersistedChatScrollState(TAB);
+    clearPersistedChatScrollState(JSON.stringify([TAB, "mounted-host-visit"]));
     frames = new Map();
     let nextFrame = 0;
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
@@ -166,6 +167,7 @@ describe("first upward scroll and 105-call edge paging integration", () => {
     vi.restoreAllMocks();
     forgetChatSendsInMemory();
     clearPersistedChatScrollState(TAB);
+    clearPersistedChatScrollState(JSON.stringify([TAB, "mounted-host-visit"]));
   });
 
   it("does zero page loads and keeps the same row in view on the first small scroll up from 780 loaded rows with a queued message at the end", async () => {
@@ -318,7 +320,9 @@ describe("first upward scroll and 105-call edge paging integration", () => {
     const beforeTop = scroller().scrollTop;
     expect(beforeTop).toBeGreaterThan(10_000);
     const tailRowId = `m-${total - 1}`;
-    expect(host.querySelector(`[data-message-id="${tailRowId}"]`)).not.toBeNull();
+    const tailRowBefore = host.querySelector<HTMLElement>(`[data-chat-window-row="${tailRowId}"]`);
+    expect(tailRowBefore).not.toBeNull();
+    const beforeTailRowTop = tailRowBefore!.getBoundingClientRect().top;
 
     await act(async () => {
       scroller().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -120 }));
@@ -333,8 +337,11 @@ describe("first upward scroll and 105-call edge paging integration", () => {
     expect(olderLoads).toBe(0);
     expect(followTail.current).toBe(false);
     expect(view.hasNewerMessages).toBe(false);
-    expect(host.querySelector(`[data-message-id="${tailRowId}"]`)).not.toBeNull();
-    expect(Math.abs(scroller().scrollTop - (beforeTop - 120))).toBeLessThanOrEqual(2);
+    const tailRowAfter = host.querySelector<HTMLElement>(`[data-chat-window-row="${tailRowId}"]`);
+    expect(tailRowAfter).not.toBeNull();
+    // Newly mounted 100px rows above fold their -40px estimate correction into scrollTop on scrollend,
+    // so the visible row itself (not raw scrollTop) moves by the exact 120px wheel step.
+    expect(Math.abs(tailRowAfter!.getBoundingClientRect().top - (beforeTailRowTop + 120))).toBeLessThanOrEqual(2);
   });
 
   it("keeps the shown row id when an older page extends a 105-call folded tool run at the top edge", async () => {
@@ -526,5 +533,117 @@ describe("first upward scroll and 105-call edge paging integration", () => {
       await act(async () => { await Promise.resolve(); });
     }
     expect(olderLoads).toBe(7);
+  });
+
+  it("keeps the streamed answer loaded and mounted across 541 + 133 + 100 older loads and live appends when only the answer and a queued row are mounted", async () => {
+    const totalHistory = 800;
+    const all: FixtureRow[] = Array.from({ length: totalHistory }, (_, i) => ({
+      id: `m-${i}`,
+      seq: i,
+      type: i === totalHistory - 1 ? "assistant" : i % 2 === 0 ? "user" : "assistant",
+      content: `row ${i}`,
+    }));
+    const answerId = `m-${totalHistory - 1}`;
+    // 541 initial loaded source rows (indices 259..799), plus an unsent queued user message at the tail.
+    const initialStart = totalHistory - 541;
+    source.seed(all.slice(initialStart), initialStart, totalHistory);
+    const pageSizes = [133, 100];
+    let pageCursor = initialStart;
+    source.older = async () => {
+      const size = pageSizes.shift() ?? 0;
+      const end = pageCursor;
+      const start = Math.max(0, end - size);
+      pageCursor = start;
+      return source.history(all.slice(start, end), start, end);
+    };
+    addChatSend(TAB, {
+      id: "opt-queued",
+      correlationId: "opt-queued",
+      content: "queued while streaming",
+      sentAtMs: 1_700_000_000_000,
+    });
+
+    const followTail = { current: false };
+    let view!: ReturnType<typeof useChatSession>;
+    const published: Array<{ loaded: number; hasAnswerCommitted: boolean; hasAnswerEnriched: boolean; hasQueued: boolean }> = [];
+
+    function OwnerJumpHarness() {
+      const mountedRangeKeysRef = useRef<MountedEnrichRange | null>(null);
+      view = useChatSession({
+        tabId: TAB,
+        agentSessionId: "sess-owner-jump",
+        sessionBindingNonce: "nonce-owner-jump",
+        followTailRef: followTail,
+        mountedRangeKeysRef,
+      });
+      // Only the last streamed answer and the unsent queued row are mounted on screen.
+      mountedRangeKeysRef.current = {
+        key: view.displaySessionKey,
+        startKey: answerId,
+        endKey: "opt-queued",
+        atTail: true,
+      };
+      if (view.committedRows.length > 0) {
+        published.push({
+          loaded: view.committedRows.length,
+          hasAnswerCommitted: view.committedRows.some((row) => row.id === answerId),
+          hasAnswerEnriched: view.enrichedMessages.some(({ msg }) => msg.id === answerId),
+          hasQueued: view.enrichedMessages.some(({ msg }) => msg.id === "opt-queued"),
+        });
+      }
+      return null;
+    }
+
+    const settle = async () => {
+      for (let t = 0; t < 4; t++) await Promise.resolve();
+    };
+
+    await act(async () => { root.render(<OwnerJumpHarness />); });
+    expect(view.committedRows.length).toBe(541);
+
+    // Streaming append before page 1.
+    await act(async () => {
+      source.upsert([{ id: answerId, seq: totalHistory - 1, type: "assistant", content: "streaming chunk 1" }]);
+      await settle();
+    });
+
+    // Older page 1: +133 rows (541 -> 674).
+    await act(async () => {
+      expect(view.loadOlder(false)).toBe(true);
+      await settle();
+    });
+    expect(view.committedRows.length).toBe(674);
+
+    // Streaming appends between page 1 and page 2 (12 live rows push list to 686 so +100 crosses 780).
+    for (let step = 0; step < 12; step++) {
+      await act(async () => {
+        source.upsert([
+          { id: answerId, seq: totalHistory - 1, type: "assistant", content: `streaming chunk ${step + 2}` },
+          { id: `live-${step}`, seq: totalHistory + step, type: "assistant", content: `live ${step}` },
+        ]);
+        await settle();
+      });
+    }
+
+    // Older page 2: +100 rows (686 + 100 = 786 > 780): previously dropped the tail (674 -> 374) and the visible answer.
+    await act(async () => {
+      expect(view.loadOlder(false)).toBe(true);
+      await settle();
+    });
+
+    // Final streaming append after page 2.
+    await act(async () => {
+      source.upsert([{ id: answerId, seq: totalHistory - 1, type: "assistant", content: "streaming final" }]);
+      await settle();
+    });
+
+    expect(published.length).toBeGreaterThan(0);
+    for (const [index, snap] of published.entries()) {
+      expect(snap.hasAnswerCommitted, `state #${index} (loaded=${snap.loaded}) dropped ${answerId}`).toBe(true);
+      expect(snap.hasAnswerEnriched, `state #${index} unmounted ${answerId}`).toBe(true);
+      expect(snap.hasQueued, `state #${index} lost queued row`).toBe(true);
+    }
+    expect(view.committedRows.length).toBeGreaterThanOrEqual(HOST_LOADED_ROW_LIMIT);
+    expect(view.hasNewerMessages).toBe(false);
   });
 });

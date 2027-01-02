@@ -34,6 +34,7 @@ export interface HostListState {
   readonly buffered: readonly HostTranscriptChange[];
   readonly backfills: ReadonlyMap<number, HostBackfillToken>;
   readonly nextRequest: number;
+  readonly followLimit?: number;
 }
 const MAX_BUFFERED_CHANGES = 256;
 const MAX_BACKFILLS = 64;
@@ -122,7 +123,12 @@ function applyChange(state: HostListState, change: HostTranscriptChange): HostLi
   const removed = new Set(change.removals);
   if (removed.size !== change.removals.length || change.upserts.some(row => removed.has(row.id))) return resync(state);
   const next = changeHostRows(state, change);
-  return next ? retainHostList(next, (next.focus?.following ?? true) ? "top" : "focus") : resync(state);
+  if (!next) return resync(state);
+  const following = next.focus?.following ?? true;
+  const ceiling = following
+    ? Math.min(HOST_MAX_LOADED_ROWS, Math.max(HOST_LOADED_ROW_LIMIT, state.followLimit ?? HOST_LOADED_ROW_LIMIT, state.rows.length))
+    : HOST_MAX_LOADED_ROWS;
+  return retainHostList(next, following ? "top" : "focus", ceiling);
 }
 
 export function receiveHostChange(state: HostListState, change: HostTranscriptChange): HostListState {
@@ -153,7 +159,7 @@ export function receiveHostPage(
   let next: HostListState = { ...state, epoch: page.epoch, revision: page.revision, phase: "attached", rows,
     start: page.start, end: page.end, older: page.older, olderBoundarySeq: rows[0]?.seq ?? null, versions: rows.map(() => page.revision),
     index: new Map(rows.map((row, index) => [row.id, index])), beforeId: null, afterId,
-    latestSeq, latestRevision,
+    latestSeq, latestRevision, followLimit: HOST_LOADED_ROW_LIMIT,
     focus: page.epoch === state.epoch ? state.focus : null,
     removals: new Map(), skippedChanges: new Map(), skippedOverflow: -1, pageCuts: [], buffered: [], backfills: new Map() };
   for (const change of state.buffered) {
@@ -288,8 +294,11 @@ function receiveHistoryPage(state: HostListState, token: HostBackfillToken, page
   const lowerSeq = page.rows.length ? page.rows.reduce((seq, row) => Math.min(seq, row.seq), Infinity)
     : token.direction === "older" ? token.edgeSeq : undefined;
   const coversLowerEdge = token.direction === "older" && lowerSeq != null && (state.olderBoundarySeq == null || lowerSeq <= state.olderBoundarySeq);
+  const followLimit = token.direction === "older" && (state.focus?.following ?? true)
+    ? Math.min(HOST_MAX_LOADED_ROWS, Math.max(state.followLimit ?? HOST_LOADED_ROW_LIMIT, rows.length))
+    : state.followLimit;
   return retainHostList({ ...released, rows, versions: entries.map(value => value.version), index: new Map(rows.map((row, index) => [row.id, index])),
-    pageCuts: rememberHostPageCut(state.pageCuts, cut, state.revision), latestSeq, latestRevision,
+    pageCuts: rememberHostPageCut(state.pageCuts, cut, state.revision), latestSeq, latestRevision, followLimit,
     beforeId: token.direction === "older" ? null : state.beforeId,
     afterId: token.direction === "newer" ? atTail ? null : rows[rows.length - 1]?.id ?? state.afterId : state.afterId,
     start: coversLowerEdge ? page.start : state.start, end: Math.max(state.end, page.end),
@@ -360,7 +369,11 @@ export function focusHostList(
   return retainHostList({ ...state, focus: nextFocus }, following ? "top" : "focus");
 }
 
-function retainHostList(state: HostListState, side: HostRetainSide = "both"): HostListState {
+function isFoldableToolRow(row: HostTranscriptRow | undefined): boolean {
+  return row?.type === "tool_call" || row?.type === "tool_result";
+}
+
+function retainHostList(state: HostListState, side: HostRetainSide = "both", ceiling = HOST_MAX_LOADED_ROWS): HostListState {
   const cuts = pruneHostPageCuts(state.pageCuts, state.rows, state.revision);
   if (cuts.length > HOST_MAX_LOADED_ROWS * 2) return resync(state);
   if (state.rows.length <= HOST_LOADED_ROW_LIMIT) return cuts === state.pageCuts ? state : { ...state, pageCuts: cuts };
@@ -383,7 +396,10 @@ function retainHostList(state: HostListState, side: HostRetainSide = "both"): Ho
   const following = state.focus?.following ?? true;
   let start = 0;
   let end = state.rows.length;
-  if (side === "top" || (following && side !== "bottom")) {
+  if (following) {
+    const limit = Math.min(ceiling, HOST_MAX_LOADED_ROWS, Math.max(HOST_LOADED_ROW_LIMIT, state.followLimit ?? HOST_LOADED_ROW_LIMIT));
+    start = Math.max(0, state.rows.length - limit);
+  } else if (side === "top") {
     const wantStart = state.rows.length - HOST_LOADED_ROW_LIMIT;
     start = keepStart == null ? wantStart : Math.min(wantStart, minStart);
   } else if (side === "bottom") {
@@ -400,17 +416,36 @@ function retainHostList(state: HostListState, side: HostRetainSide = "both"): Ho
     start = keepStart == null ? state.rows.length - HOST_LOADED_ROW_LIMIT : minStart;
     end = keepEnd == null ? state.rows.length : minEnd;
   }
-  if (end - start > HOST_MAX_LOADED_ROWS) {
-    if (side === "top" || following) {
-      start = end - HOST_MAX_LOADED_ROWS;
-    } else if (side === "bottom") {
-      end = start + HOST_MAX_LOADED_ROWS;
-    } else {
-      end = start + HOST_MAX_LOADED_ROWS;
-      if (focusLast != null && focusLast >= end) {
+  const maxRows = Math.min(ceiling, HOST_MAX_LOADED_ROWS);
+  if (end - start > maxRows) {
+    if (following) {
+      start = Math.max(0, end - maxRows);
+    } else if (focusFirst != null && focusLast != null && focusLast + 1 - focusFirst > maxRows) {
+      // Focus itself exceeds the ceiling (a single huge folded card): cut inside the foldable card, never ordinary visible rows.
+      if (!isFoldableToolRow(state.rows[focusFirst]) && isFoldableToolRow(state.rows[focusLast])) {
+        start = focusFirst;
+        end = Math.min(state.rows.length, start + maxRows);
+      } else if (isFoldableToolRow(state.rows[focusFirst]) && !isFoldableToolRow(state.rows[focusLast])) {
         end = Math.min(state.rows.length, focusLast + 1);
-        start = Math.max(0, end - HOST_MAX_LOADED_ROWS);
+        start = Math.max(0, end - maxRows);
+      } else if (side === "top") {
+        end = Math.min(state.rows.length, focusLast + 1);
+        start = Math.max(0, end - maxRows);
+      } else {
+        start = focusFirst;
+        end = Math.min(state.rows.length, start + maxRows);
       }
+    } else if (side === "top") {
+      start = Math.max(0, end - maxRows);
+      if (focusFirst != null && start > focusFirst) {
+        start = focusFirst;
+        end = Math.min(state.rows.length, start + maxRows);
+      }
+    } else {
+      end = focusLast != null
+        ? Math.min(state.rows.length, Math.max(start + maxRows, focusLast + 1))
+        : Math.min(state.rows.length, start + maxRows);
+      start = Math.max(0, end - maxRows);
     }
   }
   if (start === 0 && end === state.rows.length) return cuts === state.pageCuts ? state : { ...state, pageCuts: cuts };
