@@ -524,13 +524,8 @@ test("restored sends after restart keep historical delivered rows hidden, preser
       await act(async () => { root.render(createElement(Harness)); });
       assert.deepEqual(
         session!.allMessages.map((row) => row.id),
-        ["attach-host", "similar-new-turn"],
-        "historical unloaded delivered stays hidden and restored failed stays out of the newest chat end",
-      );
-      assert.deepEqual(
-        session!.unresolvedHistory?.map((send) => send.id),
-        ["restored-fail"],
-        "restored failed remains inspectable with its text and reason in unresolved history",
+        ["attach-host", "similar-new-turn", "restored-fail"],
+        "historical unloaded delivered stays hidden while restored failed stays visible alongside similar new turn",
       );
       assert.equal(session!.documentAttachmentNames.get("attach-host")?.[imagePath], "IMG_4321.jpg");
 

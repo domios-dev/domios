@@ -58,6 +58,8 @@ const listeners = new Map<string, Set<() => void>>();
 const cachedTabs = new Map<string, true>();
 const hydrationStates = new Map<string, ChatSendHydrationState>();
 const initialReconcileCompleteByTab = new Map<string, boolean>();
+const tabReconcileGenerations = new Map<string, number>();
+let reconcileEpoch = 0;
 const hydrationTasks = new Map<string, Promise<void>>();
 const hydrationGenerations = new Map<string, number>();
 const hydrationRemovedIds = new Map<string, Set<string>>();
@@ -151,11 +153,16 @@ function rememberDismissedSends(tabId: string, sends: readonly DeliverySend[]): 
   }
 }
 
+function bumpTabReconcileGeneration(tabId: string): void {
+  tabReconcileGenerations.set(tabId, (tabReconcileGenerations.get(tabId) ?? 0) + 1);
+}
+
 function evictTab(tabId: string): void {
   cachedTabs.delete(tabId);
   sendsByTab.delete(tabId);
   hydrationStates.delete(tabId);
   initialReconcileCompleteByTab.delete(tabId);
+  bumpTabReconcileGeneration(tabId);
   hydrationRemovedIds.delete(tabId);
   snapshotsByTab.delete(tabId);
   hostStatusesByTab.delete(tabId);
@@ -252,6 +259,8 @@ function ensureTabHydrated(tabId: string): Promise<void> {
 function retryTabHydration(tabId: string): Promise<void> {
   if (hydrationStates.get(tabId) !== "error") return ensureTabHydrated(tabId);
   hydrationStates.delete(tabId);
+  initialReconcileCompleteByTab.delete(tabId);
+  bumpTabReconcileGeneration(tabId);
   return ensureTabHydrated(tabId);
 }
 
@@ -464,14 +473,23 @@ export function chatSendTabHydrationState(tabId: string): ChatSendHydrationState
   return hydrationStates.get(tabId) ?? "pending";
 }
 
+export function chatSendReconcileGeneration(tabId: string): string {
+  return `${reconcileEpoch}:${tabReconcileGenerations.get(tabId) ?? 0}`;
+}
+
 export function isChatSendInitialReconcileComplete(tabId: string): boolean {
   return initialReconcileCompleteByTab.get(tabId) === true;
 }
 
-export function markChatSendInitialReconcileComplete(tabId: string): void {
+export function markChatSendInitialReconcileComplete(tabId: string, expectedGeneration?: string): void {
+  if (expectedGeneration !== undefined && expectedGeneration !== chatSendReconcileGeneration(tabId)) return;
   if (initialReconcileCompleteByTab.get(tabId) === true) return;
   initialReconcileCompleteByTab.set(tabId, true);
   notify(tabId);
+}
+
+export function currentChatSendNowMs(): number {
+  return nowMs();
 }
 
 export function chatSendPersistenceState(): ReturnType<ChatSendRepositoryPort["state"]> {
@@ -881,6 +899,8 @@ export function forgetChatSendsInMemory(): void {
   cachedTabs.clear();
   hydrationStates.clear();
   initialReconcileCompleteByTab.clear();
+  tabReconcileGenerations.clear();
+  reconcileEpoch += 1;
   hydrationTasks.clear();
   hydrationRemovedIds.clear();
   snapshotsByTab.clear();

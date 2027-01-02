@@ -44,7 +44,8 @@ export async function relayToPeer(
     opts?: { signal?: AbortSignal },
 ): Promise<unknown> {
     if (!peer.trim()) throw new Error("An exact peer installation id is required");
-    const isRead = method.toUpperCase() === "GET" || method.toUpperCase() === "HEAD";
+    const isRead = method.toUpperCase() === "GET" || method.toUpperCase() === "HEAD"
+        || (method.toUpperCase() === "POST" && path.endsWith("/chat-send/admissions"));
     type RelayResponse = { ok?: boolean; status?: number; data?: unknown; error?: string | null; peer?: { instance_id: string } };
     const request = { target_instance_id: peer, method, path, body };
     const response = isRead
@@ -211,7 +212,7 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
         chat_send_status: (a: Args) => clientFor(a).json<ChatSendStatus[]>("GET", `/api/tabs/${enc(s(a, "tabId"))}/chat-send`),
         chat_send_queue: (a: Args) => clientFor(a).json("GET", `/api/tabs/${enc(s(a, "tabId"))}/chat-send/queue`),
         chat_send_queue_change: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-send/queue`, a.action),
-        chat_send_admissions: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-send/admissions`, { clientTokens: a.clientTokens }),
+        chat_send_admissions: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-send/admissions`, { clientTokens: a.clientTokens }, { timeoutMs: REST_READ_TIMEOUT_MS }),
         ordinary_tabs_list: (a: Args = {}) => clientFor(a).json("GET", "/api/tabs"),
         mesh_peer_tabs_list: async (a: Args) => {
             const peer = s(a, "peerId", "peer_id");

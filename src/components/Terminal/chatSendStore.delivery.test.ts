@@ -24,9 +24,10 @@ test("forgotten failed system and uncertain outcomes stay dismissed after reload
   const repository = new MemoryChatSendRepository();
   const now = Date.now();
   for (const [index, state] of (["failed", "submit_unconfirmed", "held"] as const).entries()) {
-    const send = { id: `send-${index}`, content: "", sentAtMs: now,
+    const send = { id: `send-${index}`, content: state === "held" ? "held user input" : "", sentAtMs: now,
       status: { tab_id: tabId, send_id: `send-${index}`, state, error: state === "failed" ? "launch_degraded_before_write" : null,
-        ledger_id: "ledger", sequence: index + 1, retained_from: 1, system_send: { content: `body-${index}`, sent_at_ms: now } } };
+        ledger_id: "ledger", sequence: index + 1, retained_from: 1,
+        ...(state === "held" ? {} : { system_send: { content: `body-${index}`, sent_at_ms: now } }) } };
     await repository.persist(tabId, undefined, send);
   }
   __setChatSendRepositoryForTest(repository);

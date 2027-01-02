@@ -190,3 +190,104 @@ fn token_outcome_proves_delivery_or_waiting_and_skips_failed_or_dismissed() {
     assert_eq!(result[4].outcome, Some(DurableTokenOutcome::NotKnown));
     assert_eq!(result[5].outcome, Some(DurableTokenOutcome::NotKnown));
 }
+
+#[test]
+fn finished_tokens_and_prior_epoch_claims_report_not_known_while_current_epoch_claim_waits() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = UserSendStore::open(temp.path()).unwrap();
+    let authority = UserSendAuthority {
+        tab_id: "tab".into(),
+        pty_id: Some("pty".into()),
+        binding_nonce: "nonce".into(),
+        pty_session_generation: Some(1),
+        provider_id: "opaque".into(),
+        session_id: Some("sess".into()),
+        observed_session_id: Some("sess".into()),
+        prelaunch: false,
+    };
+    let cur_ticket = store
+        .reserve(authority.clone(), Some("tok-cur-claimed".into()), || {
+            (uuid::Uuid::new_v4().to_string(), 3)
+        })
+        .unwrap();
+    let cur_record = store.admit(&cur_ticket, "cur", "cur", None).unwrap();
+    drop(cur_ticket);
+    let old_ticket = store
+        .reserve(authority, Some("tok-old-claimed".into()), || {
+            (uuid::Uuid::new_v4().to_string(), 4)
+        })
+        .unwrap();
+    let old_record = store.admit(&old_ticket, "old", "old", None).unwrap();
+    drop(old_ticket);
+
+    let tab = store.tab("tab");
+    {
+        let mut data = tab.data.lock();
+        let index = &mut store.load(&tab, &mut data).unwrap().index;
+        for record in &mut index.records {
+            if record.send_id == cur_record.send_id {
+                record.state = UserSendState::Claimed;
+            } else if record.send_id == old_record.send_id {
+                record.state = UserSendState::Claimed;
+                record.owner_epoch = "prior-epoch".into();
+            }
+        }
+        index.receipts.push(continuity::UserSendReceipt {
+            send_id: "send-fin-failed".into(),
+            tab_id: "tab".into(),
+            client_token: Some("tok-fin-failed".into()),
+            ledger_sequence: 1,
+            state: continuity::ReceiptState::Failed,
+            reason: Some("launch_ended_before_write".into()),
+            queue_edit: None,
+            provider_id: None,
+            session_id: None,
+        });
+        index.receipts.push(continuity::UserSendReceipt {
+            send_id: "send-fin-uncertain".into(),
+            tab_id: "tab".into(),
+            client_token: Some("tok-fin-uncertain".into()),
+            ledger_sequence: 2,
+            state: continuity::ReceiptState::Uncertain,
+            reason: None,
+            queue_edit: None,
+            provider_id: None,
+            session_id: None,
+        });
+    }
+    {
+        let mut admissions = tab.admissions.lock();
+        admissions
+            .tokens
+            .insert("tok-fin-failed".into(), "send-fin-failed".into(), 1)
+            .unwrap()
+            .finish();
+        admissions
+            .tokens
+            .insert("tok-fin-uncertain".into(), "send-fin-uncertain".into(), 2)
+            .unwrap()
+            .finish();
+        admissions
+            .tokens
+            .insert("tok-fin-none".into(), "send-fin-none".into(), 5)
+            .unwrap()
+            .finish();
+    }
+
+    let tokens = vec![
+        "tok-fin-failed".into(),
+        "tok-fin-uncertain".into(),
+        "tok-fin-none".into(),
+        "tok-cur-claimed".into(),
+        "tok-old-claimed".into(),
+    ];
+    let result = store.admission_evidence("tab", &tokens, &[]).unwrap();
+    assert_eq!(result[0].evidence, "present");
+    assert_eq!(result[0].outcome, Some(DurableTokenOutcome::NotKnown));
+    assert_eq!(result[1].evidence, "present");
+    assert_eq!(result[1].outcome, Some(DurableTokenOutcome::NotKnown));
+    assert_eq!(result[2].evidence, "present");
+    assert_eq!(result[2].outcome, Some(DurableTokenOutcome::NotKnown));
+    assert_eq!(result[3].outcome, Some(DurableTokenOutcome::Waiting));
+    assert_eq!(result[4].outcome, Some(DurableTokenOutcome::NotKnown));
+}

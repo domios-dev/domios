@@ -11,7 +11,7 @@ import {
   remoteMessageAttachmentError,
 } from "../../lib/remoteChatState";
 import { onRemotePeerOnline, remoteChatPeer, setRemoteChatFailure } from "../../lib/remoteChatStatus";
-import { beginChatSendDeletion, chatSendTabHydrationState, endChatSendDeletion, ensureChatSendTabHydrated,
+import { beginChatSendDeletion, chatSendReconcileGeneration, chatSendTabHydrationState, currentChatSendNowMs, endChatSendDeletion, ensureChatSendTabHydrated,
   failChatSendRequest, markChatSendInitialReconcileComplete, observeChatSendDismissal, observeDeliveryStatus,
   reconcileChatSendAdmission, reconcileDeliveryStatuses, readChatSends, recordChatSendAdmissionFailure, recordRemoteChatSendFailure,
   persistLocalChatSendDismissal, tabsWithUnsettledChatSendsForPeer, type ChatSendDismissal } from "./chatSendStore";
@@ -29,7 +29,7 @@ export {
   isTransientZeroWriteRefusal,
   rawProvenZeroWriteRefusal,
 };
-import { needsTokenOutcomeQuery, type AdmissionEvidence, type DurableTokenOutcome } from "./chatDeliveryModel";
+import { needsTokenOutcomeQuery, type AdmissionEvidence, type DeliverySend, type DurableTokenOutcome } from "./chatDeliveryModel";
 import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { onResync } from "../../lib/resync";
 import { nextHostReadSeq, observeComposerQueue, observeComposerQueueCancelled, observeComposerQueueEdit, readHostChatSendStatuses } from "./chatSendStore";
@@ -153,17 +153,20 @@ export function reconcileTrackedChatMessages(tabId: string): Promise<ChatSendSta
     do {
       run.phase = "hydrating";
       run.dirty = false;
+      const generation = chatSendReconcileGeneration(tabId);
       await ensureChatSendTabHydrated(tabId);
       if (chatSendTabHydrationState(tabId) !== "ready") {
-        markChatSendInitialReconcileComplete(tabId);
+        if (!run.dirty) markChatSendInitialReconcileComplete(tabId, generation);
         return [];
       }
       run.phase = "reading";
       try {
         statuses = await reconcileReadyChatMessages(tabId);
-      } finally {
-        markChatSendInitialReconcileComplete(tabId);
+      } catch (error) {
+        if (!run.dirty) markChatSendInitialReconcileComplete(tabId, generation);
+        throw error;
       }
+      if (!run.dirty) markChatSendInitialReconcileComplete(tabId, generation);
     } while (run.dirty);
     return statuses;
   })().finally(() => {
@@ -202,10 +205,18 @@ async function reconcileReadyChatMessages(tabId: string): Promise<ChatSendStatus
   if (Array.isArray(dismissals)) for (const receipt of dismissals) if (receipt.send?.id) observeChatSendDismissal(tabId, receipt);
   reconcileDeliveryStatuses(tabId, statuses, requested, requestedHost, readSeq);
   observeComposerQueue(tabId, Array.isArray(queue?.items) && Array.isArray(queue?.claimed) && Array.isArray(queue?.edits) ? queue : EMPTY_QUEUE, readSeq);
+  const isYoungForeignPreparation = (send: DeliverySend, now: number): boolean =>
+    Boolean(send.restored) && !send.status && !send.requestUncertain && !send.requestFailed
+    && send.requestHadResponse === undefined && now - send.sentAtMs < ADMISSION_DEADLINE_MS;
   const unresolved = readChatSends(tabId).filter((send) =>
     needsTokenOutcomeQuery(send, Boolean(send.correlationId) && ownsAdmission(tabId, send.correlationId!), statuses));
   if (unresolved.length > 0) {
-    for (const send of unresolved) if (!send.status) reconcileChatSendAdmission(tabId, send.correlationId!, "unknown");
+    const queryNow = currentChatSendNowMs();
+    for (const send of unresolved) {
+      if (!send.status && !isYoungForeignPreparation(send, queryNow)) {
+        reconcileChatSendAdmission(tabId, send.correlationId!, "unknown");
+      }
+    }
     const tokens = [...new Set(unresolved.map((send) => send.correlationId!))];
     try {
       for (let start = 0; start < tokens.length; start += 64) {
@@ -217,8 +228,9 @@ async function reconcileReadyChatMessages(tabId: string): Promise<ChatSendStatus
           matched_row?: ChatSendStatus["matched_row"];
         }>>("chat_send_admissions", { tabId, clientTokens: batch });
         if (Array.isArray(evidence)) for (const item of evidence) {
-          if (unresolved.some((send) => send.correlationId === item.correlationId)
-            && !ownsAdmission(tabId, item.correlationId)) {
+          const matched = unresolved.find((send) => send.correlationId === item.correlationId);
+          if (matched && !ownsAdmission(tabId, item.correlationId)) {
+            if (item.outcome === "not_known" && isYoungForeignPreparation(matched, currentChatSendNowMs())) continue;
             const proof = item.outcome ? { outcome: item.outcome, matched_row: item.matched_row } : undefined;
             reconcileChatSendAdmission(tabId, item.correlationId, item.evidence, proof);
           }

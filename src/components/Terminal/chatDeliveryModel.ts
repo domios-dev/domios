@@ -313,10 +313,19 @@ export function needsTokenOutcomeQuery(
     || (status.correlationId != null && status.correlationId === send.correlationId));
 }
 
+function restoredSettledAtMs(send: DeliverySend): number | undefined {
+  if (send.settledAtMs !== undefined) return send.settledAtMs;
+  if (!send.restored) return undefined;
+  const retried = typeof send.retriedAtMs === "number" && Number.isFinite(send.retriedAtMs) ? send.retriedAtMs : 0;
+  return Math.max(send.sentAtMs, retried);
+}
+
 export function reconcileAdmissionEvidence(
   send: DeliverySend, evidence: AdmissionEvidence, proof?: DurableTokenProof,
 ): DeliverySend {
   if (deliveryState(send) === "delivered" || deliveryState(send) === "failed") return send;
+  const restoredAtMs = restoredSettledAtMs(send);
+  const settledStamp = restoredAtMs !== undefined ? { settledAtMs: restoredAtMs } : {};
   if (proof?.outcome === "delivered") {
     const matchedRow = proof.matched_row ?? send.matchedRow;
     const { writtenAtMs: _clearedWrite, ...base } = send;
@@ -349,6 +358,7 @@ export function reconcileAdmissionEvidence(
       remoteFailure: undefined,
       autoResendable: undefined,
       admissionSettled: true,
+      ...settledStamp,
     };
   }
   if (proof?.outcome === "waiting") {
@@ -363,10 +373,11 @@ export function reconcileAdmissionEvidence(
           ...(writtenAtMs === undefined ? send : unstamped),
           status: { ...send.status, state: "submit_unconfirmed", pending_reason: undefined },
           admissionSettled: true,
+          ...settledStamp,
         };
       }
       if (send.status.state === "submit_unconfirmed" && !send.admissionSettled) {
-        return { ...send, admissionSettled: true };
+        return { ...send, admissionSettled: true, ...settledStamp };
       }
       return send;
     }
@@ -379,17 +390,18 @@ export function reconcileAdmissionEvidence(
       requestFailed: failed,
       requestUncertain: uncertain,
       admissionSettled: true,
+      ...settledStamp,
       ...(failed ? { autoResendable: true } : {}),
       // i18n-ignore: neutral stored failure key translated at render in ChatDeliveryState
       ...(failed && !send.requestError ? { requestError: NO_ADMISSION_FAILURE_REASON } : {}),
     };
   }
   if (send.status) return send;
-  if (evidence === "not_applicable") return { ...send, admissionSettled: true, requestUncertain: true };
+  if (evidence === "not_applicable") return { ...send, admissionSettled: true, requestUncertain: true, ...settledStamp };
   const failed = evidence === "absent" && send.requestHadResponse === false;
   const uncertain = !failed;
   if (send.requestFailed === failed && send.requestUncertain === uncertain && (!failed || send.autoResendable === true)) return send;
-  return { ...send, requestFailed: failed, requestUncertain: uncertain,
+  return { ...send, requestFailed: failed, requestUncertain: uncertain, ...settledStamp,
     ...(failed ? { autoResendable: true } : {}),
     // i18n-ignore: neutral stored failure key translated at render in ChatDeliveryState
     ...(failed && !send.requestError ? { requestError: NO_ADMISSION_FAILURE_REASON } : {}) };
@@ -398,14 +410,16 @@ export function reconcileAdmissionEvidence(
 export function reconcileDeliverySnapshot(send: DeliverySend, statuses: readonly ChatSendStatus[]): DeliverySend {
   if (!send.status || deliveryState(send) === "delivered"
     || statuses.some((status) => status.send_id === send.status?.send_id)) return send;
+  const restoredAtMs = restoredSettledAtMs(send);
+  const settledStamp = restoredAtMs !== undefined ? { settledAtMs: restoredAtMs } : {};
   if (send.status.state === "written") {
     // A ledger that no longer lists the write leaves no evidence to wait for, so no grace survives it.
     const { writtenAtMs, ...unstamped } = send;
-    return { ...(writtenAtMs === undefined ? send : unstamped), status: { ...send.status, state: "submit_unconfirmed" } };
+    return { ...(writtenAtMs === undefined ? send : unstamped), status: { ...send.status, state: "submit_unconfirmed" }, ...settledStamp };
   }
   // A person's forgotten failure must not offer Retry or revert to waiting; a system send has none and keeps its only copy of the text here.
   return send.status.state === "failed" && !send.status.system_send
-    ? { ...send, status: undefined, requestFailed: false, requestUncertain: true, admissionSettled: true }
+    ? { ...send, status: undefined, requestFailed: false, requestUncertain: true, admissionSettled: true, ...settledStamp }
     : send;
 }
 

@@ -154,8 +154,26 @@ pub(in crate::service) fn hand_off(
 
 /// Settles a handed-off send whose writer was reached: it can no longer return to the queue.
 pub(in crate::service) fn retire_claim(svc: &ServiceContext, tab: &str, record: &UserSendRecord) {
-    let store = &svc.pending_delivery_payloads.user_sends;
     let delivered = svc.chat_send_ledger.user_confirmed(&record.send_id);
+    retire_claim_with_delivered(svc, tab, record, delivered);
+}
+
+/// Settles a handed-off send that is already known to be delivered in a single store write.
+pub(in crate::service) fn retire_claim_delivered(
+    svc: &ServiceContext,
+    tab: &str,
+    record: &UserSendRecord,
+) {
+    retire_claim_with_delivered(svc, tab, record, true);
+}
+
+fn retire_claim_with_delivered(
+    svc: &ServiceContext,
+    tab: &str,
+    record: &UserSendRecord,
+    delivered: bool,
+) {
+    let store = &svc.pending_delivery_payloads.user_sends;
     if let Err(reason) = store
         .finish_handoff(record, false)
         .and_then(|()| store.complete_with_delivered(record, delivered).map(|_| ()))
@@ -408,7 +426,7 @@ fn deliver_tool_claim(svc: &ServiceContext, tab: &str, claim: &ToolClaim) {
     let settle_started = Instant::now();
     for record in &claim.records {
         if !claim.settled {
-            retire_claim(svc, tab, record);
+            retire_claim_delivered(svc, tab, record);
         }
         if let Some(status) = svc.chat_send_ledger.mark_rpc_accepted(&record.send_id) {
             emit_status(svc, status);

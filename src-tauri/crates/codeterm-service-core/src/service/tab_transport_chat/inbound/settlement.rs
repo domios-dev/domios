@@ -67,7 +67,7 @@ pub(super) fn deliver(
 ) {
     for record in &pending.records {
         if !pending.retired {
-            claims::retire_claim(svc, &record.authority.tab_id, record);
+            claims::retire_claim_delivered(svc, &record.authority.tab_id, record);
         }
         if let Some(status) = svc.chat_send_ledger.mark_rpc_accepted(&record.send_id) {
             emit(svc, status);

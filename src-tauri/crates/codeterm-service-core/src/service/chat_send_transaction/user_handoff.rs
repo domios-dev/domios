@@ -238,7 +238,6 @@ impl ChatSendLedger {
         state.deferred_first_turn_by_id.remove(send_id);
     }
 
-    #[cfg(test)]
     pub(crate) fn user_confirmed(&self, send_id: &str) -> bool {
         self.state
             .lock()

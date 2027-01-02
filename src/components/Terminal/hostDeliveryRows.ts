@@ -158,7 +158,7 @@ export class HostDeliveryProjection {
       if (receipt.status?.state !== "delivered" || this.tail.has(receipt.id) || historyIds.has(id) || admissions.has(receipt.id) || this.attachAdmissions.has(receipt.id) || this.deliveredOrder.has(membership)) {
         if (!this.priorRows.has(membership) && (waiting || this.fresh.has(receipt.id) || windowOwned || receipt.status?.state === "delivered")) {
           tail.push(receipt); retained.add(receipt.id);
-        } else { history.push(receipt); forceGroup ||= this.priorRows.has(membership) || Boolean(receipt.restored); }
+        } else { history.push(receipt); forceGroup ||= this.priorRows.has(membership) || (Boolean(receipt.restored) && state === "uncertain"); }
       }
     }
     const order = (left: DeliverySend, right: DeliverySend) =>

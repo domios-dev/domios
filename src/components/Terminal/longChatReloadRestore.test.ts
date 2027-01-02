@@ -18,12 +18,15 @@ import {
   __setChatSendRepositoryForTest,
   addChatSend,
   beginChatSendRetry,
+  chatSendReconcileGeneration,
   ensureChatSendTabHydrated,
   forgetChatSendsInMemory,
   isChatSendInitialReconcileComplete,
+  markChatSendInitialReconcileComplete,
   observeDeliveryStatus,
   readChatSends,
   reconcileDeliveryStatuses,
+  retryChatSendTabHydration,
 } from "./chatSendStore";
 import { HostDeliveryProjection } from "./hostDeliveryRows";
 
@@ -604,6 +607,102 @@ test("retried old send sorts by retriedAtMs rather than yesterday's sentAtMs", a
     const tailRetried = projected.tail[1]!;
     assert.equal(tailRetried.retriedAtMs ?? tailRetried.sentAtMs, TODAY_MS);
   } finally {
+    __setChatSendClockForTest(null);
+    __setChatSendRepositoryForTest(null);
+    forgetChatSendsInMemory();
+  }
+});
+
+test("long chat reload: fresh failure of old restored hold ages from now, single failed stays in tail, gate checks generation, and young foreign prep ignores not_known", async () => {
+  const tabId = "long-session-narrow-rules";
+  const repository = new MemoryChatSendRepository(() => TODAY_MS);
+  __setChatSendClockForTest(() => TODAY_MS);
+  __setChatSendRepositoryForTest(repository);
+
+  const attachedTail = {
+    rows: [hostRow("newest-tool", 815, "2027-01-02T12:12:00.000Z")],
+    phase: "attached" as const,
+    epoch: "epoch-long",
+    revision: 1,
+  };
+  try {
+    // 1. An 8-day-old restored held send that freshly fails TODAY must NOT expire immediately,
+    //    and as a single failed send it stays visible in tail with Retry.
+    await repository.persist(tabId, undefined, {
+      id: "old-held-fresh-fail",
+      correlationId: "tok-old-held-fresh-fail",
+      content: "held for eight days then failed today",
+      sentAtMs: TODAY_MS - 8 * DAY_MS,
+      status: status(tabId, "tx-old-held-fail", "tok-old-held-fresh-fail", "held", 100),
+    });
+    // 2. A brand-new preparing send from another window (500ms old, no status, never admitted).
+    await repository.persist(tabId, undefined, {
+      id: "young-foreign-prep",
+      correlationId: "tok-young-foreign-prep",
+      content: "preparing in window A",
+      sentAtMs: TODAY_MS - 500,
+    });
+
+    forgetChatSendsInMemory();
+    await ensureChatSendTabHydrated(tabId);
+    const beforeResetGen = chatSendReconcileGeneration(tabId);
+    forgetChatSendsInMemory();
+    await ensureChatSendTabHydrated(tabId);
+    // Stale generation from before reset cannot open the new generation's gate.
+    markChatSendInitialReconcileComplete(tabId, beforeResetGen);
+    assert.equal(isChatSendInitialReconcileComplete(tabId), false);
+
+    // Live failure arrives today for the 8-day-old held send.
+    observeDeliveryStatus(status(tabId, "tx-old-held-fail", "tok-old-held-fresh-fail", "failed", 101, {
+      error: "launch_ended_before_write",
+    }));
+    const failedToday = readChatSends(tabId).find((send) => send.id === "old-held-fresh-fail")!;
+    assert.equal(deliveryState(failedToday), "failed");
+    assert.equal(failedToday.settledAtMs, TODAY_MS, "fresh failure of a restored hold ages from today");
+    assert.equal(canRetryChatSend(failedToday), true);
+
+    // Reconcile returns not_known for the young foreign preparing send.
+    __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
+      if (command === "chat_send_status") {
+        return [status(tabId, "tx-old-held-fail", "tok-old-held-fresh-fail", "failed", 101, {
+          error: "launch_ended_before_write",
+        })] as T;
+      }
+      if (command === "chat_send_dismissals") return [] as T;
+      if (command === "chat_send_queue") return { items: [], claimed: [], edits: [] } as T;
+      if (command === "chat_send_admissions") {
+        const tokens = (args?.clientTokens as string[] | undefined) ?? [];
+        return tokens.map((correlationId) => ({ correlationId, evidence: "absent", outcome: "not_known" })) as T;
+      }
+      throw new Error(`unexpected command: ${command}`);
+    });
+    await reconcileTrackedChatMessages(tabId);
+    assert.equal(isChatSendInitialReconcileComplete(tabId), true);
+
+    const youngPrep = readChatSends(tabId).find((send) => send.id === "young-foreign-prep")!;
+    assert.equal(youngPrep.admissionSettled, undefined, "young foreign prep is not settled by not_known");
+    assert.equal(youngPrep.requestUncertain, undefined, "young foreign prep record stays untouched");
+    assert.equal(deliveryState(youngPrep), "uncertain", "not shown as waiting after gate");
+
+    // Single reloaded failed send stays visible in tail with Retry; young prep stays in history (not tail).
+    const singleFailedView = new HostDeliveryProjection().project(attachedTail, [failedToday], undefined, undefined, true);
+    assert.deepEqual(singleFailedView.tail.map((send) => send.id), ["old-held-fresh-fail"]);
+    assert.equal(singleFailedView.history, undefined);
+    const youngPrepView = new HostDeliveryProjection().project(attachedTail, [youngPrep], undefined, undefined, true);
+    assert.deepEqual(youngPrepView.tail, []);
+    assert.deepEqual(youngPrepView.history?.map((send) => send.id), ["young-foreign-prep"]);
+
+    // Verify retryChatSendTabHydration resets gate when recovering from hydration error.
+    const failingRepo = new MemoryChatSendRepository(() => TODAY_MS);
+    failingRepo.hydrateTab = async () => ({ records: [], state: "error" });
+    __setChatSendRepositoryForTest(failingRepo);
+    await reconcileTrackedChatMessages("retry-gate-tab");
+    assert.equal(isChatSendInitialReconcileComplete("retry-gate-tab"), true);
+    failingRepo.hydrateTab = async () => ({ records: [], state: "ready" });
+    await retryChatSendTabHydration("retry-gate-tab");
+    assert.equal(isChatSendInitialReconcileComplete("retry-gate-tab"), false, "retryTabHydration re-arms the gate");
+  } finally {
+    __setInvokeForTest(null);
     __setChatSendClockForTest(null);
     __setChatSendRepositoryForTest(null);
     forgetChatSendsInMemory();

@@ -97,9 +97,10 @@ impl UserSendStore {
         Ok(tokens
             .iter()
             .map(|token| {
-                let in_flight = admissions.tokens.existing(token).is_some();
+                let token_entry = admissions.tokens.existing(token);
+                let in_flight = token_entry.as_ref().is_some_and(|entry| entry.is_pending());
                 let present = ledger_tokens.iter().any(|item| item == token)
-                    || in_flight
+                    || token_entry.is_some()
                     || index
                         .records
                         .iter()
@@ -153,7 +154,9 @@ impl UserSendStore {
                 } else if in_flight
                     || index.records.iter().any(|record| {
                         record.client_token.as_deref() == Some(token.as_str())
-                            && record.state == UserSendState::Queued
+                            && (record.state == UserSendState::Queued
+                                || (record.state == UserSendState::Claimed
+                                    && record.owner_epoch == self.epoch))
                             && !is_dismissed_send_id(&record.send_id)
                     })
                     || ledger_statuses.iter().any(|status| {
