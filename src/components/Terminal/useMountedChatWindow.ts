@@ -79,6 +79,49 @@ function translateRows(rows: HTMLElement | null, translation: number): boolean {
   return true;
 }
 
+function resolveTranscriptAnchorIndex(current: ChatTranscriptIndex, anchor: ChatShiftAnchor): number | undefined {
+  const byId = current.byId.get(anchor.id);
+  if (byId != null) return byId;
+  if (anchor.sourceKey == null || anchor.sourceOrdinal == null) return undefined;
+  const ordinal = Number(anchor.sourceOrdinal);
+  if (!Number.isInteger(ordinal)) return undefined;
+  const candidate = current.byAnchor.get(anchor.sourceKey)?.get(ordinal);
+  if (candidate != null && current.identities[candidate]?.key === anchor.sourceKey && current.identities[candidate]?.ordinal === ordinal) {
+    return candidate;
+  }
+  return undefined;
+}
+
+function orderedShiftFallbackCandidates(
+  rows: readonly ChatShiftAnchor[],
+  heights: readonly number[],
+  scrollTop: number,
+  clientHeight: number,
+  skipThrough = -1,
+): ChatShiftAnchor[] {
+  const visible = chatShiftAnchorsForViewport(rows, heights, scrollTop, clientHeight);
+  const stable = chatStableShiftAnchorAt(rows, heights, scrollTop, clientHeight);
+  const afterSkip = skipThrough >= 0 ? new Set(rows.slice(skipThrough + 1)) : null;
+  const ordered: ChatShiftAnchor[] = [];
+  const seen = new Set<ChatShiftAnchor>();
+  const add = (row: ChatShiftAnchor | null | undefined, allowUnsent: boolean) => {
+    if (!row || seen.has(row) || (!allowUnsent && row.unsent)) return;
+    seen.add(row);
+    ordered.push(row);
+  };
+  if (afterSkip) {
+    for (const row of visible) if (afterSkip.has(row)) add(row, false);
+  }
+  add(stable, false);
+  for (const row of visible) add(row, false);
+  const byDistance = rows.slice().sort((a, b) => Math.abs(a.top - scrollTop) - Math.abs(b.top - scrollTop));
+  for (const row of byDistance) add(row, false);
+  add(stable, true);
+  for (const row of visible) add(row, true);
+  for (const row of byDistance) add(row, true);
+  return ordered;
+}
+
 interface MountedViewport extends ChatViewportGeometry {
   measured: MountedRowTops | null;
   nativeTop: number;
@@ -234,8 +277,26 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
     return next;
   }, [rows, sessionKey]);
   const seekingStart = !followTailRef.current && startIntentRef.current !== "none";
-  const anchorIndex = followTailRef.current || seekingStart || anchorRef.current == null ? -1 : indexedChatAnchor(transcript, anchorRef.current);
-  const anchoredTop = seekingStart ? 0 : anchorIndex < 0 ? viewport.current.top : transcript.geometry.offset(anchorIndex) - anchorRef.current!.offset;
+  let anchorIndex = followTailRef.current || seekingStart || anchorRef.current == null ? -1 : indexedChatAnchor(transcript, anchorRef.current);
+  let anchorOffset = anchorRef.current?.offset ?? 0;
+  if (!followTailRef.current && !seekingStart && anchorIndex < 0 && anchorFrameRef.current?.measured) {
+    const { rows: priorRows, heights: priorHeights } = anchorFrameRef.current.measured;
+    const candidates = orderedShiftFallbackCandidates(
+      priorRows,
+      priorHeights,
+      anchorFrameRef.current.scrollTop,
+      anchorFrameRef.current.clientHeight,
+    );
+    for (const candidate of candidates) {
+      const found = resolveTranscriptAnchorIndex(transcript, candidate);
+      if (found != null) {
+        anchorIndex = found;
+        anchorOffset = candidate.top - anchorFrameRef.current.scrollTop;
+        break;
+      }
+    }
+  }
+  const anchoredTop = seekingStart ? 0 : anchorIndex < 0 ? viewport.current.top : transcript.geometry.offset(anchorIndex) - anchorOffset;
   const targetIndex = targetRef.current == null ? -1 : transcript.byId.get(targetRef.current) ?? -1;
   const proposedRange = mountedChatWindowFromGeometry({ geometry: transcript.geometry, scrollTop: anchoredTop, viewportHeight: viewport.current.height,
     active, pinned: followTailRef.current, velocity: seekingStart ? 0 : velocityRef.current?.velocity ?? 0,
@@ -373,9 +434,13 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
       const stableTop = Math.max(nativeTop, before.scrollTop);
       const visible = chatShiftAnchorsForViewport(rows, heights, stableTop, clientHeight);
       const continuedIndex = rows.findIndex(row => row.id === continuedTopRef.current);
-      if (continuedIndex >= 0 && rows[continuedIndex].top + heights[continuedIndex] > nativeTop) {
-        // A prepended command run grows toward older history.
-        match = matchChatShiftAnchor(rows.slice(continuedIndex + 1), measured.rows, nativeTop);
+      const continuedTarget = continuedTopRef.current == null ? undefined : current.byId.get(continuedTopRef.current);
+      const continuedTargetId = continuedTarget == null ? undefined : current.messages[continuedTarget]?.id;
+      const continuedTargetIndex = continuedTargetId == null ? -1 : rows.findIndex(row => row.id === continuedTargetId);
+      const continuedSkipIndex = Math.max(continuedIndex, continuedTargetIndex);
+      if (continuedSkipIndex >= 0 && rows[continuedSkipIndex].top + heights[continuedSkipIndex] > nativeTop) {
+        // A prepended command run (or a top thought folded into one) grows toward older history.
+        match = matchChatShiftAnchor(rows.slice(continuedSkipIndex + 1), measured.rows, nativeTop);
       }
       match ??= matchChatShiftAnchor(visible, measured.rows, stableTop);
       if (nativeTop !== stableTop) {
@@ -388,20 +453,14 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
         match = matchChatShiftAnchor(retained, measured.rows, stableTop);
       }
       if (!match && rows.length > 0 && measured.rows.length > 0) {
-        const prior = chatStableShiftAnchorAt(rows, heights, before.scrollTop, before.clientHeight) ?? rows[0];
-        let index = prior ? current.byId.get(prior.id) : undefined;
-        if (index == null && prior?.sourceKey != null && prior.sourceOrdinal != null) {
-          const ordinal = Number(prior.sourceOrdinal);
-          if (Number.isInteger(ordinal)) {
-            const candidate = current.byAnchor.get(prior.sourceKey)?.get(ordinal);
-            if (candidate != null && current.identities[candidate]?.key === prior.sourceKey && current.identities[candidate]?.ordinal === ordinal) {
-              index = candidate;
-            }
+        const candidates = orderedShiftFallbackCandidates(rows, heights, before.scrollTop, before.clientHeight, continuedSkipIndex);
+        for (const prior of candidates) {
+          const index = resolveTranscriptAnchorIndex(current, prior);
+          if (index != null) {
+            const predictedTop = prefix + currentOffset - base + current.geometry.offset(index);
+            match = { index: 0, shift: predictedTop - prior.top };
+            break;
           }
-        }
-        if (prior && index != null) {
-          const predictedTop = prefix + currentOffset - base + current.geometry.offset(index);
-          match = { index: 0, shift: predictedTop - prior.top };
         }
       }
     }
