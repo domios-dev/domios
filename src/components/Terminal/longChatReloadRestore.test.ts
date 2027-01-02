@@ -708,3 +708,91 @@ test("long chat reload: fresh failure of old restored hold ages from now, single
     forgetChatSendsInMemory();
   }
 });
+
+test("long chat reload: dirty second pass does not hold the no-flash gate closed after the first complete answer", async () => {
+  const tabId = "long-session-dirty-gate";
+  const repository = new MemoryChatSendRepository(() => TODAY_MS);
+  __setChatSendClockForTest(() => TODAY_MS);
+  __setChatSendRepositoryForTest(repository);
+
+  const attachedTail = {
+    rows: [hostRow("newest-tool", 815, "2027-01-02T12:12:00.000Z")],
+    phase: "attached" as const,
+    epoch: "epoch-long",
+    revision: 1,
+  };
+  const liveHold = status(tabId, "tx-dirty-held", "tok-dirty-held", "held", 140300, { pending_reason: "held_active_turn" });
+
+  let statusReads = 0;
+  let releaseFirstStatus!: () => void;
+  let firstStatusStarted!: () => void;
+  let releaseSecondStatus!: () => void;
+  let secondStatusStarted!: () => void;
+  const firstStatusGate = new Promise<void>((resolve) => { releaseFirstStatus = resolve; });
+  const firstStarted = new Promise<void>((resolve) => { firstStatusStarted = resolve; });
+  const secondStatusGate = new Promise<void>((resolve) => { releaseSecondStatus = resolve; });
+  const secondStarted = new Promise<void>((resolve) => { secondStatusStarted = resolve; });
+
+  try {
+    await repository.persist(tabId, undefined, {
+      id: "dirty-held-bubble",
+      correlationId: "tok-dirty-held",
+      content: "waiting while busy events arrive",
+      sentAtMs: TODAY_MS - 1_000,
+      status: liveHold,
+    });
+    forgetChatSendsInMemory();
+    await ensureChatSendTabHydrated(tabId);
+    assert.equal(isChatSendInitialReconcileComplete(tabId), false);
+
+    __setInvokeForTest(async <T,>(command: string) => {
+      if (command === "chat_send_status") {
+        statusReads += 1;
+        if (statusReads === 1) {
+          firstStatusStarted();
+          await firstStatusGate;
+          return [liveHold] as T;
+        }
+        secondStatusStarted();
+        await secondStatusGate;
+        return [liveHold] as T;
+      }
+      if (command === "chat_send_dismissals") return [] as T;
+      if (command === "chat_send_queue") return { items: [], claimed: [], edits: [] } as T;
+      throw new Error(`unexpected command: ${command}`);
+    });
+
+    const firstRun = reconcileTrackedChatMessages(tabId);
+    await firstStarted;
+    // An event arrives during the first read, marking the in-flight run dirty.
+    const dirtyJoin = reconcileTrackedChatMessages(tabId);
+    assert.equal(dirtyJoin, firstRun);
+    assert.equal(isChatSendInitialReconcileComplete(tabId), false);
+
+    // Finish the first complete answer while the second dirty pass is blocked in flight.
+    releaseFirstStatus();
+    await secondStarted;
+    assert.equal(statusReads, 2);
+    assert.equal(isChatSendInitialReconcileComplete(tabId), true, "gate opens after the first complete answer even while dirty pass runs");
+
+    const projection = new HostDeliveryProjection();
+    const painted = projection.project(
+      attachedTail,
+      readChatSends(tabId),
+      undefined,
+      undefined,
+      isChatSendInitialReconcileComplete(tabId),
+    );
+    assert.deepEqual(painted.tail.map((send) => send.id), ["dirty-held-bubble"]);
+
+    releaseSecondStatus();
+    await firstRun;
+  } finally {
+    releaseFirstStatus();
+    releaseSecondStatus();
+    __setInvokeForTest(null);
+    __setChatSendClockForTest(null);
+    __setChatSendRepositoryForTest(null);
+    forgetChatSendsInMemory();
+  }
+});

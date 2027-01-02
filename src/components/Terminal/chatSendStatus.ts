@@ -156,17 +156,15 @@ export function reconcileTrackedChatMessages(tabId: string): Promise<ChatSendSta
       const generation = chatSendReconcileGeneration(tabId);
       await ensureChatSendTabHydrated(tabId);
       if (chatSendTabHydrationState(tabId) !== "ready") {
-        if (!run.dirty) markChatSendInitialReconcileComplete(tabId, generation);
+        markChatSendInitialReconcileComplete(tabId, generation);
         return [];
       }
       run.phase = "reading";
       try {
         statuses = await reconcileReadyChatMessages(tabId);
-      } catch (error) {
-        if (!run.dirty) markChatSendInitialReconcileComplete(tabId, generation);
-        throw error;
+      } finally {
+        markChatSendInitialReconcileComplete(tabId, generation);
       }
-      if (!run.dirty) markChatSendInitialReconcileComplete(tabId, generation);
     } while (run.dirty);
     return statuses;
   })().finally(() => {
