@@ -7,6 +7,18 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.25.7]
+
+### Changed
+
+- Up and Down scroll the chat by a small step, also when a message is selected. Alt+Up and Alt+Down (Option on a Mac) move between the parts of an answer.
+
+### Fixed
+
+- On Windows the chat no longer shakes at its end when you scroll up slowly, for example with a touchpad and a display scale of 150 %. Any movement up lets you read on, and the chat follows the answer again when you scroll back to its end.
+- While an agent works, the heading of its thoughts stays the same, and the line above the input field changes far less often.
+- Restarting an agent that stops right after its start no longer reports that it is ready. Its tab shows that the start failed and why.
+
 ## [1.25.6]
 
 ### Changed

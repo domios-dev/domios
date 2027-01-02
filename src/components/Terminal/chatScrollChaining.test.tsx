@@ -72,6 +72,10 @@ async function main() {
     await repair();
     assert.equal(outerTop, 600, "wheel over the clipped body gives the transcript gesture authority");
     await end();
+    await wheel(100);
+    outerTop = 700;
+    await act(async () => transcript.dispatchEvent(new Event("scroll")));
+    await end();
     await act(async () => button.click());
     assert.equal(button.getAttribute("aria-expanded"), "true");
     body.scrollTop = 200;

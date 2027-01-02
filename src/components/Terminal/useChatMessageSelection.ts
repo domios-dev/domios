@@ -245,9 +245,12 @@ export function useChatMessageSelection({ tabId, rows, agent, surfaceRef, stream
   const onKeyDown = useLatestCallback((event: KeyboardEvent<HTMLElement>) => {
     const target = event.target as HTMLElement;
     const row = target.closest<HTMLElement>("[data-message-part-id], [data-message-id]");
-    if (row === null || target !== row || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (row === null || target !== row || event.ctrlKey || event.metaKey) return;
+    const arrow = event.code === "ArrowDown" || event.code === "ArrowUp";
+    if (event.altKey && (!arrow || event.shiftKey)) return;
+    if (arrow && !event.altKey && !event.shiftKey) return;
     const id = row.dataset.messagePartId ?? live.current.index.partsFor(row.dataset.messageId ?? "")[0]?.id ?? "";
-    if (event.code === "ArrowDown" || event.code === "ArrowUp") {
+    if (arrow) {
       event.preventDefault();
       if (live.current.state.cursor !== id) dispatch({ type: "focus", id });
       dispatch({ type: "move", delta: event.code === "ArrowDown" ? 1 : -1, order: live.current.index.order, extend: event.shiftKey });

@@ -32,6 +32,7 @@ export function MessagePartView({ node: _node, ...props }: ComponentProps<"div">
   const selected = part?.selection.selected?.(part.id);
   const attributes = part ? {
     role: "group", "aria-label": t("Message part"), tabIndex: part.selection.cursor?.(part.id) ? 0 : -1,
+    "aria-keyshortcuts": "Alt+ArrowUp Alt+ArrowDown Shift+ArrowUp Shift+ArrowDown Space",
     "data-selected": selected || undefined, "data-preview": part.selection.preview === part.id || undefined,
   } : {};
   return <div {...props} {...attributes}>

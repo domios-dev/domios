@@ -152,6 +152,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({ msg, timestamp, del
       data-preview-whole={menuOpen && (whole || parts.length <= 1) || undefined}
       role="article"
       aria-label={rowLabel}
+      aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Shift+ArrowUp Shift+ArrowDown Space"
       tabIndex={cursor ? 0 : -1}
       className="ct-msg-row"
       onPointerEnter={(event) => { if (event.pointerType === "mouse") setHot(true); }}
