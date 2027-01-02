@@ -694,11 +694,11 @@ test("long chat reload: fresh failure of old restored hold ages from now, single
 
     // Verify retryChatSendTabHydration resets gate when recovering from hydration error.
     const failingRepo = new MemoryChatSendRepository(() => TODAY_MS);
-    failingRepo.hydrateTab = async () => ({ records: [], state: "error" });
+    failingRepo.hydrateTab = async () => ({ records: [], state: "error", rowsRead: 0 });
     __setChatSendRepositoryForTest(failingRepo);
     await reconcileTrackedChatMessages("retry-gate-tab");
     assert.equal(isChatSendInitialReconcileComplete("retry-gate-tab"), true);
-    failingRepo.hydrateTab = async () => ({ records: [], state: "ready" });
+    failingRepo.hydrateTab = async () => ({ records: [], state: "ready", rowsRead: 0 });
     await retryChatSendTabHydration("retry-gate-tab");
     assert.equal(isChatSendInitialReconcileComplete("retry-gate-tab"), false, "retryTabHydration re-arms the gate");
   } finally {

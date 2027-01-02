@@ -235,29 +235,54 @@ fn admission_evidence_proves_delivered_receipt_after_global_ledger_eviction() {
 #[test]
 fn rowless_confirm_before_store_complete_persists_delivered_receipt() {
     let (fixture, tab) = queue_fixture(true, None);
+    attach_fixture_pty(&fixture, &tab);
     let first = start_current_chat_send(&fixture, &tab, "opaque-rowless", "client-rowless");
-    let ledger = fixture.service.chat_send_ledger.clone();
-    let tab_for_boundary = tab.clone();
-    let _boundary = UserSubmitBoundary::install(
-        &tab,
-        Arc::new(move |record, _| {
-            ledger.mark_user_written(&record.send_id);
-            let confirmed = ledger.confirm_delivered_user_turns_scoped(
-                &tab_for_boundary,
-                "opaque-session",
-                Some("opaque-current-nonce"),
-                "opaque-rowless",
-            );
-            assert_eq!(confirmed.len(), 1);
-            assert!(confirmed[0].matched_row.is_none());
-            Ok(())
-        }),
-    );
-    mark_ready(&fixture, &tab);
-    fixture.service.wake_parked_user_send(&tab);
-    await_owner_idle(&fixture, &tab);
-
+    {
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&tab).unwrap();
+        tab.reported_session_binding_nonce = tab.session_binding_nonce.clone();
+    }
     let store = &fixture.service.pending_delivery_payloads.user_sends;
+    let record = store
+        .records(&tab)
+        .unwrap()
+        .into_iter()
+        .find(|item| item.send_id == first.send_id)
+        .expect("admitted send must be persisted in store");
+    let binding = crate::service::chat_send_transaction::SendLiveBinding {
+        session_id: Some("opaque-session".into()),
+        binding_nonce: Some("opaque-current-nonce".into()),
+    };
+    assert!(crate::service::agent_runtime::inbound::hand_off(
+        &fixture.service,
+        &tab,
+        &record,
+        "opaque-rowless",
+        "opaque-session",
+        &binding,
+    ));
+    let accepted = fixture
+        .service
+        .chat_send_ledger
+        .mark_rpc_accepted(&record.send_id)
+        .expect("bound RPC handoff must transition to written");
+    assert_eq!(accepted.state, ChatSendState::Written);
+    let confirmed = fixture
+        .service
+        .chat_send_ledger
+        .confirm_rpc_send(
+            &tab,
+            "opaque-session",
+            "opaque-current-nonce",
+            &record.send_id,
+            None,
+        )
+        .expect("rowless RPC confirmation must settle active handoff");
+    assert_eq!(confirmed.state, ChatSendState::Sent);
+    assert!(confirmed.matched_row.is_none());
+
+    crate::service::agent_runtime::inbound::retire_claim(&fixture.service, &tab, &record);
+
     assert!(store.source_claims(&tab).unwrap().is_empty());
     let receipts = store.receipts(&tab).unwrap();
     let saved = receipts

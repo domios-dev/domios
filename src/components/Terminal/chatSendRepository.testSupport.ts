@@ -1,4 +1,5 @@
 import {
+  type ChatSendHydration,
   type ChatSendRecordDatabase,
   type ChatSendRepositoryPort,
   type ChatSendPersistenceState,
@@ -283,7 +284,7 @@ export class MemoryChatSendRepository implements ChatSendRepositoryPort {
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  async hydrateTab(tabId: string) {
+  async hydrateTab(tabId: string): Promise<ChatSendHydration> {
     if (this.hydrationGate) await this.hydrationGate;
     if (this.failHydration) {
       this.persistenceState = "error";
