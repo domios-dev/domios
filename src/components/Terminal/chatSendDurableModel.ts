@@ -314,7 +314,8 @@ export function isChatSendDismissalMarker(value: unknown): value is ChatSendDism
 
 export function chatSendRetention(send: DeliverySend): "active" | "settled" {
   if (send.status?.state === "held" || send.status?.state === "written") return "active";
-  const state = deliveryState(send);
+  // Retention is a durable storage property, so the in-memory `restored` flag must not diverge from IndexedDB.
+  const state = deliveryState(send.restored ? { ...send, restored: undefined } : send);
   if (state === "delivered" || state === "uncertain" || state === "failed") return "settled";
   if (send.dismissed) return "settled";
   return "active";

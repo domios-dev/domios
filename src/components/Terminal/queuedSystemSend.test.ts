@@ -16,13 +16,14 @@ describe("stale queued system sends", () => {
   const userSend = sendFor(held("mine", "mine-token", false));
   const current = [staleReport, liveReport, userSend];
 
-  it("drops a held system send the daemon no longer lists, and keeps everything else", () => {
+  it("drops a held system send the daemon no longer lists, and settles an omitted user hold to uncertain without pruning it", () => {
     const snapshot = [held("arrange", "arrange-token", true)];
     const next = reconcileDeliveryStatusesModel(current, snapshot, current);
     expect(next.map((send) => send.id)).toEqual(["arrange", "mine"]);
     expect(deliveryState(next[0])).toBe("queued");
-    // The user's own held send is never pruned by a snapshot.
-    expect(next[1]).toBe(userSend);
+    // The user's own held send is never pruned by a snapshot, but leaves waiting state when omitted.
+    expect(next[1].status?.state).toBe("submit_unconfirmed");
+    expect(deliveryState(next[1])).toBe("uncertain");
   });
 
   it("keeps a held system send that is still listed, by send id or by its token", () => {

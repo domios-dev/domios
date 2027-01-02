@@ -1,5 +1,9 @@
 use super::*;
-use crate::service::chat_send_transaction::{ChatSendState, ChatSendStatus};
+use crate::service::chat_send_transaction::{
+    status_from_durable_receipt, status_from_source_claim, ChatSendState, ChatSendStatus,
+    SendRowClaim,
+};
+use std::collections::{HashMap, HashSet};
 
 pub(super) enum HeldSendEnd {
     /// Every held send ends, and so does one still being admitted under this launch nonce.
@@ -127,22 +131,55 @@ impl super::super::ServiceContext {
     ) -> Result<Vec<ChatSendStatus>, String> {
         self.restore_durable_user_statuses(tab_id)?;
         self.reconcile_chat_send_evidence(tab_id);
-        let statuses = self.chat_send_ledger.reconcile(tab_id);
+        let mut statuses = self.chat_send_ledger.reconcile(tab_id);
         let claims = statuses
             .iter()
-            .filter_map(crate::service::chat_send_transaction::SendRowClaim::from_status)
+            .filter_map(SendRowClaim::from_status)
             .collect::<Vec<_>>();
-        self.pending_delivery_payloads
-            .user_sends
-            .record_source_claims(tab_id, &claims)?;
+        let store = &self.pending_delivery_payloads.user_sends;
+        store.record_source_claims(tab_id, &claims)?;
         let delivered = statuses
             .iter()
             .filter(|status| status.state == ChatSendState::Sent)
             .map(|status| status.send_id.clone())
             .collect::<Vec<_>>();
-        self.pending_delivery_payloads
-            .user_sends
-            .record_delivered(tab_id, &delivered)?;
+        store.record_delivered(tab_id, &delivered)?;
+        // Global ledger pruning (256 sends across all tabs) can evict this tab's settled sends
+        // even while per-tab durable receipts and source claims still prove their outcome.
+        let present: HashSet<String> = statuses
+            .iter()
+            .map(|status| status.send_id.clone())
+            .collect();
+        let (ledger_id, retained_from) = self.chat_send_ledger.retention_window();
+        let mut claims_by_send: HashMap<String, SendRowClaim> = store
+            .source_claims(tab_id)?
+            .into_iter()
+            .filter(|claim| !present.contains(&claim.send_id))
+            .map(|claim| (claim.send_id.clone(), claim))
+            .collect();
+        let mut added = false;
+        for receipt in store.receipts(tab_id)? {
+            if present.contains(&receipt.send_id) {
+                continue;
+            }
+            let matched_row = claims_by_send
+                .remove(&receipt.send_id)
+                .map(|claim| claim.matched_row);
+            statuses.push(status_from_durable_receipt(
+                &receipt,
+                matched_row,
+                &ledger_id,
+                retained_from,
+            ));
+            added = true;
+        }
+        for claim in claims_by_send.into_values() {
+            statuses.push(status_from_source_claim(&claim, &ledger_id, retained_from));
+            added = true;
+        }
+        if added {
+            statuses.sort_by_key(|status| status.sequence);
+        }
         self.wake_parked_user_send(tab_id);
         Ok(statuses)
     }

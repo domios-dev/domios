@@ -98,7 +98,8 @@ test("an opening picture stays unchanged until one host answer resolves held rel
   for (const phase of ["pending", "failed"] as const) {
     const projection = new HostDeliveryProjection([kept], receipts);
     const answer = projection.project({ rows: [], epoch: "unbound", phase }, receipts);
-    assert.deepEqual(answer.tail, receipts, "an answered empty or unavailable source keeps waiting inputs visible");
+    assert.deepEqual(answer.tail, held, "an answered empty or unavailable source keeps waiting inputs visible");
+    assert.deepEqual(answer.history, [written], "a restored written outcome stays in history instead of tail");
   }
 });
 
@@ -134,7 +135,8 @@ test("an old matched_row is not current membership proof and a restored written 
   const projection = new HostDeliveryProjection([], [send]);
   const result = projection.project(list([]), [send], { sessionId: "current", nonce: "current" });
   assert.equal(deliveryState(send), "uncertain");
-  assert.equal(result.history, undefined); assert.deepEqual(result.tail, [send]);
+  assert.deepEqual(result.tail, []);
+  assert.deepEqual(result.history, [send]);
   projection.project(list([row("unknown")]), [send]);
   const replaced = projection.project({ ...list([]), epoch: "replacement" }, [send]);
   assert.deepEqual(replaced.rows, []); assert.deepEqual(replaced.tail, []);

@@ -227,7 +227,8 @@ export class MemoryChatSendDatabase implements ChatSendRecordDatabase {
     const prior = this.records.get(identity);
     if (prior?.deleted) return { record: prior, changed: false };
     const current = prior ? decodeChatSend(prior) : null;
-    if (current?.status || current?.requestUncertain) return { record: prior!, changed: false };
+    const staleSystemHold = Boolean(current?.status?.system_send && current.status.state === "held");
+    if ((current?.status && !staleSystemHold) || current?.requestUncertain) return { record: prior!, changed: false };
     const tombstone = encodeChatSendTombstone(tabId, sendId, (prior?.revision ?? -1) + 1, prior?.order ?? this.nextOrder(tabId));
     this.records.set(identity, tombstone);
     this.writes.push({ tabId, sendId, bytes: durableRecordByteLength(tombstone) });
@@ -377,7 +378,8 @@ export class MemoryChatSendRepository implements ChatSendRepositoryPort {
     const prior = this.records.get(identity);
     if (prior?.deleted) return;
     const current = prior ? decodeChatSend(prior) : null;
-    if (current?.status || current?.requestUncertain) return;
+    const staleSystemHold = Boolean(current?.status?.system_send && current.status.state === "held");
+    if ((current?.status && !staleSystemHold) || current?.requestUncertain) return;
     const record = encodeChatSendTombstone(tabId, sendId, (prior?.revision ?? -1) + 1, prior?.order ?? this.nextOrder(tabId));
     this.records.set(identity, record);
     this.writes.push({ tabId, sendId, bytes: durableRecordByteLength(record) });

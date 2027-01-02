@@ -86,8 +86,9 @@ export class HostDeliveryProjection {
     for (const id of this.deliveredOrder.keys()) if (!byId.has(id)) this.deliveredOrder.delete(id);
     for (const [id, send] of byId) if (send.status?.state === "delivered" && !this.knownDelivered.has(id)) {
       this.knownDelivered.add(id);
+      if (send.restored) continue;
       const prior = this.receipts?.find(receipt => receipt.id === send.id);
-      if ((prior && prior.status?.state !== "delivered") || (!send.restored && (this.receipts !== undefined || admissions.has(send.id)))) {
+      if ((prior && prior.status?.state !== "delivered") || this.receipts !== undefined || admissions.has(send.id)) {
         this.deliveredOrder.set(id, ++this.nextDeliveredOrder);
         this.deliveredCuts.set(id, { attachIdentity: list.attachIdentity, lastUserSeq, named: hostReceiptIdentity(send).length > 1 });
       }
@@ -136,6 +137,7 @@ export class HostDeliveryProjection {
       const waiting = state === "queued" || state === "sending" || state === "written";
       if (!answered && !this.tail.has(receipt.id) && !this.fresh.has(receipt.id) && !historyIds.has(receipt.id)) continue;
       if (receipt.status?.state === "delivered") {
+        if (receipt.restored) { this.deliveredCuts.delete(membership); continue; }
         let cut = this.deliveredCuts.get(membership);
         if (!cut && (this.tail.has(id) || historyIds.has(id) || admissions.has(id) || this.attachAdmissions.has(id) || this.deliveredOrder.has(membership))) {
           cut = { attachIdentity: list.attachIdentity, lastUserSeq, named: hostReceiptIdentity(receipt).length > 1 };
@@ -155,7 +157,7 @@ export class HostDeliveryProjection {
       if (receipt.status?.state !== "delivered" || this.tail.has(receipt.id) || historyIds.has(id) || admissions.has(receipt.id) || this.attachAdmissions.has(receipt.id) || this.deliveredOrder.has(membership)) {
         if (!this.priorRows.has(membership) && (waiting || this.fresh.has(receipt.id) || windowOwned || receipt.status?.state === "delivered")) {
           tail.push(receipt); retained.add(receipt.id);
-        } else { history.push(receipt); forceGroup ||= this.priorRows.has(membership); }
+        } else { history.push(receipt); forceGroup ||= this.priorRows.has(membership) || Boolean(receipt.restored); }
       }
     }
     const order = (left: DeliverySend, right: DeliverySend) => left.sentAtMs - right.sentAtMs || left.id.localeCompare(right.id);

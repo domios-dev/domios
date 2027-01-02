@@ -293,6 +293,71 @@ impl ChatSendLedger {
     }
 }
 
+/// Projects a per-tab durable receipt that was evicted from the global in-memory ledger.
+pub(crate) fn status_from_durable_receipt(
+    receipt: &UserSendReceipt,
+    matched_row: Option<MatchedRow>,
+    ledger_id: &str,
+    retained_from: u64,
+) -> ChatSendStatus {
+    let (state, error) = if matched_row.is_some() || receipt.state == ReceiptState::Delivered {
+        (ChatSendState::Sent, None)
+    } else {
+        match receipt.state {
+            ReceiptState::Failed
+            | ReceiptState::Degraded
+            | ReceiptState::Cancelled
+            | ReceiptState::Withdrawn => (
+                ChatSendState::Failed,
+                Some(
+                    receipt
+                        .reason
+                        .clone()
+                        .unwrap_or_else(|| receipt_failure_reason(receipt.state).into()),
+                ),
+            ),
+            ReceiptState::Uncertain => (
+                ChatSendState::Unknown,
+                restored_reason(receipt.reason.as_deref(), false),
+            ),
+            ReceiptState::Delivered => (ChatSendState::Sent, None),
+        }
+    };
+    ChatSendStatus {
+        send_id: receipt.send_id.clone(),
+        tab_id: receipt.tab_id.clone(),
+        state,
+        error,
+        ledger_id: ledger_id.to_owned(),
+        sequence: receipt.ledger_sequence,
+        retained_from,
+        correlation_id: receipt.client_token.clone(),
+        matched_row,
+        pending_reason: None,
+        system_send: None,
+    }
+}
+
+pub(crate) fn status_from_source_claim(
+    claim: &SendRowClaim,
+    ledger_id: &str,
+    retained_from: u64,
+) -> ChatSendStatus {
+    ChatSendStatus {
+        send_id: claim.send_id.clone(),
+        tab_id: claim.tab_id.clone(),
+        state: ChatSendState::Sent,
+        error: None,
+        ledger_id: ledger_id.to_owned(),
+        sequence: claim.ledger_sequence,
+        retained_from,
+        correlation_id: claim.client_token.clone(),
+        matched_row: Some(claim.matched_row.clone()),
+        pending_reason: None,
+        system_send: None,
+    }
+}
+
 /// Without this launch's own handoff the agent process that held the message is gone.
 fn restored_reason(reason: Option<&str>, handed_off_here: bool) -> Option<String> {
     let reason = reason?;

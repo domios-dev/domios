@@ -157,3 +157,62 @@ fn anchorless_equal_text_requires_two_distinct_live_turn_ids() {
     );
     fixture.ui.unlisten(listener);
 }
+
+#[test]
+fn reconcile_user_send_statuses_retains_delivered_receipt_after_global_ledger_eviction() {
+    let (fixture, tab) = queue_fixture(true, None);
+    let first =
+        start_current_chat_send(&fixture, &tab, "opaque-evicted-delivered", "client-evicted");
+    let _boundary = UserSubmitBoundary::install(&tab, Arc::new(|_, _| Ok(())));
+    mark_ready(&fixture, &tab);
+    fixture.service.wake_parked_user_send(&tab);
+    await_owner_idle(&fixture, &tab);
+
+    append_turn(&fixture, "opaque-evicted-delivered");
+    let delivered = live_turn(
+        &fixture,
+        &tab,
+        "opaque-session",
+        "opaque-current-nonce",
+        "evicted-turn-1",
+        "opaque-evicted-delivered",
+    );
+    assert_eq!(delivered.len(), 1);
+    assert_eq!(delivered[0].send_id, first.send_id);
+    assert_eq!(delivered[0].state, ChatSendState::Sent);
+    assert!(delivered[0].matched_row.is_some());
+
+    // Push > 256 terminal sends on another tab so the global ChatSendLedger evicts `first`.
+    for index in 0..300 {
+        let pending = fixture
+            .service
+            .chat_send_ledger
+            .try_start("other-tab", &format!("other-payload-{index}"), None)
+            .unwrap();
+        fixture
+            .service
+            .chat_send_ledger
+            .finish(&pending.send_id, Ok(()));
+    }
+    assert!(
+        fixture
+            .service
+            .chat_send_ledger
+            .status(&first.send_id)
+            .is_none(),
+        "global ledger cap must have evicted the older send"
+    );
+
+    let reconciled = fixture
+        .service
+        .reconcile_user_send_statuses(&tab)
+        .unwrap();
+    let recovered = reconciled
+        .iter()
+        .find(|status| status.send_id == first.send_id)
+        .expect("per-tab durable receipt must still prove delivery after global eviction");
+    assert_eq!(recovered.state, ChatSendState::Sent);
+    assert_eq!(recovered.correlation_id.as_deref(), Some("client-evicted"));
+    assert!(recovered.matched_row.is_some());
+    assert!(recovered.retained_from > recovered.sequence);
+}

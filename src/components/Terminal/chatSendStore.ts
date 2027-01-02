@@ -210,10 +210,24 @@ function ensureTabHydrated(tabId: string): Promise<void> {
       }),
       ...[...byId.values()].filter((send) => !orderedIds.has(send.id)),
     ];
-    rememberDismissedSends(tabId, next);
-    const retained = retainTabSends(next);
+    const knownHostStatuses = hostStatusesByTab.get(tabId);
+    const hydrated = knownHostStatuses?.size
+      ? next.map((send) => {
+          let updated = send;
+          for (const status of knownHostStatuses.values()) updated = applyDeliveryStatus(updated, status);
+          return updated;
+        })
+      : next;
+    const currentNow = nowMs();
+    const upgraded = hydrated.some((send, index) => send !== next[index]);
+    const settled = upgraded ? stampSettledSends(next, hydrated, currentNow) : hydrated;
+    rememberDismissedSends(tabId, settled);
+    const retained = retainTabSends(settled, currentNow);
     if (!sameList(current, retained)) {
       setTab(tabId, retained);
+    }
+    if (upgraded) {
+      persistDiff(tabId, next, retained, settled);
     }
     hydrationStates.set(tabId, state === "ready" ? "ready" : "error");
     notify(tabId);

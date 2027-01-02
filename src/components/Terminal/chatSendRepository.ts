@@ -471,7 +471,8 @@ class IndexedDbChatSendDatabase implements ChatSendRecordDatabase {
           return;
         }
         const current = prior ? decodeChatSend(prior) : null;
-        if (current?.status || current?.requestUncertain) {
+        const staleSystemHold = Boolean(current?.status?.system_send && current.status.state === "held");
+        if ((current?.status && !staleSystemHold) || current?.requestUncertain) {
           complete({ record: prior!, changed: false });
           return;
         }

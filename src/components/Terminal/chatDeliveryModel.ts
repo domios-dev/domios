@@ -138,7 +138,7 @@ function awaitsAgentRead(send: DeliverySend): boolean {
 export function deliveryState(send: DeliverySend): DeliveryState {
   if (!send.correlationId && !send.status) return "uncertain";
   if (send.status?.state === "failed" || (!send.status && (send.requestFailed || isRemoteMessageAttachmentRefusal(send.remoteFailure)))) return "failed";
-  if (send.restored && send.status?.state === "written") return "uncertain";
+  if (send.restored && (!send.status || send.status.state === "written")) return "uncertain";
   if (hostSaysUnread(send)) return "uncertain";
   if (awaitsAgentRead(send)) return "sending";
   if (send.status?.state === "delivered") return "delivered";
@@ -303,14 +303,16 @@ export function reconcileAdmissionEvidence(send: DeliverySend, evidence: Admissi
 export function reconcileDeliverySnapshot(send: DeliverySend, statuses: readonly ChatSendStatus[]): DeliverySend {
   if (!send.status || deliveryState(send) === "delivered"
     || statuses.some((status) => status.send_id === send.status?.send_id)) return send;
-  if (send.status.state === "written") {
-    // A ledger that no longer lists the write leaves no evidence to wait for, so no grace survives it.
+  if (send.status.state === "written" || (send.status.state === "held" && send.status.ledger_id !== "cloud-wake-hold")) {
+    // A ledger that no longer lists the send leaves no waiting hold or evidence to wait for, so no grace survives it.
     const { writtenAtMs, ...unstamped } = send;
     return { ...(writtenAtMs === undefined ? send : unstamped),
       status: { ...send.status, state: "submit_unconfirmed", pending_reason: undefined } };
   }
-  // A person's forgotten failure must not offer Retry; a system send has none and keeps its only copy of the text here.
-  return send.status.state === "failed" && !send.status.system_send ? { ...send, status: undefined } : send;
+  // A person's forgotten failure must not offer Retry or revert to waiting; a system send has none and keeps its only copy of the text here.
+  return send.status.state === "failed" && !send.status.system_send
+    ? { ...send, status: undefined, requestFailed: false, requestUncertain: true, admissionSettled: true }
+    : send;
 }
 
 export function deliverySendForRow(sends: readonly DeliverySend[], row: NormalizedChatMessage): DeliverySend | undefined {
@@ -367,7 +369,7 @@ export function canDeleteChatSend(send: DeliverySend): boolean {
 
 export function canDismissSettledChatSend(send: DeliverySend): boolean {
   return !send.dismissed && (deliveryState(send) === "failed" || send.status?.state === "submit_unconfirmed"
-    || (!send.correlationId && !send.status && deliveryState(send) === "uncertain"));
+    || (!send.status && deliveryState(send) === "uncertain"));
 }
 
 export function canEditChatSend(send: DeliverySend): boolean {
