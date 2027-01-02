@@ -16,7 +16,7 @@ import { MountedHostSource } from "./mountedHostSource.testSupport";
 import { useChatSession } from "./useChatSession";
 import { useMountedChatWindow } from "./useMountedChatWindow";
 import { useChatScroll } from "./useChatScroll";
-import { clearPersistedChatScrollState } from "./chatViewport";
+import { clearPersistedChatScrollState, setChatScrollGestureHold } from "./chatViewport";
 import { addChatSend, forgetChatSendsInMemory } from "./chatSendStore";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -645,5 +645,412 @@ describe("first upward scroll and 105-call edge paging integration", () => {
     }
     expect(view.committedRows.length).toBeGreaterThanOrEqual(HOST_LOADED_ROW_LIMIT);
     expect(view.hasNewerMessages).toBe(false);
+  });
+
+  it("continuous 120-notch upward gesture from a freshly opened 3000-row mixed chat travels >= 97% with no wall, no blank frame, and at most one fold per page", async () => {
+    const LONG_VIEWPORT = 800;
+    const all: FixtureRow[] = [];
+    const proseHeights = new Map<string, number>();
+    let seq = 0;
+    let callIdx = 0;
+    // Build 3000 source rows of mixed folded tool runs (16 source rows -> 1 32px row) and mixed prose (40..280px).
+    while (all.length < 3000) {
+      if (all.length + 16 <= 3000) {
+        const toolName = (callIdx / 8) % 2 === 0 ? "Read" : "Grep";
+        all.push(...makeToolRunRows(callIdx, 8, seq, toolName));
+        callIdx += 8;
+        seq += 16;
+      }
+      for (const h of [48, 110, 260]) {
+        if (all.length >= 3000) break;
+        const id = `prose-${seq}`;
+        all.push({ id, seq, type: "assistant", content: `reply ${seq}` });
+        proseHeights.set(id, h);
+        seq += 1;
+      }
+    }
+    // Freshly opened with only the tail 30 source rows (~1 screen).
+    source.seed(all.slice(all.length - 30), all.length - 30, all.length);
+    let olderLoads = 0;
+    source.older = async (before) => {
+      olderLoads += 1;
+      const end = Math.max(0, Math.round(before));
+      const start = Math.max(0, end - 200);
+      return source.history(all.slice(start, end), start, end);
+    };
+
+    const followTail = { current: true };
+    const userScrollingRef = { current: false };
+    let view!: ReturnType<typeof useChatSession>;
+    let mountApi!: ReturnType<typeof useMountedChatWindow>;
+    let top = 0;
+    let testStepping = false;
+    let foldWrites = 0;
+    const observers = new Set<(intersecting: boolean) => void>();
+
+    function ContinuousHarness() {
+      const scrollRef = useRef<HTMLDivElement | null>(null);
+      const mountedRangeKeysRef = useRef<MountedEnrichRange | null>(null);
+      view = useChatSession({
+        tabId: TAB,
+        agentSessionId: "sess-cont",
+        sessionBindingNonce: "nonce-cont",
+        followTailRef: followTail,
+        mountedRangeKeysRef,
+      });
+      const prependVersion = useMemo(() => topRowVersion(view.enrichedMessages[0]?.item), [view.enrichedMessages[0]?.item]);
+      mountApi = useMountedChatWindow({
+        rows: view.enrichedMessages,
+        scrollRef,
+        active: true,
+        followTailRef: followTail,
+        sessionKey: view.displaySessionKey,
+        prependVersion,
+        userScrollingRef,
+        mountedRangeKeysRef,
+      });
+      const scroll = useChatScroll({
+        scrollRef,
+        contentRef: mountApi.contentRef,
+        sessionKey: view.displaySessionKey,
+        active: true,
+        loading: false,
+        messageCount: view.enrichedMessages.length,
+        contentVersion: `${view.enrichedMessages.length}:${mountApi.range.start}:${mountApi.range.end}:${mountApi.revision}`,
+        prependVersion,
+        followTailRef: followTail,
+        userScrollingRef,
+        reconcileDetachedLayout: mountApi.reconcileDetachedLayout,
+        applyViewportIntent: mountApi.applyViewportIntent,
+        readMountedAnchor: mountApi.readContentAnchor,
+        finishLayoutGesture: mountApi.finishLayoutGesture,
+      });
+      const attachScroller = useMemo(() => (element: HTMLDivElement | null) => {
+        scrollRef.current = element;
+        if (!element || Object.prototype.hasOwnProperty.call(element, "scrollHeight")) return;
+        const max = () => Math.max(0, extent(element) - LONG_VIEWPORT);
+        Object.defineProperties(element, {
+          onscrollend: { configurable: true, writable: true, value: null },
+          clientHeight: { configurable: true, get: () => LONG_VIEWPORT },
+          scrollHeight: { configurable: true, get: () => extent(element) },
+          scrollTop: {
+            configurable: true,
+            get: () => Math.min(top, max()),
+            set: (value: number) => {
+              const clamped = Math.max(0, Math.min(value, max()));
+              if (!testStepping && userScrollingRef.current && clamped !== top) foldWrites += 1;
+              top = clamped;
+            },
+          },
+        });
+      }, []);
+      return (
+        <div data-testid="scroller" ref={attachScroller} onScroll={scroll.handleScroll}>
+          <div ref={mountApi.extentGuardRef}>
+            <div ref={mountApi.contentRef}>
+              <ChatHistoryTopSentinel
+                scrollRef={scrollRef}
+                active
+                railsVisible
+                hasMore={view.hasHiddenOlder || view.canBackfillOlder}
+                loading={view.backfillLoading}
+                fillExhausted={view.initialFillExhausted}
+                stalled={false}
+                resting={view.olderResting}
+                followTailRef={followTail}
+                userScrollingRef={userScrollingRef}
+                gestureOwned={scroll.gestureOwned}
+                onReadUp={view.resumeOlder}
+                onLoadOlder={(src) => view.loadOlder(isAutoFillLoadSource(src, followTail.current)) !== false}
+                olderMessageLabel="Load previous"
+                sessionKey={TAB}
+                createObserver={(cb) => {
+                  observers.add(cb);
+                  return {
+                    observe() {
+                      const s = host.querySelector<HTMLDivElement>('[data-testid="scroller"]');
+                      if (s) cb(s.scrollTop <= LONG_VIEWPORT * 2);
+                    },
+                    disconnect() { observers.delete(cb); },
+                  };
+                }}
+              />
+              <div ref={mountApi.topSpacerRef} />
+              <div ref={mountApi.rowsRef}>
+                <HoldWhileHidden visible>
+                  {view.enrichedMessages.slice(mountApi.range.start, mountApi.range.end).map(({ msg }, i) => (
+                    <div key={msg.id} data-chat-window-row={msg.id} data-height={proseHeights.get(msg.id) ?? 32}>
+                      <div
+                        data-message-id={msg.id}
+                        data-source-message-id={msg.sourceMessageId ?? msg.id}
+                        data-source-message-ordinal={mountApi.identities[mountApi.range.start + i].ordinal}
+                      >
+                        {msg.id}
+                      </div>
+                    </div>
+                  ))}
+                </HoldWhileHidden>
+              </div>
+              <div ref={mountApi.bottomSpacerRef} />
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const scroller = () => host.querySelector<HTMLDivElement>('[data-testid="scroller"]')!;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const s = scroller();
+      const rectTop = !s || this === s ? 0 : offset(this) - s.scrollTop;
+      return { top: rectTop, bottom: rectTop + extent(this), height: extent(this), left: 0, right: 800, width: 800, x: 0, y: rectTop, toJSON: () => ({}) };
+    });
+
+    const flush = async () => {
+      for (let i = 0; i < 4; i++) {
+        await act(async () => {
+          const cbs = Array.from(frames.values());
+          frames.clear();
+          cbs.forEach((cb) => cb(0));
+          await Promise.resolve();
+        });
+      }
+    };
+
+    await act(async () => { root.render(<ContinuousHarness />); });
+    await flush();
+    const loadsAfterOpen = olderLoads;
+    expect(scroller().scrollHeight).toBeGreaterThanOrEqual(LONG_VIEWPORT * 3);
+
+    // 120 continuous upward wheel notches (100px each = 12,000px asked) without scrollend until the end.
+    const NOTCHES = 120;
+    const STEP = 100;
+    let totalTraveled = 0;
+    let maxFrameRatio = 0;
+    let maxReversal = 0;
+    let blankFrames = 0;
+
+    await act(async () => {
+      scroller().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -STEP }));
+    });
+    for (let notch = 0; notch < NOTCHES; notch++) {
+      const mountedBefore = Array.from(host.querySelectorAll<HTMLElement>("[data-chat-window-row]"));
+      const anchor = mountedBefore.find((row) => {
+        const r = row.getBoundingClientRect();
+        return r.top >= 0 && r.top < LONG_VIEWPORT - STEP;
+      }) ?? mountedBefore.find((row) => {
+        const r = row.getBoundingClientRect();
+        return r.bottom > 0 && r.top < LONG_VIEWPORT;
+      });
+      expect(anchor, `blank before notch ${notch}`).toBeTruthy();
+      const anchorId = anchor!.dataset.chatWindowRow!;
+      const beforeAnchorTop = anchor!.getBoundingClientRect().top;
+
+      await act(async () => {
+        scroller().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -STEP }));
+        testStepping = true;
+        top = Math.max(0, scroller().scrollTop - STEP);
+        testStepping = false;
+        scroller().dispatchEvent(new Event("scroll", { bubbles: true }));
+        const cbs = Array.from(frames.values());
+        frames.clear();
+        cbs.forEach((cb) => cb(0));
+        const near = scroller().scrollTop <= LONG_VIEWPORT * 2;
+        for (const cb of [...observers]) cb(near);
+        await Promise.resolve();
+      });
+      await act(async () => { await Promise.resolve(); });
+
+      const afterAnchor = host.querySelector<HTMLElement>(`[data-chat-window-row="${anchorId}"]`);
+      expect(afterAnchor, `anchor ${anchorId} disappeared at notch ${notch}`).not.toBeNull();
+      const moved = afterAnchor!.getBoundingClientRect().top - beforeAnchorTop;
+      if (moved < 0) maxReversal = Math.max(maxReversal, -moved);
+      maxFrameRatio = Math.max(maxFrameRatio, moved / STEP);
+      totalTraveled += moved;
+
+      const visibleNow = Array.from(host.querySelectorAll<HTMLElement>("[data-chat-window-row]")).filter((row) => {
+        const r = row.getBoundingClientRect();
+        return r.bottom > 0 && r.top < LONG_VIEWPORT;
+      });
+      if (visibleNow.length === 0) blankFrames += 1;
+    }
+
+    expect(userScrollingRef.current).toBe(true);
+    const pagesDuringGesture = olderLoads - loadsAfterOpen;
+    expect(pagesDuringGesture).toBeGreaterThanOrEqual(2);
+    expect(totalTraveled).toBeGreaterThanOrEqual(NOTCHES * STEP * 0.97);
+    expect(maxReversal).toBeLessThanOrEqual(2);
+    expect(maxFrameRatio).toBeLessThanOrEqual(1.5);
+    expect(blankFrames).toBe(0);
+    expect(foldWrites).toBeLessThanOrEqual(pagesDuringGesture);
+
+    // End of gesture folds cleanly without moving the visible row.
+    const visibleEnd = Array.from(host.querySelectorAll<HTMLElement>("[data-chat-window-row]")).find((row) => {
+      const r = row.getBoundingClientRect();
+      return r.top >= 0 && r.top < LONG_VIEWPORT;
+    })!;
+    const endId = visibleEnd.dataset.chatWindowRow!;
+    const beforeEndTop = visibleEnd.getBoundingClientRect().top;
+    await act(async () => { scroller().dispatchEvent(new Event("scrollend")); });
+    await flush();
+    expect(Math.abs(host.querySelector<HTMLElement>(`[data-chat-window-row="${endId}"]`)!.getBoundingClientRect().top - beforeEndTop)).toBeLessThanOrEqual(2);
+  });
+
+  it("folds immediately when a page arrives at scrollTop 0, holds scrollTop untouched during scrollbar drag, and recovers from a post-fold compositor revert", async () => {
+    const all: FixtureRow[] = Array.from({ length: 460 }, (_, i) => ({
+      id: `p-${i}`,
+      seq: i,
+      type: "assistant",
+      content: `msg ${i}`,
+    }));
+    // Seed rows 400..459 (60 rows * 100px = 6000px).
+    source.seed(all.slice(400), 400, all.length);
+    let resolvePage: (() => void) | null = null;
+    source.older = async (before) => {
+      const end = Math.max(0, Math.round(before));
+      const start = Math.max(0, end - 200);
+      await new Promise<void>((resolve) => { resolvePage = resolve; });
+      return source.history(all.slice(start, end), start, end);
+    };
+
+    const followTail = { current: false };
+    const userScrollingRef = { current: true };
+    let view!: ReturnType<typeof useChatSession>;
+    let mountApi!: ReturnType<typeof useMountedChatWindow>;
+    let top = 0;
+    let testStepping = false;
+    let scrollWrites = 0;
+
+    function EdgeCasesHarness() {
+      const scrollRef = useRef<HTMLDivElement | null>(null);
+      const mountedRangeKeysRef = useRef<MountedEnrichRange | null>(null);
+      view = useChatSession({
+        tabId: TAB,
+        agentSessionId: "sess-edge2",
+        sessionBindingNonce: "nonce-edge2",
+        followTailRef: followTail,
+        mountedRangeKeysRef,
+      });
+      const prependVersion = useMemo(() => topRowVersion(view.enrichedMessages[0]?.item), [view.enrichedMessages[0]?.item]);
+      mountApi = useMountedChatWindow({
+        rows: view.enrichedMessages,
+        scrollRef,
+        active: true,
+        followTailRef: followTail,
+        sessionKey: view.displaySessionKey,
+        prependVersion,
+        userScrollingRef,
+        mountedRangeKeysRef,
+      });
+      const attachScroller = useMemo(() => (element: HTMLDivElement | null) => {
+        scrollRef.current = element;
+        if (!element || Object.prototype.hasOwnProperty.call(element, "scrollHeight")) return;
+        const max = () => Math.max(0, extent(element) - VIEWPORT);
+        Object.defineProperties(element, {
+          clientHeight: { configurable: true, get: () => VIEWPORT },
+          scrollHeight: { configurable: true, get: () => extent(element) },
+          scrollTop: {
+            configurable: true,
+            get: () => Math.min(top, max()),
+            set: (value: number) => {
+              const clamped = Math.max(0, Math.min(value, max()));
+              if (!testStepping && clamped !== top) scrollWrites += 1;
+              top = clamped;
+            },
+          },
+        });
+      }, []);
+      return (
+        <div data-testid="scroller" ref={attachScroller}>
+          <div ref={mountApi.extentGuardRef}>
+            <div ref={mountApi.contentRef}>
+              <div ref={mountApi.topSpacerRef} />
+              <div ref={mountApi.rowsRef}>
+                <HoldWhileHidden visible>
+                  {view.enrichedMessages.slice(mountApi.range.start, mountApi.range.end).map(({ msg }, i) => (
+                    <div key={msg.id} data-chat-window-row={msg.id} data-height={100}>
+                      <div
+                        data-message-id={msg.id}
+                        data-source-message-id={msg.sourceMessageId ?? msg.id}
+                        data-source-message-ordinal={mountApi.identities[mountApi.range.start + i].ordinal}
+                      >
+                        {msg.id}
+                      </div>
+                    </div>
+                  ))}
+                </HoldWhileHidden>
+              </div>
+              <div ref={mountApi.bottomSpacerRef} />
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const scroller = () => host.querySelector<HTMLDivElement>('[data-testid="scroller"]')!;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const s = scroller();
+      const rectTop = !s || this === s ? 0 : offset(this) - s.scrollTop;
+      return { top: rectTop, bottom: rectTop + extent(this), height: extent(this), left: 0, right: 800, width: 800, x: 0, y: rectTop, toJSON: () => ({}) };
+    });
+
+    await act(async () => { root.render(<EdgeCasesHarness />); });
+    // Position at scrollTop 0 (row p-400 at top 0), detached, then begin an active upward gesture.
+    followTail.current = false;
+    userScrollingRef.current = false;
+    await act(async () => {
+      mountApi.jumpToTop(false);
+      mountApi.applyViewportIntent({ kind: "start" });
+    });
+    userScrollingRef.current = true;
+    expect(scroller().scrollTop).toBe(0);
+    expect(host.querySelector<HTMLElement>('[data-chat-window-row="p-400"]')!.getBoundingClientRect().top).toBe(0);
+
+    // 1. Page arrives while at scrollTop 0 (active gesture, no scrollend): folds immediately so headroom opens at once.
+    const settle = async () => { for (let t = 0; t < 4; t++) await Promise.resolve(); };
+    scrollWrites = 0;
+    await act(async () => { view.loadOlder(false); await settle(); });
+    await act(async () => { resolvePage?.(); resolvePage = null; await settle(); });
+    expect(scrollWrites).toBe(1);
+    const writtenAfterFold = scroller().scrollTop;
+    expect(writtenAfterFold).toBeGreaterThanOrEqual(20_000);
+    expect(host.querySelector<HTMLElement>('[data-chat-window-row="p-400"]')!.getBoundingClientRect().top).toBe(0);
+
+    // 2. Simulate an engine whose old scroll animation snaps scrollTop back to 0 on the next frame:
+    //    verifyPendingFold catches the revert and restores writtenAfterFold without a 20,000px fly-away.
+    testStepping = true; top = 0; testStepping = false;
+    await act(async () => { scroller().dispatchEvent(new Event("scroll")); });
+    expect(scroller().scrollTop).toBe(writtenAfterFold);
+    expect(host.querySelector<HTMLElement>('[data-chat-window-row="p-400"]')!.getBoundingClientRect().top).toBe(0);
+
+    // Second consecutive snap-back stops fighting scrollTop and absorbs back into drift until rest.
+    testStepping = true; top = 0; testStepping = false;
+    await act(async () => { scroller().dispatchEvent(new Event("scroll")); });
+    expect(scroller().scrollTop).toBe(0);
+    expect(host.querySelector<HTMLElement>('[data-chat-window-row="p-400"]')!.getBoundingClientRect().top).toBe(0);
+
+    userScrollingRef.current = false;
+    await act(async () => { mountApi.finishLayoutGesture(); });
+    expect(scroller().scrollTop).toBeGreaterThanOrEqual(20_000);
+    expect(host.querySelector<HTMLElement>('[data-chat-window-row="p-400"]')!.getBoundingClientRect().top).toBe(0);
+
+    // 3. Page arrives while scrollbar thumb is dragged near the top: zero scrollTop writes under the pointer; folds on release.
+    await act(async () => { mountApi.applyViewportIntent({ kind: "position", top: 100 }); });
+    userScrollingRef.current = true;
+    setChatScrollGestureHold(scroller(), { touching: false, scrollbarDrag: true });
+    const dragAnchor = host.querySelector<HTMLElement>('[data-chat-window-row="p-201"]')!;
+    const beforeDragTop = dragAnchor.getBoundingClientRect().top;
+    scrollWrites = 0;
+    await act(async () => { view.loadOlder(false); await settle(); });
+    await act(async () => { resolvePage?.(); resolvePage = null; await settle(); });
+    expect(scrollWrites).toBe(0);
+    expect(scroller().scrollTop).toBe(100);
+    expect(host.querySelector<HTMLElement>('[data-chat-window-row="p-201"]')!.getBoundingClientRect().top).toBe(beforeDragTop);
+
+    // Releasing the thumb folds cleanly in one write while holding the visible row steady.
+    setChatScrollGestureHold(scroller(), { touching: false, scrollbarDrag: false });
+    userScrollingRef.current = false;
+    await act(async () => { mountApi.finishLayoutGesture(); });
+    expect(scrollWrites).toBe(1);
+    expect(host.querySelector<HTMLElement>('[data-chat-window-row="p-201"]')!.getBoundingClientRect().top).toBe(beforeDragTop);
   });
 });

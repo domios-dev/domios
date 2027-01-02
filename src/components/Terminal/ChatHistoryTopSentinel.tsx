@@ -11,7 +11,7 @@ import {
   type HistorySentinelController,
   type HistorySentinelObserverFactory,
 } from "./chatHistorySentinelModel";
-import { chatNativeScrollTop, isProgrammaticScrollWrite } from "./chatViewport";
+import { chatNativeScrollTop, hasUnfoldedChatOlderDrift, isProgrammaticScrollWrite, subscribeChatOlderDriftFold } from "./chatViewport";
 import { chatScrollKeyDirection } from "./chatScrollGesture";
 import { t } from "../../i18n";
 
@@ -122,10 +122,11 @@ function useChatHistorySentinel({
       ? needsShortFill(scroller.clientHeight, scroller.scrollHeight)
       : shortRef.current;
     const loadSource: ChatHistoryLoadSource = source ?? (isShort ? "short_fill" : "sentinel");
+    if (loadSource !== "short_fill" && !followTailRef?.current && hasUnfoldedChatOlderDrift(scroller)) return false;
     const started = latestOnLoad(loadSource) !== false;
     if (isShort) setShortIdle(!started);
     return started;
-  }, [scrollRef]);
+  }, [followTailRef, scrollRef]);
 
   useEffect(() => {
     if (!mounted) return;
@@ -187,6 +188,13 @@ function useChatHistorySentinel({
       if (scroller!.scrollTop <= 0) requestAtTop();
       else readUp();
     };
+    const unsubscribeFold = scroller
+      ? subscribeChatOlderDriftFold(scroller, () => {
+          if (scroller.clientHeight <= 0) return;
+          if (scroller.scrollTop <= scroller.clientHeight * 2) controller.ask(undefined, true);
+          else controller.reobserve();
+        })
+      : undefined;
     scroller?.addEventListener("pointerdown", onPointer, { passive: true });
     scroller?.addEventListener("touchstart", onTouchStart, { passive: true });
     scroller?.addEventListener("touchmove", onTouchMove, { passive: true });
@@ -194,6 +202,7 @@ function useChatHistorySentinel({
     scroller?.addEventListener("wheel", onWheel, { passive: true });
     scroller?.addEventListener("keydown", onKey);
     return () => {
+      unsubscribeFold?.();
       scroller?.removeEventListener("pointerdown", onPointer);
       scroller?.removeEventListener("touchstart", onTouchStart);
       scroller?.removeEventListener("touchmove", onTouchMove);

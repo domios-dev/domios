@@ -43,16 +43,57 @@ export function chatSpacerFold(_base: number, drift: number, scrollTop = Infinit
   return { drift: drift - removed, scrollBy: removed === 0 ? 0 : -removed };
 }
 
-export function chatSpacerAfterLayout({ base, drift, shift, absorb, currentOffset, foldAt, gestureOwned = false, upward = false }: {
+export interface ChatPendingFold {
+  beforeTop: number;
+  writtenTop: number;
+  foldDelta: number;
+  reverted: number;
+}
+
+export type ChatFoldCheck =
+  | { kind: "accepted" }
+  | { kind: "retry"; target: number; step: number }
+  | { kind: "absorb"; driftDelta: number; step: number };
+
+/** Compares the real post-fold scrollTop against the written target without assuming whether the engine aborted its scroll curve. */
+export function checkChatFoldProgress(
+  pending: ChatPendingFold,
+  actualTop: number,
+  maxRetries = 1,
+): ChatFoldCheck {
+  if (pending.foldDelta <= 0) return { kind: "accepted" };
+  const lost = pending.writtenTop - actualTop;
+  if (actualTop <= pending.beforeTop + 2 && lost >= pending.foldDelta * 0.8) {
+    const step = actualTop - pending.beforeTop;
+    if (pending.reverted < maxRetries) {
+      return { kind: "retry", target: Math.max(0, actualTop + pending.foldDelta), step };
+    }
+    return { kind: "absorb", driftDelta: -pending.foldDelta, step };
+  }
+  return { kind: "accepted" };
+}
+
+export function chatSpacerAfterLayout({ base, drift, shift, absorb, currentOffset, foldAt, gestureOwned = false, upward = false, lowWaterFoldAt, lowWaterForce = false, holdScrollTop = false }: {
   base: number; drift: number; shift: number; absorb: boolean; currentOffset?: number; foldAt?: number;
-  gestureOwned?: boolean; upward?: boolean;
+  gestureOwned?: boolean; upward?: boolean; lowWaterFoldAt?: number; lowWaterForce?: boolean; holdScrollTop?: boolean;
 }): { drift: number; scrollBy: number } {
   const next = absorb && currentOffset != null && Number.isFinite(currentOffset)
     ? (Number.isFinite(shift) ? currentOffset - shift - base : currentOffset - base)
     : chatSpacerDriftAfterShift(drift, base, absorb && Number.isFinite(shift) ? shift : 0);
   if (foldAt == null) return { drift: next, scrollBy: 0 };
+  if (gestureOwned && holdScrollTop) return { drift: next, scrollBy: 0 };
   if (base === 0 && foldAt <= 0 && next > 0) return { drift: 0, scrollBy: 0 };
   if (base === 0 && foldAt <= 0 && next < 0 && upward) return chatSpacerFold(base, next, 0);
+  if (
+    gestureOwned
+    && lowWaterFoldAt != null
+    && next < 0
+    && (upward || foldAt <= 0)
+    && foldAt < lowWaterFoldAt
+    && (foldAt <= 0 || lowWaterForce || -next >= lowWaterFoldAt)
+  ) {
+    return chatSpacerFold(base, next, foldAt);
+  }
   if (gestureOwned && (base !== 0 || next <= 0)) return { drift: next, scrollBy: 0 };
   if (gestureOwned && next > foldAt) {
     // Keep an upward native step available to reach the start after a partial fold.

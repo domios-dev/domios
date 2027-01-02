@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatScrollBookmark, chatScrollRestoreTarget } from "./chatScrollMemory";
 import { chatAnchorShift, chatShiftAnchorAt, chatShiftAnchorsForViewport, chatSpacerAfterLayout, chatSpacerDriftAfterShift, chatSpacerFold, chatSpacerHeight,
-  chatStableShiftAnchorAt, matchChatShiftAnchor, shouldAbsorbChatShift, chatSpacerTranslation } from "./chatSpacerDrift";
+  chatStableShiftAnchorAt, checkChatFoldProgress, matchChatShiftAnchor, shouldAbsorbChatShift, chatSpacerTranslation } from "./chatSpacerDrift";
 
 test("frame 4494 holds long-666 through a 701px spacer drop and 49px native upward motion", () => {
   const beforeScrollTop = 1273;
@@ -231,4 +231,64 @@ test("matchChatShiftAnchor and chatStableShiftAnchorAt never anchor on an unsent
   // Only when no transcript row is visible does an unsent row act as fallback.
   assert.deepEqual(matchChatShiftAnchor([queuedBefore], [queuedAfter], scrollTop), { index: 0, shift: 26 });
   assert.equal(chatStableShiftAnchorAt([queuedBefore], [120], 7157, 720)?.id, "opt-queued");
+});
+
+test("low-water headroom fold respects wheel, touch finger-down, scrollTop 0, and scrollbar drag rules", () => {
+  // Wheel/momentum (lowWaterFoldAt = 1.5 * 800 = 1200): holds negative drift while ample room exists.
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: -14400, shift: 0, absorb: false, foldAt: 1300, gestureOwned: true, upward: true, lowWaterFoldAt: 1200 }),
+    { drift: -14400, scrollBy: 0 },
+  );
+  // Once upward scroll drops below lowWaterFoldAt, folds all negative drift in one step.
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: -14400, shift: 0, absorb: false, foldAt: 1100, gestureOwned: true, upward: true, lowWaterFoldAt: 1200 }),
+    { drift: 0, scrollBy: 14400 },
+  );
+  // Small row-height estimation noise (< lowWaterFoldAt) without an unfolded older page does not fold above 0.
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: -140, shift: 0, absorb: false, foldAt: 1100, gestureOwned: true, upward: true, lowWaterFoldAt: 1200 }),
+    { drift: -140, scrollBy: 0 },
+  );
+  // A short loaded older page (lowWaterForce = true) still folds once below lowWaterFoldAt so the next load can start immediately.
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: -300, shift: 0, absorb: false, foldAt: 1100, gestureOwned: true, upward: true, lowWaterFoldAt: 1200, lowWaterForce: true }),
+    { drift: 0, scrollBy: 300 },
+  );
+  // Page arriving at scrollTop 0 folds immediately even without a simultaneous scroll delta.
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: 0, shift: 14400, absorb: true, currentOffset: 0, foldAt: 0, gestureOwned: true, upward: false, lowWaterFoldAt: 1200 }),
+    { drift: 0, scrollBy: 14400 },
+  );
+  // Touch finger down (lowWaterFoldAt = 0.5 * 800 = 400): holds at 700, folds below 400.
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: -14400, shift: 0, absorb: false, foldAt: 700, gestureOwned: true, upward: true, lowWaterFoldAt: 400 }),
+    { drift: -14400, scrollBy: 0 },
+  );
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: -14400, shift: 0, absorb: false, foldAt: 350, gestureOwned: true, upward: true, lowWaterFoldAt: 400 }),
+    { drift: 0, scrollBy: 14400 },
+  );
+  // Dragged scrollbar thumb (holdScrollTop = true): never writes scrollTop even at 0; folds at rest.
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: 0, shift: 14400, absorb: true, currentOffset: 0, foldAt: 0, gestureOwned: true, upward: true, holdScrollTop: true }),
+    { drift: -14400, scrollBy: 0 },
+  );
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: -14400, shift: 0, absorb: false, foldAt: 0, gestureOwned: false, upward: false }),
+    { drift: 0, scrollBy: 14400 },
+  );
+});
+
+test("checkChatFoldProgress verifies post-fold scrollTop without assuming browser animation abort behavior", () => {
+  const pending = { beforeTop: 600, writtenTop: 15000, foldDelta: 14400, reverted: 0 };
+  // Browser kept writtenTop or continued smoothly from writtenTop.
+  assert.deepEqual(checkChatFoldProgress(pending, 15000), { kind: "accepted" });
+  assert.deepEqual(checkChatFoldProgress(pending, 14900), { kind: "accepted" });
+  // Browser's old animation curve snapped scrollTop back toward beforeTop (600 -> 500): retry once preserving -100 step.
+  assert.deepEqual(checkChatFoldProgress(pending, 500), { kind: "retry", target: 14900, step: -100 });
+  // Second consecutive snap-back: stop fighting scrollTop and absorb back into drift until rest.
+  assert.deepEqual(
+    checkChatFoldProgress({ beforeTop: 500, writtenTop: 14900, foldDelta: 14400, reverted: 1 }, 400),
+    { kind: "absorb", driftDelta: -14400, step: -100 },
+  );
 });
