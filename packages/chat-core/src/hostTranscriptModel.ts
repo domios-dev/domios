@@ -369,10 +369,6 @@ export function focusHostList(
   return retainHostList({ ...state, focus: nextFocus }, following ? "top" : "focus");
 }
 
-function isFoldableToolRow(row: HostTranscriptRow | undefined): boolean {
-  return row?.type === "tool_call" || row?.type === "tool_result";
-}
-
 function retainHostList(state: HostListState, side: HostRetainSide = "both", ceiling = HOST_MAX_LOADED_ROWS): HostListState {
   const cuts = pruneHostPageCuts(state.pageCuts, state.rows, state.revision);
   if (cuts.length > HOST_MAX_LOADED_ROWS * 2) return resync(state);
@@ -421,20 +417,9 @@ function retainHostList(state: HostListState, side: HostRetainSide = "both", cei
     if (following) {
       start = Math.max(0, end - maxRows);
     } else if (focusFirst != null && focusLast != null && focusLast + 1 - focusFirst > maxRows) {
-      // Focus itself exceeds the ceiling (a single huge folded card): cut inside the foldable card, never ordinary visible rows.
-      if (!isFoldableToolRow(state.rows[focusFirst]) && isFoldableToolRow(state.rows[focusLast])) {
-        start = focusFirst;
-        end = Math.min(state.rows.length, start + maxRows);
-      } else if (isFoldableToolRow(state.rows[focusFirst]) && !isFoldableToolRow(state.rows[focusLast])) {
-        end = Math.min(state.rows.length, focusLast + 1);
-        start = Math.max(0, end - maxRows);
-      } else if (side === "top") {
-        end = Math.min(state.rows.length, focusLast + 1);
-        start = Math.max(0, end - maxRows);
-      } else {
-        start = focusFirst;
-        end = Math.min(state.rows.length, start + maxRows);
-      }
+      // Rows between focus first and last are never cut; drop only margins outside the focus until focus narrows.
+      start = focusFirst;
+      end = focusLast + 1;
     } else if (side === "top") {
       start = Math.max(0, end - maxRows);
       if (focusFirst != null && start > focusFirst) {

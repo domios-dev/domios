@@ -1034,23 +1034,53 @@ test("ceiling keeps visible focus rows on every page, trimming margin and far pa
   assert.equal(state.rows[state.rows.length - 1].id, "row-2389");
   assert.equal(state.afterId, "row-2389");
 
-  // If focus itself spans > HOST_MAX_LOADED_ROWS (huge folded card at top + ordinary visible rows below),
-  // cut inside the foldable card and keep every ordinary visible row.
-  let huge = attached(all.slice(1620, 2400));
-  huge = focusHostList(huge, "row-1620", "row-2389", false);
-  let hugeCursor = 1620;
-  for (let step = 0; step < 7; step++) {
-    const backfill = beginHostBackfill(huge);
+  // Focus wider than HOST_MAX_LOADED_ROWS with ordinary cards at BOTH ends (A at 0, 1998-row folded run, B at end):
+  // live growth inside the run (span 2001) keeps BOTH A and B on both "focus"/"bottom" and "top" sides,
+  // and normal trimming resumes as soon as focus narrows.
+  const wideRows: HostTranscriptRow[] = [
+    row("card-A", 0),
+    ...Array.from({ length: 1998 }, (_, i) => ({
+      ...row(`mid-${i}`, (i + 1) * 2),
+      type: i % 2 === 0 ? "tool_call" : "tool_result",
+    })),
+    row("card-B", 4000),
+  ];
+  let wide = attached(wideRows.slice(wideRows.length - HOST_LOADED_ROW_LIMIT));
+  wide = focusHostList(wide, wide.rows[0].id, "card-B", false);
+  let wideCursor = wideRows.length - HOST_LOADED_ROW_LIMIT;
+  while (wideCursor > 0) {
+    const nextStart = Math.max(0, wideCursor - 200);
+    const backfill = beginHostBackfill(wide);
     assert.ok(backfill.token);
-    const nextStart = hugeCursor - 200;
-    huge = receiveHostBackfill(backfill.state, backfill.token, page(all.slice(nextStart, hugeCursor), 1, "epoch-A", nextStart, hugeCursor));
-    hugeCursor = nextStart;
-    huge = focusHostList(huge, huge.rows[0].id, "row-2389", false);
+    wide = receiveHostBackfill(backfill.state, backfill.token, page(wideRows.slice(nextStart, wideCursor), 1, "epoch-A", nextStart, wideCursor));
+    wideCursor = nextStart;
+    wide = focusHostList(wide, wide.rows[0].id, "card-B", false);
   }
-  assert.equal(huge.rows.length, HOST_MAX_LOADED_ROWS);
-  for (let id = 2350; id <= 2389; id++) {
-    assert.ok(huge.index.has(`row-${id}`), `ordinary visible row-${id} must survive when huge folded card exceeds ceiling`);
-  }
+  assert.equal(wide.rows.length, HOST_MAX_LOADED_ROWS);
+  assert.equal(wide.rows[0].id, "card-A");
+  assert.equal(wide.rows[wide.rows.length - 1].id, "card-B");
+
+  // Live row arrives inside the middle run -> focus span is now 2001 > 2000: neither card-A nor card-B may be cut.
+  const liveInside: HostTranscriptRow = { ...row("mid-live", 3999), type: "tool_result" };
+  wide = receiveHostChange(wide, change(2, [liveInside]));
+  assert.equal(wide.rows.length, HOST_MAX_LOADED_ROWS + 1);
+  assert.ok(wide.index.has("card-A"), "focus side must keep ordinary card-A at the top");
+  assert.ok(wide.index.has("card-B"), "focus side must keep ordinary card-B at the bottom");
+
+  // Newer page ("top" side) while focus spans 2001 likewise keeps both card-A and card-B and drops only rows outside focus.
+  let wideTop: typeof wide = { ...wide, afterId: "card-B", latestSeq: 5000 };
+  const topNewer = beginHostNewer(wideTop);
+  assert.ok(topNewer.token);
+  wideTop = receiveHostNewer(topNewer.state, topNewer.token, page([row("after-1", 4001), row("after-2", 4002)], 2, "epoch-A", 2001, 2003));
+  assert.equal(wideTop.rows.length, HOST_MAX_LOADED_ROWS + 1);
+  assert.ok(wideTop.index.has("card-A"), "top side must keep ordinary card-A");
+  assert.ok(wideTop.index.has("card-B"), "top side must keep ordinary card-B");
+  assert.equal(wideTop.index.has("after-1"), false, "rows outside the wide focus are still trimmed");
+
+  // As soon as focus narrows, normal retention trims back to the limit.
+  const narrowed = focusHostList(wide, "card-B", "card-B", false);
+  assert.equal(narrowed.rows.length, HOST_LOADED_ROW_LIMIT);
+  assert.ok(narrowed.index.has("card-B"));
 
   // Newer page pushing past the ceiling likewise keeps the focused top rows and cuts the far end.
   let forward = attached(all.slice(220, 220 + HOST_LOADED_ROW_LIMIT));
