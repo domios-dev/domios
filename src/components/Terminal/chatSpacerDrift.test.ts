@@ -254,6 +254,15 @@ test("low-water headroom fold respects wheel, touch finger-down, scrollTop 0, an
     chatSpacerAfterLayout({ base: 0, drift: -300, shift: 0, absorb: false, foldAt: 1100, gestureOwned: true, upward: true, lowWaterFoldAt: 1200, lowWaterForce: true }),
     { drift: 0, scrollBy: 300 },
   );
+  // Positive drift at base 0 stays held while the empty spacer is still >= lowWaterFoldAt above the viewport, folding before it nears view.
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: 315, shift: 0, absorb: false, foldAt: 2400, gestureOwned: true, upward: true, lowWaterFoldAt: 1200 }),
+    { drift: 315, scrollBy: 0 },
+  );
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: 315, shift: 0, absorb: false, foldAt: 1500, gestureOwned: true, upward: true, lowWaterFoldAt: 1200 }),
+    { drift: 0, scrollBy: -315 },
+  );
   // Page arriving at scrollTop 0 folds immediately even without a simultaneous scroll delta.
   assert.deepEqual(
     chatSpacerAfterLayout({ base: 0, drift: 0, shift: 14400, absorb: true, currentOffset: 0, foldAt: 0, gestureOwned: true, upward: false, lowWaterFoldAt: 1200 }),

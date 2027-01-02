@@ -704,7 +704,10 @@ describe("first upward scroll and 105-call edge paging integration", () => {
     let mountApi!: ReturnType<typeof useMountedChatWindow>;
     let top = 0;
     let testStepping = false;
-    let foldWrites = 0;
+    let nowMs = 1000;
+    let currentNotch = -1;
+    vi.spyOn(performance, "now").mockImplementation(() => nowMs);
+    const foldLog: Array<{ notch: number; before: number; after: number; delta: number; pages: number }> = [];
     const observers = new Set<(intersecting: boolean) => void>();
 
     function ContinuousHarness() {
@@ -757,7 +760,9 @@ describe("first upward scroll and 105-call edge paging integration", () => {
             get: () => Math.min(top, max()),
             set: (value: number) => {
               const clamped = Math.max(0, Math.min(value, max()));
-              if (!testStepping && userScrollingRef.current && clamped !== top) foldWrites += 1;
+              if (!testStepping && userScrollingRef.current && clamped !== top) {
+                foldLog.push({ notch: currentNotch, before: top, after: clamped, delta: clamped - top, pages: olderLoads });
+              }
               top = clamped;
             },
           },
@@ -852,6 +857,8 @@ describe("first upward scroll and 105-call edge paging integration", () => {
       scroller().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -STEP }));
     });
     for (let notch = 0; notch < NOTCHES; notch++) {
+      currentNotch = notch;
+      nowMs += 50;
       const mountedBefore = Array.from(host.querySelectorAll<HTMLElement>("[data-chat-window-row]"));
       const anchor = mountedBefore.find((row) => {
         const r = row.getBoundingClientRect();
@@ -900,8 +907,7 @@ describe("first upward scroll and 105-call edge paging integration", () => {
     expect(maxReversal).toBeLessThanOrEqual(2);
     expect(maxFrameRatio).toBeLessThanOrEqual(1.5);
     expect(blankFrames).toBe(0);
-    // Allows one pre-existing positive-drift fold when the mounted range reaches row 0 before the next page arrives.
-    expect(foldWrites).toBeLessThanOrEqual(pagesDuringGesture + 1);
+    expect(foldLog.length, JSON.stringify(foldLog)).toBeLessThanOrEqual(pagesDuringGesture);
 
     // End of gesture folds cleanly without moving the visible row.
     const visibleEnd = Array.from(host.querySelectorAll<HTMLElement>("[data-chat-window-row]")).find((row) => {

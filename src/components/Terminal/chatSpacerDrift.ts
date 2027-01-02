@@ -65,6 +65,7 @@ export function chatSpacerAfterLayout({ base, drift, shift, absorb, currentOffse
     return chatSpacerFold(base, next, foldAt);
   }
   if (gestureOwned && (base !== 0 || next <= 0)) return { drift: next, scrollBy: 0 };
+  if (gestureOwned && lowWaterFoldAt != null && foldAt - next >= lowWaterFoldAt) return { drift: next, scrollBy: 0 };
   if (gestureOwned && next > foldAt) {
     // Keep an upward native step available to reach the start after a partial fold.
     return upward ? chatSpacerFold(base, next, Math.max(0, foldAt - 1)) : { drift: next, scrollBy: 0 };
