@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HostTranscriptChange, HostTranscriptPage, HostTranscriptRow } from "./hostTranscript";
-import { beginHostAttach, beginHostBackfill, beginHostNewer, closeHostList, createHostList, focusHostList, HOST_LOADED_ROW_LIMIT, HOST_MAX_LOADED_ROWS, receiveHostBackfill, receiveHostNewer, receiveHostChange,
+import { beginHostAttach, beginHostBackfill, beginHostNewer, closeHostList, createHostList, detachHostList, focusHostList, HOST_LOADED_ROW_LIMIT, HOST_MAX_LOADED_ROWS, receiveHostBackfill, receiveHostNewer, receiveHostChange,
   receiveHostPage, receiveHostCatchup, resolveHostRowTarget } from "./hostTranscriptModel";
 import { HostTranscriptReader, HostTranscriptUnavailableError, type HostTranscriptPort } from "./hostTranscriptReader";
 import { liveRowHash, liveRowHashHex } from "./liveRowAppend";
@@ -1139,4 +1139,24 @@ test("following live appends stay capped at 780 or the opening-fill height witho
     assert.equal(filled.afterId, null);
   }
   assert.equal(filled.rows[filled.rows.length - 1].id, "fill-1899");
+});
+
+test("detachHostList flips following to false without moving focus to rows[0], and bounds a no-focus list on older load", () => {
+  const all = Array.from({ length: HOST_LOADED_ROW_LIMIT + 220 }, (_, i) => row(`d-${i}`, i));
+  // With existing focus at the tail: detach preserves first/last and never moves focus to rows[0].
+  let withFocus = attached(all.slice(220));
+  withFocus = focusHostList(withFocus, `d-${all.length - 20}`, `d-${all.length - 1}`, true);
+  withFocus = detachHostList(withFocus);
+  assert.equal(withFocus.focus?.following, false);
+  assert.equal(withFocus.focus?.first, `d-${all.length - 20}`);
+  assert.equal(withFocus.focus?.last, `d-${all.length - 1}`);
+
+  // With no focus published yet: detach still cuts the far bottom down to HOST_LOADED_ROW_LIMIT on an older load.
+  let noFocus = detachHostList(attached(all.slice(220)));
+  const req = beginHostBackfill(noFocus);
+  assert.ok(req.token);
+  noFocus = receiveHostBackfill(req.state, req.token, page(all.slice(0, 220), 1, "epoch-A", 0, 220));
+  assert.equal(noFocus.rows.length, HOST_LOADED_ROW_LIMIT);
+  assert.equal(noFocus.rows[0].id, "d-0");
+  assert.ok(noFocus.afterId, "tail eviction recorded for newer paging");
 });

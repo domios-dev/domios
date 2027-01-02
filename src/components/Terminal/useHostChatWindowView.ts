@@ -143,6 +143,7 @@ export function useHostChatWindowView({ tabId, scope, state, session, cwd, follo
     if (automatic && (stopped.current || before.rows.length >= HOST_MAX_LOADED_ROWS)) return false;
     if (!automatic) {
       followTailRef.current = false; stopped.current = false;
+      reader.detach();
     }
     const token = { reader }; readInFlight.current = token; setReading(token);
     void reader.older().then(() => {
@@ -176,6 +177,7 @@ export function useHostChatWindowView({ tabId, scope, state, session, cwd, follo
   const setHistoryReading = useLatestCallback((reading: boolean) => {
     if (!reading) { showLatest(); return; }
     followTailRef.current = false;
+    session.current()?.detach();
   }, [session]);
   const addOptimistic = useLatestCallback((content: string, sendId?: string, target?: DeliverySend["target"]) => {
     const sentAtMs = Date.now(), id = sendId ?? `opt-${sentAtMs}-${Math.floor(Math.random() * 1e6)}`;

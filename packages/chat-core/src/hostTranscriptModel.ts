@@ -35,6 +35,7 @@ export interface HostListState {
   readonly backfills: ReadonlyMap<number, HostBackfillToken>;
   readonly nextRequest: number;
   readonly followLimit?: number;
+  readonly detached?: boolean;
 }
 const MAX_BUFFERED_CHANGES = 256;
 const MAX_BACKFILLS = 64;
@@ -117,6 +118,20 @@ export function hostPageNeedsRefresh(state: HostListState, token: HostBackfillTo
         && (token.direction === "older" ? value.seq < token.edgeSeq : value.seq > token.edgeSeq)));
 }
 
+function isHostFollowing(state: HostListState): boolean {
+  return state.focus ? state.focus.following : !state.detached;
+}
+
+export function detachHostList(state: HostListState): HostListState {
+  if (state.phase !== "attached") return state;
+  if (!isHostFollowing(state)) return state;
+  return {
+    ...state,
+    detached: true,
+    focus: state.focus ? { ...state.focus, following: false } : null,
+  };
+}
+
 function applyChange(state: HostListState, change: HostTranscriptChange): HostListState {
   if (change.epoch !== state.epoch || change.revision <= state.revision) return state;
   if (!integer(change.revision) || change.revision !== state.revision + 1 || !coherentRows(change.upserts)) return resync(state);
@@ -124,7 +139,7 @@ function applyChange(state: HostListState, change: HostTranscriptChange): HostLi
   if (removed.size !== change.removals.length || change.upserts.some(row => removed.has(row.id))) return resync(state);
   const next = changeHostRows(state, change);
   if (!next) return resync(state);
-  const following = next.focus?.following ?? true;
+  const following = isHostFollowing(next);
   const ceiling = following
     ? Math.min(HOST_MAX_LOADED_ROWS, Math.max(HOST_LOADED_ROW_LIMIT, state.followLimit ?? HOST_LOADED_ROW_LIMIT, state.rows.length))
     : HOST_MAX_LOADED_ROWS;
@@ -156,17 +171,18 @@ export function receiveHostPage(
   const latestRevision = tailCut != null ? Math.max(page.revision, tailCut.latestRevision) : page.revision;
   const afterId = latestSeq != null && pageLatestSeq != null && pageLatestSeq < latestSeq
     ? rows[rows.length - 1].id : null;
+  const nextFocus = page.epoch === state.epoch ? state.focus : null;
   let next: HostListState = { ...state, epoch: page.epoch, revision: page.revision, phase: "attached", rows,
     start: page.start, end: page.end, older: page.older, olderBoundarySeq: rows[0]?.seq ?? null, versions: rows.map(() => page.revision),
     index: new Map(rows.map((row, index) => [row.id, index])), beforeId: null, afterId,
-    latestSeq, latestRevision, followLimit: HOST_LOADED_ROW_LIMIT,
-    focus: page.epoch === state.epoch ? state.focus : null,
+    latestSeq, latestRevision, followLimit: HOST_LOADED_ROW_LIMIT, detached: nextFocus != null ? !nextFocus.following : false,
+    focus: nextFocus,
     removals: new Map(), skippedChanges: new Map(), skippedOverflow: -1, pageCuts: [], buffered: [], backfills: new Map() };
   for (const change of state.buffered) {
     next = applyChange(next, change);
     if (next.phase === "resync") return resync(state);
   }
-  return retainHostList({ ...next, attachIdentity: {} }, (next.focus?.following ?? true) ? "top" : "focus");
+  return retainHostList({ ...next, attachIdentity: {} }, isHostFollowing(next) ? "top" : "focus");
 }
 
 export function receiveHostCatchup(state: HostListState, generation: number, epoch: string, revision: number,
@@ -294,7 +310,7 @@ function receiveHistoryPage(state: HostListState, token: HostBackfillToken, page
   const lowerSeq = page.rows.length ? page.rows.reduce((seq, row) => Math.min(seq, row.seq), Infinity)
     : token.direction === "older" ? token.edgeSeq : undefined;
   const coversLowerEdge = token.direction === "older" && lowerSeq != null && (state.olderBoundarySeq == null || lowerSeq <= state.olderBoundarySeq);
-  const followLimit = token.direction === "older" && (state.focus?.following ?? true)
+  const followLimit = token.direction === "older" && isHostFollowing(state)
     ? Math.min(HOST_MAX_LOADED_ROWS, Math.max(state.followLimit ?? HOST_LOADED_ROW_LIMIT, rows.length))
     : state.followLimit;
   return retainHostList({ ...released, rows, versions: entries.map(value => value.version), index: new Map(rows.map((row, index) => [row.id, index])),
@@ -365,8 +381,8 @@ export function focusHostList(
     ...(resolvedKeepFirst != null ? { keepFirst: resolvedKeepFirst } : {}),
     ...(resolvedKeepLast != null ? { keepLast: resolvedKeepLast } : {}),
   };
-  if (sameHostFocus(state.focus, nextFocus) && state.rows.length <= HOST_LOADED_ROW_LIMIT) return state;
-  return retainHostList({ ...state, focus: nextFocus }, following ? "top" : "focus");
+  if (sameHostFocus(state.focus, nextFocus) && Boolean(state.detached) === !following && state.rows.length <= HOST_LOADED_ROW_LIMIT) return state;
+  return retainHostList({ ...state, detached: !following, focus: nextFocus }, following ? "top" : "focus");
 }
 
 function retainHostList(state: HostListState, side: HostRetainSide = "both", ceiling = HOST_MAX_LOADED_ROWS): HostListState {
@@ -389,7 +405,7 @@ function retainHostList(state: HostListState, side: HostRetainSide = "both", cei
   const minEnd = keepEnd == null
     ? state.rows.length
     : Math.min(state.rows.length, Math.max(keepEnd + 1, (focusLast ?? keepEnd) + 1 + READING_MARGIN_ROWS));
-  const following = state.focus?.following ?? true;
+  const following = isHostFollowing(state);
   let start = 0;
   let end = state.rows.length;
   if (following) {

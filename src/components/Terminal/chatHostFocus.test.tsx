@@ -535,8 +535,8 @@ describe("first upward scroll and 105-call edge paging integration", () => {
     expect(olderLoads).toBe(7);
   });
 
-  it("keeps the streamed answer loaded and mounted across 541 + 133 + 100 older loads and live appends when only the answer and a queued row are mounted", async () => {
-    const totalHistory = 800;
+  it("keeps the streamed answer loaded and mounted across 541 + 133 + 100 + 100 older loads and live appends when only the answer and a queued row are mounted", async () => {
+    const totalHistory = 900;
     const all: FixtureRow[] = Array.from({ length: totalHistory }, (_, i) => ({
       id: `m-${i}`,
       seq: i,
@@ -544,10 +544,11 @@ describe("first upward scroll and 105-call edge paging integration", () => {
       content: `row ${i}`,
     }));
     const answerId = `m-${totalHistory - 1}`;
-    // 541 initial loaded source rows (indices 259..799), plus an unsent queued user message at the tail.
+    // 541 initial loaded source rows (indices 359..899), plus an unsent queued user message at the tail.
     const initialStart = totalHistory - 541;
     source.seed(all.slice(initialStart), initialStart, totalHistory);
-    const pageSizes = [133, 100];
+    // 541 + 133 = 674, + 100 = 774, + 100 = 874 (crosses HOST_LOADED_ROW_LIMIT = 780).
+    const pageSizes = [133, 100, 100];
     let pageCursor = initialStart;
     source.older = async () => {
       const size = pageSizes.shift() ?? 0;
@@ -595,7 +596,12 @@ describe("first upward scroll and 105-call edge paging integration", () => {
     }
 
     const settle = async () => {
-      for (let t = 0; t < 4; t++) await Promise.resolve();
+      for (let t = 0; t < 4; t++) {
+        const cbs = Array.from(frames.values());
+        frames.clear();
+        cbs.forEach((cb) => cb(0));
+        await Promise.resolve();
+      }
     };
 
     await act(async () => { root.render(<OwnerJumpHarness />); });
@@ -614,24 +620,33 @@ describe("first upward scroll and 105-call edge paging integration", () => {
     });
     expect(view.committedRows.length).toBe(674);
 
-    // Streaming appends between page 1 and page 2 (12 live rows push list to 686 so +100 crosses 780).
-    for (let step = 0; step < 12; step++) {
+    // In-place streaming appends on the mounted answer between page 1 and page 2.
+    for (let step = 0; step < 3; step++) {
       await act(async () => {
-        source.upsert([
-          { id: answerId, seq: totalHistory - 1, type: "assistant", content: `streaming chunk ${step + 2}` },
-          { id: `live-${step}`, seq: totalHistory + step, type: "assistant", content: `live ${step}` },
-        ]);
+        source.upsert([{ id: answerId, seq: totalHistory - 1, type: "assistant", content: `streaming chunk ${step + 2}` }]);
         await settle();
       });
     }
 
-    // Older page 2: +100 rows (686 + 100 = 786 > 780): previously dropped the tail (674 -> 374) and the visible answer.
+    // Older page 2: +100 rows (674 -> 774).
+    await act(async () => {
+      expect(view.loadOlder(false)).toBe(true);
+      await settle();
+    });
+    expect(view.committedRows.length).toBe(774);
+
+    // Streaming append between page 2 and page 3, then page 3: +100 rows (774 -> 874 > HOST_LOADED_ROW_LIMIT).
+    // Previously crossing 780 dropped the tail (674 -> 374) and removed the answer on screen.
+    await act(async () => {
+      source.upsert([{ id: answerId, seq: totalHistory - 1, type: "assistant", content: "streaming chunk 5" }]);
+      await settle();
+    });
     await act(async () => {
       expect(view.loadOlder(false)).toBe(true);
       await settle();
     });
 
-    // Final streaming append after page 2.
+    // Final streaming append after crossing the limit.
     await act(async () => {
       source.upsert([{ id: answerId, seq: totalHistory - 1, type: "assistant", content: "streaming final" }]);
       await settle();
@@ -643,7 +658,8 @@ describe("first upward scroll and 105-call edge paging integration", () => {
       expect(snap.hasAnswerEnriched, `state #${index} unmounted ${answerId}`).toBe(true);
       expect(snap.hasQueued, `state #${index} lost queued row`).toBe(true);
     }
-    expect(view.committedRows.length).toBeGreaterThanOrEqual(HOST_LOADED_ROW_LIMIT);
+    expect(view.committedRows.length).toBe(874);
+    expect(view.committedRows[view.committedRows.length - 1]?.content).toBe("streaming final");
     expect(view.hasNewerMessages).toBe(false);
   });
 

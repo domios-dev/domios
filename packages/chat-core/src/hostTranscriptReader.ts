@@ -1,6 +1,6 @@
 import type { HostTranscriptChange, HostTranscriptPage, HostTranscriptRead, HostTranscriptPageResult, HostTranscriptRow } from "./hostTranscript";
 import { isHostSourceUnavailable } from "./hostTranscript";
-import { beginHostAttach, beginHostBackfill, beginHostNewer, beginHostTarget, cancelHostBackfill, closeHostList, createHostList, failHostList, focusHostList,
+import { beginHostAttach, beginHostBackfill, beginHostNewer, beginHostTarget, cancelHostBackfill, closeHostList, createHostList, detachHostList, failHostList, focusHostList,
   receiveHostBackfill, receiveHostNewer, receiveHostTarget, receiveHostCatchup, receiveHostChange, receiveHostPage, receiveHostPending,
   hostPageNeedsRefresh, type HostFocusOptions, type HostListFailure, type HostListState, type HostRowTarget } from "./hostTranscriptModel";
 
@@ -143,7 +143,7 @@ export class HostTranscriptReader {
     this.onUpdate = options?.onUpdate;
     this.deferUnmatchedInput = options?.deferUnmatchedInput;
     if (picture?.epoch != null && picture.phase !== "closed") {
-      this.current = { ...picture, generation: 0, phase: "empty", failure: null, focus: null,
+      this.current = { ...picture, generation: 0, phase: "empty", failure: null, focus: null, detached: false,
         buffered: [], backfills: new Map(), removals: new Map(), skippedChanges: new Map(), skippedOverflow: -1, nextRequest: 0 };
       this.painted = this.current;
       this.ownerEpoch = picture.epoch;
@@ -494,6 +494,11 @@ export class HostTranscriptReader {
     } finally { this.reads.delete(controller); }
   }
 
+  detach(): void {
+    if (this.closed || this.current.phase !== "attached") return;
+    this.publish(detachHostList(this.current));
+  }
+
   async focus(first: string, last: string, following: boolean, options?: HostFocusOptions): Promise<void> {
     if (this.closed || this.current.phase !== "attached") return;
     this.publish(focusHostList(this.current, first, last, following, options));
@@ -502,7 +507,7 @@ export class HostTranscriptReader {
 
   tail(): Promise<void> {
     this.replacements = 0;
-    this.publish({ ...this.current, focus: null });
+    this.publish({ ...this.current, focus: null, detached: false });
     return this.startAttach(true, undefined, "tail");
   }
 
