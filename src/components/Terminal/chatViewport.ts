@@ -79,13 +79,6 @@ export function subscribeChatOlderDriftFold(el: HTMLElement, listener: () => voi
   };
 }
 
-export function adjustChatScrollCorrection(el: HTMLElement, deltaChange: number): void {
-  const sample = scrollCorrections.get(el);
-  if (!sample) return;
-  sample.delta += deltaChange;
-  sample.expected = null;
-}
-
 export function recordMountedScrollGeometry(el: HTMLElement, reconciled: ChatViewportGeometry | null): void {
   const before = mountedScrollSamples.get(el)?.reconciled;
   if (before && reconciled && chatViewportLayoutChanged(before, reconciled)) clearPendingChatScrollDirection(el);

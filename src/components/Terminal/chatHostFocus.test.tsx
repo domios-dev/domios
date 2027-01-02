@@ -911,7 +911,7 @@ describe("first upward scroll and 105-call edge paging integration", () => {
     expect(Math.abs(host.querySelector<HTMLElement>(`[data-chat-window-row="${endId}"]`)!.getBoundingClientRect().top - beforeEndTop)).toBeLessThanOrEqual(2);
   });
 
-  it("folds immediately when a page arrives at scrollTop 0, holds scrollTop untouched during scrollbar drag, and recovers from a post-fold compositor revert", async () => {
+  it("folds immediately when a page arrives at scrollTop 0 and holds scrollTop untouched during scrollbar drag", async () => {
     const all: FixtureRow[] = Array.from({ length: 460 }, (_, i) => ({
       id: `p-${i}`,
       seq: i,
@@ -933,7 +933,6 @@ describe("first upward scroll and 105-call edge paging integration", () => {
     let view!: ReturnType<typeof useChatSession>;
     let mountApi!: ReturnType<typeof useMountedChatWindow>;
     let top = 0;
-    let testStepping = false;
     let scrollWrites = 0;
 
     function EdgeCasesHarness() {
@@ -969,7 +968,7 @@ describe("first upward scroll and 105-call edge paging integration", () => {
             get: () => Math.min(top, max()),
             set: (value: number) => {
               const clamped = Math.max(0, Math.min(value, max()));
-              if (!testStepping && clamped !== top) scrollWrites += 1;
+              if (clamped !== top) scrollWrites += 1;
               top = clamped;
             },
           },
@@ -1027,29 +1026,11 @@ describe("first upward scroll and 105-call edge paging integration", () => {
     await act(async () => { view.loadOlder(false); await settle(); });
     await act(async () => { resolvePage?.(); resolvePage = null; await settle(); });
     expect(scrollWrites).toBe(1);
-    const writtenAfterFold = scroller().scrollTop;
-    expect(writtenAfterFold).toBeGreaterThanOrEqual(20_000);
-    expect(host.querySelector<HTMLElement>('[data-chat-window-row="p-400"]')!.getBoundingClientRect().top).toBe(0);
-
-    // 2. Simulate an engine whose old scroll animation snaps scrollTop back to 0 on the next frame:
-    //    verifyPendingFold catches the revert and restores writtenAfterFold without a 20,000px fly-away.
-    testStepping = true; top = 0; testStepping = false;
-    await act(async () => { scroller().dispatchEvent(new Event("scroll")); });
-    expect(scroller().scrollTop).toBe(writtenAfterFold);
-    expect(host.querySelector<HTMLElement>('[data-chat-window-row="p-400"]')!.getBoundingClientRect().top).toBe(0);
-
-    // Second consecutive snap-back stops fighting scrollTop and absorbs back into drift until rest.
-    testStepping = true; top = 0; testStepping = false;
-    await act(async () => { scroller().dispatchEvent(new Event("scroll")); });
-    expect(scroller().scrollTop).toBe(0);
-    expect(host.querySelector<HTMLElement>('[data-chat-window-row="p-400"]')!.getBoundingClientRect().top).toBe(0);
-
-    userScrollingRef.current = false;
-    await act(async () => { mountApi.finishLayoutGesture(); });
     expect(scroller().scrollTop).toBeGreaterThanOrEqual(20_000);
     expect(host.querySelector<HTMLElement>('[data-chat-window-row="p-400"]')!.getBoundingClientRect().top).toBe(0);
 
-    // 3. Page arrives while scrollbar thumb is dragged near the top: zero scrollTop writes under the pointer; folds on release.
+    // 2. Page arrives while scrollbar thumb is dragged near the top: zero scrollTop writes under the pointer; folds on release.
+    userScrollingRef.current = false;
     await act(async () => { mountApi.applyViewportIntent({ kind: "position", top: 100 }); });
     userScrollingRef.current = true;
     setChatScrollGestureHold(scroller(), { touching: false, scrollbarDrag: true });

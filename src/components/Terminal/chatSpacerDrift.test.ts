@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatScrollBookmark, chatScrollRestoreTarget } from "./chatScrollMemory";
 import { chatAnchorShift, chatShiftAnchorAt, chatShiftAnchorsForViewport, chatSpacerAfterLayout, chatSpacerDriftAfterShift, chatSpacerFold, chatSpacerHeight,
-  chatStableShiftAnchorAt, checkChatFoldProgress, matchChatShiftAnchor, shouldAbsorbChatShift, chatSpacerTranslation } from "./chatSpacerDrift";
+  chatStableShiftAnchorAt, matchChatShiftAnchor, shouldAbsorbChatShift, chatSpacerTranslation } from "./chatSpacerDrift";
 
 test("frame 4494 holds long-666 through a 701px spacer drop and 49px native upward motion", () => {
   const beforeScrollTop = 1273;
@@ -276,19 +276,5 @@ test("low-water headroom fold respects wheel, touch finger-down, scrollTop 0, an
   assert.deepEqual(
     chatSpacerAfterLayout({ base: 0, drift: -14400, shift: 0, absorb: false, foldAt: 0, gestureOwned: false, upward: false }),
     { drift: 0, scrollBy: 14400 },
-  );
-});
-
-test("checkChatFoldProgress verifies post-fold scrollTop without assuming browser animation abort behavior", () => {
-  const pending = { beforeTop: 600, writtenTop: 15000, foldDelta: 14400, reverted: 0 };
-  // Browser kept writtenTop or continued smoothly from writtenTop.
-  assert.deepEqual(checkChatFoldProgress(pending, 15000), { kind: "accepted" });
-  assert.deepEqual(checkChatFoldProgress(pending, 14900), { kind: "accepted" });
-  // Browser's old animation curve snapped scrollTop back toward beforeTop (600 -> 500): retry once preserving -100 step.
-  assert.deepEqual(checkChatFoldProgress(pending, 500), { kind: "retry", target: 14900, step: -100 });
-  // Second consecutive snap-back: stop fighting scrollTop and absorb back into drift until rest.
-  assert.deepEqual(
-    checkChatFoldProgress({ beforeTop: 500, writtenTop: 14900, foldDelta: 14400, reverted: 1 }, 400),
-    { kind: "absorb", driftDelta: -14400, step: -100 },
   );
 });
