@@ -5,6 +5,7 @@ import {
   normalizedToolIdentity,
   reduceToolEvents,
   stabilizeTimelineItems,
+  timelineItemAliases,
   toolCallSummaryLine,
   type NormalizedChatMessage,
   type TimelineItem,
@@ -179,6 +180,7 @@ describe("toolRuns pure grouping model", () => {
     ]);
     expect(items[1].kind === "message" && items[1].message.id).toBe("think-after");
     expect(items[2].kind === "message" && items[2].message.id).toBe("assistant-done");
+    expect(timelineItemAliases(items[0])).toContain("think-between");
   });
 
   it("keeps one run across the empty assistant rows a runtime writes after each step", () => {

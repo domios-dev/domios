@@ -1084,7 +1084,7 @@ function TabSessionChatBody({
           hasMore={hasHiddenOlder || canBackfillOlder}
           loading={backfillLoading}
           fillExhausted={initialFillExhausted}
-          stalled={backfillNotice === "stalled_cursor"} resting={olderResting} userScrollingRef={chatUserScrollingRef} gestureOwned={gestureOwned} onReadUp={resumeOlder}
+          stalled={backfillNotice === "stalled_cursor"} resting={olderResting} followTailRef={chatFollowTailRef} userScrollingRef={chatUserScrollingRef} gestureOwned={gestureOwned} onReadUp={resumeOlder}
           beginning={backfillNotice === "exhausted"} olderLost={backfillNotice === "lost"}
           olderMessageLabel={olderMessageLabel} progressLabel={olderProgressLabel}
           sessionKey={`${tabId}:${agentSessionId ?? ""}`}

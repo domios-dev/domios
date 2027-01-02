@@ -214,3 +214,76 @@ test("reaching scrollTop 0 upward at base 0 folds negative growth drift instead 
     { drift: 0, scrollBy: 559 },
   );
 });
+
+test("matchChatShiftAnchor and chatStableShiftAnchorAt never anchor on an unsent/queued row while a transcript row is visible", () => {
+  const scrollTop = 6560;
+  const answerBefore = { id: "seq-19", top: 6450, height: 707 };
+  const queuedBefore = { id: "opt-queued", top: 7157, height: 120, unsent: true };
+  const answerAfter = { id: "seq-19", top: 6450, height: 733 };
+  const queuedAfter = { id: "opt-queued", top: 7183, height: 120, unsent: true };
+
+  // Detached reader sees the growing answer straddling the top (-110px) and a queued row below (+597px).
+  // Anchoring on the queued row would report shift=+26 and shrink topSpacer 6450 -> 6424, jumping the answer up 26px.
+  const anchors = chatShiftAnchorsForViewport([answerBefore, queuedBefore], [707, 120], scrollTop, 720);
+  assert.deepEqual(matchChatShiftAnchor(anchors, [answerAfter, queuedAfter], scrollTop), { index: 0, shift: 0 });
+  assert.equal(chatStableShiftAnchorAt([answerBefore, queuedBefore], [707, 120], scrollTop, 720)?.id, "seq-19");
+
+  // Only when no transcript row is visible does an unsent row act as fallback.
+  assert.deepEqual(matchChatShiftAnchor([queuedBefore], [queuedAfter], scrollTop), { index: 0, shift: 26 });
+  assert.equal(chatStableShiftAnchorAt([queuedBefore], [120], 7157, 720)?.id, "opt-queued");
+});
+
+test("low-water headroom fold respects wheel, touch finger-down, scrollTop 0, and scrollbar drag rules", () => {
+  // Wheel/momentum (lowWaterFoldAt = 1.5 * 800 = 1200): holds negative drift while ample room exists.
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: -14400, shift: 0, absorb: false, foldAt: 1300, gestureOwned: true, upward: true, lowWaterFoldAt: 1200 }),
+    { drift: -14400, scrollBy: 0 },
+  );
+  // Once upward scroll drops below lowWaterFoldAt, folds all negative drift in one step.
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: -14400, shift: 0, absorb: false, foldAt: 1100, gestureOwned: true, upward: true, lowWaterFoldAt: 1200 }),
+    { drift: 0, scrollBy: 14400 },
+  );
+  // Small row-height estimation noise (< lowWaterFoldAt) without an unfolded older page does not fold above 0.
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: -140, shift: 0, absorb: false, foldAt: 1100, gestureOwned: true, upward: true, lowWaterFoldAt: 1200 }),
+    { drift: -140, scrollBy: 0 },
+  );
+  // A short loaded older page (lowWaterForce = true) still folds once below lowWaterFoldAt so the next load can start immediately.
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: -300, shift: 0, absorb: false, foldAt: 1100, gestureOwned: true, upward: true, lowWaterFoldAt: 1200, lowWaterForce: true }),
+    { drift: 0, scrollBy: 300 },
+  );
+  // Positive drift at base 0 stays held while the empty spacer is still >= lowWaterFoldAt above the viewport, folding before it nears view.
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: 315, shift: 0, absorb: false, foldAt: 2400, gestureOwned: true, upward: true, lowWaterFoldAt: 1200 }),
+    { drift: 315, scrollBy: 0 },
+  );
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: 315, shift: 0, absorb: false, foldAt: 1500, gestureOwned: true, upward: true, lowWaterFoldAt: 1200 }),
+    { drift: 0, scrollBy: -315 },
+  );
+  // Page arriving at scrollTop 0 folds immediately even without a simultaneous scroll delta.
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: 0, shift: 14400, absorb: true, currentOffset: 0, foldAt: 0, gestureOwned: true, upward: false, lowWaterFoldAt: 1200 }),
+    { drift: 0, scrollBy: 14400 },
+  );
+  // Touch finger down (lowWaterFoldAt = 0.5 * 800 = 400): holds at 700, folds below 400.
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: -14400, shift: 0, absorb: false, foldAt: 700, gestureOwned: true, upward: true, lowWaterFoldAt: 400 }),
+    { drift: -14400, scrollBy: 0 },
+  );
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: -14400, shift: 0, absorb: false, foldAt: 350, gestureOwned: true, upward: true, lowWaterFoldAt: 400 }),
+    { drift: 0, scrollBy: 14400 },
+  );
+  // Dragged scrollbar thumb (holdScrollTop = true): never writes scrollTop even at 0; folds at rest.
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: 0, shift: 14400, absorb: true, currentOffset: 0, foldAt: 0, gestureOwned: true, upward: true, holdScrollTop: true }),
+    { drift: -14400, scrollBy: 0 },
+  );
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: -14400, shift: 0, absorb: false, foldAt: 0, gestureOwned: false, upward: false }),
+    { drift: 0, scrollBy: 14400 },
+  );
+});

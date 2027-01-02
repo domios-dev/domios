@@ -8,6 +8,7 @@ export interface ChatShiftAnchor {
   height?: number;
   sourceKey?: string;
   sourceOrdinal?: string;
+  unsent?: boolean;
 }
 
 export interface ChatShiftContext {
@@ -42,17 +43,29 @@ export function chatSpacerFold(_base: number, drift: number, scrollTop = Infinit
   return { drift: drift - removed, scrollBy: removed === 0 ? 0 : -removed };
 }
 
-export function chatSpacerAfterLayout({ base, drift, shift, absorb, currentOffset, foldAt, gestureOwned = false, upward = false }: {
+export function chatSpacerAfterLayout({ base, drift, shift, absorb, currentOffset, foldAt, gestureOwned = false, upward = false, lowWaterFoldAt, lowWaterForce = false, holdScrollTop = false }: {
   base: number; drift: number; shift: number; absorb: boolean; currentOffset?: number; foldAt?: number;
-  gestureOwned?: boolean; upward?: boolean;
+  gestureOwned?: boolean; upward?: boolean; lowWaterFoldAt?: number; lowWaterForce?: boolean; holdScrollTop?: boolean;
 }): { drift: number; scrollBy: number } {
   const next = absorb && currentOffset != null && Number.isFinite(currentOffset)
     ? (Number.isFinite(shift) ? currentOffset - shift - base : currentOffset - base)
     : chatSpacerDriftAfterShift(drift, base, absorb && Number.isFinite(shift) ? shift : 0);
   if (foldAt == null) return { drift: next, scrollBy: 0 };
+  if (gestureOwned && holdScrollTop) return { drift: next, scrollBy: 0 };
   if (base === 0 && foldAt <= 0 && next > 0) return { drift: 0, scrollBy: 0 };
   if (base === 0 && foldAt <= 0 && next < 0 && upward) return chatSpacerFold(base, next, 0);
+  if (
+    gestureOwned
+    && lowWaterFoldAt != null
+    && next < 0
+    && (upward || foldAt <= 0)
+    && foldAt < lowWaterFoldAt
+    && (foldAt <= 0 || lowWaterForce || -next >= lowWaterFoldAt)
+  ) {
+    return chatSpacerFold(base, next, foldAt);
+  }
   if (gestureOwned && (base !== 0 || next <= 0)) return { drift: next, scrollBy: 0 };
+  if (gestureOwned && lowWaterFoldAt != null && foldAt - next >= lowWaterFoldAt) return { drift: next, scrollBy: 0 };
   if (gestureOwned && next > foldAt) {
     // Keep an upward native step available to reach the start after a partial fold.
     return upward ? chatSpacerFold(base, next, Math.max(0, foldAt - 1)) : { drift: next, scrollBy: 0 };
@@ -70,6 +83,7 @@ export function chatAnchorShift(anchor: ChatShiftAnchor | null, measured: ChatSh
 
 export function matchChatShiftAnchor(anchors: readonly ChatShiftAnchor[], rows: readonly ChatShiftAnchor[], viewportTop = Infinity) {
   let resized: { index: number; shift: number } | null = null;
+  let fallback: { index: number; shift: number } | null = null;
   const byId = new Map(rows.map((row, index) => [row.id, index]));
   for (const anchor of anchors) {
     const index = byId.get(anchor.id) ?? (anchor.sourceKey == null || anchor.sourceOrdinal == null ? -1
@@ -77,10 +91,14 @@ export function matchChatShiftAnchor(anchors: readonly ChatShiftAnchor[], rows: 
     if (index < 0) continue;
     const row = rows[index];
     const match = { index, shift: chatAnchorShift(anchor, row) };
+    if (anchor.unsent || row.unsent) {
+      fallback ??= match;
+      continue;
+    }
     if (anchor.top >= viewportTop || anchor.height == null || row.height == null || Math.abs(anchor.height - row.height) <= 0.5) return match;
     resized ??= match;
   }
-  return resized;
+  return resized ?? fallback;
 }
 
 /** The first row that still reaches into the viewport; content above it is what may shift the view. */
@@ -97,10 +115,18 @@ export function chatStableShiftAnchorAt(
 ): ChatShiftAnchor | null {
   if (viewportHeight > 0) {
     const bottom = scrollTop + viewportHeight;
+    let unsentVisible: ChatShiftAnchor | null = null;
     for (let index = 0; index < rows.length; index += 1) {
       const row = rows[index];
-      if (heights[index] > 0 && row.top >= scrollTop && row.top < bottom) return row;
+      if (heights[index] > 0 && row.top >= scrollTop && row.top < bottom) {
+        if (!row.unsent) return row;
+        unsentVisible ??= row;
+      }
     }
+    const first = chatShiftAnchorAt(rows, heights, scrollTop);
+    if (first && !first.unsent) return first;
+    if (unsentVisible) return unsentVisible;
+    return first;
   }
   return chatShiftAnchorAt(rows, heights, scrollTop);
 }

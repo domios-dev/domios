@@ -45,7 +45,9 @@ export function browserHistorySentinelObserverFactory(
 export interface HistorySentinelController {
   update(config: ChatHistorySentinelConfig): void;
   /** Asks for a step if the top is near and the last reach has not had one. */
-  ask(source?: "scroll"): void;
+  ask(source?: "scroll", forceNear?: boolean): void;
+  /** Resets intersection tracking after a fold moves scrollTop well away from the top edge. */
+  reobserve(): void;
   dispose(): void;
 }
 
@@ -73,9 +75,9 @@ export function createHistorySentinelController({
     observer = null;
     near = asked = false;
   };
-  const ask = (source?: "scroll") => {
+  const ask = (source?: "scroll", forceNear = false) => {
     if (!current.active || !current.hasMore) return;
-    if (!near && !(source === "scroll" && root && root.scrollTop <= 1)) return;
+    if (!near && !forceNear && !(source === "scroll" && root && root.scrollTop <= 1)) return;
     if (current.focusSuspended) asked = true;
     if (asked || current.loading || current.paused || current.stalled) return;
     asked = onLoad(source) !== false;
@@ -90,6 +92,11 @@ export function createHistorySentinelController({
     observer = instance;
     instance.observe(target);
   };
+  const reobserve = () => {
+    if (!current.active || !current.hasMore) return;
+    detach();
+    attach();
+  };
   const update = (next: ChatHistorySentinelConfig) => {
     // A finished load moved the rows: a new observer reports where the top is now, and the next step follows if it is still near.
     if (!next.active || !next.hasMore || (current.loading && !next.loading)) detach();
@@ -100,5 +107,5 @@ export function createHistorySentinelController({
   };
   update(config);
 
-  return { update, ask, dispose: detach };
+  return { update, ask, reobserve, dispose: detach };
 }

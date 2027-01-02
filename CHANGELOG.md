@@ -7,6 +7,15 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.25.8]
+
+### Fixed
+
+- Scrolling up in a long chat no longer throws you far up the history. The messages you are reading stay on the screen while an agent works and while older messages load, in the app and in the browser.
+- You can keep scrolling up through a long chat: older messages load shortly before you reach them, and you no longer get stuck at an invisible edge.
+- If the chat has to read its messages again, it stays at the place where you are reading.
+- An answer that grows while you read no longer moves the text back by a line when a message waits below it.
+
 ## [1.25.7]
 
 ### Changed

@@ -6,7 +6,7 @@ import { chatTraceActive, chatTraceEdge, registerChatTraceProbe, traceIdentity }
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import { ChatStateJournalScope, ChatStateWriter, recordChatMountedState, recordChatStateWrite } from "../../lib/chatStateJournal";
 import type { ChatContentAnchor } from "./chatAnchorModel";
-import { chatNativeScrollTop, chatScrollAnchorTop, getPersistedChatScrollState, isProgrammaticScrollWrite, isWritingChatScrollPosition, recordMountedScrollGeometry, writeChatScrollPosition,
+import { chatNativeScrollTop, chatScrollAnchorTop, chatScrollGestureHold, getPersistedChatScrollState, isProgrammaticScrollWrite, isWritingChatScrollPosition, recordMountedScrollGeometry, setUnfoldedChatOlderDrift, writeChatScrollPosition,
   type ChatViewportGeometry, type ChatViewportIntent } from "./chatViewport";
 import { CHAT_TAIL_TOLERANCE_PX, chatScrollLiftDecision } from "./chatScrollDecisions";
 import { chatScrollDirection, chatScrollLift, resolveChatScrollDirection, setChatScrollRest } from "./chatScrollDirection";
@@ -48,7 +48,8 @@ function mountedRowTops(el: HTMLElement, elements: readonly HTMLElement[] = moun
     const body = row.querySelector<HTMLElement>("[data-message-id]");
     rows.push({ id: row.dataset.chatWindowRow!, top: box.top - origin, height: box.height,
       sourceKey: body?.dataset.sourceMessageId, sourceOrdinal: body?.dataset.sourceMessageOrdinal,
-      contentTop: body ? body.getBoundingClientRect().top - origin : undefined });
+      contentTop: body ? body.getBoundingClientRect().top - origin : undefined,
+      unsent: row.hasAttribute("data-chat-unsent") || undefined });
     heights.push(box.height);
   }
   return { rows, heights };
@@ -76,6 +77,49 @@ function translateRows(rows: HTMLElement | null, translation: number): boolean {
   if (!rows || rows.style.transform === transform) return false;
   rows.style.transform = transform;
   return true;
+}
+
+function resolveTranscriptAnchorIndex(current: ChatTranscriptIndex, anchor: ChatShiftAnchor): number | undefined {
+  const byId = current.byId.get(anchor.id);
+  if (byId != null) return byId;
+  if (anchor.sourceKey == null || anchor.sourceOrdinal == null) return undefined;
+  const ordinal = Number(anchor.sourceOrdinal);
+  if (!Number.isInteger(ordinal)) return undefined;
+  const candidate = current.byAnchor.get(anchor.sourceKey)?.get(ordinal);
+  if (candidate != null && current.identities[candidate]?.key === anchor.sourceKey && current.identities[candidate]?.ordinal === ordinal) {
+    return candidate;
+  }
+  return undefined;
+}
+
+function orderedShiftFallbackCandidates(
+  rows: readonly ChatShiftAnchor[],
+  heights: readonly number[],
+  scrollTop: number,
+  clientHeight: number,
+  skipThrough = -1,
+): ChatShiftAnchor[] {
+  const visible = chatShiftAnchorsForViewport(rows, heights, scrollTop, clientHeight);
+  const stable = chatStableShiftAnchorAt(rows, heights, scrollTop, clientHeight);
+  const afterSkip = skipThrough >= 0 ? new Set(rows.slice(skipThrough + 1)) : null;
+  const ordered: ChatShiftAnchor[] = [];
+  const seen = new Set<ChatShiftAnchor>();
+  const add = (row: ChatShiftAnchor | null | undefined, allowUnsent: boolean) => {
+    if (!row || seen.has(row) || (!allowUnsent && row.unsent)) return;
+    seen.add(row);
+    ordered.push(row);
+  };
+  if (afterSkip) {
+    for (const row of visible) if (afterSkip.has(row)) add(row, false);
+  }
+  add(stable, false);
+  for (const row of visible) add(row, false);
+  const byDistance = rows.slice().sort((a, b) => Math.abs(a.top - scrollTop) - Math.abs(b.top - scrollTop));
+  for (const row of byDistance) add(row, false);
+  add(stable, true);
+  for (const row of visible) add(row, true);
+  for (const row of byDistance) add(row, true);
+  return ordered;
 }
 
 interface MountedViewport extends ChatViewportGeometry {
@@ -122,6 +166,7 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
   const [revision, setRevision] = useState(0);
   const driftRef = useRef(0);
   const translationRef = useRef(0);
+  const unfoldedOlderPageRef = useRef(false);
   const anchorFrameRef = useRef<MountedViewport | null>(null);
   const velocityRef = useRef<ChatScrollVelocityState | null>(null);
   const flushingRef = useRef(false);
@@ -172,6 +217,7 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
     keyRef.current = sessionKey;
     driftRef.current = 0;
     translationRef.current = 0;
+    unfoldedOlderPageRef.current = false;
     anchorFrameRef.current = null;
     measuredRowsRef.current = null;
     layoutEpochRef.current += 1;
@@ -189,6 +235,7 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
     resetLayoutChain();
     driftRef.current = 0;
     translationRef.current = 0;
+    unfoldedOlderPageRef.current = false;
     anchorFrameRef.current = null;
     measuredRowsRef.current = null;
     layoutEpochRef.current += 1;
@@ -205,6 +252,7 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
     resetLayoutChain();
     driftRef.current = 0;
     translationRef.current = 0;
+    unfoldedOlderPageRef.current = false;
     startIntentRef.current = "none";
   }
   activeRef.current = active;
@@ -229,8 +277,26 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
     return next;
   }, [rows, sessionKey]);
   const seekingStart = !followTailRef.current && startIntentRef.current !== "none";
-  const anchorIndex = followTailRef.current || seekingStart || anchorRef.current == null ? -1 : indexedChatAnchor(transcript, anchorRef.current);
-  const anchoredTop = seekingStart ? 0 : anchorIndex < 0 ? viewport.current.top : transcript.geometry.offset(anchorIndex) - anchorRef.current!.offset;
+  let anchorIndex = followTailRef.current || seekingStart || anchorRef.current == null ? -1 : indexedChatAnchor(transcript, anchorRef.current);
+  let anchorOffset = anchorRef.current?.offset ?? 0;
+  if (!followTailRef.current && !seekingStart && anchorIndex < 0 && anchorFrameRef.current?.measured) {
+    const { rows: priorRows, heights: priorHeights } = anchorFrameRef.current.measured;
+    const candidates = orderedShiftFallbackCandidates(
+      priorRows,
+      priorHeights,
+      anchorFrameRef.current.scrollTop,
+      anchorFrameRef.current.clientHeight,
+    );
+    for (const candidate of candidates) {
+      const found = resolveTranscriptAnchorIndex(transcript, candidate);
+      if (found != null) {
+        anchorIndex = found;
+        anchorOffset = candidate.top - anchorFrameRef.current.scrollTop;
+        break;
+      }
+    }
+  }
+  const anchoredTop = seekingStart ? 0 : anchorIndex < 0 ? viewport.current.top : transcript.geometry.offset(anchorIndex) - anchorOffset;
   const targetIndex = targetRef.current == null ? -1 : transcript.byId.get(targetRef.current) ?? -1;
   const proposedRange = mountedChatWindowFromGeometry({ geometry: transcript.geometry, scrollTop: anchoredTop, viewportHeight: viewport.current.height,
     active, pinned: followTailRef.current, velocity: seekingStart ? 0 : velocityRef.current?.velocity ?? 0,
@@ -273,7 +339,10 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
   useLayoutEffect(() => {
     recordChatMountedState(journalTabId, range.start, range.end, transcript.messages.length, transcript.duplicateIdCount);
     const previous = live.current;
-    if (!Object.is(previous.prependVersion, prependVersion)) continuedTopRef.current = previous.transcript.messages[0]?.id;
+    if (!Object.is(previous.prependVersion, prependVersion)) {
+      continuedTopRef.current = previous.transcript.messages[0]?.id;
+      if (previous.transcript.messages.length > 0 && !followTailRef.current) unfoldedOlderPageRef.current = true;
+    }
     if (previous.transcript !== transcript || previous.range.start !== range.start || previous.range.end !== range.end) {
       layoutEpochRef.current += 1;
     }
@@ -365,9 +434,13 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
       const stableTop = Math.max(nativeTop, before.scrollTop);
       const visible = chatShiftAnchorsForViewport(rows, heights, stableTop, clientHeight);
       const continuedIndex = rows.findIndex(row => row.id === continuedTopRef.current);
-      if (continuedIndex >= 0 && rows[continuedIndex].top + heights[continuedIndex] > nativeTop) {
-        // A prepended command run grows toward older history.
-        match = matchChatShiftAnchor(rows.slice(continuedIndex + 1), measured.rows, nativeTop);
+      const continuedTarget = continuedTopRef.current == null ? undefined : current.byId.get(continuedTopRef.current);
+      const continuedTargetId = continuedTarget == null ? undefined : current.messages[continuedTarget]?.id;
+      const continuedTargetIndex = continuedTargetId == null ? -1 : rows.findIndex(row => row.id === continuedTargetId);
+      const continuedSkipIndex = Math.max(continuedIndex, continuedTargetIndex);
+      if (continuedSkipIndex >= 0 && rows[continuedSkipIndex].top + heights[continuedSkipIndex] > nativeTop) {
+        // A prepended command run (or a top thought folded into one) grows toward older history.
+        match = matchChatShiftAnchor(rows.slice(continuedSkipIndex + 1), measured.rows, nativeTop);
       }
       match ??= matchChatShiftAnchor(visible, measured.rows, stableTop);
       if (nativeTop !== stableTop) {
@@ -379,7 +452,24 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
         const retained = rows.slice().sort((a, b) => Math.abs(a.top - nativeTop) - Math.abs(b.top - nativeTop));
         match = matchChatShiftAnchor(retained, measured.rows, stableTop);
       }
+      if (!match && rows.length > 0 && measured.rows.length > 0) {
+        const candidates = orderedShiftFallbackCandidates(rows, heights, before.scrollTop, before.clientHeight, continuedSkipIndex);
+        for (const prior of candidates) {
+          const index = resolveTranscriptAnchorIndex(current, prior);
+          if (index != null) {
+            const predictedTop = prefix + currentOffset - base + current.geometry.offset(index);
+            match = { index: 0, shift: predictedTop - prior.top };
+            break;
+          }
+        }
+      }
     }
+    const hold = chatScrollGestureHold(el);
+    const detachedOwned = owned && !followTailRef.current;
+    const lowWaterFoldAt = detachedOwned && !hold.scrollbarDrag
+      ? clientHeight * (hold.touching ? 0.5 : 1.5)
+      : undefined;
+    const upward = before != null && (nativeSample < before.nativeTop || (nativeTop <= 0 && chatScrollDirection(el) === -1));
     const next = effectiveIntent?.kind === "disclosure"
       ? { drift: 0, scrollBy: 0 }
       : chatSpacerAfterLayout({
@@ -390,7 +480,10 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
           currentOffset,
           foldAt: preserve ? nativeTop : undefined,
           gestureOwned: owned,
-          upward: before != null && nativeSample < before.nativeTop,
+          upward,
+          lowWaterFoldAt,
+          lowWaterForce: unfoldedOlderPageRef.current,
+          holdScrollTop: detachedOwned && hold.scrollbarDrag,
         });
     const nextHeight = chatSpacerHeight(base, next.drift);
     const translation = chatSpacerTranslation(base, next.drift);
@@ -482,6 +575,8 @@ export function useMountedChatWindow({ rows, sourceRevision = rows, scrollRef, a
       scrollHeight: nextHeight === topHeight && bottom === bottomHeight ? scrollHeight : el.scrollHeight, prefix, mode };
     anchorFrameRef.current = snapshot;
     recordMountedScrollGeometry(el, snapshot);
+    if (!preserve || next.drift >= 0) unfoldedOlderPageRef.current = false;
+    setUnfoldedChatOlderDrift(el, unfoldedOlderPageRef.current);
     return snapshot;
   }, [followTailRef, measureRows, scrollRef, userScrollingRef]);
 
