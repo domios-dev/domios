@@ -1,6 +1,6 @@
 import { projectContextEpochs } from "./contextEpoch";
 import { reduceToolEvents } from "./toolEvents";
-import { stabilizeTimelineItems } from "./timelineStability";
+import { keepShownRowIds, stabilizeTimelineItems } from "./timelineStability";
 import type { NormalizedChatMessage } from "./types";
 
 function assert(value: unknown, label: string): asserts value {
@@ -107,6 +107,41 @@ function assistant(id: string, content: string): NormalizedChatMessage {
     reduceToolEvents([{ ...base[0], timestamp: "42" }]),
   );
   assert(second[0] !== first[0], "a new field on the message invalidates the wrapper");
+}
+
+// --- extending a folded 105-call run at the top edge keeps its shown id, sourceMessageId and presentationKey ---
+{
+  const toolPairs = (from: number, count: number): NormalizedChatMessage[] => {
+    const out: NormalizedChatMessage[] = [];
+    for (let i = from; i < from + count; i++) {
+      const id = `call-${i}`;
+      out.push(call(id, `t-${i}`, {
+        toolName: "Read",
+        sourceMessageId: id,
+        presentationKey: `pk:${id}`,
+        toolStatus: "completed",
+      }));
+      out.push(result(`res-${i}`, `t-${i}`, "ok"));
+    }
+    return out;
+  };
+  const initialTail = toolPairs(50, 55);
+  const first = stabilizeTimelineItems(undefined, reduceToolEvents(initialTail));
+  assert(first.length === 1 && first[0].kind === "tool" && first[0].event.toolRun?.members.length === 55,
+    "initial 55 calls fold into one run");
+  assert(first[0].event.message.id === "call-50", "initial run is named after call-50");
+
+  const extended = [...toolPairs(0, 50), ...initialTail];
+  const rawExtended = reduceToolEvents(extended);
+  assert(rawExtended.length === 1 && rawExtended[0].kind === "tool" && rawExtended[0].event.message.id === "call-0",
+    "raw reduce renames the extended run to the newly prepended call-0");
+  const kept = stabilizeTimelineItems(first, keepShownRowIds(first, rawExtended));
+  assert(kept.length === 1 && kept[0].kind === "tool", "extended 105-call run remains one row");
+  assert(kept[0].event.toolRun?.members.length === 105, "extended run holds all 105 calls");
+  assert(kept[0].event.message.id === "call-50", "keepShownRowIds preserves the shown row id");
+  assert(kept[0].event.message.sourceMessageId === "call-50", "keepShownRowIds preserves sourceMessageId");
+  assert(kept[0].event.message.presentationKey === "pk:call-50", "keepShownRowIds preserves presentationKey");
+  assert(kept[0].event.id === "call-50:run", "keepShownRowIds preserves tool event id");
 }
 
 console.log("timeline stability checks passed");

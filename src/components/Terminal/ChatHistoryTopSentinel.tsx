@@ -17,6 +17,8 @@ import { t } from "../../i18n";
 
 /** Wheel events further apart than this belong to different gestures; momentum sends them every frame. */
 const WHEEL_GESTURE_GAP_MS = 150;
+/** While still following the tail, opening auto-fill loads until 2 screens sit above the viewport (3x height). */
+const OPENING_FILL_VIEWPORTS = 3;
 
 export type ChatHistoryLoadSource = "sentinel" | "scroll" | "manual" | "short_fill";
 
@@ -43,6 +45,7 @@ export interface ChatHistoryTopSentinelProps {
   olderMessageLabel: string;
   progressLabel?: string;
   sessionKey: string;
+  followTailRef?: RefObject<boolean>;
   userScrollingRef?: RefObject<boolean>;
   gestureOwned?: boolean;
   /** The reader scrolled up by hand, which also asks a resting history to go on. */
@@ -64,12 +67,13 @@ function useChatHistorySentinel({
   sessionKey,
   config,
   fillExhausted,
+  followTailRef,
   userScrollingRef,
   gestureOwned,
   onReadUp,
   onLoad,
   createObserver,
-}: Pick<ChatHistoryTopSentinelProps, "scrollRef" | "sessionKey" | "userScrollingRef" | "gestureOwned" | "onReadUp" | "createObserver"> & {
+}: Pick<ChatHistoryTopSentinelProps, "scrollRef" | "sessionKey" | "followTailRef" | "userScrollingRef" | "gestureOwned" | "onReadUp" | "createObserver"> & {
   sentinelRef: RefObject<HTMLDivElement | null>;
   mounted: boolean;
   config: ChatHistorySentinelConfig;
@@ -91,11 +95,17 @@ function useChatHistorySentinel({
   const lastContentRef = useRef(-1);
   const prevStateRef = useRef({ loading: config.loading, active: config.active });
 
+  const needsShortFill = (viewportHeight: number, contentHeight: number): boolean => {
+    if (viewportHeight <= 0) return false;
+    if (contentHeight <= viewportHeight + 1) return true;
+    return Boolean(followTailRef?.current) && contentHeight < viewportHeight * OPENING_FILL_VIEWPORTS;
+  };
+
   const tryFillShort = useLatestCallback(() => {
     const current = latestConfigRef.current;
     if (!shortRef.current || !current.active || !current.hasMore || current.loading || current.paused || current.stalled) return;
     const scroller = scrollRef.current;
-    if (scroller && scroller.clientHeight > 0 && scroller.scrollHeight > scroller.clientHeight + 1) {
+    if (scroller && scroller.clientHeight > 0 && !needsShortFill(scroller.clientHeight, scroller.scrollHeight)) {
       shortRef.current = false;
       setCannotScroll(false);
       setShortIdle(false);
@@ -108,7 +118,7 @@ function useChatHistorySentinel({
   const handleSentinelLoad = useLatestCallback((source?: "scroll") => {
     const scroller = scrollRef.current;
     const isShort = scroller && scroller.clientHeight > 0
-      ? scroller.scrollHeight <= scroller.clientHeight + 1
+      ? needsShortFill(scroller.clientHeight, scroller.scrollHeight)
       : shortRef.current;
     const loadSource: ChatHistoryLoadSource = source ?? (isShort ? "short_fill" : "sentinel");
     const started = latestOnLoad(loadSource) !== false;
@@ -141,7 +151,11 @@ function useChatHistorySentinel({
       }
       controller.ask();
     };
-    const readUp = () => { if (newGestureRef.current) latestOnReadUp(); };
+    const readUp = () => {
+      if (!newGestureRef.current || !latestConfigRef.current.paused) return;
+      newGestureRef.current = false;
+      latestOnReadUp();
+    };
     const onPointer = () => { newGestureRef.current = true; };
     const requestAtTop = () => {
       readUp();
@@ -205,19 +219,17 @@ function useChatHistorySentinel({
     let viewportHeight = scroller.clientHeight;
     let contentHeight = viewportHeight > 0 ? scroller.scrollHeight : 0;
     const syncShort = (nextViewport: number, nextContent: number) => {
-      const nextShort = nextViewport > 0 && nextContent <= nextViewport + 1;
+      const nextCannotScroll = nextViewport > 0 && nextContent <= nextViewport + 1;
+      const nextShort = needsShortFill(nextViewport, nextContent);
       const wasShort = shortRef.current;
       const contentChanged = nextContent !== lastContentRef.current;
       lastContentRef.current = nextContent;
       shortRef.current = nextShort;
+      setCannotScroll(nextCannotScroll);
       if (!nextShort) {
-        if (wasShort) {
-          setCannotScroll(false);
-          setShortIdle(false);
-        }
+        if (wasShort) setShortIdle(false);
         return;
       }
-      if (!wasShort) setCannotScroll(true);
       if (!wasShort || contentChanged) tryFillShort();
     };
     if (viewportHeight > 0) syncShort(viewportHeight, contentHeight);
@@ -240,7 +252,7 @@ function useChatHistorySentinel({
     observer.observe(scroller);
     if (content) observer.observe(content);
     return () => observer.disconnect();
-  }, [mounted, scrollRef, sessionKey, tryFillShort]);
+  }, [followTailRef, mounted, scrollRef, sessionKey, tryFillShort]);
 
   const { active, hasMore, loading, paused, focusSuspended, stalled } = config;
   useLayoutEffect(() => {
@@ -281,6 +293,7 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
   olderMessageLabel,
   progressLabel = "Loading earlier messages",
   sessionKey,
+  followTailRef,
   userScrollingRef,
   gestureOwned,
   onReadUp,
@@ -303,6 +316,7 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
   const sentinelConfigRef = useRef(sentinelConfig);
   sentinelConfigRef.current = sentinelConfig;
   const { controllerRef, showShortButton } = useChatHistorySentinel({
+    followTailRef,
     userScrollingRef,
     gestureOwned,
     onReadUp,

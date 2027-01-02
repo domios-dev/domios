@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
-import { HOST_LOADED_ROW_LIMIT, reduceToolEvents, stabilizeTimelineItems, type HostListState, type HostTranscriptReader, type NormalizedChatMessage, type TimelineItem } from "@codeterm/chat-core";
+import { HOST_LOADED_ROW_LIMIT, keepShownRowIds, reduceToolEvents, stabilizeTimelineItems, type HostListState, type HostTranscriptReader, type NormalizedChatMessage, type TimelineItem } from "@codeterm/chat-core";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { bindChatStateWindow, recordChatLogicalState } from "../../lib/chatStateJournal";
 import { t } from "../../i18n";
@@ -13,6 +13,7 @@ import { useChatSendDismissals } from "./useChatSendDismissals";
 import type { HostChatSessionReader } from "./useHostChatReader";
 import { ChoiceTranscriptInputs } from "./choiceTranscriptInputs";
 import { HostMessagePresentation } from "./hostMessagePresentation";
+import { resolveHostFocusRange } from "./chatHostFocus";
 
 type HistoryNotice = "exhausted" | "lost" | "limit" | "resting" | "interrupted" | "stalled_cursor" | null;
 
@@ -63,7 +64,10 @@ export function useHostChatWindowView({ tabId, scope, state, session, cwd, follo
   const cache = useMemo(() => createEnrichmentCache(), [session, state.epoch]);
   const previous = useMemo<{ current: TimelineItem[] | undefined }>(() => ({ current: undefined }), [session, state.epoch]);
   const reduced = useMemo(() => {
-    const next = stabilizeTimelineItems(previous.current, reduceToolEvents(allMessages, cwd, true));
+    const next = stabilizeTimelineItems(
+      previous.current,
+      keepShownRowIds(previous.current, reduceToolEvents(allMessages, cwd, true)),
+    );
     previous.current = next;
     return next;
   }, [allMessages, cwd, previous]);
@@ -96,9 +100,36 @@ export function useHostChatWindowView({ tabId, scope, state, session, cwd, follo
   useLayoutEffect(() => {
     recordChatLogicalState(tabId, followTailRef.current, state.afterId != null, false);
     if (state.phase !== "attached") return;
+    const reader = session.current();
     const range = mountedRangeKeysRef?.current;
-    if (range?.key !== displaySessionKey || !range.startKey || !range.endKey) return;
-    if (state.index.has(range.startKey) && state.index.has(range.endKey)) void session.current()?.focus(range.startKey, range.endKey, followTailRef.current);
+    if (!reader || range?.key !== displaySessionKey) return;
+    const resolved = resolveHostFocusRange({
+      entries: enrichedMessages,
+      rows: state.rows,
+      index: state.index,
+      startKey: range.startKey,
+      endKey: range.endKey,
+      atTail: range.atTail,
+    });
+    if (!resolved) return;
+    const following = followTailRef.current;
+    const latest = reader.latest();
+    const currentFocus = latest.focus;
+    if (
+      !(following && latest.afterId != null)
+      && currentFocus != null
+      && currentFocus.first === resolved.first
+      && currentFocus.last === resolved.last
+      && currentFocus.following === following
+      && currentFocus.keepFirst === resolved.keepFirst
+      && currentFocus.keepLast === resolved.keepLast
+    ) {
+      return;
+    }
+    void reader.focus(resolved.first, resolved.last, following, {
+      keepFirst: resolved.keepFirst,
+      keepLast: resolved.keepLast,
+    });
   });
   const showLatest = useLatestCallback(() => {
     followTailRef.current = true; stopped.current = false;
@@ -112,8 +143,6 @@ export function useHostChatWindowView({ tabId, scope, state, session, cwd, follo
     if (automatic && (stopped.current || before.rows.length >= HOST_LOADED_ROW_LIMIT)) return false;
     if (!automatic) {
       followTailRef.current = false; stopped.current = false;
-      const first = before.rows[0];
-      if (first) void reader.focus(first.id, first.id, false);
     }
     const token = { reader }; readInFlight.current = token; setReading(token);
     void reader.older().then(() => {
@@ -163,7 +192,12 @@ export function useHostChatWindowView({ tabId, scope, state, session, cwd, follo
     olderMessageLabel: t("Load previous messages (up to {count})", { count: 200 }), olderProgressLabel: t("Loading earlier messages"),
     hasNewerMessages: state.afterId != null, newerMessageCount: state.afterId == null ? 0 : 1, newerMessageLabel: t("Show newer messages"),
     loadOlder, showLatest, revealNewer, prepareMessage, setHistoryReading,
-    resumeOlder: () => { stopped.current = false; setNotice({ scope, value: null }); return loadOlder(false); },
+    resumeOlder: () => {
+      if (!stopped.current) return false;
+      stopped.current = false;
+      setNotice({ scope, value: null });
+      return true;
+    },
     revealReadRows: () => {}, loadHistoryGap: async (_message: NormalizedChatMessage, _automatic: boolean) => {},
     historyGapLabel: (_message: NormalizedChatMessage): string | null => null, historyGapScope: displaySessionKey,
   };

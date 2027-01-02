@@ -418,17 +418,20 @@ test("plain updates preserve the row index; far history is bounded around the re
     page(many.slice(1100, 1220), 2, "epoch-A", 1100, 1220));
   assert.ok(older.rows.length <= HOST_LOADED_ROW_LIMIT);
   assert.equal(resolveHostRowTarget(older, { epoch: "epoch-A", id: "row-0" }), "host-required");
-  assert.equal(older.olderBoundarySeq, null);
-  assert.ok(older.beforeId); assert.ok(older.afterId);
+  assert.equal(older.rows[0].id, "row-1100", "older page cuts only the far bottom, keeping newly loaded older rows");
+  assert.equal(older.olderBoundarySeq, 1100);
+  assert.equal(older.beforeId, null);
+  assert.ok(older.afterId);
   const forward = beginHostNewer(older);
   assert.ok(forward.token);
   const after = many.findIndex(value => value.id === forward.token!.afterId) + 1;
   const newer = receiveHostNewer(forward.state, forward.token,
     { ...page(many.slice(after, after + 10), 2, "epoch-A", 9000, 9010), older: "complete" });
   assert.equal(newer.start, older.start); assert.equal(newer.older, "available");
-  assert.equal(newer.olderBoundarySeq, null); assert.equal(newer.beforeId, older.beforeId);
+  assert.equal(newer.olderBoundarySeq, null); assert.ok(newer.beforeId);
+  assert.equal(newer.rows[0].id, newer.beforeId);
   const backAgain = beginHostBackfill(newer);
-  assert.ok(backAgain.token); assert.equal(backAgain.token.beforeId, older.rows[0].id);
+  assert.ok(backAgain.token); assert.equal(backAgain.token.beforeId, newer.rows[0].id);
   const end = many.findIndex(value => value.id === backAgain.token!.beforeId);
   const recovered = receiveHostBackfill(backAgain.state, backAgain.token,
     page(many.slice(1100, end), 2, "epoch-A", 4000, 4160));
@@ -766,4 +769,126 @@ for (const beforeResponse of [false, true]) test(`an unbound pending cut cannot 
   assert.equal(starts, 2, "the restored binding requests one authoritative page without another wake");
   assert.deepEqual(reader.snapshot().rows.map(value => value.id), ["restored"]);
   reader.close();
+});
+
+test("a wide reading focus spanning >= READING_ROWS still replaces an older focus and keeps the tail when an older page arrives", () => {
+  const all = Array.from({ length: 2000 }, (_, index) => row(`row-${index}`, index));
+  let state = attached(all);
+  assert.equal(state.rows.length, HOST_LOADED_ROW_LIMIT);
+  state = focusHostList(state, state.rows[0].id, state.rows[0].id, false);
+  state = focusHostList(state, "row-1640", "row-1999", false);
+  const backfill = beginHostBackfill(state);
+  assert.ok(backfill.token);
+  const next = receiveHostBackfill(
+    backfill.state,
+    backfill.token,
+    page(all.slice(1020, 1220), 1, "epoch-A", 1020, 1220),
+  );
+  assert.equal(next.index.has("row-1640"), true, "wide reading focus must stay loaded after an older page arrives");
+  assert.equal(next.index.has("row-1999"), true, "wide reading focus must not drop the tail where the reader is");
+  assert.equal(next.afterId, null, "retention must not evict newer rows behind the reader's tail");
+});
+
+test("a reading focus with an unloaded endpoint (e.g. optimistic tail row) still replaces an older focus and keeps the tail", () => {
+  const all = Array.from({ length: 2000 }, (_, index) => row(`row-${index}`, index));
+  for (const [first, last] of [["row-1920", "optimistic-tail"], ["unloaded-head", "row-1999"]] as const) {
+    let state = attached(all);
+    assert.equal(state.rows.length, HOST_LOADED_ROW_LIMIT);
+    state = focusHostList(state, state.rows[0].id, state.rows[0].id, false);
+    state = focusHostList(state, first, last, false);
+    const backfill = beginHostBackfill(state);
+    assert.ok(backfill.token);
+    const next = receiveHostBackfill(
+      backfill.state,
+      backfill.token,
+      page(all.slice(1020, 1220), 1, "epoch-A", 1020, 1220),
+    );
+    assert.equal(next.index.has("row-1999"), true, `focus (${first}, ${last}) must keep the tail when an older page arrives`);
+    assert.equal(next.afterId, null, `focus (${first}, ${last}) must not evict the tail behind afterId`);
+  }
+});
+
+test("repeating an unchanged focus returns the exact same state without republishing", () => {
+  const all = Array.from({ length: 1000 }, (_, index) => row(`row-${index}`, index));
+  const base = attached(all);
+  const first = focusHostList(base, "row-900", "row-999", false, { keepFirst: "row-500", keepLast: "row-999" });
+  const repeat = focusHostList(first, "row-900", "row-999", false, { keepFirst: "row-500", keepLast: "row-999" });
+  assert.equal(repeat, first);
+});
+
+test("reading up page by page across 3000 rows and back down never drops the row in view", () => {
+  const total = 3000;
+  const all = Array.from({ length: total }, (_, index) => row(`row-${index}`, index));
+  let state = attached(all);
+  assert.equal(state.rows.length, HOST_LOADED_ROW_LIMIT);
+  assert.equal(state.rows[state.rows.length - 1].id, "row-2999");
+
+  let viewIndex = total - 20;
+  while (state.older === "available") {
+    const viewFirst = `row-${Math.max(state.rows[0].seq, viewIndex - 15)}`;
+    const viewLast = `row-${Math.min(state.rows[state.rows.length - 1].seq, viewIndex + 15)}`;
+    state = focusHostList(state, viewFirst, viewLast, false);
+    assert.equal(state.index.has(`row-${viewIndex}`), true, `row-${viewIndex} must stay loaded on focus up`);
+    const backfill = beginHostBackfill(state);
+    assert.ok(backfill.token);
+    const beforePos = all.findIndex((item) => item.id === backfill.token!.beforeId);
+    const pageStart = Math.max(0, beforePos - 200);
+    state = receiveHostBackfill(
+      backfill.state,
+      backfill.token,
+      { ...page(all.slice(pageStart, beforePos), 1, "epoch-A", pageStart, beforePos), older: pageStart === 0 ? "complete" : "available" },
+    );
+    assert.equal(state.index.has(`row-${viewIndex}`), true, `row-${viewIndex} must stay loaded when older page [${pageStart}..${beforePos}) arrives`);
+    assert.equal(state.rows[0].id, `row-${pageStart}`, "older page must never be evicted at the top edge");
+    viewIndex = Math.max(0, viewIndex - 200);
+  }
+  assert.equal(state.rows[0].id, "row-0");
+  assert.ok(state.afterId);
+
+  viewIndex = 20;
+  while (state.afterId != null) {
+    const viewFirst = `row-${Math.max(state.rows[0].seq, viewIndex - 15)}`;
+    const viewLast = `row-${Math.min(state.rows[state.rows.length - 1].seq, viewIndex + 15)}`;
+    state = focusHostList(state, viewFirst, viewLast, false);
+    assert.equal(state.index.has(`row-${viewIndex}`), true, `row-${viewIndex} must stay loaded on focus down`);
+    const forward = beginHostNewer(state);
+    assert.ok(forward.token);
+    const afterPos = all.findIndex((item) => item.id === forward.token!.afterId) + 1;
+    const pageEnd = Math.min(total, afterPos + 200);
+    state = receiveHostNewer(
+      forward.state,
+      forward.token,
+      page(all.slice(afterPos, pageEnd), 1, "epoch-A", afterPos, pageEnd),
+    );
+    assert.equal(state.index.has(`row-${viewIndex}`), true, `row-${viewIndex} must stay loaded when newer page [${afterPos}..${pageEnd}) arrives`);
+    assert.equal(state.rows[state.rows.length - 1].id, `row-${pageEnd - 1}`, "newer page must never be evicted at the bottom edge");
+    viewIndex = Math.min(total - 1, viewIndex + 200);
+  }
+  assert.equal(state.rows[state.rows.length - 1].id, "row-2999");
+  assert.equal(state.afterId, null);
+});
+
+test("a 105-call folded run at the top edge stays loaded with its visible margin across older pages without a load-cut loop", () => {
+  const all = Array.from({ length: 1400 }, (_, index) => row(`row-${index}`, index));
+  let state = attached(all);
+  // Rows 620..829 (210 source rows) form a 105-call folded run at the top edge; reader is at 1050..1090 (430 source rows below row-620).
+  state = focusHostList(state, "row-1050", "row-1090", false, { keepFirst: "row-620", keepLast: "row-1200" });
+  const backfill = beginHostBackfill(state);
+  assert.ok(backfill.token);
+  assert.equal(backfill.token.beforeId, "row-620");
+  state = receiveHostBackfill(
+    backfill.state,
+    backfill.token,
+    page(all.slice(420, 620), 1, "epoch-A", 420, 620),
+  );
+  // Older page cuts only the far bottom; row-420..row-619 and the 105-call run (620..829) plus the reader (1050..1090) all remain loaded.
+  assert.equal(state.rows[0].id, "row-420");
+  assert.equal(state.index.has("row-620"), true);
+  assert.equal(state.index.has("row-829"), true);
+  assert.equal(state.index.has("row-1050"), true);
+  assert.equal(state.index.has("row-1090"), true);
+  // Re-focusing with visible margin reaching into the newly loaded page never cuts the newly loaded rows back off.
+  state = focusHostList(state, "row-1050", "row-1090", false, { keepFirst: "row-420", keepLast: "row-1200" });
+  assert.equal(state.rows[0].id, "row-420");
+  assert.equal(state.index.has("row-1090"), true);
 });

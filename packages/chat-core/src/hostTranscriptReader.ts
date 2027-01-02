@@ -2,7 +2,7 @@ import type { HostTranscriptChange, HostTranscriptPage, HostTranscriptRead, Host
 import { isHostSourceUnavailable } from "./hostTranscript";
 import { beginHostAttach, beginHostBackfill, beginHostNewer, beginHostTarget, cancelHostBackfill, closeHostList, createHostList, failHostList, focusHostList,
   receiveHostBackfill, receiveHostNewer, receiveHostTarget, receiveHostCatchup, receiveHostChange, receiveHostPage, receiveHostPending,
-  hostPageNeedsRefresh, type HostListFailure, type HostListState, type HostRowTarget } from "./hostTranscriptModel";
+  hostPageNeedsRefresh, type HostFocusOptions, type HostListFailure, type HostListState, type HostRowTarget } from "./hostTranscriptModel";
 
 /** Pending is explicit command metadata carried beside its mandatory transcript envelope. */
 export type HostTranscriptReadOutcome = HostTranscriptRead & { pending?: boolean };
@@ -464,9 +464,9 @@ export class HostTranscriptReader {
     } finally { this.reads.delete(controller); }
   }
 
-  async focus(first: string, last: string, following: boolean): Promise<void> {
+  async focus(first: string, last: string, following: boolean, options?: HostFocusOptions): Promise<void> {
     if (this.closed || this.current.phase !== "attached") return;
-    this.publish(focusHostList(this.current, first, last, following));
+    this.publish(focusHostList(this.current, first, last, following, options));
     if (following && this.current.afterId != null) await this.tail();
   }
 

@@ -5,6 +5,7 @@ import { cutContains, hostPageCut, pageCutVersion, pruneHostPageCuts, rememberHo
 export interface HostBackfillToken { readonly epoch: string; readonly generation: number; readonly revision: number; readonly request: number;
   readonly direction: "older" | "newer" | "around"; readonly before: number; readonly beforeId?: string; readonly afterId?: string; readonly targetId?: string; readonly edgeSeq?: number }
 export interface HostRowTarget { readonly epoch: string; readonly id: string }
+export interface HostFocusOptions { readonly keepFirst?: string; readonly keepLast?: string }
 export interface HostListFailure { readonly reason: HostTranscriptSourceUnavailable | null; readonly detail: string | null }
 export interface HostListState {
   readonly epoch: string | null;
@@ -22,7 +23,7 @@ export interface HostListState {
   readonly versions: readonly number[];
   readonly pageCuts: readonly HostPageCut[];
   readonly index: ReadonlyMap<string, number>;
-  readonly focus: { first: string; last: string; following: boolean } | null;
+  readonly focus: { first: string; last: string; following: boolean; keepFirst?: string; keepLast?: string } | null;
   readonly beforeId: string | null;
   readonly afterId: string | null;
   readonly latestSeq: number | null;
@@ -121,7 +122,7 @@ function applyChange(state: HostListState, change: HostTranscriptChange): HostLi
   const removed = new Set(change.removals);
   if (removed.size !== change.removals.length || change.upserts.some(row => removed.has(row.id))) return resync(state);
   const next = changeHostRows(state, change);
-  return next ? retainHostList(next) : resync(state);
+  return next ? retainHostList(next, (next.focus?.following ?? true) ? "top" : "both") : resync(state);
 }
 
 export function receiveHostChange(state: HostListState, change: HostTranscriptChange): HostListState {
@@ -147,7 +148,7 @@ export function receiveHostPage(state: HostListState, generation: number, page: 
     next = applyChange(next, change);
     if (next.phase === "resync") return resync(state);
   }
-  return retainHostList({ ...next, attachIdentity: {} });
+  return retainHostList({ ...next, attachIdentity: {} }, "top");
 }
 
 export function receiveHostCatchup(state: HostListState, generation: number, epoch: string, revision: number,
@@ -232,7 +233,7 @@ export function receiveHostTarget(state: HostListState, token: HostBackfillToken
     latestRevision: rows[rows.length - 1].seq >= (state.latestSeq ?? -Infinity) ? Math.max(state.latestRevision, page.revision) : state.latestRevision,
     pageCuts: rememberHostPageCut(state.pageCuts, cut, state.revision),
     afterId: page.revision <= state.revision && rows[rows.length - 1].seq === state.latestSeq ? null : rows[rows.length - 1].id,
-    focus: { first: token.targetId, last: token.targetId, following: false } });
+    focus: { first: token.targetId, last: token.targetId, following: false } }, "both");
 }
 
 function receiveHistoryPage(state: HostListState, token: HostBackfillToken, page: HostTranscriptPage): HostListState {
@@ -281,7 +282,7 @@ function receiveHistoryPage(state: HostListState, token: HostBackfillToken, page
     afterId: token.direction === "newer" ? atTail ? null : rows[rows.length - 1]?.id ?? state.afterId : state.afterId,
     start: coversLowerEdge ? page.start : state.start, end: Math.max(state.end, page.end),
     olderBoundarySeq: coversLowerEdge ? lowerSeq ?? null : state.olderBoundarySeq,
-    older: coversLowerEdge ? page.older : state.older });
+    older: coversLowerEdge ? page.older : state.older }, token.direction === "older" ? "bottom" : "top");
 }
 
 export function cancelHostBackfill(state: HostListState, token: HostBackfillToken): HostListState {
@@ -300,22 +301,93 @@ const READING_MARGIN_ROWS = 240;
 const READING_ROWS = 300;
 export const HOST_LOADED_ROW_LIMIT = READING_ROWS + 2 * READING_MARGIN_ROWS;
 
-export function focusHostList(state: HostListState, first: string, last: string, following: boolean): HostListState {
-  const start = state.index.get(first), end = state.index.get(last);
-  if (start == null || end == null || end < start || end - start >= READING_ROWS) return state;
-  return retainHostList({ ...state, focus: { first, last, following } });
+type HostRetainSide = "top" | "bottom" | "both" | "focus";
+
+function sameHostFocus(
+  left: HostListState["focus"],
+  right: NonNullable<HostListState["focus"]>,
+): boolean {
+  return left != null
+    && left.first === right.first
+    && left.last === right.last
+    && left.following === right.following
+    && left.keepFirst === right.keepFirst
+    && left.keepLast === right.keepLast;
 }
 
-function retainHostList(state: HostListState): HostListState {
+export function focusHostList(
+  state: HostListState,
+  first: string,
+  last: string,
+  following: boolean,
+  options?: HostFocusOptions,
+): HostListState {
+  const rawStart = state.index.get(first);
+  const rawEnd = state.index.get(last);
+  const rawKeepStart = options?.keepFirst != null ? state.index.get(options.keepFirst) : undefined;
+  const rawKeepEnd = options?.keepLast != null ? state.index.get(options.keepLast) : undefined;
+  let start = rawStart ?? rawEnd ?? rawKeepStart ?? rawKeepEnd;
+  let end = rawEnd ?? rawStart ?? rawKeepEnd ?? rawKeepStart;
+  if (start == null || end == null) return state;
+  if (end < start) [start, end] = [end, start];
+  const keepStart = rawKeepStart != null ? Math.min(rawKeepStart, start) : undefined;
+  const keepEnd = rawKeepEnd != null ? Math.max(rawKeepEnd, end) : undefined;
+  const resolvedFirst = state.rows[start].id;
+  const resolvedLast = state.rows[end].id;
+  const resolvedKeepFirst = keepStart != null && keepStart < start ? state.rows[keepStart].id : undefined;
+  const resolvedKeepLast = keepEnd != null && keepEnd > end ? state.rows[keepEnd].id : undefined;
+  const nextFocus: NonNullable<HostListState["focus"]> = {
+    first: resolvedFirst,
+    last: resolvedLast,
+    following,
+    ...(resolvedKeepFirst != null ? { keepFirst: resolvedKeepFirst } : {}),
+    ...(resolvedKeepLast != null ? { keepLast: resolvedKeepLast } : {}),
+  };
+  if (sameHostFocus(state.focus, nextFocus) && state.rows.length <= HOST_LOADED_ROW_LIMIT) return state;
+  return retainHostList({ ...state, focus: nextFocus }, following ? "top" : "focus");
+}
+
+function retainHostList(state: HostListState, side: HostRetainSide = "both"): HostListState {
   const cuts = pruneHostPageCuts(state.pageCuts, state.rows, state.revision);
   if (cuts.length > HOST_LOADED_ROW_LIMIT * 2) return resync(state);
   if (state.rows.length <= HOST_LOADED_ROW_LIMIT) return cuts === state.pageCuts ? state : { ...state, pageCuts: cuts };
-  const first = state.focus ? state.index.get(state.focus.first) : undefined;
-  const last = state.focus ? state.index.get(state.focus.last) : undefined;
+  const focusFirst = state.focus ? state.index.get(state.focus.first) : undefined;
+  const focusLast = state.focus ? state.index.get(state.focus.last) : undefined;
+  const marginFirst = state.focus?.keepFirst != null ? state.index.get(state.focus.keepFirst) : undefined;
+  const marginLast = state.focus?.keepLast != null ? state.index.get(state.focus.keepLast) : undefined;
+  const keepStart = focusFirst != null && marginFirst != null
+    ? Math.min(focusFirst, marginFirst)
+    : focusFirst ?? marginFirst;
+  const keepEnd = focusLast != null && marginLast != null
+    ? Math.max(focusLast, marginLast)
+    : focusLast ?? marginLast;
+  const minStart = keepStart == null
+    ? 0
+    : Math.max(0, Math.min(keepStart, (focusFirst ?? keepStart) - READING_MARGIN_ROWS));
+  const minEnd = keepEnd == null
+    ? state.rows.length
+    : Math.min(state.rows.length, Math.max(keepEnd + 1, (focusLast ?? keepEnd) + 1 + READING_MARGIN_ROWS));
   const following = state.focus?.following ?? true;
-  const start = following || first == null ? state.rows.length - HOST_LOADED_ROW_LIMIT : Math.max(0, first - READING_MARGIN_ROWS);
-  const end = following || last == null ? state.rows.length
-    : Math.min(state.rows.length, Math.min(last + 1, (first ?? 0) + READING_ROWS) + READING_MARGIN_ROWS);
+  let start = 0;
+  let end = state.rows.length;
+  if (side === "top" || (following && side !== "bottom")) {
+    const wantStart = state.rows.length - HOST_LOADED_ROW_LIMIT;
+    start = following || keepStart == null ? wantStart : Math.min(wantStart, minStart);
+  } else if (side === "bottom") {
+    end = keepEnd == null
+      ? HOST_LOADED_ROW_LIMIT
+      : Math.min(state.rows.length, Math.max(HOST_LOADED_ROW_LIMIT, minEnd));
+  } else if (side === "focus") {
+    end = keepEnd == null
+      ? HOST_LOADED_ROW_LIMIT
+      : Math.min(state.rows.length, Math.max(HOST_LOADED_ROW_LIMIT, minEnd));
+    const wantStart = Math.max(0, end - HOST_LOADED_ROW_LIMIT);
+    start = keepStart == null ? wantStart : Math.min(wantStart, minStart);
+  } else {
+    start = keepStart == null ? state.rows.length - HOST_LOADED_ROW_LIMIT : minStart;
+    end = keepEnd == null ? state.rows.length : minEnd;
+  }
+  if (start === 0 && end === state.rows.length) return cuts === state.pageCuts ? state : { ...state, pageCuts: cuts };
   const rows = state.rows.slice(start, end);
   return { ...state, rows, versions: state.versions.slice(start, end), index: new Map(rows.map((row, index) => [row.id, index])),
     pageCuts: pruneHostPageCuts(cuts, rows, state.revision),
