@@ -235,7 +235,13 @@ fn admission_evidence_proves_delivered_receipt_after_global_ledger_eviction() {
 #[test]
 fn rowless_confirm_before_store_complete_persists_delivered_receipt() {
     let (fixture, tab) = queue_fixture(true, None);
+    attach_fixture_pty(&fixture, &tab);
     let first = start_current_chat_send(&fixture, &tab, "opaque-rowless", "client-rowless");
+    {
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&tab).unwrap();
+        tab.reported_session_binding_nonce = tab.session_binding_nonce.clone();
+    }
     let store = &fixture.service.pending_delivery_payloads.user_sends;
     let record = store
         .records(&tab)
