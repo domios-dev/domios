@@ -29,9 +29,10 @@ class RecordingResizeObserver {
   }
 }
 
-type Row = { msg: { id: string; sourceMessageId: string }; height: number };
+type Row = { msg: { id: string; sourceMessageId: string }; height: number; unsent?: boolean };
 
 let rows: Row[];
+let trailingHistory: { height: number; marginBottom: number } | null = null;
 let followTail = { current: true };
 let userScrolling = { current: false };
 let host: HTMLElement;
@@ -42,13 +43,30 @@ let nativeTop = 0;
 let nativeEndOffset = 0;
 let writtenValues: number[] = [];
 
+function collapsedMarginBottom(element: HTMLElement): number {
+  if (element.dataset.marginBottom) return Number(element.dataset.marginBottom) || 0;
+  const padding = Number.parseFloat(element.style.paddingBottom) || 0;
+  const minHeight = Number.parseFloat(element.style.minHeight) || 0;
+  if (element.dataset.testid === "scroller" || element.style.display === "flow-root" || padding > 0 || minHeight > 0) return 0;
+  const last = element.lastElementChild as HTMLElement | null;
+  return last ? collapsedMarginBottom(last) : 0;
+}
+
 function extent(element: HTMLElement): number {
   if (element.dataset.height) return Number(element.dataset.height);
   if (element.style.height) return Number.parseFloat(element.style.height) || 0;
   const padding = Number.parseFloat(element.style.paddingBottom) || 0;
+  const minHeight = Number.parseFloat(element.style.minHeight) || 0;
+  const children = Array.from(element.children) as HTMLElement[];
+  const last = children[children.length - 1];
+  const containsMargin = element.dataset.testid === "scroller"
+    || element.style.display === "flow-root"
+    || padding > 0
+    || minHeight > 0;
+  const tailMargin = containsMargin && last ? collapsedMarginBottom(last) : 0;
   return Math.max(
-    Number.parseFloat(element.style.minHeight) || 0,
-    padding + Array.from(element.children).reduce((sum, child) => sum + extent(child as HTMLElement), 0),
+    minHeight,
+    padding + children.reduce((sum, child) => sum + extent(child), 0) + tailMargin,
   );
 }
 
@@ -131,8 +149,8 @@ function Harness() {
         <div ref={mountApi.contentRef} data-testid="content">
           <div ref={mountApi.topSpacerRef} />
           <div ref={mountApi.rowsRef}>
-            {rows.slice(mountApi.range.start, mountApi.range.end).map(({ msg, height }) => (
-              <div key={msg.id} data-chat-window-row={msg.id}>
+            {rows.slice(mountApi.range.start, mountApi.range.end).map(({ msg, height, unsent }) => (
+              <div key={msg.id} data-chat-window-row={msg.id} data-chat-unsent={unsent ? "" : undefined}>
                 <div data-message-id={msg.id} data-source-message-id={msg.sourceMessageId} data-height={height}>
                   {msg.id}
                 </div>
@@ -140,6 +158,15 @@ function Harness() {
             ))}
           </div>
           <div ref={mountApi.bottomSpacerRef} />
+          {trailingHistory && (
+            <div
+              data-testid="chat-unresolved-sends"
+              data-height={trailingHistory.height}
+              data-margin-bottom={trailingHistory.marginBottom}
+            >
+              Delivered · 1 message
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -194,6 +221,7 @@ function makeRows(count: number, height = 160): Row[] {
 
 beforeEach(() => {
   rows = makeRows(220, 160);
+  trailingHistory = null;
   nativeTop = 0;
   nativeEndOffset = 0;
   writtenValues = [];
@@ -812,5 +840,82 @@ describe("chat wheel detach from pinned tail", () => {
     expect(scrollApi.showScrollDown).toBe(false);
     expect(scroller().scrollTop).toBe(444);
     expect(writtenValues).toEqual([]);
+  });
+
+  it("does not shake back and forth at the end when a trailing history row has a collapsing bottom margin", async () => {
+    rows = makeRows(4, 400);
+    trailingHistory = { height: 32.3333, marginBottom: 16 };
+    await act(async () => root.render(<Harness />));
+    await act(async () => scroller().dispatchEvent(new Event("scroll")));
+    await flushFrames();
+
+    expect(followTail.current).toBe(true);
+
+    writtenValues = [];
+    const positions: number[] = [scroller().scrollTop];
+    for (let frame = 0; frame < 3; frame += 1) {
+      await act(async () => {
+        scroller().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 60 }));
+        nativeTop = Math.min(maxTop(scroller()), scroller().scrollTop + 20);
+        positions.push(scroller().scrollTop);
+        scroller().dispatchEvent(new Event("scroll"));
+      });
+      await flushFrames();
+      positions.push(scroller().scrollTop);
+    }
+    await act(async () => scroller().dispatchEvent(new Event("scrollend")));
+    await flushFrames();
+
+    for (let index = 1; index < positions.length; index += 1) {
+      expect(positions[index]).toBeGreaterThanOrEqual(positions[index - 1]);
+    }
+    expect(writtenValues).toEqual([]);
+    expect(followTail.current).toBe(true);
+    expect(scroller().scrollHeight - scroller().clientHeight - scroller().scrollTop).toBeLessThanOrEqual(1);
+  });
+
+  it("scrolls monotonically down to re-pin at the end with an unsent tail row and trailing history margin", async () => {
+    rows = [
+      ...makeRows(3, 400),
+      { msg: { id: "phantom-tail", sourceMessageId: "phantom-tail" }, height: 400, unsent: true },
+    ];
+    trailingHistory = { height: 32.3333, marginBottom: 16 };
+    await act(async () => root.render(<Harness />));
+    await act(async () => scroller().dispatchEvent(new Event("scroll")));
+    await flushFrames();
+
+    await act(async () => {
+      scroller().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -40 }));
+      nativeTop = Math.max(0, scroller().scrollTop - 40);
+      scroller().dispatchEvent(new Event("scroll"));
+    });
+    await flushFrames();
+    await act(async () => scroller().dispatchEvent(new Event("scrollend")));
+    await flushFrames();
+    expect(followTail.current).toBe(false);
+
+    writtenValues = [];
+    const trace: number[] = [scroller().scrollTop];
+    await act(async () => {
+      scroller().dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 60 }));
+    });
+    for (let frame = 0; frame < 6; frame += 1) {
+      await act(async () => {
+        nativeTop = Math.min(maxTop(scroller()), scroller().scrollTop + 10);
+        trace.push(scroller().scrollTop);
+        scroller().dispatchEvent(new Event("scroll"));
+      });
+      await flushFrames();
+      trace.push(scroller().scrollTop);
+    }
+    await act(async () => scroller().dispatchEvent(new Event("scrollend")));
+    await flushFrames();
+
+    for (let index = 1; index < trace.length; index += 1) {
+      expect(trace[index]).toBeGreaterThanOrEqual(trace[index - 1]);
+    }
+    expect(writtenValues).toEqual([]);
+    expect(followTail.current).toBe(true);
+    expect(scroller().scrollHeight - scroller().clientHeight - scroller().scrollTop).toBeLessThanOrEqual(1);
   });
 });
