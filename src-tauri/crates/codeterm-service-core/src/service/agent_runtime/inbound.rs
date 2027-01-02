@@ -155,9 +155,10 @@ pub(in crate::service) fn hand_off(
 /// Settles a handed-off send whose writer was reached: it can no longer return to the queue.
 pub(in crate::service) fn retire_claim(svc: &ServiceContext, tab: &str, record: &UserSendRecord) {
     let store = &svc.pending_delivery_payloads.user_sends;
+    let delivered = svc.chat_send_ledger.user_confirmed(&record.send_id);
     if let Err(reason) = store
         .finish_handoff(record, false)
-        .and_then(|()| store.complete(record).map(|_| ()))
+        .and_then(|()| store.complete_with_delivered(record, delivered).map(|_| ()))
     {
         log::error!(
             "[inbound] tab={tab} send_id={} claim settlement failed: {reason}",

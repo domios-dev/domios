@@ -31,10 +31,10 @@ export function useHostChatWindowView({ tabId, scope, state, session, cwd, follo
   binding?: ReceiptScope;
   working?: boolean;
 }) {
-  const { sends } = useChatSendSnapshot(tabId);
+  const { sends, reconciled } = useChatSendSnapshot(tabId);
   useChatSendDismissals(tabId);
   const delivery = useMemo(() => new HostDeliveryProjection(state.rows, sends), [tabId]);
-  const projection = useMemo(() => delivery.project(state, sends, binding, working), [delivery, state, sends, binding?.sessionId, binding?.nonce, working]);
+  const projection = useMemo(() => delivery.project(state, sends, binding, working, reconciled), [delivery, state, sends, binding?.sessionId, binding?.nonce, working, reconciled]);
   const presentation = useMemo(() => new HostMessagePresentation(), [tabId]);
   const paintKeys = useMemo(() => presentation.project(projection, state.epoch), [presentation, projection, state.epoch]);
   const displayRows = useMemo(() => new WeakMap<object, { draft: DeliverySend["draft"]; message: NormalizedChatMessage }>(), [session]);
@@ -53,7 +53,7 @@ export function useHostChatWindowView({ tabId, scope, state, session, cwd, follo
     if (previous && previous.presentationKey === presentationKey) return previous;
     const message: NormalizedChatMessage = {
       id: send.status?.send_id ?? send.id, type: "user", content: send.content, segments: hostReceiptSegments(send), presentationKey,
-      timestamp: String(send.sentAtMs), correlationId: send.correlationId, attachmentNames: attachmentNames(send),
+      timestamp: String(send.retriedAtMs ?? send.sentAtMs), correlationId: send.correlationId, attachmentNames: attachmentNames(send),
     };
     tailRows.set(send, message); return message;
   })], [projection, displayRows, binding?.sessionId, paintKeys, tailRows]);

@@ -399,7 +399,8 @@ impl super::super::ServiceContext {
             if capture_send {
                 self.local_recordings.retire_write_ticket(&head.send_id);
             }
-            if !store.complete(&head)? {
+            let delivered = self.chat_send_ledger.user_confirmed(&head.send_id);
+            if !store.complete_with_delivered(&head, delivered)? {
                 log::warn!(
                     "[chat-send] written user send {} payload remains retained as uncertain",
                     head.send_id

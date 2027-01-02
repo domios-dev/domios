@@ -18,7 +18,8 @@ fn retire_kept_record(svc: &ServiceContext, tab: &str, send_id: &str) {
     let store = &svc.pending_delivery_payloads.user_sends;
     if let Ok(records) = store.records(tab) {
         if let Some(record) = records.into_iter().find(|r| r.send_id == send_id) {
-            let _ = store.complete(&record);
+            let delivered = svc.chat_send_ledger.user_confirmed(send_id);
+            let _ = store.complete_with_delivered(&record, delivered);
         }
     }
     super::super::capture::retire(send_id);

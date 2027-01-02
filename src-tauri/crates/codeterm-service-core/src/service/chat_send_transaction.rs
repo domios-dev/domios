@@ -3,7 +3,6 @@ use std::sync::{Arc, Weak};
 
 mod dismissal;
 mod durable_restore;
-pub(crate) use durable_restore::{status_from_durable_receipt, status_from_source_claim};
 mod live_evidence;
 mod provisional_launch;
 mod rpc_evidence;
@@ -969,7 +968,6 @@ impl ChatSendLedger {
         let status = Self::mark_sent(&mut state, &candidate.send_id)?;
         let status = Self::with_retention_window(&state, status);
         drop(state);
-        self.persist_source_claims(std::slice::from_ref(&status));
         self.wake_owner(&tab_id);
         Some(status)
     }
@@ -1016,16 +1014,6 @@ impl ChatSendLedger {
             .collect()
     }
 
-    pub(crate) fn retention_window(&self) -> (String, u64) {
-        let state = self.state.lock();
-        let retained_from = state
-            .order
-            .front()
-            .and_then(|send_id| state.by_id.get(send_id))
-            .map_or(state.next_sequence, |retained| retained.sequence);
-        (state.ledger_id.clone(), retained_from)
-    }
-
     pub(crate) fn reconcile(&self, tab_id: &str) -> Vec<ChatSendStatus> {
         let state = self.state.lock();
         let retained = state
@@ -1038,11 +1026,10 @@ impl ChatSendLedger {
                         || status.state == ChatSendState::Sent
                         || matches!(
                             status.state,
-                            ChatSendState::Pending
-                                | ChatSendState::Written
-                                | ChatSendState::Unknown
-                                | ChatSendState::Failed
-                        ))
+                            ChatSendState::Written | ChatSendState::Unknown | ChatSendState::Failed
+                        )
+                        || (status.state == ChatSendState::Pending
+                            && state.owned.contains_key(&status.send_id)))
             })
             .cloned()
             .map(|status| Self::with_retention_window(&state, status))

@@ -7,6 +7,7 @@ import {
   canRetryChatSend,
   deliveryPresentation,
   deliveryState,
+  isRestoredSendAwaitingReconcile,
   type DeliverySend,
 } from "./chatDeliveryModel";
 import { SETTLED_SEND_MAX_AGE_MS } from "./chatSendDurableModel";
@@ -15,8 +16,11 @@ import { reconcileTrackedChatMessages, type ChatSendStatus } from "./chatSendSta
 import {
   __setChatSendClockForTest,
   __setChatSendRepositoryForTest,
+  addChatSend,
+  beginChatSendRetry,
   ensureChatSendTabHydrated,
   forgetChatSendsInMemory,
+  isChatSendInitialReconcileComplete,
   observeDeliveryStatus,
   readChatSends,
   reconcileDeliveryStatuses,
@@ -26,6 +30,7 @@ import { HostDeliveryProjection } from "./hostDeliveryRows";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TODAY_MS = Date.parse("2027-01-02T12:14:00.000Z");
 const YESTERDAY_MS = Date.parse("2027-01-01T14:39:00.000Z");
+const TEN_DAYS_AGO_MS = TODAY_MS - 10 * DAY_MS;
 
 const hostRow = (id: string, seq: number, timestamp: string, type: HostTranscriptRow["type"] = "assistant"): HostTranscriptRow => ({
   id,
@@ -54,7 +59,7 @@ const status = (
   ...extra,
 });
 
-test("long chat reload: stale saved held or statusless own send evicted from host ledger settles as unconfirmed in history, never waiting at the chat end", async () => {
+test("long chat reload: stale saved held or statusless own send evicted from host ledger settles via explicit not_known, stops re-asking, and ages by its own time", async () => {
   for (const [tabId, wireTabId] of [
     ["long-session-local", "long-session-local"],
     ["mesh:peer-air/long-session-remote", "long-session-remote"],
@@ -71,8 +76,6 @@ test("long chat reload: stale saved held or statusless own send evicted from hos
     ];
     const attachedTail = { rows: tailRows, phase: "attached" as const, epoch: "epoch-long", revision: 1 };
 
-    // Yesterday's own send persisted at `held` (before the 6s later `delivered` event was missed)
-    // and evicted from the daemon's retained ledger (`retained_from: 140156`).
     const staleHeld: DeliverySend = {
       id: "yesterday-held",
       correlationId: "yesterday-held-tok",
@@ -80,22 +83,20 @@ test("long chat reload: stale saved held or statusless own send evicted from hos
       sentAtMs: YESTERDAY_MS,
       status: status(tabId, "tx-yesterday-held", "yesterday-held-tok", "held", 135000, { retained_from: 135000 }),
     };
-    // Another old own send persisted without any daemon status (window closed mid-RPC).
     const staleStatusless: DeliverySend = {
       id: "yesterday-statusless",
       correlationId: "yesterday-statusless-tok",
       content: "yesterday statusless prompt",
       sentAtMs: YESTERDAY_MS + 1_000,
     };
-    const newerDelivered = status(wireTabId, "tx-newer-delivered", "newer-delivered-tok", "delivered", 140190, {
-      matched_row: {
-        source: {
-          source_session_id: "session-long",
-          record: { kind: "jsonl", incarnation: "file-1", record_start: 9000, record_row: 0 },
-        },
-        ordinal: 1,
-      },
-    });
+    // A 10-day-old stuck record must settle by its own sentAtMs and expire immediately on reload.
+    const agedHeld: DeliverySend = {
+      id: "aged-held",
+      correlationId: "aged-held-tok",
+      content: "ten day old stuck prompt",
+      sentAtMs: TEN_DAYS_AGO_MS,
+      status: status(tabId, "tx-aged-held", "aged-held-tok", "held", 110000, { retained_from: 110000 }),
+    };
     const waitingAgents = [1, 2, 3].map((index) =>
       status(wireTabId, `agent-wait-${index}`, `agent-wait-${index}`, "held", 140200 + index, {
         system_send: {
@@ -105,16 +106,11 @@ test("long chat reload: stale saved held or statusless own send evicted from hos
       }),
     );
 
+    const admissionQueries: string[][] = [];
     try {
       await repository.persist(tabId, undefined, staleHeld);
       await repository.persist(tabId, undefined, staleStatusless);
-      await repository.persist(tabId, undefined, {
-        id: "newer-delivered",
-        correlationId: "newer-delivered-tok",
-        content: "newer delivered prompt",
-        sentAtMs: TODAY_MS - 60_000,
-        status: { ...newerDelivered, tab_id: tabId },
-      });
+      await repository.persist(tabId, undefined, agedHeld);
       for (const agent of waitingAgents) {
         await repository.persist(tabId, undefined, {
           id: agent.send_id,
@@ -125,41 +121,55 @@ test("long chat reload: stale saved held or statusless own send evicted from hos
         });
       }
 
-      // Cold reload: restore from IndexedDB, then reconcile against the host ledger.
       forgetChatSendsInMemory();
       await ensureChatSendTabHydrated(tabId);
-
-      // Even before reconcile responds, a restored statusless record is uncertain (never waiting).
-      const beforeReconcile = readChatSends(tabId);
-      const restoredStatusless = beforeReconcile.find((send) => send.id === "yesterday-statusless")!;
-      assert.equal(deliveryState(restoredStatusless), "uncertain");
-      assert.equal(deliveryPresentation(restoredStatusless), "uncertain");
+      assert.equal(isChatSendInitialReconcileComplete(tabId), false);
 
       __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
-        if (command === "chat_send_status") return [newerDelivered, ...waitingAgents] as T;
+        if (command === "chat_send_status") return [...waitingAgents] as T;
         if (command === "chat_send_dismissals") return [] as T;
         if (command === "chat_send_queue") return { items: [], claimed: [], edits: [] } as T;
         if (command === "chat_send_admissions") {
           const tokens = (args?.clientTokens as string[] | undefined) ?? [];
-          return tokens.map((correlationId) => ({ correlationId, evidence: "unknown" })) as T;
+          admissionQueries.push(tokens);
+          return tokens.map((correlationId) => ({
+            correlationId,
+            evidence: "unknown",
+            outcome: "not_known",
+          })) as T;
         }
         throw new Error(`unexpected command: ${command}`);
       });
 
       await reconcileTrackedChatMessages(tabId);
+      assert.equal(isChatSendInitialReconcileComplete(tabId), true);
+      assert.deepEqual(
+        admissionQueries,
+        [["yesterday-held-tok", "yesterday-statusless-tok", "aged-held-tok"]],
+      );
+
+      // Second reconcile must NOT ask again for tokens already answered with explicit not_known.
+      await reconcileTrackedChatMessages(tabId);
+      assert.equal(admissionQueries.length, 1);
+
       const reconciled = readChatSends(tabId);
+      assert.equal(reconciled.some((send) => send.id === "aged-held"), false, "10-day-old send expires immediately on its own sentAtMs");
+      assert.equal((await repository.read(tabId, "aged-held"))?.deleted, true, "expired settled record is tombstoned in storage immediately");
+
       const settledHeld = reconciled.find((send) => send.id === "yesterday-held")!;
       const settledStatusless = reconciled.find((send) => send.id === "yesterday-statusless")!;
       assert.equal(deliveryState(settledHeld), "uncertain");
       assert.equal(deliveryPresentation(settledHeld), "uncertain");
       assert.equal(settledHeld.status?.state, "submit_unconfirmed");
+      assert.equal(settledHeld.settledAtMs, YESTERDAY_MS);
       assert.equal(canRetryChatSend(settledHeld), false);
       assert.equal(deliveryState(settledStatusless), "uncertain");
+      assert.equal(deliveryPresentation(settledStatusless), "uncertain");
+      assert.equal(settledStatusless.settledAtMs, YESTERDAY_MS + 1_000);
       assert.equal(canRetryChatSend(settledStatusless), false);
 
-      // Projection: chat end equals host list end + ONLY truly waiting sends in order.
       const projection = new HostDeliveryProjection();
-      const projected = projection.project(attachedTail, reconciled, scope);
+      const projected = projection.project(attachedTail, reconciled, scope, undefined, true);
       assert.deepEqual(projected.rows.map((entry) => entry.row.id), ["recent-user", "newest-tool"]);
       assert.deepEqual(
         projected.tail.map((send) => send.id),
@@ -173,15 +183,12 @@ test("long chat reload: stale saved held or statusless own send evicted from hos
       );
 
       // Even a SINGLE restored unconfirmed send never leaks into tail as the newest message.
-      const singleProjection = new HostDeliveryProjection();
-      const singleResult = singleProjection.project(attachedTail, [settledHeld], scope);
+      const singleResult = new HostDeliveryProjection().project(attachedTail, [settledHeld], scope, undefined, true);
       assert.deepEqual(singleResult.tail, []);
       assert.deepEqual(singleResult.history?.map((send) => send.id), ["yesterday-held"]);
 
-      // Both stale records are now persisted as `settled` and clear automatically once aged out.
-      assert.equal((await repository.read(tabId, "yesterday-held"))?.retention, "settled");
-      assert.equal((await repository.read(tabId, "yesterday-statusless"))?.retention, "settled");
-      clock += SETTLED_SEND_MAX_AGE_MS;
+      // Yesterday's sends expire cleanly at 7 days from their own sentAtMs (6 days after today).
+      clock = YESTERDAY_MS + SETTLED_SEND_MAX_AGE_MS + 2_000;
       forgetChatSendsInMemory();
       await ensureChatSendTabHydrated(tabId);
       const afterExpiry = readChatSends(tabId);
@@ -200,62 +207,214 @@ test("long chat reload: stale saved held or statusless own send evicted from hos
   }
 });
 
-test("long chat reload: restored send whose delivery the host still proves settles to delivered and leaves neither tail nor history", async () => {
-  const tabId = "long-session-host-proved";
+test("long chat reload: no paint before host answer for delivered, stale-held, truly-held, or loaded-row written sends; fresh local sends are never gated", async () => {
+  const tabId = "long-session-no-flash";
   const repository = new MemoryChatSendRepository(() => TODAY_MS);
   __setChatSendClockForTest(() => TODAY_MS);
   __setChatSendRepositoryForTest(repository);
 
   const scope = { sessionId: "session-long", nonce: "nonce-long" };
+  const loadedRow: HostTranscriptRow = {
+    ...hostRow("tx-written-loaded", 814, "2027-01-02T12:11:00.000Z", "user"),
+    sourceSessionId: "session-long",
+  };
+  const attachedTail = {
+    rows: [loadedRow, hostRow("newest-tool", 815, "2027-01-02T12:12:00.000Z")],
+    phase: "attached" as const,
+    epoch: "epoch-long",
+    revision: 1,
+  };
+  const deliveredMatchedRow = {
+    source: {
+      source_session_id: "session-long",
+      record: { kind: "jsonl" as const, incarnation: "file-1", record_start: 120, record_row: 0 },
+    },
+    ordinal: 1,
+  };
+
+  try {
+    await repository.persist(tabId, undefined, {
+      id: "will-deliver",
+      correlationId: "tok-will-deliver",
+      content: "delivered yesterday",
+      sentAtMs: YESTERDAY_MS,
+      status: status(tabId, "tx-will-deliver", "tok-will-deliver", "held", 135000, { retained_from: 135000 }),
+    });
+    await repository.persist(tabId, undefined, {
+      id: "stale-held",
+      correlationId: "tok-stale-held",
+      content: "evicted unknown",
+      sentAtMs: YESTERDAY_MS + 1_000,
+      status: status(tabId, "tx-stale-held", "tok-stale-held", "held", 135001, { retained_from: 135001 }),
+    });
+    await repository.persist(tabId, undefined, {
+      id: "really-held",
+      correlationId: "tok-really-held",
+      content: "still waiting on host",
+      sentAtMs: TODAY_MS - 1_000,
+      status: status(tabId, "tx-really-held", "tok-really-held", "held", 140200, { pending_reason: "held_active_turn" }),
+    });
+    await repository.persist(tabId, undefined, {
+      id: "written-loaded",
+      correlationId: "tok-written-loaded",
+      content: "written row already in transcript",
+      sentAtMs: TODAY_MS - 60_000,
+      status: status(tabId, "tx-written-loaded", "tok-written-loaded", "written", 140190),
+    });
+
+    forgetChatSendsInMemory();
+    await ensureChatSendTabHydrated(tabId);
+    // Fresh message created in THIS window before reconcile finishes must NOT be gated.
+    addChatSend(tabId, { id: "fresh-here", correlationId: "tok-fresh-here", content: "just typed", sentAtMs: TODAY_MS });
+
+    const projection = new HostDeliveryProjection();
+    const beforeReconcile = projection.project(
+      attachedTail,
+      readChatSends(tabId),
+      scope,
+      undefined,
+      isChatSendInitialReconcileComplete(tabId),
+    );
+    assert.equal(isChatSendInitialReconcileComplete(tabId), false);
+    assert.deepEqual(beforeReconcile.tail.map((send) => send.id), ["fresh-here"], "only fresh local send paints before host answers");
+    assert.equal(beforeReconcile.history, undefined, "no history disclosure flashes before host answers");
+    assert.equal(beforeReconcile.rows[0].receipt, undefined, "loaded row shows no uncertain diamond before host answers");
+    for (const send of readChatSends(tabId)) {
+      if (send.restored) assert.equal(isRestoredSendAwaitingReconcile(send, false), true);
+      else assert.equal(isRestoredSendAwaitingReconcile(send, false), false);
+    }
+
+    __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
+      if (command === "chat_send_status") {
+        return [
+          status(tabId, "tx-really-held", "tok-really-held", "held", 140200, { pending_reason: "held_active_turn" }),
+          status(tabId, "tx-written-loaded", "tok-written-loaded", "delivered", 140190),
+        ] as T;
+      }
+      if (command === "chat_send_dismissals") return [] as T;
+      if (command === "chat_send_queue") return { items: [], claimed: [], edits: [] } as T;
+      if (command === "chat_send_admissions") {
+        const tokens = (args?.clientTokens as string[] | undefined) ?? [];
+        return tokens.map((correlationId) => {
+          if (correlationId === "tok-will-deliver") {
+            return { correlationId, evidence: "present", outcome: "delivered", matched_row: deliveredMatchedRow };
+          }
+          if (correlationId === "tok-stale-held") {
+            return { correlationId, evidence: "unknown", outcome: "not_known" };
+          }
+          return { correlationId, evidence: "present", outcome: "waiting" };
+        }) as T;
+      }
+      throw new Error(`unexpected command: ${command}`);
+    });
+    await reconcileTrackedChatMessages(tabId);
+    assert.equal(isChatSendInitialReconcileComplete(tabId), true);
+
+    const afterReconcile = projection.project(
+      attachedTail,
+      readChatSends(tabId),
+      scope,
+      undefined,
+      isChatSendInitialReconcileComplete(tabId),
+    );
+    assert.deepEqual(afterReconcile.tail.map((send) => send.id), ["really-held", "fresh-here"]);
+    assert.deepEqual(afterReconcile.history?.map((send) => send.id), ["stale-held"]);
+    assert.equal(afterReconcile.rows[0].receipt?.id, "written-loaded");
+    assert.equal(deliveryState(afterReconcile.rows[0].receipt!), "delivered");
+    const delivered = readChatSends(tabId).find((send) => send.id === "will-deliver")!;
+    assert.equal(deliveryState(delivered), "delivered");
+    assert.deepEqual(delivered.matchedRow, deliveredMatchedRow);
+    assert.equal((await repository.read(tabId, "will-deliver"))?.retention, "settled");
+  } finally {
+    __setInvokeForTest(null);
+    __setChatSendClockForTest(null);
+    __setChatSendRepositoryForTest(null);
+    forgetChatSendsInMemory();
+  }
+});
+
+test("long chat reload: unreachable host ends the no-flash gate by event so held stays in tail and unresolved goes to history", async () => {
+  const tabId = "long-session-unreachable";
+  const repository = new MemoryChatSendRepository(() => TODAY_MS);
+  __setChatSendClockForTest(() => TODAY_MS);
+  __setChatSendRepositoryForTest(repository);
+
   const attachedTail = {
     rows: [hostRow("newest-tool", 815, "2027-01-02T12:12:00.000Z")],
     phase: "attached" as const,
     epoch: "epoch-long",
     revision: 1,
   };
-  const savedHeld: DeliverySend = {
-    id: "yesterday-proved",
-    correlationId: "yesterday-proved-tok",
-    content: "yesterday proved prompt",
-    sentAtMs: YESTERDAY_MS,
-    status: status(tabId, "tx-yesterday-proved", "yesterday-proved-tok", "held", 135000, { retained_from: 135000 }),
-  };
-  const hostDelivered = status(tabId, "tx-yesterday-proved", "yesterday-proved-tok", "delivered", 135000, {
-    retained_from: 140156,
-    matched_row: {
-      source: {
-        source_session_id: "session-long",
-        record: { kind: "jsonl", incarnation: "file-1", record_start: 120, record_row: 0 },
-      },
-      ordinal: 1,
-    },
-  });
+  try {
+    await repository.persist(tabId, undefined, {
+      id: "held-offline",
+      correlationId: "tok-held-offline",
+      content: "waiting while offline",
+      sentAtMs: TODAY_MS - 1_000,
+      status: status(tabId, "tx-held-offline", "tok-held-offline", "held", 140200),
+    });
+    await repository.persist(tabId, undefined, {
+      id: "unconfirmed-offline",
+      correlationId: "tok-unconfirmed-offline",
+      content: "unconfirmed while offline",
+      sentAtMs: YESTERDAY_MS,
+      status: status(tabId, "tx-unconfirmed-offline", "tok-unconfirmed-offline", "submit_unconfirmed", 135000),
+    });
+
+    forgetChatSendsInMemory();
+    await ensureChatSendTabHydrated(tabId);
+    const projection = new HostDeliveryProjection();
+    assert.deepEqual(projection.project(attachedTail, readChatSends(tabId), undefined, undefined, false).tail, []);
+    assert.equal(projection.project(attachedTail, readChatSends(tabId), undefined, undefined, false).history, undefined);
+
+    __setInvokeForTest(async () => { throw new Error("host unreachable"); });
+    await assert.rejects(reconcileTrackedChatMessages(tabId), /host unreachable/);
+    assert.equal(isChatSendInitialReconcileComplete(tabId), true, "failure event ends the gate without any timer");
+
+    const afterFailure = projection.project(attachedTail, readChatSends(tabId), undefined, undefined, true);
+    assert.deepEqual(afterFailure.tail.map((send) => send.id), ["held-offline"]);
+    assert.deepEqual(afterFailure.history?.map((send) => send.id), ["unconfirmed-offline"]);
+  } finally {
+    __setInvokeForTest(null);
+    __setChatSendClockForTest(null);
+    __setChatSendRepositoryForTest(null);
+    forgetChatSendsInMemory();
+  }
+});
+
+test("long chat reload: older daemon admission answer without outcome preserves old held behavior", async () => {
+  const tabId = "long-session-old-daemon";
+  const repository = new MemoryChatSendRepository(() => TODAY_MS);
+  __setChatSendClockForTest(() => TODAY_MS);
+  __setChatSendRepositoryForTest(repository);
 
   try {
-    await repository.persist(tabId, undefined, savedHeld);
+    await repository.persist(tabId, undefined, {
+      id: "old-daemon-held",
+      correlationId: "tok-old-daemon-held",
+      content: "held on older daemon",
+      sentAtMs: YESTERDAY_MS,
+      status: status(tabId, "tx-old-daemon-held", "tok-old-daemon-held", "held", 135000),
+    });
     forgetChatSendsInMemory();
     await ensureChatSendTabHydrated(tabId);
 
-    // Project once BEFORE reconcile completes (matching a live reload where transcript attaches first).
-    const projection = new HostDeliveryProjection();
-    projection.project(attachedTail, readChatSends(tabId), scope);
-
-    __setInvokeForTest(async <T,>(command: string) => {
-      if (command === "chat_send_status") return [hostDelivered] as T;
+    __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
+      if (command === "chat_send_status") return [] as T;
       if (command === "chat_send_dismissals") return [] as T;
       if (command === "chat_send_queue") return { items: [], claimed: [], edits: [] } as T;
+      if (command === "chat_send_admissions") {
+        const tokens = (args?.clientTokens as string[] | undefined) ?? [];
+        // Older daemon omits `outcome`.
+        return tokens.map((correlationId) => ({ correlationId, evidence: "unknown" })) as T;
+      }
       throw new Error(`unexpected command: ${command}`);
     });
     await reconcileTrackedChatMessages(tabId);
-
-    const [settled] = readChatSends(tabId);
-    assert.equal(deliveryState(settled), "delivered");
-    const afterReconcile = projection.project(attachedTail, readChatSends(tabId), scope);
-    assert.deepEqual(afterReconcile.tail, [], "a restored send confirmed delivered must not stay in tail");
-    assert.equal(afterReconcile.history, undefined, "a restored send confirmed delivered must not open history");
-    const stored = await repository.read(tabId, "yesterday-proved");
-    assert.equal(stored?.retention, "settled");
-    assert.equal(stored?.send?.status?.state, "delivered");
+    const [send] = readChatSends(tabId);
+    assert.equal(deliveryState(send), "queued");
+    assert.equal(send.status?.state, "held");
+    assert.equal(canRetryChatSend(send), false);
   } finally {
     __setInvokeForTest(null);
     __setChatSendClockForTest(null);
@@ -326,12 +485,11 @@ test("long chat reload: stale waiting agent message is tombstoned in storage whi
     });
     await reconcileTrackedChatMessages(tabId);
 
-    const projected = new HostDeliveryProjection().project(attachedTail, readChatSends(tabId), scope);
+    const projected = new HostDeliveryProjection().project(attachedTail, readChatSends(tabId), scope, undefined, true);
     assert.deepEqual(projected.tail.map((send) => send.id), ["live-user-bubble", "live-agent-tx"]);
     assert.equal(projected.history, undefined);
     assert.equal((await repository.read(tabId, "stale-agent-hold"))?.deleted, true);
 
-    // Second reload must not resurrect the stale agent hold even before reconcile runs.
     forgetChatSendsInMemory();
     await ensureChatSendTabHydrated(tabId);
     assert.deepEqual(
@@ -346,7 +504,7 @@ test("long chat reload: stale waiting agent message is tombstoned in storage whi
   }
 });
 
-test("long chat reload: forgotten person failure settles as uncertain in history and live status arriving during hydration upgrades restored sends", async () => {
+test("long chat reload: forgotten person failure settles as uncertain without Retry, dismissed send stays hidden, and live status during hydration upgrades restored sends", async () => {
   const tabId = "long-session-hydration-and-failed";
   const repository = new MemoryChatSendRepository(() => TODAY_MS);
   __setChatSendClockForTest(() => TODAY_MS);
@@ -362,8 +520,16 @@ test("long chat reload: forgotten person failure settles as uncertain in history
     id: "forgotten-failed",
     correlationId: "forgotten-failed-tok",
     content: "old failed prompt",
-    sentAtMs: YESTERDAY_MS - DAY_MS,
+    sentAtMs: YESTERDAY_MS,
     status: status(tabId, "tx-forgotten-failed", "forgotten-failed-tok", "failed", 120000),
+  };
+  const dismissedSend: DeliverySend = {
+    id: "dismissed-send",
+    correlationId: "dismissed-tok",
+    content: "already dismissed",
+    sentAtMs: YESTERDAY_MS,
+    dismissed: true,
+    status: status(tabId, "tx-dismissed", "dismissed-tok", "failed", 120001),
   };
   const hydrationRaced: DeliverySend = {
     id: "raced-delivered",
@@ -375,13 +541,13 @@ test("long chat reload: forgotten person failure settles as uncertain in history
 
   try {
     await repository.persist(tabId, undefined, forgottenFailed);
+    await repository.persist(tabId, undefined, dismissedSend);
     await repository.persist(tabId, undefined, hydrationRaced);
 
     let finishHydration!: () => void;
     repository.hydrationGate = new Promise<void>((resolve) => { finishHydration = resolve; });
     forgetChatSendsInMemory();
     const hydrating = ensureChatSendTabHydrated(tabId);
-    // Live delivered event arrives before IndexedDB hydration finishes.
     await observeDeliveryStatus(status(tabId, "tx-raced", "raced-delivered-tok", "delivered", 135002));
     finishHydration();
     await hydrating;
@@ -390,7 +556,6 @@ test("long chat reload: forgotten person failure settles as uncertain in history
     assert.equal(deliveryState(racedAfterHydrate), "delivered");
     assert.equal((await repository.read(tabId, "raced-delivered"))?.retention, "settled");
 
-    // Reconciling against an empty ledger settles the forgotten person failure to uncertain, never waiting.
     reconcileDeliveryStatuses(tabId, []);
     const settledFailed = readChatSends(tabId).find((send) => send.id === "forgotten-failed")!;
     assert.equal(settledFailed.status, undefined);
@@ -398,9 +563,46 @@ test("long chat reload: forgotten person failure settles as uncertain in history
     assert.equal(canRetryChatSend(settledFailed), false);
     assert.equal(canDismissSettledChatSend(settledFailed), true);
 
-    const projected = new HostDeliveryProjection().project(attachedTail, readChatSends(tabId));
+    const projected = new HostDeliveryProjection().project(attachedTail, readChatSends(tabId), undefined, undefined, true);
     assert.deepEqual(projected.tail, []);
     assert.deepEqual(projected.history?.map((send) => send.id), ["forgotten-failed"]);
+    assert.equal(projected.history?.some((send) => send.id === "dismissed-send"), false);
+  } finally {
+    __setChatSendClockForTest(null);
+    __setChatSendRepositoryForTest(null);
+    forgetChatSendsInMemory();
+  }
+});
+
+test("retried old send sorts by retriedAtMs rather than yesterday's sentAtMs", async () => {
+  const tabId = "retried-old-send-date";
+  const repository = new MemoryChatSendRepository(() => TODAY_MS);
+  __setChatSendClockForTest(() => TODAY_MS);
+  __setChatSendRepositoryForTest(repository);
+  const attachedTail = {
+    rows: [hostRow("newest-tool", 815, "2027-01-02T12:12:00.000Z")],
+    phase: "attached" as const,
+    epoch: "epoch-long",
+    revision: 1,
+  };
+  try {
+    addChatSend(tabId, { id: "yesterday-retried", correlationId: "tok-y1", content: "retried today", sentAtMs: YESTERDAY_MS });
+    observeDeliveryStatus(status(tabId, "tx-y1", "tok-y1", "failed", 1));
+    const retried = beginChatSendRetry(tabId, "yesterday-retried", { retriedAtMs: TODAY_MS })!;
+    observeDeliveryStatus(status(tabId, "tx-y2", retried.correlationId!, "held", 2));
+    addChatSend(tabId, { id: "earlier-today", correlationId: "tok-t1", content: "sent earlier today", sentAtMs: TODAY_MS - 60_000 });
+    observeDeliveryStatus(status(tabId, "tx-t1", "tok-t1", "held", 3));
+
+    forgetChatSendsInMemory();
+    await ensureChatSendTabHydrated(tabId);
+    const projected = new HostDeliveryProjection().project(attachedTail, readChatSends(tabId), undefined, undefined, true);
+    assert.deepEqual(
+      projected.tail.map((send) => send.id),
+      ["earlier-today", "yesterday-retried"],
+      "retried old send sorts after earlier today's send using retriedAtMs",
+    );
+    const tailRetried = projected.tail[1]!;
+    assert.equal(tailRetried.retriedAtMs ?? tailRetried.sentAtMs, TODAY_MS);
   } finally {
     __setChatSendClockForTest(null);
     __setChatSendRepositoryForTest(null);

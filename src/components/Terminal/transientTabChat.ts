@@ -1,8 +1,7 @@
 import { createContext, useEffect, useRef } from "react";
-import { invoke } from "../../lib/bridge";
 import type { Tab } from "../../lib/types";
 import type { ChatSendTarget } from "./chatDeliveryModel";
-import { sendTrackedChatMessage, type ChatSendStatus } from "./chatSendStatus";
+import { reconcileTrackedChatMessages, sendTrackedChatMessage, type ChatSendStatus } from "./chatSendStatus";
 import { readChatSends } from "./chatSendStore";
 import { composerSendPolicy } from "./chatSetupModel";
 import type { ChatWindowRowSource } from "./chatWindowRowsModel";
@@ -43,8 +42,7 @@ export function useTransientChatSend(
     const target = { expectedRecipient };
     const id = addOptimistic(prompt, requestId, target);
     void sendTrackedChatMessage(tabId, id, prompt, target).then(observeStatus).catch(() => {
-      void invoke<ChatSendStatus[]>("chat_send_status", { tabId })
-        .then(statuses => statuses.forEach(observeStatus)).catch(() => {});
+      void reconcileTrackedChatMessages(tabId).catch(() => {});
     });
   }, [requestId, prompt, ready, tabId, allowed, providerId, bindingNonce, sessionId, addOptimistic, observeStatus]);
 }

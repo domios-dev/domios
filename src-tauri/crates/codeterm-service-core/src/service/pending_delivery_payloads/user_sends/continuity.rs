@@ -838,23 +838,114 @@ impl UserSendStore {
         Ok(self.load(&tab, &mut data)?.index.receipts.clone())
     }
 
+    pub fn complete(&self, record: &UserSendRecord) -> Result<bool, String> {
+        self.complete_with_delivered(record, false)
+    }
+
+    /// Retires an uncertain handoff in one disk write, recording `Delivered` directly when live
+    /// evidence already confirmed the send before completion.
+    pub(crate) fn complete_with_delivered(
+        &self,
+        record: &UserSendRecord,
+        delivered: bool,
+    ) -> Result<bool, String> {
+        let tab = self.tab(&record.authority.tab_id);
+        if tab.revoked.load(Ordering::Acquire)
+            || tab.failed.load(Ordering::Acquire)
+            || record.owner_epoch != self.epoch
+        {
+            return Ok(false);
+        }
+        let mut data = tab.data.lock();
+        let loaded = self.load(&tab, &mut data)?;
+        let Some(current) = loaded
+            .index
+            .records
+            .iter()
+            .find(|item| item.send_id == record.send_id)
+        else {
+            return Ok(false);
+        };
+        if current.authority != record.authority || current.state != UserSendState::Uncertain {
+            return Ok(false);
+        }
+        let mut next = loaded.index.clone();
+        let receipt_state = if delivered {
+            ReceiptState::Delivered
+        } else {
+            ReceiptState::Uncertain
+        };
+        retain_receipt(&mut next, record, receipt_state);
+        if record.body_digest.is_some() {
+            let leases = next
+                .records
+                .iter()
+                .filter(|item| item.state == UserSendState::BodyLease)
+                .count();
+            if leases >= MAX_BODY_LEASES {
+                return Err("prepared body lease capacity reached".into());
+            }
+            next.records
+                .iter_mut()
+                .find(|item| item.send_id == record.send_id)
+                .ok_or("user send disappeared")?
+                .state = UserSendState::BodyLease;
+        } else {
+            next.records.retain(|head| head.send_id != record.send_id);
+        }
+        self.persist(&tab, &next)?;
+        loaded.index = next;
+        tab.unsettled
+            .store(unsettled_count(&loaded.index), Ordering::Release);
+        if record.body_digest.is_none() {
+            let cleanup = (|| {
+                for suffix in ["original", record.prepared_suffix()] {
+                    fs::remove_file(tab.payload_path(&record.send_id, suffix)?)
+                        .map_err(io_error)?;
+                }
+                let alternate = if record.prepared_finalized {
+                    "prepared"
+                } else {
+                    "prepared_final"
+                };
+                if let Err(error) = fs::remove_file(tab.payload_path(&record.send_id, alternate)?) {
+                    if error.kind() != std::io::ErrorKind::NotFound {
+                        return Err(io_error(error));
+                    }
+                }
+                sync_directory(&tab.dir)
+            })();
+            if let Err(error) = cleanup {
+                return Err(tab.fail_storage(error));
+            }
+        }
+        Ok(true)
+    }
+
     pub(crate) fn record_delivered(&self, tab_id: &str, send_ids: &[String]) -> Result<(), String> {
+        if send_ids.is_empty() {
+            return Ok(());
+        }
         let tab = self.tab(tab_id);
         let mut data = tab.data.lock();
         let loaded = self.load(&tab, &mut data)?;
+        if !loaded
+            .index
+            .receipts
+            .iter()
+            .any(|receipt| receipt.state == ReceiptState::Uncertain && send_ids.contains(&receipt.send_id))
+        {
+            return Ok(());
+        }
         let mut next = loaded.index.clone();
-        let mut changed = false;
         for receipt in &mut next.receipts {
             if receipt.state == ReceiptState::Uncertain && send_ids.contains(&receipt.send_id) {
                 receipt.state = ReceiptState::Delivered;
                 receipt.reason = None;
-                changed = true;
             }
         }
-        if changed {
-            self.persist(&tab, &next)?;
-            loaded.index = next;
-        }
+        self.persist(&tab, &next)?;
+        loaded.index = next;
         Ok(())
     }
 }

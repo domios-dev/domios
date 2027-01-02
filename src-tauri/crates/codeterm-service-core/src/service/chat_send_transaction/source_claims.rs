@@ -156,42 +156,21 @@ impl ChatSendLedger {
     }
 
     pub(super) fn persist_source_claims(&self, statuses: &[ChatSendStatus]) {
-        let Some(tab) = statuses.first().map(|status| status.tab_id.clone()) else {
-            return;
-        };
         let claims: Vec<_> = statuses
             .iter()
             .filter_map(SendRowClaim::from_status)
             .collect();
-        let delivered: Vec<_> = statuses
-            .iter()
-            .filter(|status| status.state == ChatSendState::Sent)
-            .map(|status| status.send_id.clone())
-            .collect();
-        if claims.is_empty() && delivered.is_empty() {
+        let Some(tab) = claims.first().map(|claim| claim.tab_id.clone()) else {
             return;
-        }
+        };
         let owner = self.owner.lock().as_ref().and_then(Weak::upgrade);
         if let Some(owner) = owner {
-            if !claims.is_empty() {
-                if let Err(error) = owner
-                    .pending_delivery_payloads
-                    .user_sends
-                    .record_source_claims(&tab, &claims)
-                {
-                    log::warn!("[chat-send] source claim persistence tab={tab} failed: {error}");
-                }
-            }
-            if !delivered.is_empty() {
-                if let Err(error) = owner
-                    .pending_delivery_payloads
-                    .user_sends
-                    .record_delivered(&tab, &delivered)
-                {
-                    log::warn!(
-                        "[chat-send] delivered receipt persistence tab={tab} failed: {error}"
-                    );
-                }
+            if let Err(error) = owner
+                .pending_delivery_payloads
+                .user_sends
+                .record_source_claims(&tab, &claims)
+            {
+                log::warn!("[chat-send] source claim persistence tab={tab} failed: {error}");
             }
         }
     }

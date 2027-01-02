@@ -12,7 +12,7 @@ import {
 } from "../../lib/remoteChatState";
 import { onRemotePeerOnline, remoteChatPeer, setRemoteChatFailure } from "../../lib/remoteChatStatus";
 import { beginChatSendDeletion, chatSendTabHydrationState, endChatSendDeletion, ensureChatSendTabHydrated,
-  failChatSendRequest, observeChatSendDismissal, observeDeliveryStatus,
+  failChatSendRequest, markChatSendInitialReconcileComplete, observeChatSendDismissal, observeDeliveryStatus,
   reconcileChatSendAdmission, reconcileDeliveryStatuses, readChatSends, recordChatSendAdmissionFailure, recordRemoteChatSendFailure,
   persistLocalChatSendDismissal, tabsWithUnsettledChatSendsForPeer, type ChatSendDismissal } from "./chatSendStore";
 import { authoredCause } from "../../lib/describeError";
@@ -29,7 +29,7 @@ export {
   isTransientZeroWriteRefusal,
   rawProvenZeroWriteRefusal,
 };
-import { needsAdmissionEvidence, type AdmissionEvidence } from "./chatDeliveryModel";
+import { needsTokenOutcomeQuery, type AdmissionEvidence, type DurableTokenOutcome } from "./chatDeliveryModel";
 import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { onResync } from "../../lib/resync";
 import { nextHostReadSeq, observeComposerQueue, observeComposerQueueCancelled, observeComposerQueueEdit, readHostChatSendStatuses } from "./chatSendStore";
@@ -154,9 +154,16 @@ export function reconcileTrackedChatMessages(tabId: string): Promise<ChatSendSta
       run.phase = "hydrating";
       run.dirty = false;
       await ensureChatSendTabHydrated(tabId);
-      if (chatSendTabHydrationState(tabId) !== "ready") return [];
+      if (chatSendTabHydrationState(tabId) !== "ready") {
+        markChatSendInitialReconcileComplete(tabId);
+        return [];
+      }
       run.phase = "reading";
-      statuses = await reconcileReadyChatMessages(tabId);
+      try {
+        statuses = await reconcileReadyChatMessages(tabId);
+      } finally {
+        markChatSendInitialReconcileComplete(tabId);
+      }
     } while (run.dirty);
     return statuses;
   })().finally(() => {
@@ -196,20 +203,28 @@ async function reconcileReadyChatMessages(tabId: string): Promise<ChatSendStatus
   reconcileDeliveryStatuses(tabId, statuses, requested, requestedHost, readSeq);
   observeComposerQueue(tabId, Array.isArray(queue?.items) && Array.isArray(queue?.claimed) && Array.isArray(queue?.edits) ? queue : EMPTY_QUEUE, readSeq);
   const unresolved = readChatSends(tabId).filter((send) =>
-    needsAdmissionEvidence(send, Boolean(send.correlationId) && ownsAdmission(tabId, send.correlationId!)));
+    needsTokenOutcomeQuery(send, Boolean(send.correlationId) && ownsAdmission(tabId, send.correlationId!), statuses));
   if (unresolved.length > 0) {
-    for (const send of unresolved) reconcileChatSendAdmission(tabId, send.correlationId!, "unknown");
+    for (const send of unresolved) if (!send.status) reconcileChatSendAdmission(tabId, send.correlationId!, "unknown");
+    const tokens = [...new Set(unresolved.map((send) => send.correlationId!))];
     try {
-      const evidence = await invoke<Array<{ correlationId: string; evidence: AdmissionEvidence }>>(
-        "chat_send_admissions", { tabId, clientTokens: unresolved.map((send) => send.correlationId) },
-      );
-      if (Array.isArray(evidence)) for (const item of evidence) {
-        if (unresolved.some((send) => send.correlationId === item.correlationId)
-          && !ownsAdmission(tabId, item.correlationId)) {
-          reconcileChatSendAdmission(tabId, item.correlationId, item.evidence);
+      for (let start = 0; start < tokens.length; start += 64) {
+        const batch = tokens.slice(start, start + 64);
+        const evidence = await invoke<Array<{
+          correlationId: string;
+          evidence: AdmissionEvidence;
+          outcome?: DurableTokenOutcome;
+          matched_row?: ChatSendStatus["matched_row"];
+        }>>("chat_send_admissions", { tabId, clientTokens: batch });
+        if (Array.isArray(evidence)) for (const item of evidence) {
+          if (unresolved.some((send) => send.correlationId === item.correlationId)
+            && !ownsAdmission(tabId, item.correlationId)) {
+            const proof = item.outcome ? { outcome: item.outcome, matched_row: item.matched_row } : undefined;
+            reconcileChatSendAdmission(tabId, item.correlationId, item.evidence, proof);
+          }
         }
       }
-    } catch { /* Missing proof keeps the bubble uncertain. */ }
+    } catch { /* Missing proof keeps unsettled records honest without fabricating outcomes. */ }
   }
   return statuses;
 }

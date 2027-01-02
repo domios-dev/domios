@@ -159,7 +159,7 @@ fn anchorless_equal_text_requires_two_distinct_live_turn_ids() {
 }
 
 #[test]
-fn reconcile_user_send_statuses_retains_delivered_receipt_after_global_ledger_eviction() {
+fn admission_evidence_proves_delivered_receipt_after_global_ledger_eviction() {
     let (fixture, tab) = queue_fixture(true, None);
     let first =
         start_current_chat_send(&fixture, &tab, "opaque-evicted-delivered", "client-evicted");
@@ -207,12 +207,89 @@ fn reconcile_user_send_statuses_retains_delivered_receipt_after_global_ledger_ev
         .service
         .reconcile_user_send_statuses(&tab)
         .unwrap();
-    let recovered = reconciled
+    assert!(
+        !reconciled.iter().any(|status| status.send_id == first.send_id),
+        "reconcile_user_send_statuses stays bounded to the active ledger"
+    );
+
+    let evidence = fixture
+        .service
+        .pending_delivery_payloads
+        .user_sends
+        .admission_evidence_with_statuses(
+            &tab,
+            &["client-evicted".into(), "never-admitted".into()],
+            &reconciled,
+        )
+        .unwrap();
+    let json = serde_json::to_value(&evidence).unwrap();
+    assert_eq!(json[0]["correlationId"], "client-evicted");
+    assert_eq!(json[0]["evidence"], "present");
+    assert_eq!(json[0]["outcome"], "delivered");
+    assert!(json[0]["matched_row"].is_object());
+    assert_eq!(json[1]["correlationId"], "never-admitted");
+    assert_eq!(json[1]["outcome"], "not_known");
+    assert!(json[1].get("matched_row").is_none());
+}
+
+#[test]
+fn rowless_confirm_before_store_complete_persists_delivered_receipt() {
+    let (fixture, tab) = queue_fixture(true, None);
+    let first = start_current_chat_send(&fixture, &tab, "opaque-rowless", "client-rowless");
+    let ledger = fixture.service.chat_send_ledger.clone();
+    let tab_for_boundary = tab.clone();
+    let _boundary = UserSubmitBoundary::install(
+        &tab,
+        Arc::new(move |record, _| {
+            ledger.mark_user_written(&record.send_id);
+            let confirmed = ledger.confirm_delivered_user_turns_scoped(
+                &tab_for_boundary,
+                "opaque-session",
+                Some("opaque-current-nonce"),
+                "opaque-rowless",
+            );
+            assert_eq!(confirmed.len(), 1);
+            assert!(confirmed[0].matched_row.is_none());
+            Ok(())
+        }),
+    );
+    mark_ready(&fixture, &tab);
+    fixture.service.wake_parked_user_send(&tab);
+    await_owner_idle(&fixture, &tab);
+
+    let store = &fixture.service.pending_delivery_payloads.user_sends;
+    assert!(store.source_claims(&tab).unwrap().is_empty());
+    let receipts = store.receipts(&tab).unwrap();
+    let saved = receipts
         .iter()
-        .find(|status| status.send_id == first.send_id)
-        .expect("per-tab durable receipt must still prove delivery after global eviction");
-    assert_eq!(recovered.state, ChatSendState::Sent);
-    assert_eq!(recovered.correlation_id.as_deref(), Some("client-evicted"));
-    assert!(recovered.matched_row.is_some());
-    assert!(recovered.retained_from > recovered.sequence);
+        .find(|receipt| receipt.send_id == first.send_id)
+        .expect("completed send must retain a durable receipt");
+    assert_eq!(
+        saved.state,
+        crate::service::pending_delivery_payloads::user_sends::continuity::ReceiptState::Delivered
+    );
+
+    // Even after global ledger eviction, targeted token lookup proves rowless delivery.
+    for index in 0..300 {
+        let pending = fixture
+            .service
+            .chat_send_ledger
+            .try_start("other-tab", &format!("evict-{index}"), None)
+            .unwrap();
+        fixture
+            .service
+            .chat_send_ledger
+            .finish(&pending.send_id, Ok(()));
+    }
+    let reconciled = fixture
+        .service
+        .reconcile_user_send_statuses(&tab)
+        .unwrap();
+    let evidence = store
+        .admission_evidence_with_statuses(&tab, &["client-rowless".into()], &reconciled)
+        .unwrap();
+    let json = serde_json::to_value(&evidence).unwrap();
+    assert_eq!(json[0]["correlationId"], "client-rowless");
+    assert_eq!(json[0]["outcome"], "delivered");
+    assert!(json[0].get("matched_row").is_none());
 }

@@ -23,11 +23,6 @@ test("forgotten failed system and uncertain outcomes stay dismissed after reload
   const tabId = "forgotten-outcomes";
   const repository = new MemoryChatSendRepository();
   const now = Date.now();
-  const heldStatus: ChatSendStatus = {
-    tab_id: tabId, send_id: "send-2", state: "held", error: null,
-    ledger_id: "ledger", sequence: 3, retained_from: 1,
-    system_send: { content: "body-2", sent_at_ms: now },
-  };
   for (const [index, state] of (["failed", "submit_unconfirmed", "held"] as const).entries()) {
     const send = { id: `send-${index}`, content: "", sentAtMs: now,
       status: { tab_id: tabId, send_id: `send-${index}`, state, error: state === "failed" ? "launch_degraded_before_write" : null,
@@ -37,7 +32,7 @@ test("forgotten failed system and uncertain outcomes stay dismissed after reload
   __setChatSendRepositoryForTest(repository);
   try {
     await ensureChatSendTabHydrated(tabId);
-    reconcileDeliveryStatuses(tabId, [heldStatus]);
+    reconcileDeliveryStatuses(tabId, []);
     const sends = readChatSends(tabId);
     assert.equal(sends.find(send => send.id === "send-0")?.status?.state, "failed");
     for (const send of sends.filter(send => send.id !== "send-2")) await persistLocalChatSendDismissal(tabId, send);
@@ -695,19 +690,16 @@ test("settled and uncertain sends expire after seven days while waiting sends su
       sequence: 2, ledger_id: "ledger", retained_from: 1, error: null,
     });
     assert.deepEqual(readChatSends(tabId).map((send) => send.id), ["done-send", "uncertain-send"]);
-    const heldWaiting: ChatSendStatus = {
-      tab_id: tabId, send_id: "tx-held", correlationId: "tok-held", state: "held",
-      sequence: 3, ledger_id: "ledger", retained_from: 1, error: null,
-    };
     addChatSend(tabId, { id: "waiting-send", correlationId: "tok-held", content: "waiting text", sentAtMs: 1 });
-    observeDeliveryStatus(heldWaiting);
+    observeDeliveryStatus({ tab_id: tabId, send_id: "tx-held", correlationId: "tok-held", state: "held",
+      sequence: 3, ledger_id: "ledger", retained_from: 1, error: null });
 
     clock += SETTLED_SEND_MAX_AGE_MS - 1;
-    reconcileDeliveryStatuses(tabId, [heldWaiting]);
+    reconcileDeliveryStatuses(tabId, []);
     assert.deepEqual(readChatSends(tabId).map((send) => send.id), ["done-send", "uncertain-send", "waiting-send"]);
 
     clock += 1;
-    reconcileDeliveryStatuses(tabId, [heldWaiting]);
+    reconcileDeliveryStatuses(tabId, []);
     assert.deepEqual(readChatSends(tabId).map((send) => send.id), ["waiting-send"]);
 
     forgetChatSendsInMemory();

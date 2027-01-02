@@ -1,11 +1,10 @@
 import { useEffect, useReducer, useRef } from "react";
-import { invoke } from "../../lib/bridge";
 import type { ExpectedChatRecipient } from "../../lib/types";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { autoResendDelayMs, resolveAutoResendTarget } from "./chatAutoResendModel";
 import { canAutoResend, type ChatSendTarget, type DeliverySend } from "./chatDeliveryModel";
 import { prepareChatDelivery } from "./chatDeliveryPreparation";
-import { holdChatSendAdmission, sendTrackedChatMessage, type ChatSendStatus } from "./chatSendStatus";
+import { holdChatSendAdmission, reconcileTrackedChatMessages, sendTrackedChatMessage, type ChatSendStatus } from "./chatSendStatus";
 import {
   beginChatSendRetry,
   failChatSendRequest,
@@ -102,8 +101,7 @@ export function useChatSendRetry({
       }
     } catch {
       inFlightRef.current.delete(id);
-      void invoke<ChatSendStatus[]>("chat_send_status", { tabId })
-        .then((statuses) => statuses.forEach(observeChatSendStatus)).catch(() => {});
+      void reconcileTrackedChatMessages(tabId).catch(() => {});
     } finally {
       releaseAdmission();
       inFlightRef.current.delete(id);

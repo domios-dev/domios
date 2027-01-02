@@ -388,7 +388,7 @@ test("a routed send ended with its lost session offers no Retry", () => {
   assert.equal(beginChatSendRetry(tabId, "bubble"), undefined);
 });
 
-test("an absent receipt settles held input as uncertain without waiting or inventing Retry", async () => {
+test("an absent receipt preserves held input as queued without inventing Retry", async () => {
   const tabId = "missing-restart-receipt";
   addChatSend(tabId, { id: "bubble", correlationId: "message-1", content: "payload", sentAtMs: 1 });
   observeDeliveryStatus({ ...heldStatus(), tab_id: tabId });
@@ -396,7 +396,7 @@ test("an absent receipt settles held input as uncertain without waiting or inven
   await ensureChatSendTabHydrated(tabId);
   __setInvokeForTest(async <T>() => [] as T);
   await reconcileTrackedChatMessages(tabId);
-  assert.equal(deliveryState(readChatSends(tabId)[0]), "uncertain");
+  assert.equal(deliveryState(readChatSends(tabId)[0]), "queued");
   assert.equal(beginChatSendRetry(tabId, "bubble"), undefined);
 });
 

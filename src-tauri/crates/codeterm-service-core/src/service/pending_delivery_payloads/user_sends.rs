@@ -17,7 +17,7 @@ pub(crate) mod provider_limit;
 mod runtime_cancellation;
 mod runtime_capture;
 mod runtime_observers;
-pub use admission_evidence::UserAdmissionEvidence;
+pub use admission_evidence::{DurableTokenOutcome, UserAdmissionEvidence};
 use runtime_observers::RuntimeAdmission;
 pub(crate) mod continuity;
 pub(crate) use continuity::StopHold;
@@ -767,75 +767,6 @@ impl UserSendStore {
         proven_zero_write: bool,
     ) -> Result<(), String> {
         self.finish_handoff(record, proven_zero_write)
-    }
-
-    pub fn complete(&self, record: &UserSendRecord) -> Result<bool, String> {
-        let tab = self.tab(&record.authority.tab_id);
-        if tab.revoked.load(Ordering::Acquire)
-            || tab.failed.load(Ordering::Acquire)
-            || record.owner_epoch != self.epoch
-        {
-            return Ok(false);
-        }
-        let mut data = tab.data.lock();
-        let loaded = self.load(&tab, &mut data)?;
-        let Some(current) = loaded
-            .index
-            .records
-            .iter()
-            .find(|item| item.send_id == record.send_id)
-        else {
-            return Ok(false);
-        };
-        if current.authority != record.authority || current.state != UserSendState::Uncertain {
-            return Ok(false);
-        }
-        let mut next = loaded.index.clone();
-        continuity::retain_receipt(&mut next, record, continuity::ReceiptState::Uncertain);
-        if record.body_digest.is_some() {
-            let leases = next
-                .records
-                .iter()
-                .filter(|item| item.state == UserSendState::BodyLease)
-                .count();
-            if leases >= MAX_BODY_LEASES {
-                return Err("prepared body lease capacity reached".into());
-            }
-            next.records
-                .iter_mut()
-                .find(|item| item.send_id == record.send_id)
-                .ok_or("user send disappeared")?
-                .state = UserSendState::BodyLease;
-        } else {
-            next.records.retain(|head| head.send_id != record.send_id);
-        }
-        self.persist(&tab, &next)?;
-        loaded.index = next;
-        tab.unsettled
-            .store(unsettled_count(&loaded.index), Ordering::Release);
-        if record.body_digest.is_none() {
-            let cleanup = (|| {
-                for suffix in ["original", record.prepared_suffix()] {
-                    fs::remove_file(tab.payload_path(&record.send_id, suffix)?)
-                        .map_err(io_error)?;
-                }
-                let alternate = if record.prepared_finalized {
-                    "prepared"
-                } else {
-                    "prepared_final"
-                };
-                if let Err(error) = fs::remove_file(tab.payload_path(&record.send_id, alternate)?) {
-                    if error.kind() != std::io::ErrorKind::NotFound {
-                        return Err(io_error(error));
-                    }
-                }
-                sync_directory(&tab.dir)
-            })();
-            if let Err(error) = cleanup {
-                return Err(tab.fail_storage(error));
-            }
-        }
-        Ok(true)
     }
 
     #[cfg(any(test, feature = "test-support"))]

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { ChatStateWriter, recordChatStateWrite } from "../../lib/chatStateJournal";
 import type { ChatSend, NormalizedChatMessage, SendEcho } from "@codeterm/chat-core";
-import { applyDeliveryStatus, canAutoResend, canRetryChatSend, canDeleteChatSend, canDismissSettledChatSend, chatSendFailureReason, deliveryState, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, unownedHeldSends, type AdmissionEvidence, type DeliveryDraft, type DeliverySend } from "./chatDeliveryModel";
+import { applyDeliveryStatus, canAutoResend, canRetryChatSend, canDeleteChatSend, canDismissSettledChatSend, chatSendFailureReason, deliveryState, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, unownedHeldSends, type AdmissionEvidence, type DeliveryDraft, type DeliverySend, type DurableTokenProof } from "./chatDeliveryModel";
 import type { ChatSendStatus } from "./chatSendStatus";
 import { authoredCause } from "../../lib/describeError";
 import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
@@ -40,6 +40,7 @@ export type ChatSendHydrationState = "pending" | "ready" | "error";
 export interface ChatSendSnapshot {
   sends: readonly DeliverySend[];
   hydration: ChatSendHydrationState;
+  reconciled: boolean;
   dismissalRevision: number;
   /** Held on the host with no local record, once this window's ledger has loaded. */
   unownedHeld: number;
@@ -56,6 +57,7 @@ const sendsByTab = new Map<string, readonly DeliverySend[]>();
 const listeners = new Map<string, Set<() => void>>();
 const cachedTabs = new Map<string, true>();
 const hydrationStates = new Map<string, ChatSendHydrationState>();
+const initialReconcileCompleteByTab = new Map<string, boolean>();
 const hydrationTasks = new Map<string, Promise<void>>();
 const hydrationGenerations = new Map<string, number>();
 const hydrationRemovedIds = new Map<string, Set<string>>();
@@ -96,6 +98,7 @@ function notifyIfLoadedSnapshotChanged(tabId: string): void {
   const snapshot = snapshotsByTab.get(tabId);
   if (snapshot && (snapshot.sends !== (sendsByTab.get(tabId) ?? EMPTY)
     || snapshot.hydration !== (hydrationStates.get(tabId) ?? "pending")
+    || snapshot.reconciled !== (initialReconcileCompleteByTab.get(tabId) === true)
     || snapshot.dismissalRevision !== (dismissalRevisionByTab.get(tabId) ?? 0)
     || snapshot.hostStatuses !== readHostChatSendStatuses(tabId)
     || snapshot.queue !== (queuesByTab.get(tabId) ?? EMPTY_QUEUE)
@@ -152,6 +155,7 @@ function evictTab(tabId: string): void {
   cachedTabs.delete(tabId);
   sendsByTab.delete(tabId);
   hydrationStates.delete(tabId);
+  initialReconcileCompleteByTab.delete(tabId);
   hydrationRemovedIds.delete(tabId);
   snapshotsByTab.delete(tabId);
   hostStatusesByTab.delete(tabId);
@@ -268,9 +272,10 @@ function persistDiff(
   }
   for (const [sendId, prior] of before) {
     if (!after.has(sendId)) {
-      const dismissed = logical.get(sendId);
-      if (dismissed?.dismissed) void activeRepository.persistDismissal(tabId, dismissed);
+      const logicalSend = logical.get(sendId);
+      if (logicalSend?.dismissed) void activeRepository.persistDismissal(tabId, logicalSend);
       else if (prior.dismissed) void activeRepository.persistDismissal(tabId, prior);
+      else if (logicalSend && chatSendRetention(logicalSend) === "settled") void activeRepository.persist(tabId, prior, logicalSend);
       else void activeRepository.remove(tabId, sendId, prior);
     }
   }
@@ -323,15 +328,16 @@ export function readChatSends(tabId: string): readonly DeliverySend[] {
 function readChatSendSnapshot(tabId: string): ChatSendSnapshot {
   const sends = sendsByTab.get(tabId) ?? EMPTY;
   const hydration = hydrationStates.get(tabId) ?? "pending";
+  const reconciled = initialReconcileCompleteByTab.get(tabId) === true;
   const dismissalRevision = dismissalRevisionByTab.get(tabId) ?? 0;
   const unownedHeld = unownedHeldCount(tabId);
   const hostStatuses = readHostChatSendStatuses(tabId);
   const queue = queuesByTab.get(tabId) ?? EMPTY_QUEUE;
   const current = snapshotsByTab.get(tabId);
-  if (current?.sends === sends && current.hydration === hydration
+  if (current?.sends === sends && current.hydration === hydration && current.reconciled === reconciled
     && current.dismissalRevision === dismissalRevision && current.unownedHeld === unownedHeld
     && current.hostStatuses === hostStatuses && current.queue === queue) return current;
-  const next = { sends, hydration, dismissalRevision, unownedHeld, hostStatuses, queue };
+  const next = { sends, hydration, reconciled, dismissalRevision, unownedHeld, hostStatuses, queue };
   snapshotsByTab.set(tabId, next);
   return next;
 }
@@ -456,6 +462,16 @@ export function isChatSendTabHydrated(tabId: string): boolean {
 
 export function chatSendTabHydrationState(tabId: string): ChatSendHydrationState {
   return hydrationStates.get(tabId) ?? "pending";
+}
+
+export function isChatSendInitialReconcileComplete(tabId: string): boolean {
+  return initialReconcileCompleteByTab.get(tabId) === true;
+}
+
+export function markChatSendInitialReconcileComplete(tabId: string): void {
+  if (initialReconcileCompleteByTab.get(tabId) === true) return;
+  initialReconcileCompleteByTab.set(tabId, true);
+  notify(tabId);
 }
 
 export function chatSendPersistenceState(): ReturnType<ChatSendRepositoryPort["state"]> {
@@ -670,10 +686,13 @@ export function failChatSendRequest(
   if (next.some((send, index) => send !== current[index])) publish(tabId, next);
 }
 
-export function reconcileChatSendAdmission(tabId: string, correlationId: string, evidence: AdmissionEvidence): void {
+export function reconcileChatSendAdmission(
+  tabId: string, correlationId: string, evidence: AdmissionEvidence, proof?: Omit<DurableTokenProof, "tabId">,
+): void {
   const current = readChatSends(tabId);
+  const resolvedProof = proof ? { ...proof, tabId } : undefined;
   const next = current.map((send) => send.correlationId === correlationId
-    ? reconcileAdmissionEvidence(send, evidence) : send);
+    ? reconcileAdmissionEvidence(send, evidence, resolvedProof) : send);
   if (next.some((send, index) => send !== current[index])) publish(tabId, next);
 }
 
@@ -861,6 +880,7 @@ export function forgetChatSendsInMemory(): void {
   sendsByTab.clear();
   cachedTabs.clear();
   hydrationStates.clear();
+  initialReconcileCompleteByTab.clear();
   hydrationTasks.clear();
   hydrationRemovedIds.clear();
   snapshotsByTab.clear();

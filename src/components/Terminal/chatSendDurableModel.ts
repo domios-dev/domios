@@ -369,7 +369,7 @@ export function stampSettledSends(
     if (prior && chatSendRetention(prior) === "settled") {
       return prior.settledAtMs !== undefined ? { ...send, settledAtMs: prior.settledAtMs } : send;
     }
-    return { ...send, settledAtMs: nowMs };
+    return { ...send, settledAtMs: send.restored ? settledSendTimestampMs(send) : nowMs };
   });
 }
 

@@ -281,6 +281,18 @@ export function applyDeliveryStatus(send: DeliverySend, status: ChatSendStatus, 
 }
 
 export type AdmissionEvidence = "present" | "absent" | "unknown" | "not_applicable";
+export type DurableTokenOutcome = "delivered" | "waiting" | "not_known";
+export interface DurableTokenProof {
+  tabId?: string;
+  outcome?: DurableTokenOutcome;
+  matched_row?: ChatSendStatus["matched_row"];
+}
+
+/** Before the tab's first host reconcile finishes, unsettled restored sends stay gated so stale
+    IndexedDB state never flashes in tail, history, or as a loaded-row marker. */
+export function isRestoredSendAwaitingReconcile(send: DeliverySend, reconciled: boolean): boolean {
+  return !reconciled && Boolean(send.restored) && !send.dismissed && deliveryState(send) !== "delivered";
+}
 
 /** Only a send whose request this window no longer owns needs admission evidence; one still being prepared or
     requested has sent nothing yet, so its absence from the ledger proves no uncertainty. */
@@ -288,8 +300,91 @@ export function needsAdmissionEvidence(send: DeliverySend, ownedHere: boolean): 
   return !ownedHere && !send.dismissed && !send.status && !send.admissionSettled && Boolean(send.correlationId);
 }
 
-export function reconcileAdmissionEvidence(send: DeliverySend, evidence: AdmissionEvidence): DeliverySend {
-  if (send.status || deliveryState(send) === "delivered" || deliveryState(send) === "failed") return send;
+/** Tokens whose fate should be queried from the host's per-tab durable store after a ledger snapshot:
+    unsettled statusless sends plus restored held/unconfirmed sends omitted by the active ledger. */
+export function needsTokenOutcomeQuery(
+  send: DeliverySend, ownedHere: boolean, statuses: readonly ChatSendStatus[],
+): boolean {
+  if (needsAdmissionEvidence(send, ownedHere)) return true;
+  if (ownedHere || !send.restored || send.dismissed || send.admissionSettled || !send.correlationId) return false;
+  if (!send.status || send.status.system_send || send.status.ledger_id === "cloud-wake-hold") return false;
+  if (send.status.state !== "held" && send.status.state !== "submit_unconfirmed") return false;
+  return !statuses.some((status) => status.send_id === send.status?.send_id
+    || (status.correlationId != null && status.correlationId === send.correlationId));
+}
+
+export function reconcileAdmissionEvidence(
+  send: DeliverySend, evidence: AdmissionEvidence, proof?: DurableTokenProof,
+): DeliverySend {
+  if (deliveryState(send) === "delivered" || deliveryState(send) === "failed") return send;
+  if (proof?.outcome === "delivered") {
+    const matchedRow = proof.matched_row ?? send.matchedRow;
+    const { writtenAtMs: _clearedWrite, ...base } = send;
+    const nextStatus: ChatSendStatus = send.status
+      ? {
+          ...send.status,
+          state: "delivered",
+          error: null,
+          pending_reason: undefined,
+          ...(proof.matched_row ? { matched_row: proof.matched_row } : {}),
+        }
+      : {
+          tab_id: proof.tabId ?? "",
+          send_id: send.id,
+          correlationId: send.correlationId,
+          state: "delivered",
+          error: null,
+          ledger_id: "durable-evidence",
+          sequence: 0,
+          retained_from: 0,
+          ...(proof.matched_row ? { matched_row: proof.matched_row } : {}),
+        };
+    return {
+      ...base,
+      status: nextStatus,
+      ...(matchedRow ? { matchedRow } : {}),
+      requestFailed: false,
+      requestUncertain: false,
+      requestError: undefined,
+      remoteFailure: undefined,
+      autoResendable: undefined,
+      admissionSettled: true,
+    };
+  }
+  if (proof?.outcome === "waiting") {
+    if (send.status) return send;
+    return send.requestUncertain ? { ...send, requestUncertain: false } : send;
+  }
+  if (proof?.outcome === "not_known") {
+    if (send.status) {
+      if (send.status.state === "held" && !send.status.system_send && send.status.ledger_id !== "cloud-wake-hold") {
+        const { writtenAtMs, ...unstamped } = send;
+        return {
+          ...(writtenAtMs === undefined ? send : unstamped),
+          status: { ...send.status, state: "submit_unconfirmed", pending_reason: undefined },
+          admissionSettled: true,
+        };
+      }
+      if (send.status.state === "submit_unconfirmed" && !send.admissionSettled) {
+        return { ...send, admissionSettled: true };
+      }
+      return send;
+    }
+    const failed = evidence === "absent" && send.requestHadResponse === false;
+    const uncertain = !failed;
+    if (send.requestFailed === failed && send.requestUncertain === uncertain
+      && send.admissionSettled === true && (!failed || send.autoResendable === true)) return send;
+    return {
+      ...send,
+      requestFailed: failed,
+      requestUncertain: uncertain,
+      admissionSettled: true,
+      ...(failed ? { autoResendable: true } : {}),
+      // i18n-ignore: neutral stored failure key translated at render in ChatDeliveryState
+      ...(failed && !send.requestError ? { requestError: NO_ADMISSION_FAILURE_REASON } : {}),
+    };
+  }
+  if (send.status) return send;
   if (evidence === "not_applicable") return { ...send, admissionSettled: true, requestUncertain: true };
   const failed = evidence === "absent" && send.requestHadResponse === false;
   const uncertain = !failed;
@@ -303,11 +398,10 @@ export function reconcileAdmissionEvidence(send: DeliverySend, evidence: Admissi
 export function reconcileDeliverySnapshot(send: DeliverySend, statuses: readonly ChatSendStatus[]): DeliverySend {
   if (!send.status || deliveryState(send) === "delivered"
     || statuses.some((status) => status.send_id === send.status?.send_id)) return send;
-  if (send.status.state === "written" || (send.status.state === "held" && send.status.ledger_id !== "cloud-wake-hold")) {
-    // A ledger that no longer lists the send leaves no waiting hold or evidence to wait for, so no grace survives it.
+  if (send.status.state === "written") {
+    // A ledger that no longer lists the write leaves no evidence to wait for, so no grace survives it.
     const { writtenAtMs, ...unstamped } = send;
-    return { ...(writtenAtMs === undefined ? send : unstamped),
-      status: { ...send.status, state: "submit_unconfirmed", pending_reason: undefined } };
+    return { ...(writtenAtMs === undefined ? send : unstamped), status: { ...send.status, state: "submit_unconfirmed" } };
   }
   // A person's forgotten failure must not offer Retry or revert to waiting; a system send has none and keeps its only copy of the text here.
   return send.status.state === "failed" && !send.status.system_send

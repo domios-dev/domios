@@ -245,25 +245,22 @@ test("each canonical send row keeps its own delivery state even when two receipt
   assert.equal(deliveryPresentation(deliverySendForRow([first, second], { ...row, sourceSessionId: "other" })!), "queued");
 });
 
-test("held input settles as uncertain when a current ledger snapshot omits it without inventing Retry", () => {
+test("held input remains queued when a current ledger snapshot omits it", () => {
   const held = applyDeliveryStatus(send(), { ...status("held", 1), pending_reason: "held_active_turn" });
   const restored = JSON.parse(JSON.stringify(held)) as DeliverySend;
   const updated = applyDeliveryStatus(restored, { ...held.status!, sequence: 2 });
   assert.equal(reconcileDeliveryStatusesModel([updated], [], [restored])[0], updated);
 
   const reconciled = reconcileDeliveryStatusesModel([restored], [])[0];
-  assert.equal(reconciled.status?.state, "submit_unconfirmed");
-  assert.equal(reconciled.status?.pending_reason, undefined);
-  assert.equal(deliveryState(reconciled), "uncertain");
-  assert.equal(deliveryPresentation(reconciled), "uncertain");
+  assert.equal(reconciled, restored);
+  assert.equal(reconciled.status?.state, "held");
+  assert.equal(deliveryState(reconciled), "queued");
+  assert.equal(deliveryPresentation(reconciled), "queued");
   assert.equal(canRetryChatSend(reconciled), false);
   const delivered = reconcileDeliveryStatusesModel([reconciled], [status("delivered", 2)])[0];
   assert.equal(deliveryPresentation(delivered), "delivered");
   assert.equal(deliveryState(delivered), "delivered");
   assert.equal(delivered.id, held.id);
-
-  const cloudHeld = applyDeliveryStatus(send(), { ...status("held", 1), ledger_id: "cloud-wake-hold" });
-  assert.equal(reconcileDeliveryStatusesModel([cloudHeld], [])[0], cloudHeld);
 });
 
 test("a written bubble missing from the restarted ledger settles as uncertain without Retry", () => {

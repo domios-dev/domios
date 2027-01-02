@@ -1141,8 +1141,13 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             && proves_withdrawal
             && !already_settled
             && (!record.requeued_after_stop || !record.is_person_message());
+        let already_delivered = current_status
+            .as_ref()
+            .is_some_and(|status| {
+                status.state == crate::service::chat_send_transaction::ChatSendState::Sent
+            });
         if !keep_for_stop {
-            store.complete(&record)?;
+            store.complete_with_delivered(&record, already_delivered)?;
         }
         super::capture::retire(&record.send_id);
         if let Some(status) = current_status {

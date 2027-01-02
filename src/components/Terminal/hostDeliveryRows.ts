@@ -1,5 +1,5 @@
 import type { HostListState, HostTranscriptRow } from "@codeterm/chat-core";
-import { deliveryState, type DeliverySend } from "./chatDeliveryModel";
+import { deliveryState, isRestoredSendAwaitingReconcile, type DeliverySend } from "./chatDeliveryModel";
 import { hostReceiptIdentity, hostRowIdentity } from "./hostReceiptIdentity";
 
 export interface ReceiptScope { sessionId: string | null; nonce: string | null | undefined }
@@ -42,6 +42,7 @@ export class HostDeliveryProjection {
   private working: boolean | undefined;
   private attachIdentity: object | undefined;
   private scope: ReceiptScope | undefined;
+  private restoredReady = true;
 
   constructor(picture: readonly HostTranscriptRow[] = [], receipts: readonly DeliverySend[] = []) {
     this.picture = picture;
@@ -50,12 +51,12 @@ export class HostDeliveryProjection {
     this.painted = { rows: picture.map(row => ({ row })), tail: [] };
   }
 
-  project(list: Pick<HostListState, "rows" | "epoch" | "phase"> & Partial<Pick<HostListState, "revision" | "generation" | "older" | "attachIdentity">>, receipts: readonly DeliverySend[], scope?: ReceiptScope, working?: boolean): HostDeliveryRows {
+  project(list: Pick<HostListState, "rows" | "epoch" | "phase"> & Partial<Pick<HostListState, "revision" | "generation" | "older" | "attachIdentity">>, receipts: readonly DeliverySend[], scope?: ReceiptScope, working?: boolean, restoredReady = true): HostDeliveryRows {
     if (list.phase === "closed") { this.clear(); return this.painted; }
     const attached = list.phase === "attached";
     const answered = attached || list.phase === "failed" || list.phase === "pending";
     const rows = attached || list.rows.length ? list.rows : this.picture;
-    if (list.phase === this.phase && list.revision === this.revision && list.attachIdentity === this.attachIdentity && working === this.working && (!attached || list.epoch === this.epoch) && rows === this.sourceRows && receipts === this.receipts
+    if (list.phase === this.phase && list.revision === this.revision && list.attachIdentity === this.attachIdentity && working === this.working && restoredReady === this.restoredReady && (!attached || list.epoch === this.epoch) && rows === this.sourceRows && receipts === this.receipts
       && scope?.sessionId === this.scope?.sessionId && scope?.nonce === this.scope?.nonce) return this.painted;
     if (attached && list.epoch !== this.epoch) {
       if (this.epoch != null) this.tail = new Set([...this.tail].filter(id => this.attachAdmissions.has(id)));
@@ -65,7 +66,7 @@ export class HostDeliveryProjection {
     }
     const byId = new Map<string, DeliverySend>();
     const local = new Set<string>(), admissions = new Set<string>();
-    for (const receipt of receipts) if (!receipt.dismissed) {
+    for (const receipt of receipts) if (!receipt.dismissed && !isRestoredSendAwaitingReconcile(receipt, restoredReady)) {
       const id = receipt.status?.send_id ?? receipt.id;
       byId.set(id, receipt);
       if (receipt.ownedLocally && !receipt.restored) {
@@ -160,7 +161,8 @@ export class HostDeliveryProjection {
         } else { history.push(receipt); forceGroup ||= this.priorRows.has(membership) || Boolean(receipt.restored); }
       }
     }
-    const order = (left: DeliverySend, right: DeliverySend) => left.sentAtMs - right.sentAtMs || left.id.localeCompare(right.id);
+    const order = (left: DeliverySend, right: DeliverySend) =>
+      (left.retriedAtMs ?? left.sentAtMs) - (right.retriedAtMs ?? right.sentAtMs) || left.id.localeCompare(right.id);
     history.sort(order);
     this.grouped = history.length > 0 && (this.grouped || history.length > 1 || forceGroup);
     if (!this.grouped && history.length) { tail.push(history[0]); retained.add(history[0].id); history.length = 0; }
@@ -169,7 +171,7 @@ export class HostDeliveryProjection {
     if (attached) { this.picture = rows; this.attachAdmissions.clear(); }
     this.phase = list.phase;
     this.revision = list.revision;
-    this.attachIdentity = list.attachIdentity; this.working = working;
+    this.attachIdentity = list.attachIdentity; this.working = working; this.restoredReady = restoredReady;
     this.sourceRows = rows; this.receipts = receipts; this.scope = scope;
     if (entries.length !== this.painted.rows.length || entries.some((entry, index) => entry.row !== this.painted.rows[index].row
       || entry.receipt !== this.painted.rows[index].receipt) || tail.length !== this.painted.tail.length
@@ -184,7 +186,7 @@ export class HostDeliveryProjection {
     this.knownDelivered.clear(); this.deliveredOrder.clear(); this.nextDeliveredOrder = 0;
     this.grouped = false; this.scope = undefined; this.picture = []; this.phase = "empty";
     this.revision = undefined;
-    this.attachIdentity = undefined; this.working = undefined;
+    this.attachIdentity = undefined; this.working = undefined; this.restoredReady = true;
     this.epoch = null; this.sourceRows = undefined; this.receipts = undefined; this.painted = { rows: [], tail: [] };
   }
 }

@@ -207,7 +207,7 @@ function TabSessionChatBody({
 
   const touchMode = useTouchOptimizedUi();
   const transientChat = useContext(TransientTabChatContext);
-  const { sends: deliverySends, hydration: sendHydration, hostStatuses, queue, unownedHeld } = useChatSendSnapshot(tabId);
+  const { sends: deliverySends, hydration: sendHydration, reconciled: sendReconciled, hostStatuses, queue, unownedHeld } = useChatSendSnapshot(tabId);
   const { expand: expandDeliveryTasks, plansSink: deliveryPlansSink } = useDsTasksExpander(tabId);
   const tabBlockHost = useTabChatBlockHost(tabId);
   const lastStopAtRef = useRef(0);
@@ -1112,7 +1112,7 @@ function TabSessionChatBody({
           outboundReports={outboundReports}
           askAfterIndex={askPlacement.afterIndex}
           asks={asks}
-          deliverySends={deliverySends}
+          deliverySends={deliverySends} reconciled={sendReconciled}
           claimedSendIds={queue.claimed} hostStatuses={hostStatuses} stopContinuationRunning={queue.stopContinuationRunning}
           autoResendEnabled={autoResendEnabled} currentRecipient={currentRecipient} lastStopAt={lastStopAt}
           agentActivityKind={agentActivity.kind} openingLargeChat={runtime.state?.openingLarge}
