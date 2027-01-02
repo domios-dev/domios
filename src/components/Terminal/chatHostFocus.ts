@@ -105,7 +105,7 @@ export function resolveHostFocusRange({
   visibleMargin = VISIBLE_FOCUS_MARGIN_ROWS,
 }: {
   entries: readonly ChatFocusRow[];
-  rows: readonly HostTranscriptRow[];
+  rows: readonly Pick<HostTranscriptRow, "id">[];
   index: ReadonlyMap<string, number>;
   startKey: string | null;
   endKey: string | null;

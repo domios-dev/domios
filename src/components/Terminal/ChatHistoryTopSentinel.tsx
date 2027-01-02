@@ -103,9 +103,10 @@ function useChatHistorySentinel({
 
   const tryFillShort = useLatestCallback(() => {
     const current = latestConfigRef.current;
-    if (!shortRef.current || !current.active || !current.hasMore || current.loading || current.paused || current.stalled) return;
+    if (!shortRef.current || !current.active || !current.hasMore || current.loading || current.paused || current.stalled || fillExhausted) return;
     const scroller = scrollRef.current;
-    if (scroller && scroller.clientHeight > 0 && !needsShortFill(scroller.clientHeight, scroller.scrollHeight)) {
+    if (!scroller || scroller.clientHeight <= 0) return;
+    if (!needsShortFill(scroller.clientHeight, scroller.scrollHeight)) {
       shortRef.current = false;
       setCannotScroll(false);
       setShortIdle(false);

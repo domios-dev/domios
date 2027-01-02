@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   HOST_LOADED_ROW_LIMIT,
   reduceToolEvents,
-  type HostTranscriptRow,
   type NormalizedChatMessage,
 } from "@codeterm/chat-core";
 import { resolveHostFocusRange } from "./chatHostFocus";
@@ -21,8 +20,10 @@ import { addChatSend, forgetChatSendsInMemory } from "./chatSendStore";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-function makeToolRunRows(from: number, count: number, seqStart: number): HostTranscriptRow[] {
-  const out: HostTranscriptRow[] = [];
+type FixtureRow = NormalizedChatMessage & { seq: number };
+
+function makeToolRunRows(from: number, count: number, seqStart: number): FixtureRow[] {
+  const out: FixtureRow[] = [];
   let seq = seqStart;
   for (let i = from; i < from + count; i++) {
     out.push({
@@ -52,10 +53,10 @@ function makeToolRunRows(from: number, count: number, seqStart: number): HostTra
 describe("resolveHostFocusRange", () => {
   it("keeps a wide mounted span >= 300 source rows whole and resolves an optimistic tail send to the nearest loaded source row", () => {
     const runA = makeToolRunRows(0, 105, 0);
-    const mid: HostTranscriptRow = { id: "mid-1", seq: 210, type: "assistant", content: "between runs" };
+    const mid: FixtureRow = { id: "mid-1", seq: 210, type: "assistant", content: "between runs" };
     const runB = makeToolRunRows(105, 105, 211);
-    const tail: HostTranscriptRow = { id: "tail-1", seq: 421, type: "assistant", content: "final reply" };
-    const hostRows: HostTranscriptRow[] = [...runA, mid, ...runB, tail];
+    const tail: FixtureRow = { id: "tail-1", seq: 421, type: "assistant", content: "final reply" };
+    const hostRows: FixtureRow[] = [...runA, mid, ...runB, tail];
     const index = new Map(hostRows.map((r, i) => [r.id, i]));
     const queued: NormalizedChatMessage = { id: "opt-queued", type: "user", content: "queued follow-up" };
     const items = reduceToolEvents([...hostRows.map((r) => ({ ...r, sourceMessageId: r.id })), queued], undefined, true);
@@ -81,13 +82,13 @@ describe("resolveHostFocusRange", () => {
   it("protects a 105-call folded run at the top edge via visible-row margin even when > 240 source rows above the mounted slice", () => {
     const topRun = makeToolRunRows(0, 105, 0);
     const secondRun = makeToolRunRows(105, 105, 210);
-    const plain: HostTranscriptRow[] = Array.from({ length: 40 }, (_, i) => ({
+    const plain: FixtureRow[] = Array.from({ length: 40 }, (_, i) => ({
       id: `m-${i}`,
       seq: 420 + i,
       type: "assistant",
       content: `msg ${i}`,
     }));
-    const hostRows: HostTranscriptRow[] = [...topRun, ...secondRun, ...plain];
+    const hostRows: FixtureRow[] = [...topRun, ...secondRun, ...plain];
     const index = new Map(hostRows.map((r, i) => [r.id, i]));
     const items = reduceToolEvents(hostRows.map((r) => ({ ...r, sourceMessageId: r.id })), undefined, true);
     const entries = items.map((item) => ({
@@ -338,13 +339,13 @@ describe("first upward scroll and 105-call edge paging integration", () => {
   it("keeps the shown row id when an older page extends a 105-call folded tool run at the top edge", async () => {
     const olderPart = makeToolRunRows(0, 50, 0);
     const loadedPart = makeToolRunRows(50, 55, 100);
-    const tailMessages: HostTranscriptRow[] = Array.from({ length: 40 }, (_, i) => ({
+    const tailMessages: FixtureRow[] = Array.from({ length: 40 }, (_, i) => ({
       id: `tail-${i}`,
       seq: 210 + i,
       type: "assistant",
       content: `reply ${i}`,
     }));
-    const all: HostTranscriptRow[] = [...olderPart, ...loadedPart, ...tailMessages];
+    const all: FixtureRow[] = [...olderPart, ...loadedPart, ...tailMessages];
     source.seed(all.slice(100), 100, all.length);
     source.older = async () => source.history(olderPart, 0, 100);
 

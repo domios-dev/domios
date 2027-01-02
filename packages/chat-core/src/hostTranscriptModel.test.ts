@@ -712,7 +712,7 @@ test("an Around read cannot restore a live completion evicted during its flight"
   const all = Array.from({ length: 900 }, (_, index) => ({ ...row(`row-${index}`, index * 10), type: "tool", toolResult: "running" }));
   const first = deferred<HostTranscriptPage>(), requested = deferred<void>();
   let changed!: (change: HostTranscriptChange) => void, reads = 0, starts = 0;
-  const finished = { ...all[700], toolResult: "finished" };
+  const finished = { ...all[779], toolResult: "finished" };
   const port: HostTranscriptPort = {
     async subscribe(next) { changed = next; return () => {}; },
     async page() { starts++; return { kind: "page", page: page(all.slice(0, 780), 10, "epoch-A", 0, 780) }; },
@@ -891,4 +891,21 @@ test("a 105-call folded run at the top edge stays loaded with its visible margin
   state = focusHostList(state, "row-1050", "row-1090", false, { keepFirst: "row-420", keepLast: "row-1200" });
   assert.equal(state.rows[0].id, "row-420");
   assert.equal(state.index.has("row-1090"), true);
+});
+
+test("detached reader in the middle at the limit keeps its first loaded row across 50 live upserts while the bottom has rows to give", () => {
+  const all = Array.from({ length: HOST_LOADED_ROW_LIMIT }, (_, index) => row(`row-${index}`, index * 100));
+  let state = focusHostList(attached(all), "row-350", "row-390", false, { keepFirst: "row-250", keepLast: "row-450" });
+  assert.equal(state.rows.length, HOST_LOADED_ROW_LIMIT);
+  const firstId = state.rows[0].id;
+  for (let step = 1; step <= 50; step++) {
+    state = receiveHostChange(state, change(1 + step, [row(`live-${step}`, 36_000 + step)]));
+    assert.equal(state.rows.length, HOST_LOADED_ROW_LIMIT, `step ${step}: list stays bounded at limit`);
+    assert.equal(state.rows[0].id, firstId, `step ${step}: first loaded row stays unchanged while bottom has surplus`);
+    for (const kept of ["row-250", "row-350", "row-390", "row-450", `live-${step}`]) {
+      assert.equal(state.index.has(kept), true, `step ${step}: keep-range row ${kept} stays loaded`);
+    }
+  }
+  assert.ok(state.afterId, "surplus rows were trimmed from the far bottom");
+  assert.equal(state.beforeId, null, "no rows were trimmed from the top while the bottom had rows to give");
 });

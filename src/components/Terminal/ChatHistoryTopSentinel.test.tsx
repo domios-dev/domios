@@ -356,21 +356,20 @@ describe("ChatHistoryTopSentinel", () => {
     const port = createObserverPort();
     root = createRoot(host);
 
+    const attachBox = (el: HTMLDivElement | null) => {
+      (scrollRef as { current: HTMLDivElement | null }).current = el;
+      if (el && !Object.prototype.hasOwnProperty.call(el, "scrollHeight")) {
+        Object.defineProperties(el, {
+          clientHeight: { configurable: true, get: () => 800 },
+          scrollHeight: { configurable: true, get: () => currentScrollHeight },
+        });
+      }
+    };
+
     const renderWith = async (loading: boolean) => {
       await act(async () => {
         root!.render(
-          <div
-            ref={(el) => {
-              (scrollRef as { current: HTMLDivElement | null }).current = el;
-              if (el && !Object.prototype.hasOwnProperty.call(el, "scrollHeight")) {
-                Object.defineProperties(el, {
-                  clientHeight: { configurable: true, get: () => 800 },
-                  scrollHeight: { configurable: true, get: () => currentScrollHeight },
-                });
-              }
-            }}
-            tabIndex={-1}
-          >
+          <div ref={attachBox} tabIndex={-1}>
             <ChatHistoryTopSentinel
               scrollRef={scrollRef}
               active
@@ -401,5 +400,47 @@ describe("ChatHistoryTopSentinel", () => {
     currentScrollHeight = 2500;
     await renderWith(false);
     expect(sources).toEqual(["short_fill", "short_fill"]);
+  });
+
+  it("stops opening short_fill without looping once fillExhausted is true below three viewports", async () => {
+    const followTailRef = { current: true };
+    const sources: string[] = [];
+    const host = document.createElement("div");
+    document.body.append(host);
+    const scrollRef = createRef<HTMLDivElement>();
+    const port = createObserverPort();
+    root = createRoot(host);
+
+    const attachBox = (el: HTMLDivElement | null) => {
+      (scrollRef as { current: HTMLDivElement | null }).current = el;
+      if (el && !Object.prototype.hasOwnProperty.call(el, "scrollHeight")) {
+        Object.defineProperties(el, {
+          clientHeight: { configurable: true, get: () => 800 },
+          scrollHeight: { configurable: true, get: () => 1500 },
+        });
+      }
+    };
+
+    await act(async () => {
+      root!.render(
+        <div ref={attachBox} tabIndex={-1}>
+          <ChatHistoryTopSentinel
+            scrollRef={scrollRef}
+            active
+            railsVisible
+            hasMore
+            loading={false}
+            fillExhausted
+            stalled={false}
+            followTailRef={followTailRef}
+            olderMessageLabel="Load previous"
+            sessionKey="tab-exhausted:s-1"
+            onLoadOlder={(source) => { sources.push(source); return false; }}
+            createObserver={port.createObserver}
+          />
+        </div>,
+      );
+    });
+    expect(sources).toEqual([]);
   });
 });

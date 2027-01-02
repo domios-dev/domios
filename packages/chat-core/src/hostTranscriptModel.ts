@@ -122,7 +122,7 @@ function applyChange(state: HostListState, change: HostTranscriptChange): HostLi
   const removed = new Set(change.removals);
   if (removed.size !== change.removals.length || change.upserts.some(row => removed.has(row.id))) return resync(state);
   const next = changeHostRows(state, change);
-  return next ? retainHostList(next, (next.focus?.following ?? true) ? "top" : "both") : resync(state);
+  return next ? retainHostList(next, (next.focus?.following ?? true) ? "top" : "focus") : resync(state);
 }
 
 export function receiveHostChange(state: HostListState, change: HostTranscriptChange): HostListState {
