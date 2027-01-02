@@ -1069,7 +1069,7 @@ function TabSessionChatBody({
         aria-live="polite"
       >
         <div ref={mountedWindow.extentGuardRef}>
-        <div ref={mountedWindow.contentRef} style={{ paddingBottom: floatingBottomInset }}>
+        <div ref={mountedWindow.contentRef} style={{ display: "flow-root", paddingBottom: floatingBottomInset }}>
         {touchMode && (
           <div
             aria-hidden="true"
