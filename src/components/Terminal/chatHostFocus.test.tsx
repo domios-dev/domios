@@ -17,6 +17,7 @@ import { useChatSession } from "./useChatSession";
 import { useMountedChatWindow } from "./useMountedChatWindow";
 import { useChatScroll } from "./useChatScroll";
 import { clearPersistedChatScrollState, setChatScrollGestureHold } from "./chatViewport";
+import { resetHostChatFrameNotifierForTest } from "./hostChatFrameNotifier";
 import { addChatSend, forgetChatSendsInMemory } from "./chatSendStore";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -141,6 +142,7 @@ describe("first upward scroll and 105-call edge paging integration", () => {
   }
 
   beforeEach(() => {
+    resetHostChatFrameNotifierForTest();
     forgetChatSendsInMemory();
     clearPersistedChatScrollState(TAB);
     clearPersistedChatScrollState(JSON.stringify([TAB, "mounted-host-visit"]));
@@ -165,6 +167,7 @@ describe("first upward scroll and 105-call edge paging integration", () => {
     source.close();
     host.remove();
     vi.restoreAllMocks();
+    resetHostChatFrameNotifierForTest();
     forgetChatSendsInMemory();
     clearPersistedChatScrollState(TAB);
     clearPersistedChatScrollState(JSON.stringify([TAB, "mounted-host-visit"]));
@@ -536,6 +539,8 @@ describe("first upward scroll and 105-call edge paging integration", () => {
   });
 
   it("keeps the streamed answer loaded and mounted across 541 + 133 + 100 + 100 older loads and live appends when only the answer and a queued row are mounted", async () => {
+    // Keep notifier duty-cycle cooldown at 0ms so prose deliveries always schedule on the mocked rAF, never a real setTimeout.
+    vi.spyOn(performance, "now").mockReturnValue(1000);
     const totalHistory = 900;
     const all: FixtureRow[] = Array.from({ length: totalHistory }, (_, i) => ({
       id: `m-${i}`,
