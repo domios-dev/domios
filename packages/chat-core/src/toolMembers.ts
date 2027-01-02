@@ -22,6 +22,12 @@ export function timelineItemAliases(item: TimelineItem): readonly string[] {
     ids.add(event.message.id);
     if (event.message.sourceMessageId) ids.add(event.message.sourceMessageId);
     for (const id of event.message.collapsedSourceIds ?? []) ids.add(id);
+    for (const entry of event.toolRun?.entries ?? []) {
+      if (entry.kind === "thought") ids.add(entry.id);
+    }
+    for (const entry of event.stream?.entries ?? []) {
+      if (entry.kind === "thought") ids.add(entry.id);
+    }
   }
   const aliases = [...ids];
   ALIASES.set(item.event, aliases);
