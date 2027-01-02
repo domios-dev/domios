@@ -1,8 +1,8 @@
 import type { HostTranscriptChange, HostTranscriptPage, HostTranscriptRead, HostTranscriptPageResult, HostTranscriptRow } from "./hostTranscript";
 import { isHostSourceUnavailable } from "./hostTranscript";
-import { beginHostAttach, beginHostBackfill, beginHostNewer, beginHostTarget, cancelHostBackfill, closeHostList, createHostList, failHostList, focusHostList,
+import { beginHostAttach, beginHostBackfill, beginHostNewer, beginHostTarget, cancelHostBackfill, closeHostList, createHostList, detachHostList, failHostList, focusHostList,
   receiveHostBackfill, receiveHostNewer, receiveHostTarget, receiveHostCatchup, receiveHostChange, receiveHostPage, receiveHostPending,
-  hostPageNeedsRefresh, type HostListFailure, type HostListState, type HostRowTarget } from "./hostTranscriptModel";
+  hostPageNeedsRefresh, type HostFocusOptions, type HostListFailure, type HostListState, type HostRowTarget } from "./hostTranscriptModel";
 
 /** Pending is explicit command metadata carried beside its mandatory transcript envelope. */
 export type HostTranscriptReadOutcome = HostTranscriptRead & { pending?: boolean };
@@ -143,7 +143,7 @@ export class HostTranscriptReader {
     this.onUpdate = options?.onUpdate;
     this.deferUnmatchedInput = options?.deferUnmatchedInput;
     if (picture?.epoch != null && picture.phase !== "closed") {
-      this.current = { ...picture, generation: 0, phase: "empty", failure: null, focus: null,
+      this.current = { ...picture, generation: 0, phase: "empty", failure: null, focus: null, detached: false,
         buffered: [], backfills: new Map(), removals: new Map(), skippedChanges: new Map(), skippedOverflow: -1, nextRequest: 0 };
       this.painted = this.current;
       this.ownerEpoch = picture.epoch;
@@ -330,8 +330,38 @@ export class HostTranscriptReader {
         }
         if (read.kind === "changes" && known == null) { await this.replace(true, "changes-without-cut"); return; }
         if (read.pending && read.kind !== "page") { await this.replace(true, "pending-nonpage"); return; }
-        const next = read.kind === "page" ? (read.pending ? receiveHostPending(this.current, generation, read.page) : receiveHostPage(this.current, generation, read.page))
-          : receiveHostCatchup(this.current, generation, read.epoch, read.revision, read.changes);
+        let next: HostListState;
+        if (read.kind === "page" && !read.pending) {
+          const anchor = !this.current.focus?.following
+            && this.current.epoch != null
+            && read.page.epoch === this.current.epoch
+            ? this.current.focus?.first ?? null
+            : null;
+          if (anchor != null && !read.page.rows.some((row) => row.id === anchor)) {
+            const tailSeq = read.page.rows.reduce((max, row) => Math.max(max, row.seq), -Infinity);
+            const tailCut = {
+              latestSeq: tailSeq === -Infinity ? null : tailSeq,
+              latestRevision: read.page.revision,
+            };
+            const around = await this.port.around(anchor, read.page.epoch, controller.signal);
+            if (controller.signal.aborted || this.closed) return;
+            if (around.kind === "page" && around.page.epoch === read.page.epoch && around.page.rows.some((row) => row.id === anchor)) {
+              next = receiveHostPage(this.current, generation, around.page, tailCut);
+            } else if (around.kind === "unavailable" && isHostSourceUnavailable(around.reason)) {
+              this.fail({ reason: around.reason, detail: around.detail ?? null }); this.port.onReadSuccess?.(); return;
+            } else if (around.kind === "unavailable" && around.reason === "epoch_changed") {
+              await this.replace(true, "epoch-change"); return;
+            } else {
+              next = receiveHostPage({ ...this.current, focus: null }, generation, read.page);
+            }
+          } else {
+            next = receiveHostPage(this.current, generation, read.page);
+          }
+        } else {
+          next = read.kind === "page"
+            ? receiveHostPending(this.current, generation, read.page)
+            : receiveHostCatchup(this.current, generation, read.epoch, read.revision, read.changes);
+        }
         const covered = read.kind === "page" && read.pending ? read.page : next;
         const uncoveredSignal = [...unknownEpochs].some(([epoch, revision]) => {
           if (read.kind === "page" && read.pending) {
@@ -464,15 +494,20 @@ export class HostTranscriptReader {
     } finally { this.reads.delete(controller); }
   }
 
-  async focus(first: string, last: string, following: boolean): Promise<void> {
+  detach(): void {
     if (this.closed || this.current.phase !== "attached") return;
-    this.publish(focusHostList(this.current, first, last, following));
+    this.publish(detachHostList(this.current));
+  }
+
+  async focus(first: string, last: string, following: boolean, options?: HostFocusOptions): Promise<void> {
+    if (this.closed || this.current.phase !== "attached") return;
+    this.publish(focusHostList(this.current, first, last, following, options));
     if (following && this.current.afterId != null) await this.tail();
   }
 
   tail(): Promise<void> {
     this.replacements = 0;
-    this.publish({ ...this.current, focus: null });
+    this.publish({ ...this.current, focus: null, detached: false });
     return this.startAttach(true, undefined, "tail");
   }
 

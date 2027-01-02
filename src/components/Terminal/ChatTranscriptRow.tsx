@@ -200,7 +200,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
     const model = typeof refusal?.model === "string" ? refusal.model : undefined;
     return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator} /><p className="my-1 text-center text-xs text-[var(--ct-muted-fg)]">{model ? t("{model} was unavailable for this account.", { model }) : t("The model was unavailable for this account.")}</p></ChatWindowRow>;
   }
-  if (queueFolded) return <ChatWindowRow message={msg}><div hidden data-testid="chat-queue-folded" /></ChatWindowRow>;
+  if (queueFolded) return <ChatWindowRow message={msg} unsent><div hidden data-testid="chat-queue-folded" /></ChatWindowRow>;
   const queued = deliveryView === "queued" && !queuePending;
   const waitingLabel = waitsForLargeChat
     ? t("Opening a large chat, this can take a few minutes")
@@ -218,6 +218,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   const markerActions = [...(deliveryPresentation?.actions ?? []), ...(uploadAction ? [uploadAction] : []), ...(transcriber.action ? [transcriber.action] : [])];
   return (
     <ChatWindowRow message={msg} liveActivityLabel={liveActivityLabel}
+      unsent={Boolean(pendingDelivery) || (msg.seq === undefined && msg.type === "user")}
       waitingRow={marker?.state === "waiting" && item.kind !== "tool"}
       waitingRunStart={Boolean(daySeparator || queueHead)} waitingRunEnd={Boolean(reports.length || asks.length)}>
       <ChatDaySeparator label={daySeparator} />

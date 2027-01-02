@@ -26,13 +26,58 @@ interface ChatScrollCorrection {
   writing: boolean;
 }
 
+export interface ChatScrollGestureHold {
+  touching: boolean;
+  scrollbarDrag: boolean;
+}
+
 const scrollCorrections = new WeakMap<HTMLElement, ChatScrollCorrection>();
 const integerScrollElements = new WeakSet<HTMLElement>();
+const gestureHolds = new WeakMap<HTMLElement, ChatScrollGestureHold>();
+const unfoldedOlderDrift = new WeakMap<HTMLElement, boolean>();
+const olderDriftFoldListeners = new WeakMap<HTMLElement, Set<() => void>>();
 const mountedScrollSamples = new WeakMap<HTMLElement, {
   reconciled: ChatViewportGeometry;
   eventTop: number;
   clampFrom: number | null;
 }>();
+
+export function setChatScrollGestureHold(el: HTMLElement, hold: ChatScrollGestureHold): void {
+  if (!hold.touching && !hold.scrollbarDrag) gestureHolds.delete(el);
+  else gestureHolds.set(el, hold);
+}
+
+export function chatScrollGestureHold(el: HTMLElement): ChatScrollGestureHold {
+  return gestureHolds.get(el) ?? { touching: false, scrollbarDrag: false };
+}
+
+export function hasUnfoldedChatOlderDrift(el: HTMLElement | null): boolean {
+  return el != null && unfoldedOlderDrift.get(el) === true;
+}
+
+export function setUnfoldedChatOlderDrift(el: HTMLElement, unfolded: boolean): void {
+  const wasUnfolded = unfoldedOlderDrift.get(el) === true;
+  if (wasUnfolded === unfolded) return;
+  if (unfolded) unfoldedOlderDrift.set(el, true);
+  else unfoldedOlderDrift.delete(el);
+  if (wasUnfolded && !unfolded) {
+    const listeners = olderDriftFoldListeners.get(el);
+    if (listeners) for (const listener of listeners) listener();
+  }
+}
+
+export function subscribeChatOlderDriftFold(el: HTMLElement, listener: () => void): () => void {
+  let listeners = olderDriftFoldListeners.get(el);
+  if (!listeners) {
+    listeners = new Set();
+    olderDriftFoldListeners.set(el, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners?.delete(listener);
+    if (listeners?.size === 0) olderDriftFoldListeners.delete(el);
+  };
+}
 
 export function recordMountedScrollGeometry(el: HTMLElement, reconciled: ChatViewportGeometry | null): void {
   const before = mountedScrollSamples.get(el)?.reconciled;
@@ -43,6 +88,7 @@ export function recordMountedScrollGeometry(el: HTMLElement, reconciled: ChatVie
     mountedScrollSamples.delete(el);
     scrollCorrections.delete(el);
     integerScrollElements.delete(el);
+    unfoldedOlderDrift.delete(el);
   }
 }
 

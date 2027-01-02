@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HostTranscriptChange, HostTranscriptPage, HostTranscriptRow } from "./hostTranscript";
-import { beginHostAttach, beginHostBackfill, beginHostNewer, closeHostList, createHostList, focusHostList, HOST_LOADED_ROW_LIMIT, receiveHostBackfill, receiveHostNewer, receiveHostChange,
+import { beginHostAttach, beginHostBackfill, beginHostNewer, closeHostList, createHostList, detachHostList, focusHostList, HOST_LOADED_ROW_LIMIT, HOST_MAX_LOADED_ROWS, receiveHostBackfill, receiveHostNewer, receiveHostChange,
   receiveHostPage, receiveHostCatchup, resolveHostRowTarget } from "./hostTranscriptModel";
 import { HostTranscriptReader, HostTranscriptUnavailableError, type HostTranscriptPort } from "./hostTranscriptReader";
 import { liveRowHash, liveRowHashHex } from "./liveRowAppend";
@@ -418,17 +418,20 @@ test("plain updates preserve the row index; far history is bounded around the re
     page(many.slice(1100, 1220), 2, "epoch-A", 1100, 1220));
   assert.ok(older.rows.length <= HOST_LOADED_ROW_LIMIT);
   assert.equal(resolveHostRowTarget(older, { epoch: "epoch-A", id: "row-0" }), "host-required");
-  assert.equal(older.olderBoundarySeq, null);
-  assert.ok(older.beforeId); assert.ok(older.afterId);
+  assert.equal(older.rows[0].id, "row-1100", "older page cuts only the far bottom, keeping newly loaded older rows");
+  assert.equal(older.olderBoundarySeq, 1100);
+  assert.equal(older.beforeId, null);
+  assert.ok(older.afterId);
   const forward = beginHostNewer(older);
   assert.ok(forward.token);
   const after = many.findIndex(value => value.id === forward.token!.afterId) + 1;
   const newer = receiveHostNewer(forward.state, forward.token,
     { ...page(many.slice(after, after + 10), 2, "epoch-A", 9000, 9010), older: "complete" });
   assert.equal(newer.start, older.start); assert.equal(newer.older, "available");
-  assert.equal(newer.olderBoundarySeq, null); assert.equal(newer.beforeId, older.beforeId);
+  assert.equal(newer.olderBoundarySeq, null); assert.ok(newer.beforeId);
+  assert.equal(newer.rows[0].id, newer.beforeId);
   const backAgain = beginHostBackfill(newer);
-  assert.ok(backAgain.token); assert.equal(backAgain.token.beforeId, older.rows[0].id);
+  assert.ok(backAgain.token); assert.equal(backAgain.token.beforeId, newer.rows[0].id);
   const end = many.findIndex(value => value.id === backAgain.token!.beforeId);
   const recovered = receiveHostBackfill(backAgain.state, backAgain.token,
     page(many.slice(1100, end), 2, "epoch-A", 4000, 4160));
@@ -709,7 +712,7 @@ test("an Around read cannot restore a live completion evicted during its flight"
   const all = Array.from({ length: 900 }, (_, index) => ({ ...row(`row-${index}`, index * 10), type: "tool", toolResult: "running" }));
   const first = deferred<HostTranscriptPage>(), requested = deferred<void>();
   let changed!: (change: HostTranscriptChange) => void, reads = 0, starts = 0;
-  const finished = { ...all[700], toolResult: "finished" };
+  const finished = { ...all[779], toolResult: "finished" };
   const port: HostTranscriptPort = {
     async subscribe(next) { changed = next; return () => {}; },
     async page() { starts++; return { kind: "page", page: page(all.slice(0, 780), 10, "epoch-A", 0, 780) }; },
@@ -766,4 +769,394 @@ for (const beforeResponse of [false, true]) test(`an unbound pending cut cannot 
   assert.equal(starts, 2, "the restored binding requests one authoritative page without another wake");
   assert.deepEqual(reader.snapshot().rows.map(value => value.id), ["restored"]);
   reader.close();
+});
+
+test("a wide reading focus spanning >= READING_ROWS still replaces an older focus and keeps the tail when an older page arrives", () => {
+  const all = Array.from({ length: 2000 }, (_, index) => row(`row-${index}`, index));
+  let state = attached(all);
+  assert.equal(state.rows.length, HOST_LOADED_ROW_LIMIT);
+  state = focusHostList(state, state.rows[0].id, state.rows[0].id, false);
+  state = focusHostList(state, "row-1640", "row-1999", false);
+  const backfill = beginHostBackfill(state);
+  assert.ok(backfill.token);
+  const next = receiveHostBackfill(
+    backfill.state,
+    backfill.token,
+    page(all.slice(1020, 1220), 1, "epoch-A", 1020, 1220),
+  );
+  assert.equal(next.index.has("row-1640"), true, "wide reading focus must stay loaded after an older page arrives");
+  assert.equal(next.index.has("row-1999"), true, "wide reading focus must not drop the tail where the reader is");
+  assert.equal(next.afterId, null, "retention must not evict newer rows behind the reader's tail");
+});
+
+test("a reading focus with an unloaded endpoint (e.g. optimistic tail row) still replaces an older focus and keeps the tail", () => {
+  const all = Array.from({ length: 2000 }, (_, index) => row(`row-${index}`, index));
+  for (const [first, last] of [["row-1920", "optimistic-tail"], ["unloaded-head", "row-1999"]] as const) {
+    let state = attached(all);
+    assert.equal(state.rows.length, HOST_LOADED_ROW_LIMIT);
+    state = focusHostList(state, state.rows[0].id, state.rows[0].id, false);
+    state = focusHostList(state, first, last, false);
+    const backfill = beginHostBackfill(state);
+    assert.ok(backfill.token);
+    const next = receiveHostBackfill(
+      backfill.state,
+      backfill.token,
+      page(all.slice(1020, 1220), 1, "epoch-A", 1020, 1220),
+    );
+    assert.equal(next.index.has("row-1999"), true, `focus (${first}, ${last}) must keep the tail when an older page arrives`);
+    assert.equal(next.afterId, null, `focus (${first}, ${last}) must not evict the tail behind afterId`);
+  }
+});
+
+test("repeating an unchanged focus returns the exact same state without republishing", () => {
+  const all = Array.from({ length: 1000 }, (_, index) => row(`row-${index}`, index));
+  const base = attached(all);
+  const first = focusHostList(base, "row-900", "row-999", false, { keepFirst: "row-500", keepLast: "row-999" });
+  const repeat = focusHostList(first, "row-900", "row-999", false, { keepFirst: "row-500", keepLast: "row-999" });
+  assert.equal(repeat, first);
+});
+
+test("reading up page by page across 3000 rows and back down never drops the row in view", () => {
+  const total = 3000;
+  const all = Array.from({ length: total }, (_, index) => row(`row-${index}`, index));
+  let state = attached(all);
+  assert.equal(state.rows.length, HOST_LOADED_ROW_LIMIT);
+  assert.equal(state.rows[state.rows.length - 1].id, "row-2999");
+
+  let viewIndex = total - 20;
+  while (state.older === "available") {
+    const viewFirst = `row-${Math.max(state.rows[0].seq, viewIndex - 15)}`;
+    const viewLast = `row-${Math.min(state.rows[state.rows.length - 1].seq, viewIndex + 15)}`;
+    state = focusHostList(state, viewFirst, viewLast, false);
+    assert.equal(state.index.has(`row-${viewIndex}`), true, `row-${viewIndex} must stay loaded on focus up`);
+    const backfill = beginHostBackfill(state);
+    assert.ok(backfill.token);
+    const beforePos = all.findIndex((item) => item.id === backfill.token!.beforeId);
+    const pageStart = Math.max(0, beforePos - 200);
+    state = receiveHostBackfill(
+      backfill.state,
+      backfill.token,
+      { ...page(all.slice(pageStart, beforePos), 1, "epoch-A", pageStart, beforePos), older: pageStart === 0 ? "complete" : "available" },
+    );
+    assert.equal(state.index.has(`row-${viewIndex}`), true, `row-${viewIndex} must stay loaded when older page [${pageStart}..${beforePos}) arrives`);
+    assert.equal(state.rows[0].id, `row-${pageStart}`, "older page must never be evicted at the top edge");
+    viewIndex = Math.max(0, viewIndex - 200);
+  }
+  assert.equal(state.rows[0].id, "row-0");
+  assert.ok(state.afterId);
+
+  viewIndex = 20;
+  while (state.afterId != null) {
+    const viewFirst = `row-${Math.max(state.rows[0].seq, viewIndex - 15)}`;
+    const viewLast = `row-${Math.min(state.rows[state.rows.length - 1].seq, viewIndex + 15)}`;
+    state = focusHostList(state, viewFirst, viewLast, false);
+    assert.equal(state.index.has(`row-${viewIndex}`), true, `row-${viewIndex} must stay loaded on focus down`);
+    const forward = beginHostNewer(state);
+    assert.ok(forward.token);
+    const afterPos = all.findIndex((item) => item.id === forward.token!.afterId) + 1;
+    const pageEnd = Math.min(total, afterPos + 200);
+    state = receiveHostNewer(
+      forward.state,
+      forward.token,
+      page(all.slice(afterPos, pageEnd), 1, "epoch-A", afterPos, pageEnd),
+    );
+    assert.equal(state.index.has(`row-${viewIndex}`), true, `row-${viewIndex} must stay loaded when newer page [${afterPos}..${pageEnd}) arrives`);
+    assert.equal(state.rows[state.rows.length - 1].id, `row-${pageEnd - 1}`, "newer page must never be evicted at the bottom edge");
+    viewIndex = Math.min(total - 1, viewIndex + 200);
+  }
+  assert.equal(state.rows[state.rows.length - 1].id, "row-2999");
+  assert.equal(state.afterId, null);
+});
+
+test("a 105-call folded run at the top edge stays loaded with its visible margin across older pages without a load-cut loop", () => {
+  const all = Array.from({ length: 1400 }, (_, index) => row(`row-${index}`, index));
+  let state = attached(all);
+  // Rows 620..829 (210 source rows) form a 105-call folded run at the top edge; reader is at 1050..1090 (430 source rows below row-620).
+  state = focusHostList(state, "row-1050", "row-1090", false, { keepFirst: "row-620", keepLast: "row-1200" });
+  const backfill = beginHostBackfill(state);
+  assert.ok(backfill.token);
+  assert.equal(backfill.token.beforeId, "row-620");
+  state = receiveHostBackfill(
+    backfill.state,
+    backfill.token,
+    page(all.slice(420, 620), 1, "epoch-A", 420, 620),
+  );
+  // Older page cuts only the far bottom; row-420..row-619 and the 105-call run (620..829) plus the reader (1050..1090) all remain loaded.
+  assert.equal(state.rows[0].id, "row-420");
+  assert.equal(state.index.has("row-620"), true);
+  assert.equal(state.index.has("row-829"), true);
+  assert.equal(state.index.has("row-1050"), true);
+  assert.equal(state.index.has("row-1090"), true);
+  // Re-focusing with visible margin reaching into the newly loaded page never cuts the newly loaded rows back off.
+  state = focusHostList(state, "row-1050", "row-1090", false, { keepFirst: "row-420", keepLast: "row-1200" });
+  assert.equal(state.rows[0].id, "row-420");
+  assert.equal(state.index.has("row-1090"), true);
+});
+
+test("detached reader in the middle at the limit keeps its first loaded row across 50 live upserts while the bottom has rows to give", () => {
+  const all = Array.from({ length: HOST_LOADED_ROW_LIMIT }, (_, index) => row(`row-${index}`, index * 100));
+  let state = focusHostList(attached(all), "row-350", "row-390", false, { keepFirst: "row-250", keepLast: "row-450" });
+  assert.equal(state.rows.length, HOST_LOADED_ROW_LIMIT);
+  const firstId = state.rows[0].id;
+  for (let step = 1; step <= 50; step++) {
+    state = receiveHostChange(state, change(1 + step, [row(`live-${step}`, 36_000 + step)]));
+    assert.equal(state.rows.length, HOST_LOADED_ROW_LIMIT, `step ${step}: list stays bounded at limit`);
+    assert.equal(state.rows[0].id, firstId, `step ${step}: first loaded row stays unchanged while bottom has surplus`);
+    for (const kept of ["row-250", "row-350", "row-390", "row-450", `live-${step}`]) {
+      assert.equal(state.index.has(kept), true, `step ${step}: keep-range row ${kept} stays loaded`);
+    }
+  }
+  assert.ok(state.afterId, "surplus rows were trimmed from the far bottom");
+  assert.equal(state.beforeId, null, "no rows were trimmed from the top while the bottom had rows to give");
+});
+
+for (const cause of ["live-gap", "read-resync", "page-resync"] as const) {
+  test(`same-epoch detached resync (${cause}) recovers around the focus anchor and keeps focus rows in every published state`, async () => {
+    const all = Array.from({ length: 3000 }, (_, index) => row(`row-${index}`, index));
+    let subscriber!: (event: HostTranscriptChange) => void;
+    let pageCalls = 0;
+    let aroundCalls = 0;
+    const recovered = deferred<void>();
+    const port: HostTranscriptPort = {
+      async subscribe(changed) { subscriber = changed; return () => {}; },
+      async page(_signal, known) {
+        pageCalls++;
+        if (pageCalls === 1) {
+          return { kind: "page", page: page(all.slice(260, 1040), 100, "epoch-A", 260, 1040) };
+        }
+        if (cause === "read-resync" && known != null) {
+          return { kind: "changes", epoch: "epoch-A", revision: 102, changes: [change(102, [row("row-3000", 3000)])] };
+        }
+        return { kind: "page", page: page(all.slice(2220, 3000), 102, "epoch-A", 2220, 3000) };
+      },
+      async backfill() {
+        return page(all.slice(60, 260), 99, "epoch-A", 60, 260);
+      },
+      async newer() { return page([], 102); },
+      async around(id, epoch) {
+        aroundCalls++;
+        assert.equal(id, "row-500");
+        assert.equal(epoch, "epoch-A");
+        return { kind: "page", page: page(all.slice(400, 620), 102, "epoch-A", 400, 620) };
+      },
+    };
+    const reader = new HostTranscriptReader(port);
+    try {
+      await reader.attach();
+      await reader.focus("row-500", "row-519", false);
+      const published: Array<{ phase: string; ids: ReadonlySet<string> }> = [];
+      reader.subscribe(() => {
+        const snap = reader.snapshot();
+        published.push({ phase: snap.phase, ids: new Set(snap.rows.map((value) => value.id)) });
+        if (snap.phase === "attached" && snap.revision === 102) recovered.resolve();
+      });
+      if (cause === "live-gap") subscriber(change(102, [row("row-3000", 3000)]));
+      else if (cause === "read-resync") void reader.attach();
+      else void reader.older();
+      await recovered.promise;
+      assert.equal(aroundCalls, 1, `${cause}: recovers with one targeted around read`);
+      assert.ok(published.length > 0);
+      for (const snap of published) {
+        for (let i = 500; i <= 519; i++) {
+          assert.equal(snap.ids.has(`row-${i}`), true, `${cause} (phase=${snap.phase}): row-${i} must never disappear`);
+        }
+      }
+      assert.equal(reader.snapshot().phase, "attached");
+      assert.equal(reader.snapshot().revision, 102);
+      assert.equal(reader.snapshot().afterId, "row-619");
+      assert.equal(reader.snapshot().older, "available");
+    } finally {
+      reader.close();
+    }
+  });
+}
+
+for (const fallback of ["not_found", "new_epoch"] as const) {
+  test(`detached resync falls back to the tail when the anchor is really gone (${fallback})`, async () => {
+    const all = Array.from({ length: 3000 }, (_, index) => row(`row-${index}`, index));
+    let subscriber!: (event: HostTranscriptChange) => void;
+    let pageCalls = 0;
+    const recovered = deferred<void>();
+    const targetEpoch = fallback === "new_epoch" ? "epoch-B" : "epoch-A";
+    const port: HostTranscriptPort = {
+      async subscribe(changed) { subscriber = changed; return () => {}; },
+      async page() {
+        pageCalls++;
+        if (pageCalls === 1) return { kind: "page", page: page(all.slice(260, 1040), 100, "epoch-A", 260, 1040) };
+        return { kind: "page", page: page(all.slice(2220, 3000), 102, targetEpoch, 2220, 3000) };
+      },
+      async backfill() { return page([], 102); },
+      async newer() { return page([], 102); },
+      async around() { return { kind: "unavailable", reason: "not_found" }; },
+    };
+    const reader = new HostTranscriptReader(port);
+    try {
+      await reader.attach();
+      await reader.focus("row-500", "row-519", false);
+      reader.subscribe(() => {
+        const snap = reader.snapshot();
+        if (snap.phase === "attached" && snap.revision === 102) recovered.resolve();
+      });
+      subscriber(change(102, [row("row-3000", 3000)]));
+      await recovered.promise;
+      assert.equal(reader.snapshot().epoch, targetEpoch);
+      assert.equal(reader.snapshot().rows[reader.snapshot().rows.length - 1].id, "row-2999");
+      assert.equal(reader.snapshot().afterId, null);
+    } finally {
+      reader.close();
+    }
+  });
+}
+
+test("ceiling keeps visible focus rows on every page, trimming margin and far page edge first", () => {
+  // 0..2349 folded tool run, 2350..2399 fifty ordinary messages; reader sees 2375..2389.
+  const all: HostTranscriptRow[] = Array.from({ length: 2400 }, (_, index) => ({
+    ...row(`row-${index}`, index),
+    type: index < 2350 ? (index % 2 === 0 ? "tool_call" : "tool_result") : "assistant",
+  }));
+  let state = attached(all.slice(1620, 2400));
+  assert.equal(state.rows.length, HOST_LOADED_ROW_LIMIT);
+  state = focusHostList(state, "row-2375", "row-2389", false, { keepFirst: "row-1620", keepLast: "row-2399" });
+
+  let cursor = 1620;
+  for (let step = 0; step < 7; step++) {
+    const backfill = beginHostBackfill(state);
+    assert.ok(backfill.token);
+    const nextStart = cursor - 200;
+    state = receiveHostBackfill(backfill.state, backfill.token, page(all.slice(nextStart, cursor), 1, "epoch-A", nextStart, cursor));
+    cursor = nextStart;
+    for (let id = 2375; id <= 2389; id++) {
+      assert.ok(state.index.has(`row-${id}`), `page ${step + 1}: visible row-${id} must never be dropped`);
+    }
+  }
+  assert.equal(state.rows.length, HOST_MAX_LOADED_ROWS);
+  assert.equal(state.rows[0].id, "row-390");
+  assert.equal(state.rows[state.rows.length - 1].id, "row-2389");
+  assert.equal(state.afterId, "row-2389");
+
+  // Focus wider than HOST_MAX_LOADED_ROWS with ordinary cards at BOTH ends (A at 0, 1998-row folded run, B at end):
+  // live growth inside the run (span 2001) keeps BOTH A and B on both "focus"/"bottom" and "top" sides,
+  // and normal trimming resumes as soon as focus narrows.
+  const wideRows: HostTranscriptRow[] = [
+    row("card-A", 0),
+    ...Array.from({ length: 1998 }, (_, i) => ({
+      ...row(`mid-${i}`, (i + 1) * 2),
+      type: i % 2 === 0 ? "tool_call" : "tool_result",
+    })),
+    row("card-B", 4000),
+  ];
+  let wide = attached(wideRows.slice(wideRows.length - HOST_LOADED_ROW_LIMIT));
+  wide = focusHostList(wide, wide.rows[0].id, "card-B", false);
+  let wideCursor = wideRows.length - HOST_LOADED_ROW_LIMIT;
+  while (wideCursor > 0) {
+    const nextStart = Math.max(0, wideCursor - 200);
+    const backfill = beginHostBackfill(wide);
+    assert.ok(backfill.token);
+    wide = receiveHostBackfill(backfill.state, backfill.token, page(wideRows.slice(nextStart, wideCursor), 1, "epoch-A", nextStart, wideCursor));
+    wideCursor = nextStart;
+    wide = focusHostList(wide, wide.rows[0].id, "card-B", false);
+  }
+  assert.equal(wide.rows.length, HOST_MAX_LOADED_ROWS);
+  assert.equal(wide.rows[0].id, "card-A");
+  assert.equal(wide.rows[wide.rows.length - 1].id, "card-B");
+
+  // Live row arrives inside the middle run -> focus span is now 2001 > 2000: neither card-A nor card-B may be cut.
+  const liveInside: HostTranscriptRow = { ...row("mid-live", 3999), type: "tool_result" };
+  wide = receiveHostChange(wide, change(2, [liveInside]));
+  assert.equal(wide.rows.length, HOST_MAX_LOADED_ROWS + 1);
+  assert.ok(wide.index.has("card-A"), "focus side must keep ordinary card-A at the top");
+  assert.ok(wide.index.has("card-B"), "focus side must keep ordinary card-B at the bottom");
+
+  // Newer page ("top" side) while focus spans 2001 likewise keeps both card-A and card-B and drops only rows outside focus.
+  let wideTop: typeof wide = { ...wide, afterId: "card-B", latestSeq: 5000 };
+  const topNewer = beginHostNewer(wideTop);
+  assert.ok(topNewer.token);
+  wideTop = receiveHostNewer(topNewer.state, topNewer.token, page([row("after-1", 4001), row("after-2", 4002)], 2, "epoch-A", 2001, 2003));
+  assert.equal(wideTop.rows.length, HOST_MAX_LOADED_ROWS + 1);
+  assert.ok(wideTop.index.has("card-A"), "top side must keep ordinary card-A");
+  assert.ok(wideTop.index.has("card-B"), "top side must keep ordinary card-B");
+  assert.equal(wideTop.index.has("after-1"), false, "rows outside the wide focus are still trimmed");
+
+  // As soon as focus narrows, normal retention trims back to the limit.
+  const narrowed = focusHostList(wide, "card-B", "card-B", false);
+  assert.equal(narrowed.rows.length, HOST_LOADED_ROW_LIMIT);
+  assert.ok(narrowed.index.has("card-B"));
+
+  // Newer page pushing past the ceiling likewise keeps the focused top rows and cuts the far end.
+  let forward = attached(all.slice(220, 220 + HOST_LOADED_ROW_LIMIT));
+  forward = focusHostList(forward, "row-220", "row-269", false, { keepFirst: "row-220", keepLast: "row-999" });
+  forward = { ...forward, afterId: "row-999", latestSeq: 2399 };
+  const newerReq = beginHostNewer(forward);
+  assert.ok(newerReq.token);
+  forward = receiveHostNewer(newerReq.state, newerReq.token, page(all.slice(1000, 2400), 1, "epoch-A", 1000, 2400));
+  assert.equal(forward.rows.length, HOST_MAX_LOADED_ROWS);
+  for (let id = 220; id <= 269; id++) {
+    assert.ok(forward.index.has(`row-${id}`), `newer page at ceiling must keep focused row-${id}`);
+  }
+});
+
+test("following live appends stay capped at 780 or the opening-fill height without growing to the ceiling or shrinking", () => {
+  // Part A: 780 rows in one growing run, 500 live appends with focus published after each -> stays 780.
+  const base = Array.from({ length: HOST_LOADED_ROW_LIMIT }, (_, index) => ({
+    ...row(`run-${index}`, index),
+    type: index % 2 === 0 ? "tool_call" : "tool_result",
+  }));
+  let state = attached(base);
+  state = focusHostList(state, state.rows[0].id, state.rows[state.rows.length - 1].id, true);
+  for (let step = 0; step < 500; step++) {
+    const seq = HOST_LOADED_ROW_LIMIT + step;
+    const nextRow: HostTranscriptRow = { ...row(`run-${seq}`, seq), type: seq % 2 === 0 ? "tool_call" : "tool_result" };
+    state = receiveHostChange(state, change(step + 2, [nextRow]));
+    state = focusHostList(state, state.rows[0].id, state.rows[state.rows.length - 1].id, true);
+    assert.equal(state.rows.length, HOST_LOADED_ROW_LIMIT);
+    assert.equal(state.afterId, null);
+  }
+  assert.equal(state.rows[state.rows.length - 1].id, `run-${HOST_LOADED_ROW_LIMIT + 499}`);
+
+  // Part B: opening fill raises a following list to 1400; 500 live appends + focus stay at 1400 (no shrink, no growth).
+  const full = Array.from({ length: 1400 }, (_, index) => ({
+    ...row(`fill-${index}`, index),
+    type: index % 2 === 0 ? "tool_call" : "tool_result",
+  }));
+  let filled = attached(full.slice(1400 - HOST_LOADED_ROW_LIMIT));
+  filled = focusHostList(filled, filled.rows[0].id, filled.rows[filled.rows.length - 1].id, true);
+  let cursor = 1400 - HOST_LOADED_ROW_LIMIT;
+  while (cursor > 0) {
+    const nextStart = Math.max(0, cursor - 200);
+    const backfill = beginHostBackfill(filled);
+    assert.ok(backfill.token);
+    filled = receiveHostBackfill(backfill.state, backfill.token, page(full.slice(nextStart, cursor), 1, "epoch-A", nextStart, cursor));
+    cursor = nextStart;
+    filled = focusHostList(filled, filled.rows[0].id, filled.rows[filled.rows.length - 1].id, true);
+  }
+  assert.equal(filled.rows.length, 1400);
+  for (let step = 0; step < 500; step++) {
+    const seq = 1400 + step;
+    const nextRow: HostTranscriptRow = { ...row(`fill-${seq}`, seq), type: seq % 2 === 0 ? "tool_call" : "tool_result" };
+    filled = receiveHostChange(filled, change(step + 2, [nextRow]));
+    filled = focusHostList(filled, filled.rows[filled.rows.length - 20].id, filled.rows[filled.rows.length - 1].id, true);
+    assert.equal(filled.rows.length, 1400);
+    assert.equal(filled.afterId, null);
+  }
+  assert.equal(filled.rows[filled.rows.length - 1].id, "fill-1899");
+});
+
+test("detachHostList flips following to false without moving focus to rows[0], and bounds a no-focus list on older load", () => {
+  const all = Array.from({ length: HOST_LOADED_ROW_LIMIT + 220 }, (_, i) => row(`d-${i}`, i));
+  // With existing focus at the tail: detach preserves first/last and never moves focus to rows[0].
+  let withFocus = attached(all.slice(220));
+  withFocus = focusHostList(withFocus, `d-${all.length - 20}`, `d-${all.length - 1}`, true);
+  withFocus = detachHostList(withFocus);
+  assert.equal(withFocus.focus?.following, false);
+  assert.equal(withFocus.focus?.first, `d-${all.length - 20}`);
+  assert.equal(withFocus.focus?.last, `d-${all.length - 1}`);
+
+  // With no focus published yet: detach still cuts the far bottom down to HOST_LOADED_ROW_LIMIT on an older load.
+  let noFocus = detachHostList(attached(all.slice(220)));
+  const req = beginHostBackfill(noFocus);
+  assert.ok(req.token);
+  noFocus = receiveHostBackfill(req.state, req.token, page(all.slice(0, 220), 1, "epoch-A", 0, 220));
+  assert.equal(noFocus.rows.length, HOST_LOADED_ROW_LIMIT);
+  assert.equal(noFocus.rows[0].id, "d-0");
+  assert.ok(noFocus.afterId, "tail eviction recorded for newer paging");
 });

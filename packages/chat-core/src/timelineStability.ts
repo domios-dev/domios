@@ -108,10 +108,23 @@ export function keepShownRowIds(
   const kept = next.map((item): TimelineItem => {
     if (item.kind !== "tool" || shown.has(item.event.message.id)) return item;
     const { event } = item;
-    const id = foldedMembers(event)?.find((member) => shown.has(member.message.id))?.message.id;
-    if (id === undefined) return item;
+    const keptMember = foldedMembers(event)?.find((member) => shown.has(member.message.id));
+    if (keptMember === undefined) return item;
+    const id = keptMember.message.id;
     changed = true;
-    return { kind: "tool", event: { ...event, id: event.id.replace(event.message.id, () => id), message: { ...event.message, id } } };
+    return {
+      kind: "tool",
+      event: {
+        ...event,
+        id: event.id.replace(event.message.id, () => id),
+        message: {
+          ...event.message,
+          id,
+          ...(keptMember.message.sourceMessageId !== undefined ? { sourceMessageId: keptMember.message.sourceMessageId } : {}),
+          ...(keptMember.message.presentationKey !== undefined ? { presentationKey: keptMember.message.presentationKey } : {}),
+        },
+      },
+    };
   });
   return changed ? kept : next;
 }

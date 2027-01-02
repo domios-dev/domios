@@ -9,8 +9,9 @@ const version = (state: HostListState, id: string, seq?: number) => {
   const index = state.index.get(id);
   return Math.max(index == null ? -1 : state.versions[index], seq == null ? -1 : pageCutVersion(state.pageCuts, seq));
 };
+const detached = (state: HostListState) => (state.focus ? !state.focus.following : state.detached === true);
 const outside = (state: HostListState, seq: number) => state.rows.length > 0 && (seq < state.rows[0].seq
-  || Boolean(state.focus && !state.focus.following && seq > state.rows[state.rows.length - 1].seq));
+  || (detached(state) && seq > state.rows[state.rows.length - 1].seq));
 
 function appendRow(row: HostTranscriptRow, append: LiveRowAppend): HostTranscriptRow | null {
   if (row.seq !== append.seq || !Number.isSafeInteger(append.base_len) || append.base_len < 0
@@ -37,7 +38,7 @@ export function changeHostRows(state: HostListState, change: HostTranscriptChang
     latestSeq = Math.max(latestSeq ?? -Infinity, append.seq);
     if (append.seq >= (state.latestSeq ?? -Infinity)) latestRevision = Math.max(latestRevision, change.revision);
   }
-  const newer = Boolean(state.focus && !state.focus.following && state.rows.length > 0 && latestSeq != null
+  const newer = Boolean(detached(state) && state.rows.length > 0 && latestSeq != null
     && latestSeq > state.rows[state.rows.length - 1].seq);
   const afterId = newer ? state.rows[state.rows.length - 1].id : state.afterId;
   const structural = change.removals.some(id => state.index.has(id) && version(state, id) < change.revision)
