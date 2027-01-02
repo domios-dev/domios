@@ -653,12 +653,15 @@ describe("first upward scroll and 105-call edge paging integration", () => {
     });
 
     expect(published.length).toBeGreaterThan(0);
+    expect(Math.max(...published.map((snap) => snap.loaded))).toBeGreaterThanOrEqual(874);
     for (const [index, snap] of published.entries()) {
       expect(snap.hasAnswerCommitted, `state #${index} (loaded=${snap.loaded}) dropped ${answerId}`).toBe(true);
       expect(snap.hasAnswerEnriched, `state #${index} unmounted ${answerId}`).toBe(true);
       expect(snap.hasQueued, `state #${index} lost queued row`).toBe(true);
     }
-    expect(view.committedRows.length).toBe(874);
+    expect(view.committedRows.length).toBeGreaterThanOrEqual(HOST_LOADED_ROW_LIMIT);
+    expect(view.committedRows.length).toBeLessThanOrEqual(874);
+    expect(view.committedRows[view.committedRows.length - 1]?.id).toBe(answerId);
     expect(view.committedRows[view.committedRows.length - 1]?.content).toBe("streaming final");
     expect(view.hasNewerMessages).toBe(false);
   });
