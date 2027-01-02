@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   HOST_LOADED_ROW_LIMIT,
+  HOST_MAX_LOADED_ROWS,
   reduceToolEvents,
   type NormalizedChatMessage,
 } from "@codeterm/chat-core";
@@ -22,7 +23,7 @@ import { addChatSend, forgetChatSendsInMemory } from "./chatSendStore";
 
 type FixtureRow = NormalizedChatMessage & { seq: number };
 
-function makeToolRunRows(from: number, count: number, seqStart: number): FixtureRow[] {
+function makeToolRunRows(from: number, count: number, seqStart: number, toolName = "Read"): FixtureRow[] {
   const out: FixtureRow[] = [];
   let seq = seqStart;
   for (let i = from; i < from + count; i++) {
@@ -32,7 +33,7 @@ function makeToolRunRows(from: number, count: number, seqStart: number): Fixture
       type: "tool_call",
       content: "",
       toolId: `t-${i}`,
-      toolName: "Read",
+      toolName,
       toolKind: "read",
       toolSummary: `read ${i}`,
       toolStatus: "completed",
@@ -400,5 +401,130 @@ describe("first upward scroll and 105-call edge paging integration", () => {
     expect(view.enrichedMessages[0]?.item?.kind === "tool" && view.enrichedMessages[0].item.event.toolRun?.members.length).toBe(105);
     expect(view.committedRows[0]?.id).toBe("call-0");
     expect(view.committedRows[view.committedRows.length - 1]?.id).toBe("tail-39");
+  });
+
+  it("opening fill passes the 780 source-row guard without discarding loaded pages and rests cleanly at HOST_MAX_LOADED_ROWS", async () => {
+    const groups: FixtureRow[] = [];
+    for (let g = 0; g < 12; g++) {
+      groups.push(...makeToolRunRows(g * 100, 100, g * 200, g % 2 === 0 ? "Read" : "Grep"));
+    }
+    // 2400 source rows = 12 folded 32px visible rows. Start with the tail 780 source rows (~4 visible rows = 128px < 3 * 500px).
+    source.seed(groups.slice(groups.length - HOST_LOADED_ROW_LIMIT), groups.length - HOST_LOADED_ROW_LIMIT, groups.length);
+    let olderLoads = 0;
+    source.older = async (before) => {
+      olderLoads += 1;
+      const end = Math.max(0, Math.round(before));
+      const start = Math.max(0, end - 200);
+      return source.history(groups.slice(start, end), start, end);
+    };
+
+    const followTail = { current: true };
+    let view!: ReturnType<typeof useChatSession>;
+    let mountApi!: ReturnType<typeof useMountedChatWindow>;
+
+    function OpeningFillHarness() {
+      const scrollRef = useRef<HTMLDivElement | null>(null);
+      const userScrollingRef = useRef(false);
+      const mountedRangeKeysRef = useRef<MountedEnrichRange | null>(null);
+      view = useChatSession({
+        tabId: TAB,
+        agentSessionId: "sess-fill",
+        sessionBindingNonce: "nonce-fill",
+        followTailRef: followTail,
+        mountedRangeKeysRef,
+      });
+      const prependVersion = useMemo(() => topRowVersion(view.enrichedMessages[0]?.item), [view.enrichedMessages[0]?.item]);
+      mountApi = useMountedChatWindow({
+        rows: view.enrichedMessages,
+        scrollRef,
+        active: true,
+        followTailRef: followTail,
+        sessionKey: view.displaySessionKey,
+        prependVersion,
+        userScrollingRef,
+        mountedRangeKeysRef,
+      });
+      const attachScroller = useMemo(() => (element: HTMLDivElement | null) => {
+        scrollRef.current = element;
+        if (!element || Object.prototype.hasOwnProperty.call(element, "scrollHeight")) return;
+        let top = 0;
+        const max = () => Math.max(0, extent(element) - VIEWPORT);
+        Object.defineProperties(element, {
+          clientHeight: { configurable: true, get: () => VIEWPORT },
+          scrollHeight: { configurable: true, get: () => extent(element) },
+          scrollTop: {
+            configurable: true,
+            get: () => Math.min(top, max()),
+            set: (value: number) => { top = Math.max(0, Math.min(value, max())); },
+          },
+        });
+      }, []);
+      return (
+        <div data-testid="scroller" ref={attachScroller}>
+          <div ref={mountApi.extentGuardRef}>
+            <div ref={mountApi.contentRef}>
+              <ChatHistoryTopSentinel
+                scrollRef={scrollRef}
+                active
+                railsVisible
+                hasMore={view.hasHiddenOlder || view.canBackfillOlder}
+                loading={view.backfillLoading}
+                fillExhausted={view.initialFillExhausted}
+                stalled={false}
+                resting={view.olderResting}
+                followTailRef={followTail}
+                userScrollingRef={userScrollingRef}
+                onReadUp={view.resumeOlder}
+                onLoadOlder={(src) => view.loadOlder(isAutoFillLoadSource(src, followTail.current)) !== false}
+                olderMessageLabel="Load previous"
+                sessionKey={TAB}
+                createObserver={() => ({ observe() {}, disconnect() {} })}
+              />
+              <div ref={mountApi.topSpacerRef} />
+              <div ref={mountApi.rowsRef}>
+                <HoldWhileHidden visible>
+                  {view.enrichedMessages.slice(mountApi.range.start, mountApi.range.end).map(({ msg }, i) => (
+                    <div key={msg.id} data-chat-window-row={msg.id} data-height={32}>
+                      <div
+                        data-message-id={msg.id}
+                        data-source-message-id={msg.sourceMessageId ?? msg.id}
+                        data-source-message-ordinal={mountApi.identities[mountApi.range.start + i].ordinal}
+                      >
+                        {msg.id}
+                      </div>
+                    </div>
+                  ))}
+                </HoldWhileHidden>
+              </div>
+              <div ref={mountApi.bottomSpacerRef} />
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const scroller = () => host.querySelector<HTMLDivElement>('[data-testid="scroller"]')!;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const s = scroller();
+      const top = !s || this === s ? 0 : offset(this) - s.scrollTop;
+      return { top, bottom: top + extent(this), height: extent(this), left: 0, right: 800, width: 800, x: 0, y: top, toJSON: () => ({}) };
+    });
+
+    await act(async () => { root.render(<OpeningFillHarness />); });
+    for (let tick = 0; tick < 20; tick++) {
+      await act(async () => { await Promise.resolve(); });
+    }
+
+    expect(olderLoads).toBe(7);
+    expect(view.committedRows.length).toBe(HOST_MAX_LOADED_ROWS);
+    expect(view.committedRows[view.committedRows.length - 1]?.id).toBe("res-1199");
+    expect(view.hasNewerMessages).toBe(false);
+    expect(view.olderResting).toBe(true);
+    expect(view.initialFillExhausted).toBe(true);
+    // Settled at the ceiling: extra ticks do not trigger endless loads.
+    for (let tick = 0; tick < 4; tick++) {
+      await act(async () => { await Promise.resolve(); });
+    }
+    expect(olderLoads).toBe(7);
   });
 });

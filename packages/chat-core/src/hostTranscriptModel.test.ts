@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HostTranscriptChange, HostTranscriptPage, HostTranscriptRow } from "./hostTranscript";
-import { beginHostAttach, beginHostBackfill, beginHostNewer, closeHostList, createHostList, focusHostList, HOST_LOADED_ROW_LIMIT, receiveHostBackfill, receiveHostNewer, receiveHostChange,
+import { beginHostAttach, beginHostBackfill, beginHostNewer, closeHostList, createHostList, focusHostList, HOST_LOADED_ROW_LIMIT, HOST_MAX_LOADED_ROWS, receiveHostBackfill, receiveHostNewer, receiveHostChange,
   receiveHostPage, receiveHostCatchup, resolveHostRowTarget } from "./hostTranscriptModel";
 import { HostTranscriptReader, HostTranscriptUnavailableError, type HostTranscriptPort } from "./hostTranscriptReader";
 import { liveRowHash, liveRowHashHex } from "./liveRowAppend";
@@ -908,4 +908,142 @@ test("detached reader in the middle at the limit keeps its first loaded row acro
   }
   assert.ok(state.afterId, "surplus rows were trimmed from the far bottom");
   assert.equal(state.beforeId, null, "no rows were trimmed from the top while the bottom had rows to give");
+});
+
+for (const cause of ["live-gap", "read-resync", "page-resync"] as const) {
+  test(`same-epoch detached resync (${cause}) recovers around the focus anchor and keeps focus rows in every published state`, async () => {
+    const all = Array.from({ length: 3000 }, (_, index) => row(`row-${index}`, index));
+    let subscriber!: (event: HostTranscriptChange) => void;
+    let pageCalls = 0;
+    let aroundCalls = 0;
+    const recovered = deferred<void>();
+    const port: HostTranscriptPort = {
+      async subscribe(changed) { subscriber = changed; return () => {}; },
+      async page(_signal, known) {
+        pageCalls++;
+        if (pageCalls === 1) {
+          return { kind: "page", page: page(all.slice(260, 1040), 100, "epoch-A", 260, 1040) };
+        }
+        if (cause === "read-resync" && known != null) {
+          return { kind: "changes", epoch: "epoch-A", revision: 102, changes: [change(102, [row("row-3000", 3000)])] };
+        }
+        return { kind: "page", page: page(all.slice(2220, 3000), 102, "epoch-A", 2220, 3000) };
+      },
+      async backfill() {
+        return page(all.slice(60, 260), 99, "epoch-A", 60, 260);
+      },
+      async newer() { return page([], 102); },
+      async around(id, epoch) {
+        aroundCalls++;
+        assert.equal(id, "row-500");
+        assert.equal(epoch, "epoch-A");
+        return { kind: "page", page: page(all.slice(400, 620), 102, "epoch-A", 400, 620) };
+      },
+    };
+    const reader = new HostTranscriptReader(port);
+    try {
+      await reader.attach();
+      await reader.focus("row-500", "row-519", false);
+      const published: Array<{ phase: string; ids: ReadonlySet<string> }> = [];
+      reader.subscribe(() => {
+        const snap = reader.snapshot();
+        published.push({ phase: snap.phase, ids: new Set(snap.rows.map((value) => value.id)) });
+        if (snap.phase === "attached" && snap.revision === 102) recovered.resolve();
+      });
+      if (cause === "live-gap") subscriber(change(102, [row("row-3000", 3000)]));
+      else if (cause === "read-resync") void reader.attach();
+      else void reader.older();
+      await recovered.promise;
+      assert.equal(aroundCalls, 1, `${cause}: recovers with one targeted around read`);
+      assert.ok(published.length > 0);
+      for (const snap of published) {
+        for (let i = 500; i <= 519; i++) {
+          assert.equal(snap.ids.has(`row-${i}`), true, `${cause} (phase=${snap.phase}): row-${i} must never disappear`);
+        }
+      }
+      assert.equal(reader.snapshot().phase, "attached");
+      assert.equal(reader.snapshot().revision, 102);
+      assert.equal(reader.snapshot().afterId, "row-619");
+      assert.equal(reader.snapshot().older, "available");
+    } finally {
+      reader.close();
+    }
+  });
+}
+
+for (const fallback of ["not_found", "new_epoch"] as const) {
+  test(`detached resync falls back to the tail when the anchor is really gone (${fallback})`, async () => {
+    const all = Array.from({ length: 3000 }, (_, index) => row(`row-${index}`, index));
+    let subscriber!: (event: HostTranscriptChange) => void;
+    let pageCalls = 0;
+    const recovered = deferred<void>();
+    const targetEpoch = fallback === "new_epoch" ? "epoch-B" : "epoch-A";
+    const port: HostTranscriptPort = {
+      async subscribe(changed) { subscriber = changed; return () => {}; },
+      async page() {
+        pageCalls++;
+        if (pageCalls === 1) return { kind: "page", page: page(all.slice(260, 1040), 100, "epoch-A", 260, 1040) };
+        return { kind: "page", page: page(all.slice(2220, 3000), 102, targetEpoch, 2220, 3000) };
+      },
+      async backfill() { return page([], 102); },
+      async newer() { return page([], 102); },
+      async around() { return { kind: "unavailable", reason: "not_found" }; },
+    };
+    const reader = new HostTranscriptReader(port);
+    try {
+      await reader.attach();
+      await reader.focus("row-500", "row-519", false);
+      reader.subscribe(() => {
+        const snap = reader.snapshot();
+        if (snap.phase === "attached" && snap.revision === 102) recovered.resolve();
+      });
+      subscriber(change(102, [row("row-3000", 3000)]));
+      await recovered.promise;
+      assert.equal(reader.snapshot().epoch, targetEpoch);
+      assert.equal(reader.snapshot().rows[reader.snapshot().rows.length - 1].id, "row-2999");
+      assert.equal(reader.snapshot().afterId, null);
+    } finally {
+      reader.close();
+    }
+  });
+}
+
+test("protected range wins up to HOST_MAX_LOADED_ROWS and cuts away from the load direction above the ceiling", () => {
+  const all = Array.from({ length: 2400 }, (_, index) => row(`row-${index}`, index));
+  let state = attached(all.slice(1620, 2400));
+  assert.equal(state.rows.length, HOST_LOADED_ROW_LIMIT);
+  state = focusHostList(state, "row-2350", "row-2399", false, { keepFirst: "row-1620", keepLast: "row-2399" });
+
+  // Load 6 older pages of 200 rows -> 1980 rows (<= HOST_MAX_LOADED_ROWS): protected tail wins completely.
+  let cursor = 1620;
+  for (let step = 0; step < 6; step++) {
+    const backfill = beginHostBackfill(state);
+    assert.ok(backfill.token);
+    const nextStart = cursor - 200;
+    state = receiveHostBackfill(backfill.state, backfill.token, page(all.slice(nextStart, cursor), 1, "epoch-A", nextStart, cursor));
+    cursor = nextStart;
+  }
+  assert.equal(state.rows.length, 1980);
+  assert.equal(state.rows[0].id, "row-420");
+  assert.equal(state.rows[state.rows.length - 1].id, "row-2399");
+  assert.equal(state.afterId, null);
+
+  // 7th older page pushes to 2180 > HOST_MAX_LOADED_ROWS: cuts inside the protected range on the far bottom.
+  const over = beginHostBackfill(state);
+  assert.ok(over.token);
+  state = receiveHostBackfill(over.state, over.token, page(all.slice(220, 420), 1, "epoch-A", 220, 420));
+  assert.equal(state.rows.length, HOST_MAX_LOADED_ROWS);
+  assert.equal(state.rows[0].id, "row-220", "older load keeps the newly loaded top edge at the ceiling");
+  assert.equal(state.rows[state.rows.length - 1].id, "row-2219", "older load cuts the far bottom at the ceiling");
+  assert.equal(state.afterId, "row-2219");
+
+  // Newer page pushing past the ceiling cuts the far top instead.
+  state = focusHostList(state, "row-220", "row-2219", false);
+  const forward = beginHostNewer(state);
+  assert.ok(forward.token);
+  state = receiveHostNewer(forward.state, forward.token, page(all.slice(2220, 2400), 1, "epoch-A", 2220, 2400));
+  assert.equal(state.rows.length, HOST_MAX_LOADED_ROWS);
+  assert.equal(state.rows[state.rows.length - 1].id, "row-2399", "newer load keeps the bottom edge at the ceiling");
+  assert.equal(state.rows[0].id, "row-400", "newer load cuts the far top at the ceiling");
+  assert.equal(state.beforeId, "row-400");
 });

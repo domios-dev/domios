@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
-import { HOST_LOADED_ROW_LIMIT, keepShownRowIds, reduceToolEvents, stabilizeTimelineItems, type HostListState, type HostTranscriptReader, type NormalizedChatMessage, type TimelineItem } from "@codeterm/chat-core";
+import { HOST_LOADED_ROW_LIMIT, HOST_MAX_LOADED_ROWS, keepShownRowIds, reduceToolEvents, stabilizeTimelineItems, type HostListState, type HostTranscriptReader, type NormalizedChatMessage, type TimelineItem } from "@codeterm/chat-core";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { bindChatStateWindow, recordChatLogicalState } from "../../lib/chatStateJournal";
 import { t } from "../../i18n";
@@ -140,7 +140,7 @@ export function useHostChatWindowView({ tabId, scope, state, session, cwd, follo
     if (automatic && !visible) return false;
     const reader = session.current(), before = reader?.latest();
     if (!reader || before?.phase !== "attached" || before.older !== "available" || before.backfills.size > 0 || readInFlight.current?.reader === reader) return false;
-    if (automatic && (stopped.current || before.rows.length >= HOST_LOADED_ROW_LIMIT)) return false;
+    if (automatic && (stopped.current || before.rows.length >= HOST_MAX_LOADED_ROWS)) return false;
     if (!automatic) {
       followTailRef.current = false; stopped.current = false;
     }
@@ -148,8 +148,12 @@ export function useHostChatWindowView({ tabId, scope, state, session, cwd, follo
     void reader.older().then(() => {
       const after = reader.latest();
       if (session.current() !== reader) return;
-      if (after.phase === "attached" && after.older === "available" && after.rows[0]?.id === before.rows[0]?.id && after.start === before.start) {
-        stopped.current = true; setNotice({ scope, value: "stalled_cursor" });
+      if (after.phase === "attached" && after.older === "available") {
+        if (after.rows[0]?.id === before.rows[0]?.id && after.start === before.start) {
+          stopped.current = true; setNotice({ scope, value: "stalled_cursor" });
+        } else if (after.rows.length >= HOST_MAX_LOADED_ROWS) {
+          stopped.current = true; setNotice({ scope, value: "resting" });
+        }
       }
     }).catch(error => { if (session.current() === reader) { stopped.current = true; setNotice({ scope, value: "interrupted" }); onError?.(error); } })
       .finally(() => releaseRead(token));
@@ -187,7 +191,7 @@ export function useHostChatWindowView({ tabId, scope, state, session, cwd, follo
     hasHiddenOlder: state.beforeId != null, hiddenMessageCount: 0, evictedOlder: state.beforeId != null,
     canBackfillOlder: state.older === "available", backfillLoading: session.current() != null
       && (state.backfills.size > 0 || (reading != null && reading.reader === session.current())),
-    initialFillExhausted: state.older !== "available" || state.rows.length >= HOST_LOADED_ROW_LIMIT,
+    initialFillExhausted: state.older !== "available" || state.rows.length >= HOST_MAX_LOADED_ROWS,
     backfillNotice, olderResting: stopped.current, olderRowsRead: null,
     olderMessageLabel: t("Load previous messages (up to {count})", { count: 200 }), olderProgressLabel: t("Loading earlier messages"),
     hasNewerMessages: state.afterId != null, newerMessageCount: state.afterId == null ? 0 : 1, newerMessageLabel: t("Show newer messages"),

@@ -48,7 +48,8 @@ function mountedRowTops(el: HTMLElement, elements: readonly HTMLElement[] = moun
     const body = row.querySelector<HTMLElement>("[data-message-id]");
     rows.push({ id: row.dataset.chatWindowRow!, top: box.top - origin, height: box.height,
       sourceKey: body?.dataset.sourceMessageId, sourceOrdinal: body?.dataset.sourceMessageOrdinal,
-      contentTop: body ? body.getBoundingClientRect().top - origin : undefined });
+      contentTop: body ? body.getBoundingClientRect().top - origin : undefined,
+      unsent: row.hasAttribute("data-chat-unsent") || undefined });
     heights.push(box.height);
   }
   return { rows, heights };

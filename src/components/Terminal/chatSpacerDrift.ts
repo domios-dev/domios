@@ -8,6 +8,7 @@ export interface ChatShiftAnchor {
   height?: number;
   sourceKey?: string;
   sourceOrdinal?: string;
+  unsent?: boolean;
 }
 
 export interface ChatShiftContext {
@@ -70,6 +71,7 @@ export function chatAnchorShift(anchor: ChatShiftAnchor | null, measured: ChatSh
 
 export function matchChatShiftAnchor(anchors: readonly ChatShiftAnchor[], rows: readonly ChatShiftAnchor[], viewportTop = Infinity) {
   let resized: { index: number; shift: number } | null = null;
+  let fallback: { index: number; shift: number } | null = null;
   const byId = new Map(rows.map((row, index) => [row.id, index]));
   for (const anchor of anchors) {
     const index = byId.get(anchor.id) ?? (anchor.sourceKey == null || anchor.sourceOrdinal == null ? -1
@@ -77,10 +79,14 @@ export function matchChatShiftAnchor(anchors: readonly ChatShiftAnchor[], rows: 
     if (index < 0) continue;
     const row = rows[index];
     const match = { index, shift: chatAnchorShift(anchor, row) };
+    if (anchor.unsent || row.unsent) {
+      fallback ??= match;
+      continue;
+    }
     if (anchor.top >= viewportTop || anchor.height == null || row.height == null || Math.abs(anchor.height - row.height) <= 0.5) return match;
     resized ??= match;
   }
-  return resized;
+  return resized ?? fallback;
 }
 
 /** The first row that still reaches into the viewport; content above it is what may shift the view. */
@@ -97,10 +103,18 @@ export function chatStableShiftAnchorAt(
 ): ChatShiftAnchor | null {
   if (viewportHeight > 0) {
     const bottom = scrollTop + viewportHeight;
+    let unsentVisible: ChatShiftAnchor | null = null;
     for (let index = 0; index < rows.length; index += 1) {
       const row = rows[index];
-      if (heights[index] > 0 && row.top >= scrollTop && row.top < bottom) return row;
+      if (heights[index] > 0 && row.top >= scrollTop && row.top < bottom) {
+        if (!row.unsent) return row;
+        unsentVisible ??= row;
+      }
     }
+    const first = chatShiftAnchorAt(rows, heights, scrollTop);
+    if (first && !first.unsent) return first;
+    if (unsentVisible) return unsentVisible;
+    return first;
   }
   return chatShiftAnchorAt(rows, heights, scrollTop);
 }

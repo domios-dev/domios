@@ -330,8 +330,38 @@ export class HostTranscriptReader {
         }
         if (read.kind === "changes" && known == null) { await this.replace(true, "changes-without-cut"); return; }
         if (read.pending && read.kind !== "page") { await this.replace(true, "pending-nonpage"); return; }
-        const next = read.kind === "page" ? (read.pending ? receiveHostPending(this.current, generation, read.page) : receiveHostPage(this.current, generation, read.page))
-          : receiveHostCatchup(this.current, generation, read.epoch, read.revision, read.changes);
+        let next: HostListState;
+        if (read.kind === "page" && !read.pending) {
+          const anchor = !this.current.focus?.following
+            && this.current.epoch != null
+            && read.page.epoch === this.current.epoch
+            ? this.current.focus?.first ?? null
+            : null;
+          if (anchor != null && !read.page.rows.some((row) => row.id === anchor)) {
+            const tailSeq = read.page.rows.reduce((max, row) => Math.max(max, row.seq), -Infinity);
+            const tailCut = {
+              latestSeq: tailSeq === -Infinity ? null : tailSeq,
+              latestRevision: read.page.revision,
+            };
+            const around = await this.port.around(anchor, read.page.epoch, controller.signal);
+            if (controller.signal.aborted || this.closed) return;
+            if (around.kind === "page" && around.page.epoch === read.page.epoch && around.page.rows.some((row) => row.id === anchor)) {
+              next = receiveHostPage(this.current, generation, around.page, tailCut);
+            } else if (around.kind === "unavailable" && isHostSourceUnavailable(around.reason)) {
+              this.fail({ reason: around.reason, detail: around.detail ?? null }); this.port.onReadSuccess?.(); return;
+            } else if (around.kind === "unavailable" && around.reason === "epoch_changed") {
+              await this.replace(true, "epoch-change"); return;
+            } else {
+              next = receiveHostPage({ ...this.current, focus: null }, generation, read.page);
+            }
+          } else {
+            next = receiveHostPage(this.current, generation, read.page);
+          }
+        } else {
+          next = read.kind === "page"
+            ? receiveHostPending(this.current, generation, read.page)
+            : receiveHostCatchup(this.current, generation, read.epoch, read.revision, read.changes);
+        }
         const covered = read.kind === "page" && read.pending ? read.page : next;
         const uncoveredSignal = [...unknownEpochs].some(([epoch, revision]) => {
           if (read.kind === "page" && read.pending) {

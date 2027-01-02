@@ -214,3 +214,21 @@ test("reaching scrollTop 0 upward at base 0 folds negative growth drift instead 
     { drift: 0, scrollBy: 559 },
   );
 });
+
+test("matchChatShiftAnchor and chatStableShiftAnchorAt never anchor on an unsent/queued row while a transcript row is visible", () => {
+  const scrollTop = 6560;
+  const answerBefore = { id: "seq-19", top: 6450, height: 707 };
+  const queuedBefore = { id: "opt-queued", top: 7157, height: 120, unsent: true };
+  const answerAfter = { id: "seq-19", top: 6450, height: 733 };
+  const queuedAfter = { id: "opt-queued", top: 7183, height: 120, unsent: true };
+
+  // Detached reader sees the growing answer straddling the top (-110px) and a queued row below (+597px).
+  // Anchoring on the queued row would report shift=+26 and shrink topSpacer 6450 -> 6424, jumping the answer up 26px.
+  const anchors = chatShiftAnchorsForViewport([answerBefore, queuedBefore], [707, 120], scrollTop, 720);
+  assert.deepEqual(matchChatShiftAnchor(anchors, [answerAfter, queuedAfter], scrollTop), { index: 0, shift: 0 });
+  assert.equal(chatStableShiftAnchorAt([answerBefore, queuedBefore], [707, 120], scrollTop, 720)?.id, "seq-19");
+
+  // Only when no transcript row is visible does an unsent row act as fallback.
+  assert.deepEqual(matchChatShiftAnchor([queuedBefore], [queuedAfter], scrollTop), { index: 0, shift: 26 });
+  assert.equal(chatStableShiftAnchorAt([queuedBefore], [120], 7157, 720)?.id, "opt-queued");
+});

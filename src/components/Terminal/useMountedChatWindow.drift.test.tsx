@@ -25,6 +25,7 @@ const rows = Array.from({ length: 60 }, (_, index) => ({ msg: { id: `m${index}` 
 const heights = new Map(rows.map(({ msg }) => [msg.id, 100]));
 const imageExtraHeights = new Map<string, number>();
 const rowImages = new Map<string, string>();
+const unsentIds = new Set<string>();
 let host: HTMLElement;
 let root: Root;
 let api: ReturnType<typeof useMountedChatWindow>;
@@ -128,7 +129,7 @@ function Harness({ list = rows, prefixHeight = 0 }: { list?: typeof rows; prefix
     <div ref={api.topSpacerRef} data-testid="spacer" />
     <div ref={api.rowsRef}>
     {list.slice(api.range.start, api.range.end).map(({ msg }) => (
-      <div key={msg.id} data-chat-window-row={msg.id}>
+      <div key={msg.id} data-chat-window-row={msg.id} data-chat-unsent={unsentIds.has(msg.id) ? "" : undefined}>
         {rowImages.has(msg.id) && <DynamicImage src={rowImages.get(msg.id)} alt={msg.id} />}
       </div>
     ))}
@@ -153,6 +154,7 @@ beforeEach(() => {
   for (const { msg } of rows) heights.set(msg.id, 100);
   imageExtraHeights.clear();
   rowImages.clear();
+  unsentIds.clear();
   observers = [];
   observeCalls = new Map();
   frames = [];
@@ -1004,5 +1006,70 @@ describe("useMountedChatWindow spacer drift", () => {
 
     const settledTop = host.querySelector<HTMLElement>('[data-chat-window-row="stress-row-209"]')!.getBoundingClientRect().top;
     expect(Math.abs(settledTop - beforeTop)).toBeLessThanOrEqual(1);
+  });
+
+  it("holds a detached growing answer at -110px when a queued row sits below it", async () => {
+    viewportHeight = 720;
+    const list = [
+      ...Array.from({ length: 78 }, (_, index) => ({ msg: { id: `m${index}` } })),
+      { msg: { id: "answer-19" } },
+      { msg: { id: "queued-1" } },
+    ];
+    for (const { msg } of list) heights.set(msg.id, 100);
+    heights.set("answer-19", 707);
+    heights.set("queued-1", 120);
+    unsentIds.add("queued-1");
+    userScrolling.current = false;
+    followTailRef.current = true;
+    await act(async () => root.render(<Harness list={list} />));
+
+    followTailRef.current = false;
+    const answer = host.querySelector<HTMLElement>('[data-chat-window-row="answer-19"]')!;
+    const queued = host.querySelector<HTMLElement>('[data-chat-window-row="queued-1"]')!;
+    const startTop = contentTop(answer) + 110;
+    await scrollTo(startTop);
+    expect(answer.getBoundingClientRect().top).toBe(-110);
+    expect(queued.getBoundingClientRect().top).toBe(597);
+    const beforeSpacer = Number.parseFloat(spacer().style.height);
+
+    // Scrolling up 4px while the answer grows one line (707 -> 733px): the answer must move only by the scroll (-110 -> -106),
+    // never -132 from anchoring on the queued row and shrinking topSpacer by 26px.
+    userScrolling.current = true;
+    writes = 0;
+    frames = [];
+    heights.set("answer-19", 733);
+    await act(async () => {
+      scrollTop = startTop - 4;
+      scroller!.dispatchEvent(new Event("scroll"));
+    });
+    expect(host.querySelector<HTMLElement>('[data-chat-window-row="answer-19"]')!.getBoundingClientRect().top).toBe(-106);
+    expect(Number.parseFloat(spacer().style.height)).toBe(beforeSpacer);
+    expect(writes).toBe(0);
+
+    await act(async () => {
+      const callbacks = frames.splice(0);
+      for (const callback of callbacks) callback(0);
+    });
+    expect(host.querySelector<HTMLElement>('[data-chat-window-row="answer-19"]')!.getBoundingClientRect().top).toBe(-106);
+
+    resize(host.querySelector<HTMLElement>('[data-chat-window-row="answer-19"]')!);
+    expect(host.querySelector<HTMLElement>('[data-chat-window-row="answer-19"]')!.getBoundingClientRect().top).toBe(-106);
+
+    // A second upward scroll step (-30px) with another line of growth (733 -> 759px) and gesture end still move only by scroll.
+    heights.set("answer-19", 759);
+    await scrollTo(scrollTop - 30);
+    resize(host.querySelector<HTMLElement>('[data-chat-window-row="answer-19"]')!);
+    expect(host.querySelector<HTMLElement>('[data-chat-window-row="answer-19"]')!.getBoundingClientRect().top).toBe(-76);
+    expect(writes).toBe(0);
+
+    userScrolling.current = false;
+    act(() => { api.finishLayoutGesture(); });
+    expect(host.querySelector<HTMLElement>('[data-chat-window-row="answer-19"]')!.getBoundingClientRect().top).toBe(-76);
+
+    // Idle detached growth with the queued row still visible likewise keeps the answer pinned in place.
+    heights.set("answer-19", 785);
+    resize(host.querySelector<HTMLElement>('[data-chat-window-row="answer-19"]')!);
+    act(() => { api.reconcileDetachedLayout(); });
+    expect(host.querySelector<HTMLElement>('[data-chat-window-row="answer-19"]')!.getBoundingClientRect().top).toBe(-76);
   });
 });
