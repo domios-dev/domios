@@ -1,7 +1,8 @@
-import { CHAT_TAIL_TOLERANCE_PX, chatTailGap, chatUserScrollChanged, chatViewportLayoutChanged } from "./chatScrollDecisions";
+import { CHAT_TAIL_TOLERANCE_PX, chatTailGap, chatUserScrollChanged, chatViewportLayoutChanged, chatScrollLiftDecision } from "./chatScrollDecisions";
 import { editFrontendScroll } from "../../lib/frontendUpdate/appState";
 import { ChatScrollMemory, type ChatScrollBookmark, type ChatScrollState } from "./chatScrollMemory";
 import { apiHost, relayTarget } from "../../lib/webApi";
+import { clearPendingChatScrollDirection, setChatScrollRest, type ChatScrollDirection } from "./chatScrollDirection";
 export type { ChatScrollState } from "./chatScrollMemory";
 
 export interface ChatViewportGeometry {
@@ -34,6 +35,8 @@ const mountedScrollSamples = new WeakMap<HTMLElement, {
 }>();
 
 export function recordMountedScrollGeometry(el: HTMLElement, reconciled: ChatViewportGeometry | null): void {
+  const before = mountedScrollSamples.get(el)?.reconciled;
+  if (before && reconciled && chatViewportLayoutChanged(before, reconciled)) clearPendingChatScrollDirection(el);
   if (reconciled) {
     mountedScrollSamples.set(el, { reconciled, eventTop: reconciled.scrollTop, clampFrom: null });
   } else {
@@ -49,6 +52,7 @@ export function writeChatScrollPosition(el: HTMLElement, top: number, placement?
   request?: number;
 }): number {
   const before = placement?.before ?? el.scrollTop;
+  clearPendingChatScrollDirection(el);
   const nativeBefore = placement?.nativeBefore ?? before;
   const truncates = placement?.request == null && integerScrollElements.has(el);
   const target = truncates ? Math.round(top) : top;
@@ -81,6 +85,9 @@ export function writeChatScrollPosition(el: HTMLElement, top: number, placement?
   }
   sample.delta = previous + actual - nativeBefore;
   sample.expected = actual;
+  if (Math.abs(el.scrollHeight - el.clientHeight - actual) <= CHAT_TAIL_TOLERANCE_PX) {
+    setChatScrollRest(el, actual - sample.delta);
+  }
   return actual;
 }
 
@@ -100,9 +107,11 @@ export function isProgrammaticScrollWrite(el: HTMLElement, top = el.scrollTop): 
   if (top >= priorTop) return false;
   const maximum = Math.max(0, el.scrollHeight - el.clientHeight);
   const oldMaximum = Math.max(0, mounted.reconciled.scrollHeight - mounted.reconciled.clientHeight);
-  if (maximum < oldMaximum && priorTop > maximum && Math.abs(top - maximum) < CHAT_TAIL_TOLERANCE_PX) {
+  if (maximum < oldMaximum && priorTop > maximum && Math.abs(top - maximum) <= CHAT_TAIL_TOLERANCE_PX) {
     mounted.clampFrom = priorTop;
-    scrollCorrections.set(el, { delta: (sample?.delta ?? 0) + top - priorTop, expected: top, writing: false });
+    const delta = (sample?.delta ?? 0) + top - priorTop;
+    scrollCorrections.set(el, { delta, expected: top, writing: false });
+    setChatScrollRest(el, top - delta);
     return true;
   }
   return false;
@@ -115,10 +124,6 @@ export function chatScrollAnchorTop(el: HTMLElement, top: number): number {
 
 export function chatNativeScrollTop(el: HTMLElement, top = el.scrollTop): number {
   isProgrammaticScrollWrite(el, top);
-  return top - (scrollCorrections.get(el)?.delta ?? 0);
-}
-
-export function peekChatNativeScrollTop(el: HTMLElement, top = el.scrollTop): number {
   return top - (scrollCorrections.get(el)?.delta ?? 0);
 }
 
@@ -149,12 +154,18 @@ export function chatViewportModeAfterScroll(
   viewport: ChatViewportGeometry,
   userScrolling = false,
   allowPin = true,
+  nativeDelta?: number,
+  direction: ChatScrollDirection = 0,
+  lift = previous.scrollTop - viewport.scrollTop,
 ): ChatViewportMode {
+  const movement = nativeDelta ?? viewport.scrollTop - previous.scrollTop;
+  const upward = userScrolling && direction === -1;
+  const motion = chatScrollLiftDecision(lift, movement, upward);
+  if (upward && motion === "detach") return "detached";
   const layoutChanged = chatViewportLayoutChanged(previous, viewport);
   if (layoutChanged && (!userScrolling || !chatUserScrollChanged(previous, viewport))) return currentMode;
-  if (currentMode === "pinned" && isChatViewportAtBottom(viewport)) return "pinned";
-  if (viewport.scrollTop < previous.scrollTop) return "detached";
-  if (allowPin && isChatViewportAtBottom(viewport)) return "pinned";
+  if (motion === "detach") return "detached";
+  if (allowPin && movement > (userScrolling && direction === 1 ? 0 : 1) && isChatViewportAtBottom(viewport)) return "pinned";
   return currentMode;
 }
 

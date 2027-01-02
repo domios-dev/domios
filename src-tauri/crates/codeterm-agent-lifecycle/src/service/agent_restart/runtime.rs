@@ -298,9 +298,11 @@ impl RuntimeRestartExt for ServiceContext {
                     .thread_loaded
                     .load(std::sync::atomic::Ordering::Acquire)
                 {
-                    let failure = agent_runtime::model::RuntimeFailure::Refused(
-                        "Runtime thread was not loaded".into(),
-                    );
+                    let failure = runtime_process_failure(&session).unwrap_or_else(|| {
+                        agent_runtime::model::RuntimeFailure::Refused(
+                            "Runtime thread was not loaded".into(),
+                        )
+                    });
                     let epoch = session.state.lock().epoch;
                     session.state.lock().degrade(epoch, &failure);
                     agent_runtime::engine::publish(self, tab_id, &session);
@@ -335,6 +337,7 @@ impl RuntimeRestartExt for ServiceContext {
                 self.schedule_session_persist_debounced();
                 self.emit_state_changed(MuxEmitCause::AgentRestart);
                 self.request_curator_reconcile_for_tab(tab_id);
+                let outcome = seal_runtime_receipt(self, &session, outcome)?;
                 if let Some(reason) = target_refusal {
                     return Err(RestartAttemptError::Failed {
                         outcome,
@@ -409,6 +412,47 @@ impl RuntimeRestartExt for ServiceContext {
         .map(|_| ())
         .map_err(|error| error.to_string())
     }
+}
+
+fn runtime_process_failure(
+    session: &agent_runtime::engine::Session,
+) -> Option<agent_runtime::model::RuntimeFailure> {
+    session.process.lock().as_ref().and_then(|process| {
+        process
+            .ended
+            .borrow()
+            .clone()
+            .or_else(|| process.client.ended().borrow().clone())
+    })
+}
+
+fn seal_runtime_receipt(
+    svc: &ServiceContext,
+    session: &std::sync::Arc<agent_runtime::engine::Session>,
+    mut outcome: RestartOutcome,
+) -> Result<RestartOutcome, RestartAttemptError> {
+    outcome.agent_ready = false;
+    let process_failure = runtime_process_failure(session);
+    let mux = svc.mux.read();
+    let live_binding = mux.get_tab(&outcome.tab_id).is_some_and(|tab| {
+        tab.agent_session_id == outcome.session_id
+            && tab.launch_session_authenticated()
+            && agent_runtime::engine::for_tab(&tab.id)
+                .is_some_and(|current| std::sync::Arc::ptr_eq(&current, session))
+            && agent_runtime::engine::has_live_bound_session(tab)
+    });
+    if process_failure.is_none() && live_binding {
+        outcome.agent_ready = true;
+        return Ok(outcome);
+    }
+    Err(RestartAttemptError::Failed {
+        outcome,
+        reason: process_failure.map_or_else(
+            || "restart runtime has no live authenticated session binding".into(),
+            |failure| failure.to_string(),
+        ),
+        timed_out: false,
+    })
 }
 
 #[cfg(test)]
