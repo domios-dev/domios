@@ -1259,7 +1259,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "ts-rs",
- "vt100",
+ "vt100 0.18.1",
  "workspace-hack",
 ]
 
@@ -1318,7 +1318,7 @@ dependencies = [
  "ts-rs",
  "ulid",
  "uuid",
- "vt100",
+ "vt100 0.18.1",
  "workspace-hack",
 ]
 
@@ -2346,7 +2346,7 @@ dependencies = [
  "ts-rs",
  "ulid",
  "uuid",
- "vt100",
+ "vt100 0.18.1",
  "vte",
  "wait-timeout",
  "windows-sys 0.61.2",
@@ -2599,7 +2599,7 @@ dependencies = [
  "ulid",
  "url",
  "uuid",
- "vt100",
+ "vt100 0.18.1",
  "wait-timeout",
  "which",
  "windows-sys 0.61.2",
@@ -2822,7 +2822,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
- "vt100",
+ "vt100 0.16.2",
  "vte",
  "winapi",
  "windows-sys 0.61.2",
@@ -10734,6 +10734,17 @@ name = "vt100"
 version = "0.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "054ff75fb8fa83e609e685106df4faeffdf3a735d3c74ebce97ec557d5d36fd9"
+dependencies = [
+ "itoa",
+ "unicode-width",
+ "vte",
+]
+
+[[package]]
+name = "vt100"
+version = "0.18.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb05cdd19ae8707bf6a0a269972c07e6358103a7079faec749dec318a5b3dc23"
 dependencies = [
  "itoa",
  "unicode-width",
