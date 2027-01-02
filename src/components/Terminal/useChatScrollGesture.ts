@@ -4,7 +4,7 @@ import { packGesture } from "./chatGestureTrace";
 import { useCallback, useLayoutEffect, useRef, type MutableRefObject, type RefObject } from "react";
 import { useHeldState } from "../../hooks/useHeldState";
 import { chatInnerScrollConsumesWheel, chatUserScrollChanged } from "./chatScrollDecisions";
-import { chatNativeScrollTop, isChatViewportAtBottom, type ChatViewportGeometry } from "./chatViewport";
+import { chatNativeScrollTop, isChatViewportAtBottom, setChatScrollGestureHold, type ChatViewportGeometry } from "./chatViewport";
 import {
   chatInstantScrollKey,
   chatScrollGestureAfterEvent,
@@ -72,7 +72,10 @@ export function useChatScrollGesture(scrollRef: RefObject<HTMLDivElement | null>
   const held = useCallback(() => lastTouchMs.current > CHAT_TAP_MS, []);
   const reset = useCallback(() => {
     gesture.current = idleChatScrollGesture();
-    if (scrollRef.current) setChatScrollDirection(scrollRef.current, 0);
+    if (scrollRef.current) {
+      setChatScrollDirection(scrollRef.current, 0);
+      setChatScrollGestureHold(scrollRef.current, { touching: false, scrollbarDrag: false });
+    }
     userScrolling.current = false;
     setOwned(false);
     if (DEV_BUILD) chatTraceEdge(sessionKey, "gesture", [6, packGesture(gesture.current), 0]);
@@ -90,6 +93,7 @@ export function useChatScrollGesture(scrollRef: RefObject<HTMLDivElement | null>
       positionChanged: chatUserScrollChanged(before, viewport),
     });
     userScrolling.current = isChatUserScrolling(gesture.current);
+    if (scrollRef.current) setChatScrollGestureHold(scrollRef.current, { touching: gesture.current.touching, scrollbarDrag: gesture.current.scrollbarDrag });
     setOwned(userScrolling.current);
     if (startsMoving) onStart.current({ awayFromBottom: direction < 0 });
     if (DEV_BUILD) chatTraceEdge(sessionKey, "gesture", [2, packGesture(gesture.current), gesture.current.stationaryFrames]);
@@ -150,6 +154,7 @@ export function useChatScrollGesture(scrollRef: RefObject<HTMLDivElement | null>
         onScrollbar,
       });
       userScrolling.current = isChatUserScrolling(gesture.current);
+      setChatScrollGestureHold(el, { touching: gesture.current.touching, scrollbarDrag: gesture.current.scrollbarDrag });
       setOwned(userScrolling.current);
       if (DEV_BUILD) {
         chatTraceEdge(sessionKey, "gesture", [TRACE_EVENT_ORDER.indexOf(event), packGesture(gesture.current), gesture.current.stationaryFrames]);

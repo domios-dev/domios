@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ChatHistoryTopSentinel, type ChatHistoryTopSentinelProps } from "./ChatHistoryTopSentinel";
 import type { HistorySentinelObserverFactory } from "./chatHistorySentinelModel";
 import { chatSpacerFold } from "./chatSpacerDrift";
+import { setUnfoldedChatOlderDrift } from "./chatViewport";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -284,5 +285,232 @@ describe("ChatHistoryTopSentinel", () => {
       port.latest().deliver(true);
     });
     expect(sources).toEqual(["manual", "sentinel"]);
+  });
+
+  it("never loads or calls onReadUp on upward scrolling when not resting and not near the top", async () => {
+    const userScrollingRef = { current: true };
+    const sources: string[] = [];
+    let wakes = 0;
+    const { scrollRef } = await mount({
+      resting: false,
+      userScrollingRef,
+      onReadUp: () => { wakes += 1; },
+      onLoadOlder: (source) => { sources.push(source); },
+    });
+    const scroller = scrollRef.current!;
+    Object.defineProperties(scroller, { clientHeight: { value: 800 }, scrollHeight: { value: 8000 } });
+    scroller.scrollTop = 7200;
+    await act(async () => {
+      scroller.dispatchEvent(new Event("scroll"));
+      scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+      scroller.scrollTop = 7100;
+      scroller.dispatchEvent(new Event("scroll"));
+      scroller.scrollTop = 7000;
+      scroller.dispatchEvent(new Event("scroll"));
+      scroller.focus();
+      scroller.dispatchEvent(new KeyboardEvent("keydown", { code: "ArrowUp", bubbles: true }));
+    });
+    expect(wakes).toBe(0);
+    expect(sources).toEqual([]);
+  });
+
+  it("wakes resting history at most once per upward gesture without loading when not near the top", async () => {
+    const userScrollingRef = { current: true };
+    const sources: string[] = [];
+    let wakes = 0;
+    const { scrollRef, render } = await mount({
+      resting: true,
+      userScrollingRef,
+      onReadUp: () => { wakes += 1; },
+      onLoadOlder: (source) => { sources.push(source); },
+    });
+    const scroller = scrollRef.current!;
+    Object.defineProperties(scroller, { clientHeight: { value: 800 }, scrollHeight: { value: 8000 } });
+    scroller.scrollTop = 7200;
+    await act(async () => {
+      scroller.dispatchEvent(new Event("scroll"));
+      scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+      scroller.scrollTop = 7100;
+      scroller.dispatchEvent(new Event("scroll"));
+      scroller.scrollTop = 7000;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    expect(wakes).toBe(1);
+    expect(sources).toEqual([]);
+
+    await render({ resting: false, userScrollingRef, onReadUp: () => { wakes += 1; }, onLoadOlder: (source) => { sources.push(source); } });
+    await act(async () => {
+      scroller.scrollTop = 6900;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    expect(wakes).toBe(1);
+    expect(sources).toEqual([]);
+  });
+
+  it("fills a newly opened following chat until three viewports of content exist, then stops", async () => {
+    const followTailRef = { current: true };
+    const sources: string[] = [];
+    let currentScrollHeight = 801;
+    const host = document.createElement("div");
+    document.body.append(host);
+    const scrollRef = createRef<HTMLDivElement>();
+    const port = createObserverPort();
+    root = createRoot(host);
+
+    const attachBox = (el: HTMLDivElement | null) => {
+      (scrollRef as { current: HTMLDivElement | null }).current = el;
+      if (el && !Object.prototype.hasOwnProperty.call(el, "scrollHeight")) {
+        Object.defineProperties(el, {
+          clientHeight: { configurable: true, get: () => 800 },
+          scrollHeight: { configurable: true, get: () => currentScrollHeight },
+        });
+      }
+    };
+
+    const renderWith = async (loading: boolean) => {
+      await act(async () => {
+        root!.render(
+          <div ref={attachBox} tabIndex={-1}>
+            <ChatHistoryTopSentinel
+              scrollRef={scrollRef}
+              active
+              railsVisible
+              hasMore
+              loading={loading}
+              stalled={false}
+              followTailRef={followTailRef}
+              olderMessageLabel="Load previous"
+              sessionKey="tab-open:s-1"
+              onLoadOlder={(source) => { sources.push(source); return true; }}
+              createObserver={port.createObserver}
+            />
+          </div>,
+        );
+      });
+    };
+
+    await renderWith(false);
+    expect(sources).toEqual(["short_fill"]);
+
+    await renderWith(true);
+    currentScrollHeight = 1700;
+    await renderWith(false);
+    expect(sources).toEqual(["short_fill", "short_fill"]);
+
+    await renderWith(true);
+    currentScrollHeight = 2500;
+    await renderWith(false);
+    expect(sources).toEqual(["short_fill", "short_fill"]);
+  });
+
+  it("stops opening short_fill without looping once fillExhausted is true below three viewports", async () => {
+    const followTailRef = { current: true };
+    const sources: string[] = [];
+    const host = document.createElement("div");
+    document.body.append(host);
+    const scrollRef = createRef<HTMLDivElement>();
+    const port = createObserverPort();
+    root = createRoot(host);
+
+    const attachBox = (el: HTMLDivElement | null) => {
+      (scrollRef as { current: HTMLDivElement | null }).current = el;
+      if (el && !Object.prototype.hasOwnProperty.call(el, "scrollHeight")) {
+        Object.defineProperties(el, {
+          clientHeight: { configurable: true, get: () => 800 },
+          scrollHeight: { configurable: true, get: () => 1500 },
+        });
+      }
+    };
+
+    await act(async () => {
+      root!.render(
+        <div ref={attachBox} tabIndex={-1}>
+          <ChatHistoryTopSentinel
+            scrollRef={scrollRef}
+            active
+            railsVisible
+            hasMore
+            loading={false}
+            fillExhausted
+            stalled={false}
+            followTailRef={followTailRef}
+            olderMessageLabel="Load previous"
+            sessionKey="tab-exhausted:s-1"
+            onLoadOlder={(source) => { sources.push(source); return false; }}
+            createObserver={port.createObserver}
+          />
+        </div>,
+      );
+    });
+    expect(sources).toEqual([]);
+  });
+
+  it("does not stack pages while older drift is unfolded, and starts the next load in the same frame after a short fold", async () => {
+    const followTailRef = { current: false };
+    const sources: string[] = [];
+    const host = document.createElement("div");
+    document.body.append(host);
+    const scrollRef = createRef<HTMLDivElement>();
+    const port = createObserverPort();
+    root = createRoot(host);
+    let currentScrollTop = 1000;
+
+    const attachBox = (el: HTMLDivElement | null) => {
+      (scrollRef as { current: HTMLDivElement | null }).current = el;
+      if (el && !Object.prototype.hasOwnProperty.call(el, "scrollHeight")) {
+        Object.defineProperties(el, {
+          clientHeight: { configurable: true, get: () => 800 },
+          scrollHeight: { configurable: true, get: () => 6000 },
+          scrollTop: { configurable: true, get: () => currentScrollTop, set: (v: number) => { currentScrollTop = v; } },
+        });
+      }
+    };
+
+    const render = async (loading: boolean) => {
+      await act(async () => {
+        root!.render(
+          <div ref={attachBox} tabIndex={-1}>
+            <ChatHistoryTopSentinel
+              scrollRef={scrollRef}
+              active
+              railsVisible
+              hasMore
+              loading={loading}
+              stalled={false}
+              followTailRef={followTailRef}
+              olderMessageLabel="Load previous"
+              sessionKey="tab-fold-gate:s-1"
+              onLoadOlder={(source) => { sources.push(source); return true; }}
+              createObserver={port.createObserver}
+            />
+          </div>,
+        );
+      });
+    };
+
+    await render(false);
+    const scroller = scrollRef.current!;
+    // Page 1 is already unfolded in negative drift: sentinel intersection must not stack Page 2.
+    setUnfoldedChatOlderDrift(scroller, true);
+    await act(async () => { port.latest()?.deliver(true); });
+    expect(sources).toEqual([]);
+
+    // Short page folds to scrollTop 1300 (<= 2 * 800): next load starts synchronously in the same frame, not after scrollend.
+    currentScrollTop = 1300;
+    await act(async () => { setUnfoldedChatOlderDrift(scroller, false); });
+    expect(sources).toEqual(["sentinel"]);
+
+    // Large page arrives and folds far from the top (scrollTop 4500 > 2 * 800): re-observes without firing a false load.
+    await render(true);
+    setUnfoldedChatOlderDrift(scroller, true);
+    await render(false);
+    await act(async () => { port.latest()?.deliver(true); });
+    expect(sources).toEqual(["sentinel"]);
+
+    const observersBefore = port.instances.length;
+    currentScrollTop = 4500;
+    await act(async () => { setUnfoldedChatOlderDrift(scroller, false); });
+    expect(sources).toEqual(["sentinel"]);
+    expect(port.instances.length).toBeGreaterThan(observersBefore);
   });
 });

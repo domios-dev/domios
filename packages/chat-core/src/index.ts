@@ -25,9 +25,9 @@ export type { ChatMsg } from "./gen/ChatMsg";
 export type { HostTranscriptOlder, HostTranscriptRow, HostTranscriptPage, HostTranscriptChange, HostTranscriptRead, HostTranscriptPageResult,
   HostTranscriptSourceFailure, HostTranscriptSourceUnavailable } from "./hostTranscript";
 export { isHostSourceUnavailable } from "./hostTranscript";
-export { createHostList, beginHostAttach, failHostAttach, failHostList, focusHostList, HOST_LOADED_ROW_LIMIT, receiveHostPage, receiveHostPending, receiveHostCatchup, receiveHostChange,
+export { createHostList, beginHostAttach, detachHostList, failHostAttach, failHostList, focusHostList, HOST_LOADED_ROW_LIMIT, HOST_MAX_LOADED_ROWS, receiveHostPage, receiveHostPending, receiveHostCatchup, receiveHostChange,
   beginHostBackfill, receiveHostBackfill, beginHostNewer, receiveHostNewer, beginHostTarget, receiveHostTarget, cancelHostBackfill, resolveHostRowTarget, closeHostList } from "./hostTranscriptModel";
-export type { HostListState, HostListFailure, HostBackfillToken, HostRowTarget } from "./hostTranscriptModel";
+export type { HostFocusOptions, HostListState, HostListFailure, HostBackfillToken, HostRowTarget } from "./hostTranscriptModel";
 export { HostTranscriptReader, HostTranscriptUnavailableError, type HostTranscriptNotifier, type HostTranscriptPort, type HostTranscriptReadOutcome, type HostAttachDiagnostic, type HostAttachReason } from "./hostTranscriptReader";
 export type { FrameKind } from "./gen/FrameKind";
 export type { SystemSend } from "./gen/SystemSend";
